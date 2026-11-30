@@ -61,15 +61,19 @@ export {
   resolveEffectiveCaps,
   PendingToolAbortStore,
   resolveRoutedModel,
+} from './loop/index.js';
+// Completion gates are the product layer that hooks the loop; the package
+// barrel exposes them, the loop itself never imports them.
+export {
   createAcceptanceCompletionGate,
   evaluateAcceptanceCompletionGate,
-  recordAcceptanceVerdict,
-} from './loop/index.js';
+} from './loop-hooks/acceptance-completion-gate.js';
+export type { AcceptanceGateDecision } from './loop-hooks/acceptance-completion-gate.js';
+export { recordAcceptanceVerdict } from './loop-hooks/acceptance-verdict-ledger.js';
 export type {
-  AcceptanceGateDecision,
   AcceptanceVerdictReceipt,
   RecordedAcceptanceVerdict,
-} from './loop/index.js';
+} from './loop-hooks/acceptance-verdict-ledger.js';
 export type {
   AgentLoopDeps,
   AgentLoopExtensions,
@@ -123,8 +127,6 @@ export {
   createCompactionSummaryMessage,
 } from './session/index.js';
 export type {
-  Message,
-  ContentBlock,
   SessionHeaderEntry,
   SessionEntryBase,
   MessageEntry,

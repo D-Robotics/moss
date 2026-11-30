@@ -3,9 +3,9 @@
  * work must either stop it or explicitly justify why it remains running before
  * claiming completion. Blocks once, then lets an honest report through.
  */
-import type { AgentLoopExtensions } from './agent-loop-types.js';
+import type { AgentLoopExtensions } from '../loop/agent-loop-types.js';
 import { listBackgroundProcessSnapshots } from '../tools/background-process-registry.js';
-import { isNudgeDisabled } from './nudges/disable.js';
+import { isNudgeDisabled } from '../loop/nudges/disable.js';
 
 export interface BackgroundLifecycleSnapshot {
   id: string;

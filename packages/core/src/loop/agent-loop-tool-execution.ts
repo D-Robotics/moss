@@ -16,7 +16,7 @@ import {
   isTaskExecutionSupersededError,
 } from '../task/task-execution-guard.js';
 import type { AgentLoopMutableState } from './agent-loop-state.js';
-import type { Message, ContentBlock } from '../session/session-jsonl.js';
+import type { Message, ContentBlock } from '@rdk-moss/contracts/messages.js';
 import type { Tool, ToolContext, ToolResultOutcome } from '../tools/tool-types.js';
 import type { ToolHookRegistry } from '../tools/tool-hooks.js';
 import {

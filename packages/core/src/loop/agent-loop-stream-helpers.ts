@@ -7,7 +7,7 @@ import type {
   ThinkingLevel,
 } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { MiniAgentEvent } from '../subagent/agent-events.js';
-import type { ContentBlock, Message } from '../session/session-jsonl.js';
+import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import type { Tool } from '../tools/tool-types.js';
 import { retryAsync } from '@rdk-moss/ai/provider/errors.js';
 import { abortable, combineAbortSignals } from '../agent/abort.js';

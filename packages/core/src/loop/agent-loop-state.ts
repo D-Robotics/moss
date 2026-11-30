@@ -1,4 +1,4 @@
-import type { Message } from '../session/session-jsonl.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { OverflowRecoveryState } from './overflow-recovery.js';
 import { createOverflowRecoveryState } from './overflow-recovery.js';
 import type { AgentLoopToolExecutionMetrics } from './agent-loop-tool-execution.js';

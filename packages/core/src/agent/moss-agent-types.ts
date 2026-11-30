@@ -8,7 +8,7 @@ import type {
 } from '@rdk-moss/ai/llm/llm-provider.js';
 import type { PromptLayersPort } from '@rdk-moss/contracts/prompt-layer.js';
 import type { TurnDecision } from '@rdk-moss/contracts/task-intent.js';
-import type { Message, ContentBlock } from '../session/session-jsonl.js';
+import type { Message, ContentBlock } from '@rdk-moss/contracts/messages.js';
 import type { SessionStore } from '../session/session.js';
 import type {
   ProtectedPathChangeReport,

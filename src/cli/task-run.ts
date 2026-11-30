@@ -37,7 +37,7 @@ import {
 import type { GoalRunOutcome } from '@rdk-moss/core/task-runtime/goal-runs.js';
 import { writeRunRecord } from '@rdk-moss/core/run-ledger.js';
 import type { RunRecord, RunRecordStatus } from '@rdk-moss/core/run-ledger.js';
-import { readReviewSummaries } from '@rdk-moss/core/loop/review-ledger.js';
+import { readReviewSummaries } from '@rdk-moss/core/loop-hooks/review-ledger.js';
 import {
   formatGoalRunRows,
   projectFailureReasons,

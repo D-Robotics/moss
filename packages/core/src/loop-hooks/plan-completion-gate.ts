@@ -16,8 +16,8 @@
  * - a submitted `exit_plan` (or a question awaiting the user) satisfies it;
  * - fires at most once per run — bounded correction, never a loop.
  */
-import type { Message } from '../session/session-jsonl.js';
-import type { AgentLoopExtensions } from './agent-loop-types.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
+import type { AgentLoopExtensions } from '../loop/agent-loop-types.js';
 
 interface RecordedCall {
   name: string;

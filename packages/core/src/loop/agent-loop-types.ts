@@ -3,7 +3,7 @@ import type { RuntimeJudgeRun } from '../agent/runtime-judge.js';
 import type { Model, StreamFunction, ThinkingLevel } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { ContextPruningSettings } from '@rdk-moss/context/pruning.js';
 import type { CompactHookRegistry } from './compact-hooks.js';
-import type { Message } from '../session/session-jsonl.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { ToolHookRegistry } from '../tools/tool-hooks.js';
 import type { Tool, ToolContext } from '../tools/tool-types.js';
 import type { PendingToolAbortStore } from './pending-tool-aborts.js';

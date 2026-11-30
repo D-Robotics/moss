@@ -1,5 +1,5 @@
 import { EventStream } from '@rdk-moss/ai/provider/pi-ai-types.js';
-import type { Message } from '../session/session-jsonl.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { HarnessAdapterReceipt } from '../agent/harness-adapter.js';
 import type {
   ContextBudgetActionKind,

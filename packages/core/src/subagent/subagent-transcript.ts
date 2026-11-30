@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ensureMossRuntimeGitignore } from '@rdk-moss/foundation/utils/workspace-paths.js';
-import type { Message } from '../session/session-jsonl.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
 
 export interface SubagentTranscriptMeta {
   /** Task id (background) or runId (foreground) that owns this transcript. */

@@ -10,7 +10,7 @@ import {
   toolResultFoldMinPromptTokens,
 } from '@rdk-moss/context/tool-result-fold.js';
 import { microcompact } from '@rdk-moss/context/microcompact.js';
-import type { Message } from '../session/session-jsonl.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { ContextActionSummary, MiniAgentEvent } from '../subagent/agent-events.js';
 import {
   planContextBudgetActions,

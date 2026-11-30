@@ -5,7 +5,7 @@ import { TOOL_SEARCH_NAME } from '../tools/deferred-tool-offer.js';
 import type { ProtectedPathChangeReport, SubagentRunProgress, Tool } from '../tools/tool-types.js';
 import type { Model, StreamFunction, ThinkingLevel } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { AgentLoopPlatformConfig } from '../loop/agent-loop-types.js';
-import type { Message } from '../session/session-jsonl.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { LLMSystemPromptParts } from '@rdk-moss/ai/llm/llm-provider.js';
 import type { SubAgentConfig, SubAgentResult, SubAgentRunner } from './subagent-orchestrator.js';
 import { canonicalAgentTool } from './agent-file-loader.js';

@@ -1,6 +1,6 @@
 import type { StopReason } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { MiniAgentEvent } from '../subagent/agent-events.js';
-import type { ContentBlock, Message } from '../session/session-jsonl.js';
+import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import type { Tool, ToolContext } from '../tools/tool-types.js';
 import type { ToolHookRegistry } from '../tools/tool-hooks.js';
 import type { AgentLoopMutableState } from './agent-loop-state.js';

@@ -1,6 +1,6 @@
 import type { MossAsyncTaskRegistry } from '@rdk-moss/contracts';
 import type { ToolContentBlock, ToolResultOutcome } from '@rdk-moss/contracts/messages.js';
-import type { Message } from '../session/session-jsonl.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { TaskObservationPolicy, ToolWaitProgress } from './task-observation.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from '../task/acceptance-command.js';
 import type { CommandExecutionAdapter } from '@rdk-moss/contracts/execution.js';

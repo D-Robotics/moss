@@ -1,4 +1,4 @@
-import type { Message } from '../session/session-jsonl.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { MiniAgentEvent } from '../subagent/agent-events.js';
 import { notifyReadContextDropped } from '@rdk-moss/context/read-context-events.js';
 import { buildCompactionCheckpointOutline, type CompactHookRegistry } from './compact-hooks.js';

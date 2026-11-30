@@ -12,7 +12,7 @@
  */
 import { compactHistoryIfNeeded, type SummarizeFn } from '@rdk-moss/context/compaction.js';
 import type { AssistantMessage, Model, StreamFunction } from '@rdk-moss/ai/provider/pi-ai-types.js';
-import type { Message } from '../session/session-jsonl.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
 
 /** One-shot text answer from the same stream function the loop uses. */
 export function summarizeFromStreamFn(streamFn: StreamFunction, modelDef: Model): SummarizeFn {

@@ -1,4 +1,4 @@
-import type { Message } from '../session/session-jsonl.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { SpawnToolScope } from './spawn-profile.js';
 import type { ProtectedPathChangeReport, SubagentRunProgress } from '../tools/tool-types.js';
 

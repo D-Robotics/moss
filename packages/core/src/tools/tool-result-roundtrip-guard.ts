@@ -1,4 +1,4 @@
-import type { ContentBlock, Message } from '../session/session-jsonl.js';
+import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 
 const SYNTHETIC_TOOL_RESULT_TEXT =
   '[moss-agent] missing tool_result was repaired before upstream call to keep tool_use/tool_result pairing consistent.';

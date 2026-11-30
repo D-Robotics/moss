@@ -4,7 +4,7 @@ import { errorMessage, ErrorCode } from '@rdk-moss/foundation/errors.js';
 import { toMossErrorOutcome } from './agent-error-outcome.js';
 
 const log = getRootLogger().child('agent:loop');
-import type { Message } from '../session/session-jsonl.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { ProviderErrorSurface } from '@rdk-moss/ai/provider/error-classify.js';
 import { describeError, isContextOverflowError } from '@rdk-moss/ai/provider/errors.js';
 import { classifyLlmError } from '@rdk-moss/ai/provider/llm-error-classifier.js';

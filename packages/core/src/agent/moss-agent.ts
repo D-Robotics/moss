@@ -61,11 +61,11 @@ import {
 } from '@rdk-moss/contracts';
 import { compactHistoryIfNeeded, type SummarizeFn } from '@rdk-moss/context/compaction.js';
 import { buildTurnWatchNotice, turnWatchEnabled } from '@rdk-moss/context/turn-watch.js';
-import { createAcceptanceCompletionGate } from '../loop/acceptance-completion-gate.js';
-import { createVerificationCompletionGate } from '../loop/verification-completion-gate.js';
-import { createPlanCompletionGate } from '../loop/plan-completion-gate.js';
+import { createAcceptanceCompletionGate } from '../loop-hooks/acceptance-completion-gate.js';
+import { createVerificationCompletionGate } from '../loop-hooks/verification-completion-gate.js';
+import { createPlanCompletionGate } from '../loop-hooks/plan-completion-gate.js';
 import type { CompletionGateBlock } from './moss-agent-types.js';
-import { createBackgroundLifecycleGate } from '../loop/background-lifecycle-gate.js';
+import { createBackgroundLifecycleGate } from '../loop-hooks/background-lifecycle-gate.js';
 import { createRemoteCompactProviderFromEnv } from '@rdk-moss/context/remote-compaction.js';
 import {
   resolveContextCharsPerTokenUnit,
@@ -105,7 +105,7 @@ import {
 } from './moss-agent-loop-adapter.js';
 import { createStreamFunctionFromLlmProvider } from '@rdk-moss/ai/llm/llm-provider-stream-adapter.js';
 import { resetProviderImageRejection } from '@rdk-moss/ai/provider/image-capability.js';
-import { runBestOfNFix, describeBestOfNOutcome } from '../loop/best-of-n-fix.js';
+import { runBestOfNFix, describeBestOfNOutcome } from '../loop-hooks/best-of-n-fix.js';
 import { runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import {
   ToolHookRegistry,

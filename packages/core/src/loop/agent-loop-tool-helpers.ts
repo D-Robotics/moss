@@ -1,7 +1,7 @@
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { describeError } from '@rdk-moss/ai/provider/errors.js';
 import type { Tool } from '../tools/tool-types.js';
-import type { ContentBlock } from '../session/session-jsonl.js';
+import type { ContentBlock } from '@rdk-moss/contracts/messages.js';
 
 const log = getRootLogger().child('agent:loop');
 

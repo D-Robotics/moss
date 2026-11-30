@@ -18,16 +18,6 @@ export type {
 export { resolveRoutedModel } from './agent-loop-types.js';
 export type { ModelTiers, AgentLoopEventObserver } from './agent-loop-types.js';
 export { PendingToolAbortStore } from './pending-tool-aborts.js';
-export {
-  createAcceptanceCompletionGate,
-  evaluateAcceptanceCompletionGate,
-} from './acceptance-completion-gate.js';
-export type { AcceptanceGateDecision } from './acceptance-completion-gate.js';
-export { recordAcceptanceVerdict } from './acceptance-verdict-ledger.js';
-export type {
-  AcceptanceVerdictReceipt,
-  RecordedAcceptanceVerdict,
-} from './acceptance-verdict-ledger.js';
 export { CompactHookRegistry, buildCompactionCheckpointOutline } from './compact-hooks.js';
 export type {
   CompactReason,

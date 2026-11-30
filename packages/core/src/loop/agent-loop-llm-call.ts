@@ -6,7 +6,7 @@ import type {
   ThinkingLevel,
 } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { MiniAgentEvent } from '../subagent/agent-events.js';
-import type { ContentBlock, Message } from '../session/session-jsonl.js';
+import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import type { Tool } from '../tools/tool-types.js';
 import type { AgentLoopMutableState } from './agent-loop-state.js';
 import { resolveRoutedModel, type ModelTiers } from './agent-loop-types.js';

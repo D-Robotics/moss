@@ -18,8 +18,8 @@
  * - no task contract is required; plain chat runs are unaffected because they
  *   mutate nothing.
  */
-import type { Message } from '../session/session-jsonl.js';
-import type { AgentLoopExtensions } from './agent-loop-types.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
+import type { AgentLoopExtensions } from '../loop/agent-loop-types.js';
 import { readLatestReviewSummary, type ReviewLedgerSummary } from './review-ledger.js';
 
 /** Tools that change files: a run that called any of these must verify. */

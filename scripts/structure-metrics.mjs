@@ -64,7 +64,7 @@ const TOOLING_MODULES = new Set(['src/cli/context-report.ts']);
 /** Public entry files the root package exposes through its exports map. */
 const ENTRY_MODULES = new Set(['src/rsi-managed-package.ts', 'src/rsi-shared.ts']);
 /** Layers that the core loop must not reach into once decoupling lands. */
-const LOOP_FORBIDDEN_TARGETS = new Set();
+const LOOP_FORBIDDEN_TARGETS = new Set(['core/loop-hooks']);
 
 function walk(dir) {
   const out = [];
@@ -236,7 +236,7 @@ const shimFiles = files
   .filter((rel) => !ENTRY_MODULES.has(rel))
   .sort();
 
-// Coupling: distinct areas and packages the core loop reaches into.
+// Coupling: distinct areas and packages the turn engine (core/loop) reaches into.
 const loopDir = path.join(root, 'packages/core/src/loop');
 const loopFiles = fs.existsSync(loopDir)
   ? walk(loopDir).filter((file) => file.endsWith('.ts'))

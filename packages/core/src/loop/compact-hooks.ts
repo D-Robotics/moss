@@ -1,4 +1,4 @@
-import type { Message } from '../session/session-jsonl.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
 

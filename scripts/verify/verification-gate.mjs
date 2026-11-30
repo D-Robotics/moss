@@ -10,7 +10,7 @@ import path from 'node:path';
 import {
   evaluateVerificationCompletionGate,
   createVerificationCompletionGate,
-} from '../../packages/core/dist/loop/verification-completion-gate.js';
+} from '../../packages/core/dist/loop-hooks/verification-completion-gate.js';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const { resolveCliConfig } = await import(

@@ -1,4 +1,4 @@
-import type { Message } from '../session/session-jsonl.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
 
 interface PendingAbortEntry {
   name: string;

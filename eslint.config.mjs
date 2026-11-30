@@ -249,6 +249,45 @@ export default tseslint.config(
     },
   },
   {
+    name: 'moss/boundary-loop-engine',
+    // core/loop is the turn engine. core/loop-hooks is the product layer that
+    // supplies its completion gates through AgentLoopExtensions.completionGate.
+    // The engine takes hooks as parameters and never imports one.
+    files: ['packages/core/src/loop/**/!(*.d).ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^\\.\\./loop-hooks/',
+              message: 'loop 引擎不得依赖产品钩子层；钩子经 AgentLoopExtensions / AgentHooks 注入',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    name: 'moss/boundary-loop-hooks',
+    // The host (core/agent) imports the gates, so a gate importing the host
+    // would close a cycle.
+    files: ['packages/core/src/loop-hooks/**/!(*.d).ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^\\.\\./agent/',
+              message: 'loop 钩子层不得依赖 agent 宿主（moss-agent 引用钩子，反向即成环）',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     name: 'moss/boundary-mcp',
     // v0.16 MCP 客户端端口（src/core/mcp）：只许依赖内层
     // (contracts/errors/logger/utils/safety/provider/context) 与 core 内部共享类型；

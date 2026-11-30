@@ -19,8 +19,6 @@ export {
   createCompactionSummaryMessage,
 } from './session-jsonl.js';
 export type {
-  Message,
-  ContentBlock,
   SessionHeaderEntry,
   SessionEntryBase,
   MessageEntry,

@@ -1,7 +1,7 @@
 import type { Context as PiContext, Model } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { MiniAgentEvent } from '../subagent/agent-events.js';
 import { notifyReadContextDropped } from '@rdk-moss/context/read-context-events.js';
-import type { Message } from '../session/session-jsonl.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { Tool } from '../tools/tool-types.js';
 import type { CompactHookRegistry } from './compact-hooks.js';
 import type { ContextPruningSettings, PruneResult } from '@rdk-moss/context/pruning.js';

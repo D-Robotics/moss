@@ -5,8 +5,6 @@ export {
   createCompactionSummaryMessage,
 } from '@rdk-moss/contracts/messages.js';
 export type {
-  Message,
-  ContentBlock,
   SessionHeaderEntry,
   SessionEntryBase,
   MessageEntry,

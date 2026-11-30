@@ -1,15 +1,15 @@
 {
   "note": "Ratchet over src/ and every packages/*/src. Lower a number in the same commit that earns it; never raise one to pass a change. Moving code between roots changes nothing.",
   "srcFiles": 589,
-  "totalLines": 169186,
-  "importEdges": 2428,
+  "totalLines": 169174,
+  "importEdges": 2426,
   "largestFileLines": 5209,
   "largestFilePath": "src/cli/tui/app.ts",
   "filesOverLarge": 52,
   "shimFiles": 0,
   "deadModules": 0,
-  "loopFiles": 33,
-  "loopLines": 7339,
+  "loopFiles": 25,
+  "loopLines": 6191,
   "loopAreaDeps": 12,
   "loopForbiddenDeps": 0
 }

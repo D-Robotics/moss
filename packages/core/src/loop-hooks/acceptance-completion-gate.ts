@@ -6,9 +6,9 @@
  * failure report through instead of holding the run hostage.
  */
 
-import type { Message } from '../session/session-jsonl.js';
-import type { AgentLoopExtensions } from './agent-loop-types.js';
-import { isNudgeDisabled } from './nudges/disable.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
+import type { AgentLoopExtensions } from '../loop/agent-loop-types.js';
+import { isNudgeDisabled } from '../loop/nudges/disable.js';
 import { parseAcceptanceVerdictText } from './acceptance-verdict-text.js';
 import { readAcceptanceVerdict } from './acceptance-verdict-ledger.js';
 
