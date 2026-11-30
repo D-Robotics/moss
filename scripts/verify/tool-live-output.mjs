@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { executeOneToolCall } from '../../packages/core/dist/tools/execute-tool-call.js';
 import { createMossAgentLoopEventAdapter } from '../../packages/core/dist/agent/moss-agent-loop-adapter.js';
-import { execTool } from '../../dist/tools/builtin.js';
+import { execTool } from '../../packages/tools/dist/builtin.js';
 import { noteKnownSecret } from '../../packages/foundation/dist/safety/known-secrets.js';
 import { suspendToolCall } from '../../packages/core/dist/tools/tool-suspension.js';
 import { resolveHostShell } from '../../packages/foundation/dist/utils/host-shell.js';

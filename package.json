@@ -84,6 +84,7 @@
     "@rdk-moss/core": "0.38.0",
     "@rdk-moss/device": "0.38.0",
     "@rdk-moss/foundation": "0.38.0",
+    "@rdk-moss/tools": "0.38.0",
     "ink": "^7.1.1",
     "micromatch": "^4.0.8",
     "picocolors": "^1.1.1",
@@ -128,6 +129,7 @@
     "@rdk-moss/ai",
     "@rdk-moss/device",
     "@rdk-moss/context",
-    "@rdk-moss/core"
+    "@rdk-moss/core",
+    "@rdk-moss/tools"
   ]
 }

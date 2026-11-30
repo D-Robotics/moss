@@ -13,7 +13,7 @@ import {
 } from '../../dist/cli/permission-request.js';
 import { RuntimeJudgeRun } from '../../packages/core/dist/agent/runtime-judge.js';
 import { InMemorySessionStore, MossAgent } from '../../dist/index.js';
-import { writeFileTool, readFileTool } from '../../dist/tools/file-tools.js';
+import { writeFileTool, readFileTool } from '../../packages/tools/dist/file-tools.js';
 
 const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'moss-jev-approval-')));
 const goal = 'Create hello.txt in the current project containing exactly hello.';

@@ -24,7 +24,7 @@ import { buildProviderToolDeclarations } from '../packages/core/dist/loop/agent-
 import { mcpSearchToolDeclaration } from '../packages/core/dist/mcp/registry.js';
 import { RDK_DOCS_SERVER_NAME } from '../packages/core/dist/mcp/rdk-docs.js';
 import { bundledRdkDocsSkill } from '../packages/core/dist/skills/rdk-docs-skill.js';
-import { registerBuiltinTools } from '../dist/tools/builtin.js';
+import { registerBuiltinTools } from '../packages/tools/dist/builtin.js';
 import { createSkillTool } from '../packages/core/dist/skills/skill-tool.js';
 import { createModelInfoTool } from '../dist/cli/model-info-tool.js';
 

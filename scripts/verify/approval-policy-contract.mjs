@@ -20,10 +20,10 @@ const load = (rel) => import(pathToFileURL(path.join(root, rel)).href);
 const { createCliToolApprovalHook, describeCliToolApproval, isReadonlyExecCommand } =
   await load('dist/cli/approval.js');
 const { parsePermissionRuleSpec } = await load('dist/cli/permission-rules.js');
-const { writeFileTool } = await load('dist/tools/file-tools.js');
-const { execTool } = await load('dist/tools/builtin.js');
-const { deviceExecTool, deviceFileWriteTool } = await load('dist/tools/device-tools.js');
-const { todoWriteTool } = await load('dist/tools/todo-tool.js');
+const { writeFileTool } = await load('packages/tools/dist/file-tools.js');
+const { execTool } = await load('packages/tools/dist/builtin.js');
+const { deviceExecTool, deviceFileWriteTool } = await load('packages/tools/dist/device-tools.js');
+const { todoWriteTool } = await load('packages/tools/dist/todo-tool.js');
 
 let checks = 0;
 function ok(name) {

@@ -6,12 +6,12 @@ import { createStreamingTextRedactor } from '@rdk-moss/foundation/safety/tool-ou
 import { ui } from './ui.js';
 import { diffLinesForApproval } from './approval-detail.js';
 import { DIFF_PREVIEW_LINES } from './diff-preview.js';
-import { summarizeVerificationResult } from '../tools/harness-tools.js';
+import { summarizeVerificationResult } from '@rdk-moss/tools/harness-tools.js';
 import { isExecLikeTool, isFileMutationTool } from '@rdk-moss/core/tools/tool-classes.js';
 import {
   extractCommandFailurePreview,
   extractCommandOutputPreview,
-} from '../tools/tool-helpers.js';
+} from '@rdk-moss/tools/tool-helpers.js';
 import { subscribeBackgroundLifecycle } from '@rdk-moss/core/tools/background-process-registry.js';
 import {
   formatBackgroundCompletionNotice,

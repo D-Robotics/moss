@@ -6,8 +6,8 @@
  */
 import path from 'node:path';
 import { isZhLocale, uiText } from './cli-locale.js';
-import { listTaskRecords } from '../tools/task-tools.js';
-import { listEvidenceRecords, summarizeEvidence } from '../tools/evidence-tools.js';
+import { listTaskRecords } from '@rdk-moss/tools/task-tools.js';
+import { listEvidenceRecords, summarizeEvidence } from '@rdk-moss/tools/evidence-tools.js';
 import { listDeploymentRecords } from '@rdk-moss/device/deployment.js';
 import { formatDeviceTarget, resolveDefaultDeviceTarget } from '@rdk-moss/device/device-target.js';
 import { listDeviceConnections } from '@rdk-moss/device/device-registry.js';

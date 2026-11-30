@@ -290,7 +290,7 @@ try {
   const { runOneShot } = await load('dist/cli/oneshot.js');
   const { MossAgent } = await load('packages/core/dist/agent/moss-agent.js');
   const { InMemorySessionStore } = await load('packages/core/dist/session/session.js');
-  const { registerBuiltinTools } = await load('dist/tools/builtin.js');
+  const { registerBuiltinTools } = await load('packages/tools/dist/builtin.js');
   const live = new MossAgent({
     llmProvider: createCliProvider({
       provider: 'openai-compatible',

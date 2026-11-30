@@ -22,7 +22,9 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const runners = await import(pathToFileURL(path.join(root, 'dist/tools/test-runners.js')).href);
+const runners = await import(
+  pathToFileURL(path.join(root, 'packages/tools/dist/test-runners.js')).href
+);
 
 const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'moss-run-tests-'));
 const write = (name, content) => fs.writeFileSync(path.join(workspace, name), content);

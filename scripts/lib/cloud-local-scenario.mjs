@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { createMossRuntime } from '../../packages/moss-agent/dist/runtime/shared-runtime.js';
-import { InMemorySessionStore } from '../../packages/moss-agent/packages/core/dist/session/session.js';
+import { InMemorySessionStore } from '../../packages/core/dist/session/session.js';
 import { startMossWebServer } from '../../packages/moss-agent/dist/web-ui/web-server.js';
 
 const MANIFEST = {

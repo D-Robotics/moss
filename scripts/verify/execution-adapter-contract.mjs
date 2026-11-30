@@ -8,7 +8,7 @@ import { createAgent, InMemorySessionStore, registerBuiltinTools } from '@rdk-mo
 
 const root = path.resolve(import.meta.dirname, '../..');
 const adapters = await import(
-  pathToFileURL(path.join(root, 'dist/tools/execution-adapter.js')).href
+  pathToFileURL(path.join(root, 'packages/tools/dist/execution-adapter.js')).href
 );
 const { createDeviceExecutionAdapter, createLocalExecutionAdapter, formatCommandResult } = adapters;
 

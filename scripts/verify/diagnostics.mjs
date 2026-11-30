@@ -17,7 +17,7 @@ import { pathToFileURL } from 'node:url';
 import { resolveNodeModulesTool } from './lib/resolve-tool.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const builtin = await import(pathToFileURL(path.join(root, 'dist/tools/builtin.js')).href);
+const builtin = await import(pathToFileURL(path.join(root, 'packages/tools/dist/builtin.js')).href);
 const tool = builtin.builtinTools.find((candidate) => candidate.name === 'diagnostics');
 
 const checks = [];

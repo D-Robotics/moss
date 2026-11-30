@@ -37,7 +37,9 @@ const {
   remoteFileListingCommand,
 } = await load('packages/device/dist/workspace-sync.js');
 const { DEVICE_TOOL_NAMES } = await load('packages/device/dist/device-tool-offer.js');
-const { deviceTools, deviceExecTool, deviceSyncTool } = await load('dist/tools/device-tools.js');
+const { deviceTools, deviceExecTool, deviceSyncTool } = await load(
+  'packages/tools/dist/device-tools.js'
+);
 const { isReadonlyExecCommand } = await load('dist/cli/approval.js');
 
 let checks = 0;

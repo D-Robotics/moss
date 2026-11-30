@@ -8,10 +8,10 @@ Moss 是一个精简的跨平台 coding agent harness：TypeScript / ESM npm wor
 发布单包 `@rdk-moss/agent`，bin 为 `dist/cli.js`；内部包在 `packages/`，私有并随主包打包），
 Node ≥ 22.19.0，运行于 Linux / macOS / Windows。
 
-核心能力（也是唯一应当存在的范围）：agent loop、工具框架（`src/tools/`）、上下文管理
+核心能力（也是唯一应当存在的范围）：agent loop、工具框架（`packages/tools/src/`）、上下文管理
 （`packages/context/src/`）、provider（`packages/ai/src/provider/`）、安全（`packages/foundation/src/safety/`）、会话
 （`packages/core/src/session/`）、子代理（`packages/core/src/subagent/`）与 CLI（`src/cli/`、`src/cli-main.ts`）、
-设备抽象（`packages/device/src/` + `packages/contracts/src/device.ts` + `src/tools/device-tools.ts`，SSH 连 RDK /
+设备抽象（`packages/device/src/` + `packages/contracts/src/device.ts` + `packages/tools/src/device-tools.ts`，SSH 连 RDK /
 Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→Physical Acceptance）。
 共享契约在 `packages/contracts/src/`（npm workspace 包 `@rdk-moss/contracts`，私有，随主包打包发布）；
 错误、日志、通用工具与安全分类在 `packages/foundation/src/`（`@rdk-moss/foundation`）。
@@ -94,9 +94,9 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 | Agent loop / 轮次控制 / 截断续写与空响应恢复             | `packages/core/src/loop/`                                                                                                                         |
 | 达标驱动自主执行（/goal 验收门）                         | `packages/core/src/task/task-engine.ts`、`packages/core/src/task/acceptance-command.ts`                                                           |
 | MossAgent / 配置 / 事件                                  | `packages/core/src/agent/`                                                                                                                        |
-| 工具注册与执行管线                                       | `src/tools/builtin.ts`、`packages/core/src/tools/`                                                                                                |
-| 内置工具实现                                             | `src/tools/*.ts`（`read_pdf` 在 `src/tools/read-pdf.ts`，仅 Node 内置；`diagnostics` 在 `src/tools/diagnostics.ts`）                              |
-| 设备契约 / SSH 连接 / 观测解析                           | `packages/contracts/src/device.ts`、`packages/device/src/`、`src/tools/device-tools.ts`                                                           |
+| 工具注册与执行管线                                       | `packages/tools/src/builtin.ts`、`packages/core/src/tools/`                                                                                       |
+| 内置工具实现                                             | `packages/tools/src/*.ts`（`read_pdf` 在 `packages/tools/src/read-pdf.ts`，仅 Node 内置；`diagnostics` 在 `packages/tools/src/diagnostics.ts`）   |
+| 设备契约 / SSH 连接 / 观测解析                           | `packages/contracts/src/device.ts`、`packages/device/src/`、`packages/tools/src/device-tools.ts`                                                  |
 | 上下文 / 压缩 / token                                    | `packages/context/src/`                                                                                                                           |
 | LLM provider / LLM 端口                                  | `packages/ai/src/provider/`、`packages/ai/src/llm/`（`@rdk-moss/ai`）                                                                             |
 | CLI / REPL / 命令                                        | `src/cli/`、`src/cli-main.ts`                                                                                                                     |
@@ -116,7 +116,7 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 | 契约（prompt、soul、async-task）                         | `packages/contracts/src/`（`@rdk-moss/contracts`）                                                                                                |
 | 错误 / 日志                                              | `packages/foundation/src/errors.ts`、`packages/foundation/src/logger.ts`                                                                          |
 
-**分层规则**：依赖只能指向内层（@rdk-moss/contracts → @rdk-moss/foundation → @rdk-moss/ai → @rdk-moss/device/@rdk-moss/context → @rdk-moss/core → tools → cli）。ESLint `moss/boundary-*` 规则（`eslint.config.mjs`）强制执行——新增 import 前先看边界规则，不要申请豁免除非是新的合法端口。
+**分层规则**：依赖只能指向内层（@rdk-moss/contracts → @rdk-moss/foundation → @rdk-moss/ai → @rdk-moss/device/@rdk-moss/context → @rdk-moss/core → @rdk-moss/tools → cli）。ESLint `moss/boundary-*` 规则（`eslint.config.mjs`）强制执行——新增 import 前先看边界规则，不要申请豁免除非是新的合法端口。
 
 ## 设备子系统（robotics closed loop P0）
 

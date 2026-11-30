@@ -5,9 +5,9 @@ import path from 'node:path';
 import { createJevIntentRuntime } from '../../dist/cli/jev-intent.js';
 import { RuntimeJudgeRun } from '../../packages/core/dist/agent/runtime-judge.js';
 import { InMemorySessionStore, MossAgent } from '../../dist/index.js';
-import { execTool } from '../../dist/tools/builtin.js';
-import { readFileTool, writeFileTool } from '../../dist/tools/file-tools.js';
-import { runTestsTool } from '../../dist/tools/harness-tools.js';
+import { execTool } from '../../packages/tools/dist/builtin.js';
+import { readFileTool, writeFileTool } from '../../packages/tools/dist/file-tools.js';
+import { runTestsTool } from '../../packages/tools/dist/harness-tools.js';
 
 const configured = {
   MOSS_JEV_SYSTEMONE_URL: 'https://jev.example.test/v1/systemone',

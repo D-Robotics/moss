@@ -16,8 +16,8 @@ import { tui } from './copy.js';
 import {
   extractCommandFailurePreview,
   extractCommandOutputPreview,
-} from '../../tools/tool-helpers.js';
-import { summarizeVerificationResult } from '../../tools/harness-tools.js';
+} from '@rdk-moss/tools/tool-helpers.js';
+import { summarizeVerificationResult } from '@rdk-moss/tools/harness-tools.js';
 import { isExecLikeTool } from '@rdk-moss/core/tools/tool-classes.js';
 
 export interface ToolCompletion {

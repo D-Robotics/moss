@@ -17,7 +17,9 @@ const root = path.resolve(import.meta.dirname, '../..');
 const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
 const zh = read('README.md');
 const en = read('README.en.md');
-const { builtinTools } = await import(pathToFileURL(path.join(root, 'dist/tools/builtin.js')).href);
+const { builtinTools } = await import(
+  pathToFileURL(path.join(root, 'packages/tools/dist/builtin.js')).href
+);
 
 let checks = 0;
 const ok = (name) => {

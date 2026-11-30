@@ -13,6 +13,7 @@ const PACKAGES = [
   { prefix: 'device/', target: ['packages', 'device', 'dist'] },
   { prefix: 'context/', target: ['packages', 'context', 'dist'] },
   { prefix: 'core/', target: ['packages', 'core', 'dist'] },
+  { prefix: 'tools/', target: ['packages', 'tools', 'dist'] },
   { prefix: 'utils/', target: ['packages', 'foundation', 'dist', 'utils'] },
   { prefix: 'safety/', target: ['packages', 'foundation', 'dist', 'safety'] },
   { exact: 'errors.js', target: ['packages', 'foundation', 'dist'] },

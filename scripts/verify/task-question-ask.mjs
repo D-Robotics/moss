@@ -16,7 +16,7 @@ import { pathToFileURL } from 'node:url';
 const root = path.resolve(import.meta.dirname, '../..');
 const load = (relative) => import(pathToFileURL(path.join(root, relative)).href);
 const { readStdinLine } = await load('dist/cli/stdin-line.js');
-const { askUserQuestionTool } = await load('dist/tools/ask-user-question.js');
+const { askUserQuestionTool } = await load('packages/tools/dist/ask-user-question.js');
 
 let checks = 0;
 const ok = (name) => {

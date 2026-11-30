@@ -13,7 +13,9 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const { builtinTools } = await import(pathToFileURL(path.join(root, 'dist/tools/builtin.js')).href);
+const { builtinTools } = await import(
+  pathToFileURL(path.join(root, 'packages/tools/dist/builtin.js')).href
+);
 const {
   TINY_WINDOW_AUTO_CONTEXT_TOKENS,
   TINY_WINDOW_TOOL_NAMES,

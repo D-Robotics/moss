@@ -26,7 +26,10 @@
       "@rdk-moss/device/*": ["packages/device/src/*"],
       "@rdk-moss/device/*.js": ["packages/device/src/*.ts"],
       "@rdk-moss/foundation/*": ["packages/foundation/src/*"],
-      "@rdk-moss/foundation/*.js": ["packages/foundation/src/*.ts"]
+      "@rdk-moss/foundation/*.js": ["packages/foundation/src/*.ts"],
+      "@rdk-moss/tools": ["packages/tools/src/index.ts"],
+      "@rdk-moss/tools/*": ["packages/tools/src/*"],
+      "@rdk-moss/tools/*.js": ["packages/tools/src/*.ts"]
     }
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "packages/*/src/**/*.ts"]

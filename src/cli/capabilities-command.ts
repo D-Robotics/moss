@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { builtinTools } from '../tools/builtin.js';
+import { builtinTools } from '@rdk-moss/tools/builtin.js';
 import { DISPATCHABLE_SLASH_COMMANDS } from './interactive-commands.js';
 import { reservedBuiltinNames, loadCustomCommands } from './commands/custom-commands.js';
 import { loadSkillSnapshot } from '@rdk-moss/core/skills/skill-snapshot.js';

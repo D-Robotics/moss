@@ -97,7 +97,7 @@ export {
   webFetchTool,
   webSearchTool,
   applyPatchTool,
-} from './tools/builtin.js';
+} from '@rdk-moss/tools/builtin.js';
 
 export {
   deviceTools,
@@ -113,21 +113,21 @@ export {
   deviceRoboticsStatusTool,
   deviceNetworkTool,
   deviceCamerasTool,
-} from './tools/device-tools.js';
+} from '@rdk-moss/tools/device-tools.js';
 export {
   evidenceTools,
   recordEvidenceTool,
   appendEvidenceRecord,
   listEvidenceRecords,
   summarizeEvidence,
-} from './tools/evidence-tools.js';
+} from '@rdk-moss/tools/evidence-tools.js';
 export {
   taskTools,
   taskDefineTool,
   taskAcceptanceTool,
   appendTaskRecord,
   listTaskRecords,
-} from './tools/task-tools.js';
+} from '@rdk-moss/tools/task-tools.js';
 export {
   configureDefaultDeviceTarget,
   resolveDefaultDeviceTarget,
@@ -151,14 +151,14 @@ export {
   execBackgroundTool,
   execLogsTool,
   execStopTool,
-} from './tools/background-exec.js';
+} from '@rdk-moss/tools/background-exec.js';
 export {
   diagnosticsTool,
   type DiagnosticsInput,
   type Diagnostic,
   type DiagnosticSeverity,
   type DiagnosticSource,
-} from './tools/diagnostics.js';
+} from '@rdk-moss/tools/diagnostics.js';
 export {
   subscribeBackgroundOutput,
   subscribeBackgroundLifecycle,
@@ -181,7 +181,7 @@ export {
   hasPendingBackgroundCompletions,
 } from '@rdk-moss/core/loop/background-completion.js';
 
-export { createWebFetchTool, type WebFetchOptions } from './tools/web-fetch.js';
+export { createWebFetchTool, type WebFetchOptions } from '@rdk-moss/tools/web-fetch.js';
 export {
   createWebSearchTool,
   bingSearch,
@@ -193,7 +193,7 @@ export {
   type WebSearchBackend,
   type WebSearchBackendOptions,
   type WebSearchResult,
-} from './tools/web-search.js';
+} from '@rdk-moss/tools/web-search/index.js';
 
 export { TextDeltaSmoother } from '@rdk-moss/foundation/utils/index.js';
 export { parseAtRefs, hasAtRefs } from '@rdk-moss/foundation/utils/index.js';
@@ -258,4 +258,4 @@ export type {
   ToolWaitProgress,
 } from '@rdk-moss/core/tools/task-observation.js';
 
-export { codeDiagnosticsTool } from './tools/code-diagnostics.js';
+export { codeDiagnosticsTool } from '@rdk-moss/tools/code-diagnostics.js';

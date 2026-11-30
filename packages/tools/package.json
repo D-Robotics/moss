@@ -1,0 +1,31 @@
+{
+  "name": "@rdk-moss/tools",
+  "version": "0.38.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./*.js": {
+      "types": "./dist/*.d.ts",
+      "import": "./dist/*.js"
+    }
+  },
+  "dependencies": {
+    "@rdk-moss/ai": "0.38.0",
+    "@rdk-moss/context": "0.38.0",
+    "@rdk-moss/contracts": "0.38.0",
+    "@rdk-moss/core": "0.38.0",
+    "@rdk-moss/device": "0.38.0",
+    "@rdk-moss/foundation": "0.38.0",
+    "micromatch": "^4.0.8",
+    "turndown": "^7.2.0"
+  },
+  "files": [
+    "dist"
+  ]
+}

@@ -18,8 +18,10 @@ import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const builtin = await import(pathToFileURL(path.join(root, 'dist/tools/builtin.js')).href);
-const pdfModule = await import(pathToFileURL(path.join(root, 'dist/tools/read-pdf.js')).href);
+const builtin = await import(pathToFileURL(path.join(root, 'packages/tools/dist/builtin.js')).href);
+const pdfModule = await import(
+  pathToFileURL(path.join(root, 'packages/tools/dist/read-pdf.js')).href
+);
 
 let checks = 0;
 function ok(name) {

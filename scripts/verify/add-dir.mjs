@@ -23,7 +23,9 @@ const sandbox = await import(
 const envModule = await import(
   pathToFileURL(path.join(root, 'packages/context/dist/environment.js')).href
 );
-const helpers = await import(pathToFileURL(path.join(root, 'dist/tools/tool-helpers.js')).href);
+const helpers = await import(
+  pathToFileURL(path.join(root, 'packages/tools/dist/tool-helpers.js')).href
+);
 
 const realRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'moss-add-dir-')));
 const workspace = path.join(realRoot, 'ws');

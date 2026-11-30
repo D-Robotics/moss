@@ -15,7 +15,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { detectImageMimeType } from '../tools/read-image-tool.js';
+import { detectImageMimeType } from '@rdk-moss/tools/read-image-tool.js';
 
 /** Formats `read_image` can attach (see tools/read-image-tool.ts). */
 const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.gif'];

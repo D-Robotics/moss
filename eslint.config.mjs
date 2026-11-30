@@ -270,16 +270,16 @@ export default tseslint.config(
     },
   },
   {
-    name: 'moss/boundary-tools',
-    files: ['src/tools/**/*.ts'],
+    name: 'moss/boundary-tools-package',
+    files: ['packages/tools/src/**/*.ts'],
     rules: {
       'no-restricted-imports': [
         'error',
         {
           patterns: [
             {
-              regex: '\\.\\./cli/',
-              message: '工具层不得依赖 UI 层（交互能力经 core 端口注入）',
+              regex: '^@rdk-moss/(?!contracts|foundation|ai|context|device|core)',
+              message: 'tools 包只依赖 contracts/foundation/ai/context/device/core',
             },
           ],
         },

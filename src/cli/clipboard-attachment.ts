@@ -15,7 +15,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { READ_IMAGE_MAX_BYTES, detectImageMimeType } from '../tools/read-image-tool.js';
+import { READ_IMAGE_MAX_BYTES, detectImageMimeType } from '@rdk-moss/tools/read-image-tool.js';
 import { runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import { ensureMossRuntimeGitignore } from '@rdk-moss/foundation/utils/workspace-paths.js';
 

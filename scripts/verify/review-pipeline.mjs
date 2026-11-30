@@ -18,7 +18,9 @@ import { distResolve } from './lib/dist-resolve.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const dist = (rel) => pathToFileURL(distResolve(root, rel)).href;
-const review = await import(pathToFileURL(path.join(root, 'dist/tools/review-tools.js')).href);
+const review = await import(
+  pathToFileURL(path.join(root, 'packages/tools/dist/review-tools.js')).href
+);
 
 const tmpRoots = [];
 async function tmpDir(prefix) {

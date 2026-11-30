@@ -125,7 +125,7 @@ import {
   resolveContextEngine,
   taskIntentRequested,
 } from '@rdk-moss/core/session/context-engine.js';
-import { registerFileBasedTools } from '../tools/file-based-tools.js';
+import { registerFileBasedTools } from '@rdk-moss/tools/file-based-tools.js';
 import { sanitizeSecrets } from '@rdk-moss/foundation/safety/secret-sanitizer.js';
 import {
   effectiveMcpConfigs,
@@ -137,8 +137,8 @@ import {
 import { McpToolRegistry, buildMcpStableIndex } from '@rdk-moss/core/mcp/registry.js';
 import { RDK_DOCS_SERVER_NAME, rdkDocsKnowledgeLayer } from '@rdk-moss/core/mcp/rdk-docs.js';
 import { CONFIGURED_DEVICE_PROMPT } from '@rdk-moss/device/device-probe-prompt.js';
-import { createWebSearchTool } from '../tools/web-search.js';
-import { createWebFetchTool } from '../tools/web-fetch.js';
+import { createWebSearchTool } from '@rdk-moss/tools/web-search/index.js';
+import { createWebFetchTool } from '@rdk-moss/tools/web-fetch.js';
 import {
   selectActiveSkills,
   skillSlashName,
@@ -253,7 +253,7 @@ export async function runCli(): Promise<void> {
   // it is off the synchronous entry path and hidden behind config work.
   const needsAgent =
     (parsedArgs.command === undefined || parsedArgs.command === 'chat') && !parsedArgs.print;
-  const builtinToolsPromise = needsAgent ? import('../tools/builtin.js') : undefined;
+  const builtinToolsPromise = needsAgent ? import('@rdk-moss/tools/builtin.js') : undefined;
   const tuiBootWanted =
     Boolean(process.stdout.isTTY) &&
     process.env.MOSS_NO_TUI !== '1' &&
@@ -1055,7 +1055,7 @@ export async function runCli(): Promise<void> {
       usingBundledDefault: agent.config.usingBundledDefault,
     });
   const { registerBuiltinTools, builtinTools } = await (builtinToolsPromise ??
-    import('../tools/builtin.js'));
+    import('@rdk-moss/tools/builtin.js'));
   await registerBuiltinTools(agent);
   // D3 tool-surface experiments: MOSS_HIDE_TOOLS hides tools for an A/B without
   // editing code. Say what was hidden (and what was not a real tool) so a bench

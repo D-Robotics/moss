@@ -14,8 +14,8 @@ import {
   listReviewRecords,
   readReviewState,
   type ReviewRecord,
-} from '../tools/review-tools.js';
-import type { ReviewFinding } from '../tools/review-tools.js';
+} from '@rdk-moss/tools/review-tools.js';
+import type { ReviewFinding } from '@rdk-moss/tools/review-tools.js';
 
 export interface ReviewCommandContext {
   workspaceDir: string;

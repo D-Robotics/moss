@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { isRgAvailable } from '../tools/search-tools.js';
+import { isRgAvailable } from '@rdk-moss/tools/search-tools.js';
 import {
   auditResolvedCliConfig,
   HOOK_EVENT_KEYS,
@@ -47,8 +47,8 @@ import { renderRdkDepsDoctor } from './doctor-rdk-deps.js';
 import { loadMcpConfigs } from './mcp-config.js';
 import { isMossHookEventId } from './hook-event-names.js';
 import { hookEntryWarnings } from './hooks-view.js';
-import { builtinTools } from '../tools/builtin.js';
-import { loadFileBasedTools } from '../tools/file-based-tools.js';
+import { builtinTools } from '@rdk-moss/tools/builtin.js';
+import { loadFileBasedTools } from '@rdk-moss/tools/file-based-tools.js';
 import { isFolderTrusted } from './folder-trust-store.js';
 
 function doctorL(en: string, vars?: Record<string, string | number>): string {

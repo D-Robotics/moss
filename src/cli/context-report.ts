@@ -30,7 +30,7 @@ import {
   includeBundledRdkDocsSkill,
 } from '@rdk-moss/core/skills/rdk-docs-skill.js';
 import { createSkillTool } from '@rdk-moss/core/skills/skill-tool.js';
-import { registerBuiltinTools } from '../tools/builtin.js';
+import { registerBuiltinTools } from '@rdk-moss/tools/builtin.js';
 import { createModelInfoTool } from './model-info-tool.js';
 import { buildAgentsMdLayer } from './project-instructions.js';
 import { buildAnswerLanguageLayer } from './cli-locale.js';
