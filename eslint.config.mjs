@@ -117,6 +117,10 @@ export default tseslint.config(
   },
   {
     name: 'moss/boundary-contracts',
+    // contracts 是依赖图的最内层：不得 import 任何内部包。这条必须匹配包名——
+    // tsc 能经 node_modules 链接解析到兄弟包的 dist 并静默编译，所以一个
+    // contracts -> foundation 的 import 会无声地造出包环。相对路径逃逸由各包
+    // tsconfig 的 rootDir 挡住（TS6059），不在这里重复。
     files: ['packages/contracts/src/**/*.ts'],
     rules: {
       'no-restricted-imports': [
@@ -124,8 +128,8 @@ export default tseslint.config(
         {
           patterns: [
             {
-              regex: '\\.\\./(errors|logger|utils|safety|provider|context|core|tools|cli)',
-              message: 'contracts 是共享内核，不得依赖上层模块',
+              regex: '^@rdk-moss/',
+              message: 'contracts 是共享内核，不得依赖任何内部包',
             },
           ],
         },
