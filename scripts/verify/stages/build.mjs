@@ -29,51 +29,15 @@ function hasSource(srcDir, rel) {
   return SRC_EXTENSIONS.some((ext) => fs.existsSync(path.join(srcDir, `${base}${ext}`)));
 }
 
-/**
- * Workspace packages build in dependency order: a package's tsconfig resolves
- * its internal dependencies through their built declarations, so contracts
- * must emit before foundation, and so on.
- */
-function orderPackageProjects(root, packagesDir) {
+/** Directories the clean step must drop before a rebuild. */
+function packageDistDirs(root) {
+  const packagesDir = path.join(root, 'packages');
   if (!fs.existsSync(packagesDir)) return [];
-  const manifests = new Map();
-  for (const entry of fs.readdirSync(packagesDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const dir = path.join(packagesDir, entry.name);
-    const manifestPath = path.join(dir, 'package.json');
-    if (!fs.existsSync(manifestPath)) continue;
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    if (typeof manifest.name !== 'string') continue;
-    manifests.set(manifest.name, {
-      dir,
-      project: path.join('packages', entry.name, 'tsconfig.json'),
-      deps: Object.keys(manifest.dependencies ?? {}),
-    });
-  }
-  const byName = new Map([...manifests].map(([name, value]) => [name, value]));
-  const ordered = [];
-  const state = new Map();
-  const visit = (name) => {
-    const current = state.get(name);
-    if (current === 'done') return;
-    if (current === 'visiting') throw new Error(`workspace package dependency cycle at ${name}`);
-    state.set(name, 'visiting');
-    const entry = byName.get(name);
-    if (!entry) throw new Error(`unknown workspace package dependency: ${name}`);
-    for (const dep of entry.deps) {
-      if (byName.has(dep)) visit(dep);
-      else if (/^@rdk-moss\//.test(dep)) {
-        throw new Error(`unknown workspace package dependency ${dep} of ${name}`);
-      }
-    }
-    state.set(name, 'done');
-    ordered.push(entry);
-  };
-  for (const name of [...byName.keys()].sort()) {
-    if (!fs.existsSync(path.join(root, byName.get(name).project))) continue;
-    visit(name);
-  }
-  return ordered.map((entry) => entry.project);
+  return fs
+    .readdirSync(packagesDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => path.join(packagesDir, entry.name, 'dist'))
+    .filter((dir) => fs.existsSync(path.join(path.dirname(dir), 'tsconfig.json')));
 }
 
 function sweepStaleOutputs(distDir, srcDir) {
@@ -96,7 +60,7 @@ function sweepStaleOutputs(distDir, srcDir) {
 export const stage = {
   name: 'build',
   requires: [],
-  description: 'compile src/ into dist/ (incremental by default)',
+  description: 'compile the workspace projects into dist/ (incremental by default)',
   async run(context) {
     const root = context.root;
     const distDir = distResolve(root, '');
@@ -110,52 +74,30 @@ export const stage = {
       return { ok: false, detail: 'typescript is not installed (run npm ci)' };
     }
 
-    const packagesDir = path.join(root, 'packages');
-    const packageProjects = orderPackageProjects(root, packagesDir);
+    const packageDists = packageDistDirs(root);
 
     if (context.clean) {
       // A clean build must also drop the incremental state: otherwise tsc
       // believes the deleted outputs are up to date and emits nothing.
       fs.rmSync(distDir, { recursive: true, force: true });
       fs.rmSync(buildInfo, { force: true });
-      for (const project of packageProjects) {
-        fs.rmSync(path.join(root, path.dirname(project), 'dist'), { recursive: true, force: true });
+      for (const packageDist of packageDists) {
+        fs.rmSync(packageDist, { recursive: true, force: true });
       }
     }
-    fs.mkdirSync(buildInfoDir, { recursive: true });
     fs.rmSync(path.join(distDir, '.tsbuildinfo'), { force: true });
 
     const startedAt = Date.now();
-    // Internal workspace packages build first; the root program resolves them
-    // through their package.json exports (dist declarations).
-    for (const project of packageProjects) {
-      const result = await runProcess(process.execPath, [tsc, '-p', project, '--pretty', 'false'], {
-        cwd: root,
-        stdio: 'inherit',
-      });
-      if (result.error) {
-        return { ok: false, detail: `tsc failed to start for ${project}: ${result.error.message}` };
-      }
-      if (result.status !== 0) {
-        return { ok: false, detail: `tsc exited ${result.status ?? result.signal} for ${project}` };
-      }
-    }
-    const compile = () =>
+    // One project build: `tsc -b` compiles workspace packages in reference order
+    // and no-ops entirely when every project is up to date. Warm runs are a
+    // fraction of a second, which keeps the CI gate budget about the probes.
+    const build = (force) =>
       runProcess(
         process.execPath,
-        [
-          tsc,
-          '-p',
-          'tsconfig.build.json',
-          '--pretty',
-          'false',
-          '--incremental',
-          '--tsBuildInfoFile',
-          buildInfo,
-        ],
+        [tsc, '-b', 'tsconfig.build.json', '--pretty', 'false', ...(force ? ['--force'] : [])],
         { cwd: root, stdio: 'inherit' }
       );
-    let compiled = await compile();
+    let compiled = await build(false);
     if (compiled.error) {
       return { ok: false, detail: `tsc failed to start: ${compiled.error.message}` };
     }
@@ -169,7 +111,10 @@ export const stage = {
       console.warn('[build] dist/cli.js missing after incremental build; rebuilding clean');
       fs.rmSync(distDir, { recursive: true, force: true });
       fs.rmSync(buildInfo, { force: true });
-      compiled = await compile();
+      for (const packageDist of packageDists) {
+        fs.rmSync(packageDist, { recursive: true, force: true });
+      }
+      compiled = await build(true);
       if (compiled.error) {
         return { ok: false, detail: `clean rebuild failed to start: ${compiled.error.message}` };
       }
