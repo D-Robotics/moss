@@ -112,6 +112,7 @@ import { stage as contextSurfaceStage } from './stages/context-surface.mjs';
 import { stage as skillSurfaceParityStage } from './stages/skill-surface-parity.mjs';
 import { stage as skillParseShapesStage } from './stages/skill-parse-shapes.mjs';
 import { stage as contextEngineSelectionStage } from './stages/context-engine-selection.mjs';
+import { stage as subagentCompactionStage } from './stages/subagent-compaction.mjs';
 import { stage as replInterruptStage } from './stages/repl-interrupt.mjs';
 import { stage as replGuidanceStage } from './stages/repl-guidance.mjs';
 import { stage as helpSurfaceStage } from './stages/help-surface.mjs';
@@ -237,6 +238,7 @@ const STAGES = new Map(
     skillSurfaceParityStage,
     skillParseShapesStage,
     contextEngineSelectionStage,
+    subagentCompactionStage,
     replInterruptStage,
     replGuidanceStage,
     helpSurfaceStage,
@@ -351,6 +353,7 @@ const FAST_GATE = [
   'skill-surface-parity',
   'skill-parse-shapes',
   'context-engine-selection',
+  'subagent-compaction',
   'goal-pause',
   'repl-interrupt',
   'repl-guidance',
