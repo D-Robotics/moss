@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { defaultMaxTurnsForScope } from '../core/subagent/subagent-defaults.js';
 import { errorMessage } from '../errors.js';
 import {
   listSubagentTranscripts,
@@ -536,22 +537,8 @@ export function inferFanOutScopeWithExploreDefault(
   return inferred;
 }
 
-/** Default maxTurns by scope — explore/plan lighter than full implementation. */
-export function defaultMaxTurnsForScope(scope: FanOutScope): number {
-  switch (scope) {
-    case 'explore':
-    case 'read-only':
-    case 'device-read':
-      return 20;
-    case 'plan':
-      return 24;
-    case 'verify':
-      return 30;
-    case 'full':
-    default:
-      return 64;
-  }
-}
+/** Re-exported so callers keep one import path; the table lives in core. */
+export { defaultMaxTurnsForScope };
 
 // ── v0.10 W3: cross-review fleet mode + machine-checkable evidence gate ─────
 
