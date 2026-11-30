@@ -220,6 +220,58 @@ function runtimeSpecifiers(file) {
   return [...specifiers];
 }
 
+/**
+ * Cycles in the runtime import graph: the edges a module load follows, which
+ * is every `import` except type-only ones. A cycle is not always a bug, but
+ * it is where "cannot access before initialization" comes from. The budget
+ * holds this line, so a split cannot add one unnoticed.
+ */
+function importCycles() {
+  const graph = new Map();
+  for (const file of files) {
+    const text = fs.readFileSync(file, 'utf8');
+    const deps = new Set();
+    for (const match of text.matchAll(/^import (type )?([^;]*?)from '([^']+)';/gm)) {
+      if (match[1]) continue;
+      const clause = match[2].trim();
+      if (clause.startsWith('{')) {
+        const names = clause
+          .slice(1, -1)
+          .split(',')
+          .map((name) => name.trim())
+          .filter(Boolean);
+        if (names.length > 0 && names.every((name) => name.startsWith('type '))) continue;
+      }
+      const target = resolveSpecifier(file, match[3]);
+      if (target) deps.add(target);
+    }
+    for (const match of text.matchAll(
+      /^\s*(?:const|let)\s*\{[^}]*\}\s*=\s*await import\('([^']+)'\)/gm
+    )) {
+      const target = resolveSpecifier(file, match[1]);
+      if (target) deps.add(target);
+    }
+    graph.set(file, deps);
+  }
+  const state = new Map();
+  const found = new Set();
+  const visit = (node, stack) => {
+    if (state.get(node) === 1) {
+      // Canonical form: start at the smallest member and do not repeat it.
+      const members = stack.slice(stack.indexOf(node)).map(toRel);
+      const start = members.indexOf([...members].sort()[0]);
+      found.add([...members.slice(start), ...members.slice(0, start)].join(' -> '));
+      return;
+    }
+    if (state.get(node) === 2) return;
+    state.set(node, 1);
+    for (const next of graph.get(node) ?? []) visit(next, [...stack, node]);
+    state.set(node, 2);
+  };
+  for (const node of files) visit(node, []);
+  return [...found].sort();
+}
+
 /** The area a first-party file belongs to, as the loop metrics name it. */
 function areaOf(target) {
   const segments = toRel(target).split('/');
@@ -334,6 +386,7 @@ for (const file of loopFiles) {
 }
 const loopForbidden = [...loopForbiddenLabels].sort();
 
+const importCycleList = importCycles();
 const report = {
   srcFiles: files.length,
   totalLines,
@@ -343,6 +396,7 @@ const report = {
   largeFileLines: LARGE_FILE_LINES,
   shimFiles,
   deadModules,
+  importCycles: importCycleList,
   loop: {
     files: loopFiles.length,
     lines: loopFiles.reduce((sum, file) => sum + countLogicLines(file), 0),
@@ -362,6 +416,7 @@ function budgetFrom(report) {
     filesOverLarge: report.filesOverLarge.length,
     shimFiles: report.shimFiles.length,
     deadModules: report.deadModules.length,
+    importCycles: report.importCycles.length,
     loopFiles: report.loop.files,
     loopLines: report.loop.lines,
     loopAreaDeps: report.loop.areaDeps.length,
@@ -381,6 +436,7 @@ if (fs.existsSync(budgetPath)) {
     ['filesOverLarge', report.filesOverLarge.length],
     ['shimFiles', report.shimFiles.length],
     ['deadModules', report.deadModules.length],
+    ['importCycles', report.importCycles.length],
     ['loopFiles', report.loop.files],
     ['loopLines', report.loop.lines],
     ['loopAreaDeps', report.loop.areaDeps.length],
@@ -414,10 +470,13 @@ if (asJson) {
     `[structure] core/loop ${report.loop.files} files, ${report.loop.lines} lines, ${report.loop.areaDeps.length} area deps: ${report.loop.areaDeps.join(', ')}`
   );
   console.log(
-    `[structure] shims ${report.shimFiles.length}; dead modules ${report.deadModules.length}`
+    `[structure] shims ${report.shimFiles.length}; dead modules ${report.deadModules.length}; runtime import cycles ${report.importCycles.length}`
   );
   if (report.deadModules.length > 0) {
     for (const dead of report.deadModules) console.log(`[structure]   dead: ${dead}`);
+  }
+  if (process.env.STRUCTURE_LIST_CYCLES) {
+    for (const cycle of report.importCycles) console.log(`[structure]   cycle: ${cycle}`);
   }
   for (const failure of failures) console.log(`[structure] FAIL ${failure}`);
   if (failures.length === 0) console.log('[structure] ok');

@@ -11,5 +11,6 @@
   "loopFiles": 27,
   "loopLines": 6353,
   "loopAreaDeps": 10,
-  "loopForbiddenDeps": 0
+  "loopForbiddenDeps": 0,
+  "importCycles": 9
 }
