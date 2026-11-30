@@ -48,6 +48,45 @@ function removeTarget(target) {
   else fs.rmSync(target, { recursive: true, force: true });
 }
 
+/**
+ * The root `files` policy only governs the root package. A bundled dependency
+ * is packed by its own manifest, so a staged internal package would otherwise
+ * ship build state and source maps the root already excludes. The negated
+ * `!dist/...` patterns of the root are the single source of truth; turn them
+ * into matchers over paths relative to a dist directory.
+ */
+function distExclusions(rootManifest) {
+  const matchers = [];
+  for (const entry of rootManifest.files ?? []) {
+    if (typeof entry !== 'string' || !entry.startsWith('!dist/')) continue;
+    const body = entry
+      .slice('!dist/'.length)
+      .split('**/')
+      .map((segment) => segment.replaceAll('.', '\\.').replaceAll('*', '[^/]*'))
+      .join('(?:.*/)?');
+    matchers.push(new RegExp(`^(?:${body})$`));
+  }
+  return (relative) => matchers.some((matcher) => matcher.test(relative));
+}
+
+/**
+ * The shipped copy of an internal package is a module folder inside the main
+ * tarball, not an independently installable package. Third-party runtime
+ * dependencies are declared once by the root; listing them here makes npm
+ * bundle them a second time, inside the tarball.
+ */
+function stagedManifest(manifest) {
+  const staged = {};
+  for (const key of ['name', 'version', 'type', 'main', 'types', 'exports', 'files']) {
+    if (manifest[key] !== undefined) staged[key] = manifest[key];
+  }
+  const siblings = Object.fromEntries(
+    Object.entries(manifest.dependencies ?? {}).filter(([name]) => name.startsWith('@rdk-moss/'))
+  );
+  if (Object.keys(siblings).length > 0) staged.dependencies = siblings;
+  return staged;
+}
+
 function prepare() {
   const packages = internalPackages();
   if (packages.length === 0) {
@@ -58,6 +97,7 @@ function prepare() {
   const bundled = new Set(
     rootManifest.bundleDependencies ?? rootManifest.bundledDependencies ?? []
   );
+  const excluded = distExclusions(rootManifest);
   for (const pkg of packages) {
     if (!bundled.has(pkg.name)) {
       throw new Error(
@@ -68,11 +108,18 @@ function prepare() {
       throw new Error(`${pkg.name} has no dist/; build the packages before packing`);
     }
     const target = packageTarget(pkg.name);
+    const sourceDist = path.join(pkg.dir, 'dist');
     fs.mkdirSync(path.dirname(target), { recursive: true });
     removeTarget(target);
     fs.mkdirSync(target, { recursive: true });
-    fs.copyFileSync(path.join(pkg.dir, 'package.json'), path.join(target, 'package.json'));
-    fs.cpSync(path.join(pkg.dir, 'dist'), path.join(target, 'dist'), { recursive: true });
+    fs.writeFileSync(
+      path.join(target, 'package.json'),
+      `${JSON.stringify(stagedManifest(pkg.manifest), null, 2)}\n`
+    );
+    fs.cpSync(sourceDist, path.join(target, 'dist'), {
+      recursive: true,
+      filter: (source) => !excluded(path.relative(sourceDist, source).split(path.sep).join('/')),
+    });
     for (const extra of ['README.md', 'LICENSE']) {
       const source = path.join(pkg.dir, extra);
       if (fs.existsSync(source)) fs.copyFileSync(source, path.join(target, extra));

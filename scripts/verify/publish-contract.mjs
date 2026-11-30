@@ -156,8 +156,8 @@ try {
   }
   const unpackedMb = pack.unpackedSize / (1024 * 1024);
   assert.ok(
-    unpackedMb < 32,
-    `unpacked package is ${unpackedMb.toFixed(1)} MB, over the 32 MB budget`
+    unpackedMb < 16,
+    `unpacked package is ${unpackedMb.toFixed(1)} MB, over the 16 MB budget`
   );
   ok(
     `tarball ships the CLI, SDK types, and no sources (${pack.entryCount} files, ${unpackedMb.toFixed(1)} MB unpacked)`
@@ -190,6 +190,22 @@ try {
     }
     ok(`all ${packages.length} private workspace package(s) are bundled into the tarball`);
   }
+
+  // ── the tarball carries the product and nothing else ──
+  // The root `files` exclusions do not reach bundled dependencies, and npm
+  // bundles whatever a bundled package's manifest lists. Both bypass the root
+  // policy silently, so they are asserted on the real pack list.
+  const buildState = [...files].filter((file) => file.endsWith('.tsbuildinfo'));
+  assert.equal(buildState.length, 0, `tarball ships build state: ${buildState[0]}`);
+  const thirdParty = [...files].filter(
+    (file) => file.startsWith('node_modules/') && !file.startsWith('node_modules/@rdk-moss/')
+  );
+  assert.equal(thirdParty.length, 0, `tarball bundles a third-party dependency: ${thirdParty[0]}`);
+  const bundledMaps = [...files].filter(
+    (file) => file.startsWith('node_modules/') && file.endsWith('.map')
+  );
+  assert.equal(bundledMaps.length, 0, `bundled package ships source maps: ${bundledMaps[0]}`);
+  ok('no build state, third-party dependencies, or source maps ride along');
 
   // ── the workspace links come back after packing ──
   await runAssembler('--restore');
