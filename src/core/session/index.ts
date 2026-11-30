@@ -8,6 +8,8 @@ export type {
 } from './session.js';
 export { forkSession, listSessionMessages } from './fork-session.js';
 export type { ForkSessionInput } from './fork-session.js';
+export { buildSessionTree, loadSessionTree } from './session-tree.js';
+export type { SessionTree, SessionTreeNode } from './session-tree.js';
 export { JsonlSessionStore } from './jsonl-session-store.js';
 export type { JsonlSessionStoreConfig } from './jsonl-session-store.js';
 export {

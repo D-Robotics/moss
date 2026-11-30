@@ -11,6 +11,12 @@ export interface SessionMeta {
 
 export interface SessionMessage {
   id: string;
+  /**
+   * Message this one was appended after. `null` marks a tree root. Undefined
+   * means the store keeps no parentage (legacy file or custom store); the tree
+   * read model then falls back to array order for that entry.
+   */
+  parentMessageId?: string | null;
   message: LLMMessage;
 }
 
@@ -19,12 +25,20 @@ export interface SessionDeliverySnapshot {
   deliveryIds: string[];
   /** IDs aligned with messages when the store has stable message identity. */
   messageIds?: string[];
+  /** Tree parentage aligned with messages, when the store persists it. */
+  parentMessageIds?: (string | null)[];
 }
 
 export interface SessionReplaceOptions {
   deliveryIds?: readonly string[];
   /** Preserve stable IDs when copying a message prefix into a branch. */
   messageIds?: readonly string[];
+  /**
+   * Tree parentage aligned with messages. Fork copies pass the source
+   * parentage so a branch keeps the real tree instead of re-deriving it from
+   * array order.
+   */
+  parentMessageIds?: readonly (string | null)[];
 }
 
 export function sessionMessageIdsForReplacement(
@@ -40,6 +54,31 @@ export function sessionMessageIdsForReplacement(
     throw new Error('Replacement messageIds must be non-empty, unique, and aligned with messages');
   }
   return [...supplied];
+}
+
+/**
+ * Validate replacement parentage. Omitted parentage means "derive the linear
+ * chain from the message IDs", which is what every non-fork replacement wants.
+ */
+export function sessionMessageParentsForReplacement(
+  messages: readonly LLMMessage[],
+  supplied: readonly (string | null)[] | undefined
+): (string | null)[] | undefined {
+  if (supplied === undefined) return undefined;
+  if (supplied.length !== messages.length) {
+    throw new Error('Replacement parentMessageIds must be aligned with messages');
+  }
+  for (const parent of supplied) {
+    if (parent !== null && (typeof parent !== 'string' || !parent.trim())) {
+      throw new Error('Replacement parentMessageIds must be null or a non-empty message ID');
+    }
+  }
+  return [...supplied];
+}
+
+/** Linear parent chain for a message list whose parentage is not recorded. */
+export function linearMessageParents(messageIds: readonly string[]): (string | null)[] {
+  return messageIds.map((_, index) => (index === 0 ? null : (messageIds[index - 1] ?? null)));
 }
 
 export interface SessionStore {
@@ -95,6 +134,7 @@ export interface SessionStore {
 interface InMemorySession {
   messages: LLMMessage[];
   messageIds: string[];
+  messageParents: (string | null)[];
   meta: SessionMeta;
 }
 
@@ -110,6 +150,7 @@ export class InMemorySessionStore implements SessionStore {
     const session = this.sessions.get(sessionKey);
     return (session?.messages ?? []).map((message, index) => ({
       id: session!.messageIds[index]!,
+      parentMessageId: session!.messageParents[index] ?? null,
       message,
     }));
   }
@@ -120,6 +161,7 @@ export class InMemorySessionStore implements SessionStore {
     return {
       messages: [...(session?.messages ?? [])],
       messageIds: [...(session?.messageIds ?? [])],
+      parentMessageIds: [...(session?.messageParents ?? [])],
       deliveryIds: [...(this.deliveries.get(sessionKey) ?? [])],
     };
   }
@@ -134,12 +176,15 @@ export class InMemorySessionStore implements SessionStore {
       session = {
         messages: [],
         messageIds: [],
+        messageParents: [],
         meta: { sessionKey, createdAt: Date.now(), updatedAt: Date.now(), messageCount: 0 },
       };
       this.sessions.set(sessionKey, session);
     }
+    const previousId = session.messageIds[session.messageIds.length - 1] ?? null;
     session.messages.push(message);
     session.messageIds.push(messageId ?? `message-${randomUUID()}`);
+    session.messageParents.push(previousId);
     session.meta.updatedAt = Date.now();
     session.meta.messageCount = session.messages.length;
   }
@@ -167,17 +212,22 @@ export class InMemorySessionStore implements SessionStore {
       throw new Error('Delivery snapshot contains an invalid deliveryId');
     }
     const messageIds = sessionMessageIdsForReplacement(messages, options?.messageIds);
+    const messageParents =
+      sessionMessageParentsForReplacement(messages, options?.parentMessageIds) ??
+      linearMessageParents(messageIds);
     let session = this.sessions.get(sessionKey);
     if (!session) {
       session = {
         messages: [],
         messageIds: [],
+        messageParents: [],
         meta: { sessionKey, createdAt: Date.now(), updatedAt: Date.now(), messageCount: 0 },
       };
       this.sessions.set(sessionKey, session);
     }
     session.messages = [...messages];
     session.messageIds = messageIds;
+    session.messageParents = messageParents;
     session.meta.updatedAt = Date.now();
     session.meta.messageCount = messages.length;
     if (options?.deliveryIds) {

@@ -109,6 +109,8 @@ export type {
 } from './session/index.js';
 export { forkSession, listSessionMessages } from './session/index.js';
 export type { ForkSessionInput } from './session/index.js';
+export { buildSessionTree, loadSessionTree } from './session/index.js';
+export type { SessionTree, SessionTreeNode } from './session/index.js';
 export { JsonlSessionStore } from './session/index.js';
 export type { JsonlSessionStoreConfig } from './session/index.js';
 export {

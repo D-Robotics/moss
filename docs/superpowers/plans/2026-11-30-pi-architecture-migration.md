@@ -164,7 +164,7 @@ interface ApprovalPolicyDecision {
 - [x] Leave prompts, rendering, key handling, and persistence in the CLI adapter.
 - [x] Reuse the policy result for REPL, TUI, headless, and host approval hooks.
 - [x] Run existing approval, device-risk, protected-path, hook-precedence, and headless probes.
-- [ ] Delete the duplicated policy branches rather than adding a second decision engine.
+- [x] Delete the duplicated policy branches rather than adding a second decision engine.
 
 ## M5: Session tree index
 
@@ -192,11 +192,11 @@ interface SessionTree {
 }
 ```
 
-- [ ] Build tree edges from `SessionMessage` parentage and branch metadata. Do not infer the tree from message array order after a fork.
-- [ ] Add `parentMessageId` to copied branch messages at the storage boundary. Preserve legacy sessions as a linear tree.
-- [ ] Keep the existing independent `forkSession` storage semantics. The index is a read model, not a shared mutable transcript.
-- [ ] Prove roots, descendants, path-to-root, multiple forks from one message, and restart reconstruction for JSONL and SQLite.
-- [ ] Add package-root exports and verify that branch writes remain isolated.
+- [x] Build tree edges from `SessionMessage` parentage and branch metadata. Do not infer the tree from message array order after a fork.
+- [x] Add `parentMessageId` to copied branch messages at the storage boundary. Preserve legacy sessions as a linear tree.
+- [x] Keep the existing independent `forkSession` storage semantics. The index is a read model, not a shared mutable transcript.
+- [x] Prove roots, descendants, path-to-root, multiple forks from one message, and restart reconstruction for JSONL and SQLite.
+- [x] Add package-root exports and verify that branch writes remain isolated.
 
 ## M6: pi-ai provider replacement
 

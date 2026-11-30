@@ -9,7 +9,11 @@ import type {
   SessionMessage,
   SessionReplaceOptions,
 } from './session.js';
-import { sessionMessageIdsForReplacement } from './session.js';
+import {
+  linearMessageParents,
+  sessionMessageIdsForReplacement,
+  sessionMessageParentsForReplacement,
+} from './session.js';
 import { WriteChain } from '../../utils/write-chain.js';
 import { ensureMossRuntimeGitignore } from '../../utils/workspace-paths.js';
 import { ErrorCode, MossError } from '../../errors.js';
@@ -28,6 +32,8 @@ type JsonlSessionEntry =
       type: 'message';
       message: LLMMessage;
       messageId?: string;
+      /** Tree parentage: the message appended before this one. */
+      parentMessageId?: string | null;
       deliveryId?: string;
       ts?: number;
     }
@@ -35,6 +41,7 @@ type JsonlSessionEntry =
       type: 'state_replace';
       messages: LLMMessage[];
       messageIds?: string[];
+      parentMessageIds?: (string | null)[];
       deliveryIds?: string[];
       ts?: number;
     };
@@ -392,12 +399,15 @@ export class JsonlSessionStore implements SessionStore {
   private replayMessagesFromContent(raw: string): {
     messages: LLMMessage[];
     messageIds: string[];
+    /** Present only when every replayed message recorded its tree parent. */
+    parentMessageIds?: (string | null)[];
     deliveryIds: Set<string>;
     malformedCount: number;
   } {
     const lines = raw.split('\n').filter((l) => l.trim());
     const messages: LLMMessage[] = [];
     let messageIds: string[] = [];
+    let parentMessageIds: (string | null)[] | undefined = [];
     const deliveryIds = new Set<string>();
     let malformedCount = 0;
     for (const line of lines) {
@@ -409,17 +419,34 @@ export class JsonlSessionStore implements SessionStore {
             typeof entry.messageId === 'string' && entry.messageId.trim()
               ? entry.messageId
               : legacyMessageId(entry.message, messageIds.length);
-          messageIds.push(
-            messageIds.includes(proposed)
-              ? legacyMessageId(entry.message, messageIds.length)
-              : proposed
-          );
+          const id = messageIds.includes(proposed)
+            ? legacyMessageId(entry.message, messageIds.length)
+            : proposed;
+          messageIds.push(id);
+          // A legacy line without parentage keeps the whole list unknown: the
+          // tree read model then falls back to array order for this session.
+          if (
+            parentMessageIds !== undefined &&
+            (entry.parentMessageId === null || typeof entry.parentMessageId === 'string')
+          ) {
+            parentMessageIds.push(entry.parentMessageId ?? null);
+          } else {
+            parentMessageIds = undefined;
+          }
           if (typeof entry.deliveryId === 'string') deliveryIds.add(entry.deliveryId);
         } else if (entry.type === 'state_replace' && Array.isArray(entry.messages)) {
           const replacementIds = validReplacementIds(entry.messages, entry.messageIds);
           messageIds = entry.messages.map(
             (message, index) => replacementIds?.[index] ?? legacyMessageId(message, index)
           );
+          parentMessageIds =
+            Array.isArray(entry.parentMessageIds) &&
+            entry.parentMessageIds.length === entry.messages.length &&
+            entry.parentMessageIds.every(
+              (parent) => parent === null || (typeof parent === 'string' && parent.trim())
+            )
+              ? [...entry.parentMessageIds]
+              : undefined;
           messages.splice(0, messages.length, ...entry.messages);
           for (const id of entry.deliveryIds ?? []) {
             if (typeof id === 'string') deliveryIds.add(id);
@@ -429,7 +456,13 @@ export class JsonlSessionStore implements SessionStore {
         malformedCount++;
       }
     }
-    return { messages, messageIds, deliveryIds, malformedCount };
+    return {
+      messages,
+      messageIds,
+      ...(parentMessageIds !== undefined ? { parentMessageIds } : {}),
+      deliveryIds,
+      malformedCount,
+    };
   }
 
   async loadMessages(sessionKey: string): Promise<LLMMessage[]> {
@@ -445,7 +478,7 @@ export class JsonlSessionStore implements SessionStore {
         this.observedContentVersions.set(filePath, this.contentVersion(raw));
         this.replacementConflicts.delete(filePath);
         if (!raw) return { messages: [], messageIds: [], deliveryIds: [] };
-        const { messages, messageIds, deliveryIds, malformedCount } =
+        const { messages, messageIds, parentMessageIds, deliveryIds, malformedCount } =
           this.replayMessagesFromContent(raw);
         if (malformedCount > 0) {
           const pct =
@@ -459,7 +492,12 @@ export class JsonlSessionStore implements SessionStore {
               `If the damage is severe, start a fresh session with \`moss\`.`
           );
         }
-        return { messages, messageIds, deliveryIds: [...deliveryIds] };
+        return {
+          messages,
+          messageIds,
+          ...(parentMessageIds !== undefined ? { parentMessageIds } : {}),
+          deliveryIds: [...deliveryIds],
+        };
       });
     });
     return result;
@@ -469,6 +507,7 @@ export class JsonlSessionStore implements SessionStore {
     const snapshot = await this.loadDeliverySnapshot(sessionKey);
     return snapshot.messages.map((message, index) => ({
       id: snapshot.messageIds?.[index] ?? legacyMessageId(message, index),
+      parentMessageId: snapshot.parentMessageIds?.[index],
       message,
     }));
   }
@@ -492,13 +531,8 @@ export class JsonlSessionStore implements SessionStore {
     deliveryId?: string
   ): Promise<boolean> {
     const filePath = this.sessionPath(sessionKey);
-    const entry = JSON.stringify({
-      type: 'message',
-      message: JSON.parse(redactJsonLine(message)) as LLMMessage,
-      messageId: deliveryId ?? `message-${crypto.randomUUID()}`,
-      deliveryId,
-      ts: Date.now(),
-    });
+    const messageBody = JSON.parse(redactJsonLine(message)) as LLMMessage;
+    const messageId = deliveryId ?? `message-${crypto.randomUUID()}`;
     let appended = false;
     const mutate = async () => {
       let isNewSession = false;
@@ -540,6 +574,19 @@ export class JsonlSessionStore implements SessionStore {
           // A stopped write may leave a complete or partial unterminated line.
           // Preserve its bytes while isolating the new record in this same lock.
           const separator = currentRaw.length > 0 && !currentRaw.endsWith('\n') ? '\n' : '';
+          // Record tree parentage at the storage boundary: an appended message
+          // hangs off the current last message, so a reload never has to infer
+          // the chain from array order.
+          const previousIds = this.replayMessagesFromContent(currentRaw).messageIds;
+          const parentMessageId = previousIds[previousIds.length - 1] ?? null;
+          const entry = JSON.stringify({
+            type: 'message',
+            message: messageBody,
+            messageId,
+            parentMessageId,
+            deliveryId,
+            ts: Date.now(),
+          });
           await this.appendLineDurably(filePath, separator + entry + '\n');
           appended = true;
           const raw = await this.readRaw(filePath);
@@ -562,6 +609,9 @@ export class JsonlSessionStore implements SessionStore {
       throw new Error('Delivery snapshot contains an invalid deliveryId');
     }
     const messageIds = sessionMessageIdsForReplacement(messages, options?.messageIds);
+    const parentMessageIds =
+      sessionMessageParentsForReplacement(messages, options?.parentMessageIds) ??
+      linearMessageParents(messageIds);
     const filePath = this.sessionPath(sessionKey);
     const mutate = async () => {
       let isNewSession = false;
@@ -600,6 +650,7 @@ export class JsonlSessionStore implements SessionStore {
               type: 'state_replace',
               messages: JSON.parse(redactJsonLine(messages)) as LLMMessage[],
               messageIds,
+              parentMessageIds,
               deliveryIds,
               ts: Date.now(),
             }) + '\n';

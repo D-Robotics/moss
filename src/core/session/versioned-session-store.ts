@@ -24,7 +24,11 @@ import type {
   SessionReplaceOptions,
   SessionStore,
 } from './session.js';
-import { sessionMessageIdsForReplacement } from './session.js';
+import {
+  linearMessageParents,
+  sessionMessageIdsForReplacement,
+  sessionMessageParentsForReplacement,
+} from './session.js';
 import { SessionInbox, type SessionInboxEntry } from './session-inbox.js';
 import { loadSessionInbox } from './session-inbox-store.js';
 import {
@@ -130,7 +134,7 @@ function readOverlay(
   key: string,
   covered: number,
   body: unknown
-): { messages: LLMMessage[]; messageIds: string[] } {
+): { messages: LLMMessage[]; messageIds: string[]; parentMessageIds: (string | null)[] } {
   const value = parse<unknown>(body);
   const messages = Array.isArray(value)
     ? (value as LLMMessage[])
@@ -148,13 +152,27 @@ function readOverlay(
     supplied.length === messages.length &&
     supplied.every((id) => typeof id === 'string' && id.trim()) &&
     new Set(supplied).size === supplied.length;
+  const messageIds = messages.map((message, index) =>
+    valid && typeof supplied[index] === 'string'
+      ? supplied[index]
+      : legacyOverlayMessageId(key, covered, index, message)
+  );
+  const suppliedParents =
+    !Array.isArray(value) && value && typeof value === 'object'
+      ? (value as { parentMessageIds?: unknown }).parentMessageIds
+      : undefined;
+  const validParents =
+    Array.isArray(suppliedParents) &&
+    suppliedParents.length === messages.length &&
+    suppliedParents.every(
+      (parent) => parent === null || (typeof parent === 'string' && parent.trim())
+    );
   return {
     messages,
-    messageIds: messages.map((message, index) =>
-      valid && typeof supplied[index] === 'string'
-        ? supplied[index]
-        : legacyOverlayMessageId(key, covered, index, message)
-    ),
+    messageIds,
+    parentMessageIds: validParents
+      ? [...(suppliedParents as (string | null)[])]
+      : linearMessageParents(messageIds),
   };
 }
 
@@ -453,11 +471,22 @@ export class VersionedSessionStore implements SessionStore {
       const messageIds = overlay
         ? [...overlay.messageIds, ...suffix.map((sourceRow) => sourceRow.id)]
         : source.map((sourceRow) => sourceRow.id);
+      const linear = linearMessageParents(messageIds);
+      const parentMessageIds = overlay
+        ? [
+            ...overlay.parentMessageIds,
+            ...suffix.map((_, index) =>
+              index === 0
+                ? (overlay.messageIds[overlay.messageIds.length - 1] ?? null)
+                : suffix[index - 1]!.id
+            ),
+          ]
+        : linear;
       const deliveryIds = this.db
         .prepare('SELECT id FROM receipts WHERE session=?')
         .all(key)
         .map((receipt) => String(receipt.id));
-      return { messages, messageIds, deliveryIds };
+      return { messages, messageIds, parentMessageIds, deliveryIds };
     }, false);
   }
 
@@ -465,6 +494,7 @@ export class VersionedSessionStore implements SessionStore {
     const snapshot = await this.loadDeliverySnapshot(key);
     return snapshot.messages.map((message, index) => ({
       id: snapshot.messageIds?.[index] ?? `message-${index + 1}`,
+      parentMessageId: snapshot.parentMessageIds?.[index] ?? null,
       message,
     }));
   }
@@ -578,6 +608,9 @@ export class VersionedSessionStore implements SessionStore {
     options?: SessionReplaceOptions
   ): Promise<void> {
     const messageIds = sessionMessageIdsForReplacement(messages, options?.messageIds);
+    const parentMessageIds =
+      sessionMessageParentsForReplacement(messages, options?.parentMessageIds) ??
+      linearMessageParents(messageIds);
     await this.adopt(key);
     this.transaction(() => {
       this.create(key);
@@ -588,7 +621,11 @@ export class VersionedSessionStore implements SessionStore {
       }
       this.db
         .prepare('INSERT OR REPLACE INTO overlays VALUES(?,?,?)')
-        .run(key, this.lastOrdinal(key), redactJsonLine({ messages, messageIds }));
+        .run(
+          key,
+          this.lastOrdinal(key),
+          redactJsonLine({ messages, messageIds, parentMessageIds })
+        );
       for (const id of options?.deliveryIds ?? [])
         this.db.prepare('INSERT OR IGNORE INTO receipts VALUES(?,?)').run(key, id);
     });

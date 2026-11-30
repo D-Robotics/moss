@@ -12,7 +12,7 @@ import { redactJsonLine } from './redact-json-line.js';
 import type { SessionEvent } from './session-event.js';
 import { loadSessionEventLog } from './session-event-store.js';
 import { projectSessionMessages, type ProjectedMessage } from './session-event-projector.js';
-import type { SessionMessage, SessionStore } from './session.js';
+import type { SessionDeliverySnapshot, SessionMessage, SessionStore } from './session.js';
 
 export interface ForkSessionInput {
   sessionStore: SessionStore;
@@ -268,9 +268,16 @@ export async function forkSession(input: ForkSessionInput): Promise<{ sessionKey
     throw invalidFork(`Session ${sessionKey} already exists`, ErrorCode.SESSION_PERSIST_FAILED);
   }
 
-  const delivery = input.sessionStore.loadDeliverySnapshot
+  const delivery: SessionDeliverySnapshot = input.sessionStore.loadDeliverySnapshot
     ? await input.sessionStore.loadDeliverySnapshot(input.sessionKey)
-    : { deliveryIds: [] as string[] };
+    : { messages: [], deliveryIds: [] as string[] };
+  // Keep the source tree shape in the branch copy. A store without recorded
+  // parentage leaves it undefined, and the replacement derives a linear chain.
+  const sourceParents =
+    delivery.parentMessageIds ??
+    (entries.every((entry) => entry.parentMessageId !== undefined)
+      ? entries.map((entry) => entry.parentMessageId ?? null)
+      : undefined);
   const allIds = new Set(entries.map((entry) => entry.id));
   const prefixIds = new Set(entries.slice(0, prefixLength).map((entry) => entry.id));
   const deliveryIds = delivery.deliveryIds.filter((id) => prefixIds.has(id) || !allIds.has(id));
@@ -281,7 +288,11 @@ export async function forkSession(input: ForkSessionInput): Promise<{ sessionKey
     await input.sessionStore.replaceMessages(
       sessionKey,
       entries.slice(0, prefixLength).map((entry) => structuredClone(entry.message)),
-      { deliveryIds, messageIds: entries.slice(0, prefixLength).map((entry) => entry.id) }
+      {
+        deliveryIds,
+        messageIds: entries.slice(0, prefixLength).map((entry) => entry.id),
+        ...(sourceParents ? { parentMessageIds: sourceParents.slice(0, prefixLength) } : {}),
+      }
     );
     storeCreated = true;
     written.push(...(await commitArtifacts(artifacts)));
