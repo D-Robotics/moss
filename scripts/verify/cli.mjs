@@ -549,7 +549,12 @@ function resolveConcurrency(raw) {
  * process-starting stages (smoke drives a PTY but checks version/help output)
  * share the pool.
  */
-const EXCLUSIVE_STAGES = new Set(['startup-timing']);
+const EXCLUSIVE_STAGES = new Set([
+  'startup-timing',
+  // Mutates process.env.HOME for its temp discovery roots; running it inside
+  // the parallel pool made unrelated stages (npm cache, user config) race it.
+  'skill-surface-parity',
+]);
 
 async function main() {
   // CLI probes use fixtures. Keep the built-in JEV network service out of verification.

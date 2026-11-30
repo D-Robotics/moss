@@ -14,6 +14,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { captureProcess, formatDuration } from './lib/proc.mjs';
 
@@ -97,7 +98,7 @@ async function packDryRun(npmCli) {
   const result = await captureProcess(
     process.execPath,
     [npmCli, 'pack', '--ignore-scripts', '--dry-run', '--json'],
-    { cwd: root, timeoutMs: 120_000 }
+    { cwd: root, env: npmEnv, timeoutMs: 120_000 }
   );
   if (result.status !== 0) {
     throw new Error(
@@ -116,6 +117,17 @@ async function packDryRun(npmCli) {
 }
 
 const startedAt = Date.now();
+// npm writes cache and config under the user home. Other verify stages run
+// concurrently in this same process and one of them temporarily swaps HOME, so
+// give npm a private home: the pack must not depend on, or write into, the
+// machine's npm state.
+const isolatedHome = fs.mkdtempSync(path.join(os.tmpdir(), 'moss-publish-home-'));
+const npmEnv = {
+  ...process.env,
+  HOME: isolatedHome,
+  USERPROFILE: isolatedHome,
+  npm_config_cache: path.join(isolatedHome, 'npm-cache'),
+};
 const rootManifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const packages = internalPackages();
 const npmCli = resolveNpmCli();
@@ -186,6 +198,7 @@ try {
     `[publish-contract] PASS (${checks} checks) in ${formatDuration(Date.now() - startedAt)}`
   );
 } finally {
+  fs.rmSync(isolatedHome, { recursive: true, force: true });
   await runAssembler('--restore').catch((error) => {
     console.error(`[publish-contract] restore failed: ${error.message}`);
     process.exitCode = 1;
