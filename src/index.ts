@@ -57,7 +57,7 @@ export {
   AUTOCOMPACT_BUFFER_TOKENS,
   SUMMARY_OUTPUT_CAP_TOKENS,
 } from './context/index.js';
-export type { SummarizeFn, ContextPruningSettings } from './context/index.js';
+export type { ContextPruningSettings } from './context/index.js';
 
 // Hosts may wrap their own file and shell tools without copying these policies.
 export {
@@ -75,7 +75,7 @@ export {
 } from '@rdk-moss/foundation/utils/index.js';
 export type { ParsedPatch, PatchHunk } from '@rdk-moss/foundation/utils/index.js';
 
-export * from './provider/index.js';
+export * from '@rdk-moss/ai/provider/index.js';
 
 export {
   builtinTools,

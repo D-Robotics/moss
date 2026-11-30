@@ -37,7 +37,7 @@ import type {
   LLMResponse,
   LLMRequestOptions,
   LLMStreamEvent,
-} from '../core/llm/llm-provider.js';
+} from '@rdk-moss/ai/llm/llm-provider.js';
 export function mossLine(en: string, vars?: Record<string, string | number>): string {
   return setupCopy(undefined, en, vars);
 }

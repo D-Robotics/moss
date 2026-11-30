@@ -9,7 +9,7 @@ import {
   classifyLlmError,
   LlmRetriesExhaustedError,
   type LlmErrorCategory,
-} from '../../provider/llm-error-classifier.js';
+} from '@rdk-moss/ai/provider/llm-error-classifier.js';
 
 function codeForCategory(category: LlmErrorCategory): ErrorCode {
   if (category === 'auth') return ErrorCode.PROVIDER_AUTH_FAILED;

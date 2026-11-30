@@ -9,7 +9,7 @@ import type {
   StreamFunction,
   ToolCall as PiToolCall,
   Usage,
-} from '../../provider/pi-ai-types.js';
+} from '../provider/pi-ai-types.js';
 import type {
   LLMContentBlock,
   LLMMessage,
@@ -20,10 +20,10 @@ import type {
   LLMSystemPromptParts,
   LLMToolDeclaration,
 } from './llm-provider.js';
-import { describeError } from '../../provider/errors.js';
-import { isOutputLimitStopReason } from '../../provider/output-limit.js';
+import { describeError } from '../provider/errors.js';
+import { isOutputLimitStopReason } from '../provider/output-limit.js';
 import { isMossError, mossErrorToOutcome } from '@rdk-moss/foundation/errors.js';
-import { createAssistantMessageEventStream } from '../../provider/event-stream.js';
+import { createAssistantMessageEventStream } from '../provider/event-stream.js';
 import {
   createInlineThinkingRouter,
   splitThinkingTagsFromAssistantText,

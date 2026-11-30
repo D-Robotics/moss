@@ -1,4 +1,4 @@
-import { isOutputLimitStopReason } from '../../provider/output-limit.js';
+import { isOutputLimitStopReason } from '@rdk-moss/ai/provider/output-limit.js';
 
 export { isOutputLimitStopReason };
 

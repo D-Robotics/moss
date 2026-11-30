@@ -5,7 +5,7 @@
  */
 
 import { MossError, ErrorCode, errorMessage } from '@rdk-moss/foundation/errors.js';
-import { ensureKeepAliveDispatcherInstalled } from '../../provider/keep-alive-dispatcher.js';
+import { ensureKeepAliveDispatcherInstalled } from '@rdk-moss/ai/provider/keep-alive-dispatcher.js';
 
 /**
  * B19: recovery guidance for failures that used to report only "timed out" or

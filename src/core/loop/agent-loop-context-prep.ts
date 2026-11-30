@@ -1,4 +1,4 @@
-import type { Context as PiContext, Model } from '../../provider/pi-ai-types.js';
+import type { Context as PiContext, Model } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { MiniAgentEvent } from '../subagent/agent-events.js';
 import { notifyReadContextDropped } from '../../context/read-context-events.js';
 import type { Message } from '../session/session-jsonl.js';
@@ -23,7 +23,7 @@ import {
 } from '../../context/window-economics.js';
 import { repairMissingToolResults } from '../tools/tool-result-roundtrip-guard.js';
 import { runProactiveWindowCompaction, runPromptPruneCompaction } from './agent-loop-compaction.js';
-import { lastMessageNeedsToolFollowUp } from '../../provider/reasoning-policy.js';
+import { lastMessageNeedsToolFollowUp } from '@rdk-moss/ai/provider/reasoning-policy.js';
 import { hasAssistantThinkingHistory } from './agent-loop-assistant-turn.js';
 import { convertMessagesToPi } from '../tools/message-convert.js';
 import { compactToolSchema } from '../tools/tiny-window-tools.js';
@@ -32,7 +32,7 @@ import {
   checkPromptPrefixStable,
   checkToolOrderConsistency,
   snapshotMessagesForPrefixCheck,
-} from '../llm/prompt-prefix-cache.js';
+} from '@rdk-moss/ai/llm/prompt-prefix-cache.js';
 
 const log = getRootLogger().child('agent:context-prep');
 

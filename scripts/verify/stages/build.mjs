@@ -60,7 +60,10 @@ function orderPackageProjects(root, packagesDir) {
     const entry = byName.get(name);
     if (!entry) throw new Error(`unknown workspace package dependency: ${name}`);
     for (const dep of entry.deps) {
-      if (!byName.has(dep) && /^@rdk-moss\//.test(dep)) visit(dep);
+      if (byName.has(dep)) visit(dep);
+      else if (/^@rdk-moss\//.test(dep)) {
+        throw new Error(`unknown workspace package dependency ${dep} of ${name}`);
+      }
     }
     state.set(name, 'done');
     ordered.push(entry);

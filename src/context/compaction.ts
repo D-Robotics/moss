@@ -435,12 +435,9 @@ async function restoreRecentFileContents(params: {
   );
 }
 
-export type SummarizeFn = (params: {
-  system: string;
-  userPrompt: string;
-  maxTokens: number;
-  abortSignal?: AbortSignal;
-}) => Promise<string>;
+import type { SummarizeFn } from '@rdk-moss/contracts/compaction.js';
+
+export type { SummarizeFn };
 
 export interface CompactionStrategy {
   readonly name: string;

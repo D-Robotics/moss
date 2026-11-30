@@ -41,16 +41,19 @@ export type {
   LLMResponse,
   LLMSystemPromptParts,
   LLMToolDeclaration,
-} from './llm/index.js';
-export { createInlineThinkingRouter, splitThinkingTagsFromAssistantText } from './llm/index.js';
-export type { InlineThinkingRouter } from './llm/index.js';
-export { classifyLlmError, retryDelayForLlmError } from './llm/index.js';
-export type { LlmErrorCategory, LlmErrorClassification } from './llm/index.js';
-export { createStreamFunctionFromLlmProvider } from './llm/index.js';
-export type { LlmProviderStreamAdapterOptions } from './llm/index.js';
-export { totalPromptTokens } from './llm/index.js';
-export type { NormalizedPromptUsage } from './llm/index.js';
-export { createSummarizeFnFromLlmProvider } from './llm/index.js';
+} from '@rdk-moss/ai/llm/index.js';
+export {
+  createInlineThinkingRouter,
+  splitThinkingTagsFromAssistantText,
+} from '@rdk-moss/ai/llm/index.js';
+export type { InlineThinkingRouter } from '@rdk-moss/ai/llm/index.js';
+export { classifyLlmError, retryDelayForLlmError } from '@rdk-moss/ai/llm/index.js';
+export type { LlmErrorCategory, LlmErrorClassification } from '@rdk-moss/ai/llm/index.js';
+export { createStreamFunctionFromLlmProvider } from '@rdk-moss/ai/llm/index.js';
+export type { LlmProviderStreamAdapterOptions } from '@rdk-moss/ai/llm/index.js';
+export { totalPromptTokens } from '@rdk-moss/ai/llm/index.js';
+export type { NormalizedPromptUsage } from '@rdk-moss/ai/llm/index.js';
+export { createSummarizeFnFromLlmProvider } from '@rdk-moss/ai/llm/index.js';
 
 export {
   runAgentLoop,
@@ -154,7 +157,7 @@ export type {
   ProviderErrorAction,
   ProviderErrorCategory,
   ProviderErrorSurface,
-} from '../provider/index.js';
+} from '@rdk-moss/ai/provider/index.js';
 export type { SpawnToolScope } from './subagent/index.js';
 export {
   SpawnProfileRegistry,

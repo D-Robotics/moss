@@ -5,8 +5,8 @@ import type {
   ThinkingContent,
   ImageContent as PiImageContent,
   ToolCall as PiToolCall,
-} from '../../provider/pi-ai-types.js';
-import { shouldRoundTripAssistantThinking } from '../../provider/reasoning-policy.js';
+} from '@rdk-moss/ai/provider/pi-ai-types.js';
+import { shouldRoundTripAssistantThinking } from '@rdk-moss/ai/provider/reasoning-policy.js';
 import type { ToolContentBlock } from '@rdk-moss/contracts/messages.js';
 import { pruneHistoricalImages } from '../../context/image-budget.js';
 

@@ -1,5 +1,5 @@
 import type { Tool, ToolContext, ToolCall, ToolResult } from '../tools/tool-types.js';
-import type { LLMStreamEvent, LLMResponse } from '../llm/llm-provider.js';
+import type { LLMStreamEvent, LLMResponse } from '@rdk-moss/ai/llm/llm-provider.js';
 
 export interface ToolApprovalRequest {
   tool: Tool;

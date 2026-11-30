@@ -4,8 +4,8 @@
  * the latency. It never includes the API key.
  */
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
-import type { LLMProvider } from '../core/llm/llm-provider.js';
-import { classifyProviderError } from '../provider/error-classify.js';
+import type { LLMProvider } from '@rdk-moss/ai/llm/llm-provider.js';
+import { classifyProviderError } from '@rdk-moss/ai/provider/error-classify.js';
 import { uiText } from '@rdk-moss/foundation/utils/ui-language.js';
 import { fail, ok, warn } from './doctor.js';
 

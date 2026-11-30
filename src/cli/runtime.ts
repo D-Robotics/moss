@@ -28,7 +28,7 @@ const STARTUP_CONTEXT_PROBE_TIMEOUT_MS = 1_500;
 import {
   ensureKeepAliveDispatcherInstalled,
   hasProxyConfigured,
-} from '../provider/keep-alive-dispatcher.js';
+} from '@rdk-moss/ai/provider/keep-alive-dispatcher.js';
 import { resolveHostShell } from '@rdk-moss/foundation/utils/host-shell.js';
 import fs from 'node:fs';
 import path from 'node:path';

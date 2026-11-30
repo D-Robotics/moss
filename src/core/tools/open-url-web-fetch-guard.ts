@@ -1,4 +1,4 @@
-import type { LLMMessage, LLMContentBlock } from '../llm/llm-provider.js';
+import type { LLMMessage, LLMContentBlock } from '@rdk-moss/ai/llm/llm-provider.js';
 
 let openUrlSuccessMarker = 'open_url_ok';
 let openUrlFailurePattern = /open_url\s*失败|open_url\s*fail/i;

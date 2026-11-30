@@ -4,7 +4,7 @@
  * fields from here, so values and sources cannot drift between views.
  */
 import { auditResolvedCliConfig, BASE_URL, type ResolvedCliConfig } from './config.js';
-import { buildApiV1Url } from '../provider/api-v1-url.js';
+import { buildApiV1Url } from '@rdk-moss/ai/provider/api-v1-url.js';
 import { isZhLocale, uiText } from './cli-locale.js';
 import { label } from './ui.js';
 import { zhConfigSource } from './config-source-label.js';

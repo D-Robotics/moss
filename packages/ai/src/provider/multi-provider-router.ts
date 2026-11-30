@@ -3,7 +3,7 @@ import type {
   LLMRequestOptions,
   LLMResponse,
   LLMStreamEvent,
-} from '../core/llm/llm-provider.js';
+} from '../llm/llm-provider.js';
 import { classifyLlmError, type LlmErrorClassification } from './llm-error-classifier.js';
 import { MossError, ErrorCode } from '@rdk-moss/foundation/errors.js';
 

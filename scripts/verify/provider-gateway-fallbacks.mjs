@@ -17,7 +17,9 @@ import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const load = (rel) => import(pathToFileURL(path.join(root, rel)).href);
-const { createHttpStreamFunction } = await load('dist/provider/pi-ai-http-transport.js');
+const { createHttpStreamFunction } = await load(
+  'packages/ai/dist/provider/pi-ai-http-transport.js'
+);
 
 let checks = 0;
 function ok(name) {

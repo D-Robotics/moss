@@ -5,7 +5,7 @@ import { isZhLocale, uiText } from './cli-locale.js';
 import { resumeUserText, userTextWithoutTurnContext } from '../core/session/internal-transcript.js';
 import { resolveExportOutPath } from './export-path.js';
 import { formatSessionTimestamp } from './session-format.js';
-import type { LLMMessage } from '../core/llm/llm-provider.js';
+import type { LLMMessage } from '@rdk-moss/ai/llm/llm-provider.js';
 import type { SessionStore, SessionMeta } from '../core/session/session.js';
 import type { MossAgent } from '../core/agent/moss-agent.js';
 import type { TaskCommandContext } from './task-run.js';

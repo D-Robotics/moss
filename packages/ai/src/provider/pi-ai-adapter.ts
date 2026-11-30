@@ -5,7 +5,7 @@ import type {
   LLMStreamEvent,
   LLMContentBlock,
   LLMSystemPromptParts,
-} from '../core/llm/llm-provider.js';
+} from '../llm/llm-provider.js';
 import { envPreferMoss } from '@rdk-moss/foundation/utils/env-compat.js';
 import { providerLogger } from './redacted-log.js';
 import {

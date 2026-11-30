@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { MossAgent } from '../../dist/core/agent/moss-agent.js';
 import { createMossAgentLoopEventAdapter } from '../../dist/core/agent/moss-agent-loop-adapter.js';
-import { createInlineThinkingRouter } from '../../dist/core/llm/inline-thinking-stream.js';
+import { createInlineThinkingRouter } from '../../packages/ai/dist/llm/inline-thinking-stream.js';
 import { InMemorySessionStore } from '../../dist/core/session/session.js';
 import { noteKnownSecret } from '../../packages/foundation/dist/safety/known-secrets.js';
 import {

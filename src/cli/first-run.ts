@@ -28,8 +28,8 @@ import {
   parseProviderPreset,
   PROVIDER_PRESETS,
   type CliProviderPreset,
-} from '../provider/provider-presets.js';
-import { cleanGatewayUrl, isHttpUrl } from '../provider/api-v1-url.js';
+} from '@rdk-moss/ai/provider/provider-presets.js';
+import { cleanGatewayUrl, isHttpUrl } from '@rdk-moss/ai/provider/api-v1-url.js';
 
 export interface SetupProviderChoice {
   key: string;

@@ -1,5 +1,5 @@
 import type { MossAgentEvent } from '../core/index.js';
-import { totalPromptTokens } from '../core/llm/usage.js';
+import { totalPromptTokens } from '@rdk-moss/ai/llm/usage.js';
 
 export interface ContextUsageSnapshot {
   used: number;

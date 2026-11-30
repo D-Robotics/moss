@@ -1,5 +1,5 @@
 import { estimateMessageChars, estimateMessageTokens } from '../../context/tokens.js';
-import { describeError } from '../../provider/errors.js';
+import { describeError } from '@rdk-moss/ai/provider/errors.js';
 import type { MiniAgentEvent } from '../subagent/agent-events.js';
 import { buildCompactionCheckpointOutline, type CompactHookRegistry } from './compact-hooks.js';
 import type { Message } from '../session/session-jsonl.js';

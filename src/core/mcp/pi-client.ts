@@ -11,7 +11,7 @@ import {
   type McpTransport,
 } from '@earendil-works/pi-mcp';
 import { ErrorCode, errorMessage, MossError } from '@rdk-moss/foundation/errors.js';
-import { ensureKeepAliveDispatcherInstalled } from '../../provider/keep-alive-dispatcher.js';
+import { ensureKeepAliveDispatcherInstalled } from '@rdk-moss/ai/provider/keep-alive-dispatcher.js';
 import { getPackageVersion } from '@rdk-moss/foundation/utils/package-info.js';
 import { trustedSearchDirs } from '@rdk-moss/foundation/utils/resolve-executable.js';
 import {

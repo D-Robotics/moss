@@ -5,7 +5,7 @@ import type {
   LLMMessage,
   LLMContentBlock,
   LLMStreamEvent,
-} from '../llm/llm-provider.js';
+} from '@rdk-moss/ai/llm/llm-provider.js';
 import type { PromptLayersPort } from '@rdk-moss/contracts/prompt-layer.js';
 import type { TurnDecision } from '@rdk-moss/contracts/task-intent.js';
 import type { Message, ContentBlock } from '../session/session-jsonl.js';
@@ -26,7 +26,7 @@ import type { CompactionSettings } from '../../context/compaction.js';
 import type { CompactHookRegistry } from '../loop/compact-hooks.js';
 import type { AgentHooks } from './agent-hooks.js';
 import type { HarnessAdapter, HarnessAdapterReceipt } from './harness-adapter.js';
-import type { ThinkingLevel } from '../../provider/pi-ai-types.js';
+import type { ThinkingLevel } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { AgentLoopExtensions } from '../loop/agent-loop-types.js';
 import type {
   ApprovedPreflightAssignment,
@@ -487,7 +487,7 @@ export type MossAgentEvent =
       retriable: boolean;
       errorDetails?: import('@rdk-moss/foundation/errors.js').MossErrorOutcome;
 
-      errorSurface?: import('../../provider/error-classify.js').ProviderErrorSurface;
+      errorSurface?: import('@rdk-moss/ai/provider/error-classify.js').ProviderErrorSurface;
     }
   | {
       type: 'compaction';

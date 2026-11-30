@@ -19,7 +19,7 @@ import { uiText } from '@rdk-moss/foundation/utils/ui-language.js';
 import {
   getRecentFailoverEvents,
   parseFallbackProvidersEnv,
-} from '../provider/multi-provider-router.js';
+} from '@rdk-moss/ai/provider/multi-provider-router.js';
 import { getEffectiveContextWindowTokens } from '../context/window-economics.js';
 import {
   tinyWindowToolResultTokens,

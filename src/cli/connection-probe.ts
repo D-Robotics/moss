@@ -3,10 +3,13 @@
  * Success is JSON with a non-empty `choices` or `content` array. Failures go
  * through classifyProviderError only.
  */
-import { buildApiV1Url } from '../provider/api-v1-url.js';
-import { ensureKeepAliveDispatcherInstalled } from '../provider/keep-alive-dispatcher.js';
-import { classifyProviderError, type ProviderErrorCategory } from '../provider/error-classify.js';
-import type { CliProviderPreset } from '../provider/provider-presets.js';
+import { buildApiV1Url } from '@rdk-moss/ai/provider/api-v1-url.js';
+import { ensureKeepAliveDispatcherInstalled } from '@rdk-moss/ai/provider/keep-alive-dispatcher.js';
+import {
+  classifyProviderError,
+  type ProviderErrorCategory,
+} from '@rdk-moss/ai/provider/error-classify.js';
+import type { CliProviderPreset } from '@rdk-moss/ai/provider/provider-presets.js';
 import { setupCopy } from './cli-locale.js';
 import { redactSecrets } from './env-credentials.js';
 

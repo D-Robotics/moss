@@ -1,4 +1,4 @@
-import type { StopReason } from '../../provider/pi-ai-types.js';
+import type { StopReason } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { MiniAgentEvent } from '../subagent/agent-events.js';
 import type { ContentBlock, Message } from '../session/session-jsonl.js';
 import type { Tool, ToolContext } from '../tools/tool-types.js';
@@ -12,7 +12,7 @@ import {
   isThinkingOnlyAssistantTurn,
   buildVisibleAssistantText,
 } from './agent-loop-assistant-turn.js';
-import { stripThinkingTagsKeepVisible } from '../llm/inline-thinking-stream.js';
+import { stripThinkingTagsKeepVisible } from '@rdk-moss/ai/llm/inline-thinking-stream.js';
 import {
   THINKING_ONLY_RETRY_BUDGET,
   decidePostLlmAction,

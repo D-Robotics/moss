@@ -4,7 +4,7 @@
  * NODE_USE_ENV_PROXY is not required on current Moss main.
  * Does not implement O87 (CONNECT-without-answer) product fixes.
  */
-import { ensureKeepAliveDispatcherInstalled } from '../provider/keep-alive-dispatcher.js';
+import { ensureKeepAliveDispatcherInstalled } from '@rdk-moss/ai/provider/keep-alive-dispatcher.js';
 import { uiText } from '@rdk-moss/foundation/utils/ui-language.js';
 import { ok, warn } from './doctor.js';
 

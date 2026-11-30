@@ -8,7 +8,7 @@
  * and the provider-server path was never wired. Removing them is a breaking
  * SDK change, noted in the commit that did it.
  */
-import type { SummarizeFn } from '../../context/compaction.js';
+import type { SummarizeFn } from '@rdk-moss/contracts/compaction.js';
 import type { LLMProvider } from './llm-provider.js';
 
 export function createSummarizeFnFromLlmProvider(params: {

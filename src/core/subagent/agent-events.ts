@@ -1,11 +1,11 @@
-import { EventStream } from '../../provider/pi-ai-types.js';
+import { EventStream } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { Message } from '../session/session-jsonl.js';
 import type { HarnessAdapterReceipt } from '../agent/harness-adapter.js';
 import type {
   ContextBudgetActionKind,
   ContextBudgetActionReason,
 } from '../loop/context-budget-planner.js';
-import type { LlmErrorCategory } from '../../provider/llm-error-classifier.js';
+import type { LlmErrorCategory } from '@rdk-moss/ai/provider/llm-error-classifier.js';
 import type {
   ProtectedPathChangeReport,
   ToolContentBlock,
@@ -24,7 +24,7 @@ type MiniAgentEventPayload =
       error: string;
       errorDetails?: MossErrorOutcome;
 
-      surface?: import('../../provider/error-classify.js').ProviderErrorSurface;
+      surface?: import('@rdk-moss/ai/provider/error-classify.js').ProviderErrorSurface;
     }
   | { type: 'turn_start'; turn: number; harnessAdapter?: HarnessAdapterReceipt }
   | { type: 'turn_end'; turn: number; stopReason?: string; totalToolCalls?: number }

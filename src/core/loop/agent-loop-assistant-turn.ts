@@ -1,6 +1,6 @@
 import type { ContentBlock, Message } from '../session/session-jsonl.js';
 import type { Tool } from '../tools/tool-types.js';
-import { splitThinkingTagsFromAssistantText } from '../llm/inline-thinking-stream.js';
+import { splitThinkingTagsFromAssistantText } from '@rdk-moss/ai/llm/inline-thinking-stream.js';
 import { normalizeToolCallInput, syncAssistantToolUseInput } from './agent-loop-tool-helpers.js';
 
 function extractVisibleTextFromThinkingBlocks(content: ContentBlock[]): string {

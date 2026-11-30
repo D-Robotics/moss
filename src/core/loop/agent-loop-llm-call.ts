@@ -4,7 +4,7 @@ import type {
   StopReason,
   StreamFunction,
   ThinkingLevel,
-} from '../../provider/pi-ai-types.js';
+} from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { MiniAgentEvent } from '../subagent/agent-events.js';
 import type { ContentBlock, Message } from '../session/session-jsonl.js';
 import type { Tool } from '../tools/tool-types.js';
@@ -12,8 +12,8 @@ import type { AgentLoopMutableState } from './agent-loop-state.js';
 import { resolveRoutedModel, type ModelTiers } from './agent-loop-types.js';
 import { getSkillRunPolicy, type SkillEffort } from '../skills/skill-run-policy.js';
 import type { CompactHookRegistry } from './compact-hooks.js';
-import { isContextOverflowError, describeError } from '../../provider/errors.js';
-import { totalPromptTokens } from '../llm/usage.js';
+import { isContextOverflowError, describeError } from '@rdk-moss/ai/provider/errors.js';
+import { totalPromptTokens } from '@rdk-moss/ai/llm/usage.js';
 import { runAgentLoopLlmTurn } from './agent-loop-stream-helpers.js';
 import { runOverflowRecovery } from './overflow-recovery.js';
 import type { LoopControlSignal } from './agent-loop-context-prep.js';

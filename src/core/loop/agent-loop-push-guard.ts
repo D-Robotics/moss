@@ -18,7 +18,7 @@
  * When omitted, they fall back to the singleton for backwards compatibility.
  */
 
-import type { EventStream } from '../../provider/pi-ai-types.js';
+import type { EventStream } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { MiniAgentEvent, MiniAgentResult } from '../subagent/agent-events.js';
 
 const MAX_MAP_SIZE = 1000;

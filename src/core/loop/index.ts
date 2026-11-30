@@ -47,4 +47,4 @@ export type {
 export {
   lastMessageNeedsToolFollowUp,
   hasToolResultAfterLastAssistant,
-} from '../../provider/reasoning-policy.js';
+} from '@rdk-moss/ai/provider/reasoning-policy.js';

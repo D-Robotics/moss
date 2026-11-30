@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import * as readline from 'node:readline';
 import { stdin as input, stderr as output } from 'node:process';
-import { cleanGatewayUrl } from '../provider/api-v1-url.js';
+import { cleanGatewayUrl } from '@rdk-moss/ai/provider/api-v1-url.js';
 import { isZhLocale, setupCopy } from './cli-locale.js';
 import { WORKSPACE_WRITE_LIMIT_EN } from './workspace-write-copy.js';
 import {

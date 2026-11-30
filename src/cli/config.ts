@@ -26,7 +26,7 @@ import {
   normalizeProvider,
   inferProviderFromBaseUrl,
   isOfficialPresetBaseUrl,
-} from '../provider/provider-presets.js';
+} from '@rdk-moss/ai/provider/provider-presets.js';
 import {
   DEFAULT_CLI_INTERACTION_MODE,
   deriveEngineQuantas,
@@ -47,7 +47,7 @@ import {
   endpointHost,
   officialBaseUrl,
   primaryKeyAllowedForHost,
-} from '../provider/primary-key-host.js';
+} from '@rdk-moss/ai/provider/primary-key-host.js';
 import { isFolderTrusted, folderPathKey } from './folder-trust-store.js';
 import {
   captureEnvBeforeDotenv,

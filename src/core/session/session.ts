@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { LLMMessage } from '../llm/llm-provider.js';
+import type { LLMMessage } from '@rdk-moss/ai/llm/llm-provider.js';
 
 export interface SessionMeta {
   sessionKey: string;

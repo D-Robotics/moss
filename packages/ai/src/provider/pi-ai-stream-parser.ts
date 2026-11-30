@@ -1,5 +1,5 @@
 import { ErrorCode, MossError, safeProviderErrorIdentity } from '@rdk-moss/foundation/errors.js';
-import type { LLMResponse, LLMStreamEvent, LLMContentBlock } from '../core/llm/llm-provider.js';
+import type { LLMResponse, LLMStreamEvent, LLMContentBlock } from '../llm/llm-provider.js';
 import { providerLogger } from './redacted-log.js';
 import { classifyProviderError } from './error-classify.js';
 import { noteProviderRejectsImageInput } from './image-capability.js';

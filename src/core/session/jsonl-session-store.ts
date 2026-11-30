@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
-import type { LLMMessage } from '../llm/llm-provider.js';
+import type { LLMMessage } from '@rdk-moss/ai/llm/llm-provider.js';
 import type {
   SessionStore,
   SessionMeta,

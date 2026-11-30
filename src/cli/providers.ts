@@ -9,20 +9,20 @@
  */
 import type { CliProviderPreset } from './config.js';
 import { uiText } from './cli-locale.js';
-import type { LLMProvider } from '../core/llm/llm-provider.js';
-import { PiAiLLMProvider } from '../provider/pi-ai-adapter.js';
-import { endpointHost, primaryKeyAllowedForHost } from '../provider/primary-key-host.js';
-import type { PiAiModelInfo } from '../provider/pi-ai-wire-format.js';
-import { createHttpStreamFunction } from '../provider/pi-ai-http-transport.js';
+import type { LLMProvider } from '@rdk-moss/ai/llm/llm-provider.js';
+import { PiAiLLMProvider } from '@rdk-moss/ai/provider/pi-ai-adapter.js';
+import { endpointHost, primaryKeyAllowedForHost } from '@rdk-moss/ai/provider/primary-key-host.js';
+import type { PiAiModelInfo } from '@rdk-moss/ai/provider/pi-ai-wire-format.js';
+import { createHttpStreamFunction } from '@rdk-moss/ai/provider/pi-ai-http-transport.js';
 import {
   MultiProviderRouter,
   parseFallbackProvidersEnv,
   parseFallbackMaxRetriesEnv,
   parseFallbackCooldownEnv,
   type FallbackProviderConfig,
-} from '../provider/multi-provider-router.js';
+} from '@rdk-moss/ai/provider/multi-provider-router.js';
 
-export { providerError, providerErrorHint } from '../provider/pi-ai-http-transport.js';
+export { providerError, providerErrorHint } from '@rdk-moss/ai/provider/pi-ai-http-transport.js';
 
 export interface CliProviderRuntimeConfig {
   provider: CliProviderPreset;

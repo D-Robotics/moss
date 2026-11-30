@@ -5,7 +5,7 @@ import type TurndownService from 'turndown';
 import type { Tool, ToolContext } from '../core/tools/tool-types.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { MossError, ErrorCode, errorMessage } from '@rdk-moss/foundation/errors.js';
-import { ensureKeepAliveDispatcherInstalled } from '../provider/keep-alive-dispatcher.js';
+import { ensureKeepAliveDispatcherInstalled } from '@rdk-moss/ai/provider/keep-alive-dispatcher.js';
 
 const log = getRootLogger().child('tool:web-fetch');
 

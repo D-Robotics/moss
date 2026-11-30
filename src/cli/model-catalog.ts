@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import {
   ensureKeepAliveDispatcherInstalled,
   hasProxyConfigured,
-} from '../provider/keep-alive-dispatcher.js';
-import { buildApiV1Url, isHttpUrl, stripEndpointSuffix } from '../provider/api-v1-url.js';
+} from '@rdk-moss/ai/provider/keep-alive-dispatcher.js';
+import { buildApiV1Url, isHttpUrl, stripEndpointSuffix } from '@rdk-moss/ai/provider/api-v1-url.js';
 import { closestModelName } from './first-run.js';
 import { isZhLocale } from './cli-locale.js';
 import { readCachedRealModel } from './model-resolution.js';

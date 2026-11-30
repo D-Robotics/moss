@@ -3,13 +3,13 @@
  * variable, never the value. Saving an accepted offer stores `apiKeyEnv`, not
  * a copy of the value.
  */
-import { cleanGatewayUrl } from '../provider/api-v1-url.js';
+import { cleanGatewayUrl } from '@rdk-moss/ai/provider/api-v1-url.js';
 import {
   PROVIDER_PRESETS,
   inferProviderFromBaseUrl,
   isOfficialPresetBaseUrl,
   type CliProviderPreset,
-} from '../provider/provider-presets.js';
+} from '@rdk-moss/ai/provider/provider-presets.js';
 import { envBeforeDotenv } from '@rdk-moss/foundation/utils/startup-env.js';
 
 export interface DetectedCredential {

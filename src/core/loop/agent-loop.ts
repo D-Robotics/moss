@@ -1,18 +1,19 @@
-import type { EventStream } from '../../provider/pi-ai-types.js';
+import type { EventStream } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { errorMessage, ErrorCode } from '@rdk-moss/foundation/errors.js';
 import { toMossErrorOutcome } from './agent-error-outcome.js';
 
 const log = getRootLogger().child('agent:loop');
 import type { Message } from '../session/session-jsonl.js';
-import { describeError, isContextOverflowError } from '../../provider/errors.js';
-import { classifyLlmError } from '../../provider/llm-error-classifier.js';
+import type { ProviderErrorSurface } from '@rdk-moss/ai/provider/error-classify.js';
+import { describeError, isContextOverflowError } from '@rdk-moss/ai/provider/errors.js';
+import { classifyLlmError } from '@rdk-moss/ai/provider/llm-error-classifier.js';
 import {
   ensureKeepAliveDispatcherInstalled,
   hasProxyConfigured,
   scheduleKeepAliveDispatcherInstalled,
   wasConnectionReused,
-} from '../../provider/keep-alive-dispatcher.js';
+} from '@rdk-moss/ai/provider/keep-alive-dispatcher.js';
 import { resolveToolFollowupBypassCap } from '@rdk-moss/foundation/utils/max-agent-turns.js';
 import { uiText } from '@rdk-moss/foundation/utils/ui-language.js';
 import { checkRunBudgetBreach } from './agent-loop-types.js';
@@ -31,7 +32,7 @@ import { getEffectiveContextWindowTokens } from '../../context/window-economics.
 import {
   assessPromptCacheEligibility,
   isPromptPrefixDebugEnabled,
-} from '../llm/prompt-prefix-cache.js';
+} from '@rdk-moss/ai/llm/prompt-prefix-cache.js';
 import { hashSystemPromptForTelemetry } from '../../prompts/system-prompt-telemetry.js';
 import { createToolLoopGuardState } from '../tools/tool-loop-guard.js';
 import type { AgentLoopHardCaps, AgentLoopParams } from './agent-loop-types.js';
@@ -903,8 +904,7 @@ export function runAgentLoop(
         typeof err === 'object' &&
         'surface' in err &&
         (err as { surface?: { category?: unknown } }).surface?.category
-          ? (err as { surface: import('../../provider/error-classify.js').ProviderErrorSurface })
-              .surface
+          ? (err as { surface: ProviderErrorSurface }).surface
           : undefined;
       stream.push({
         type: 'agent_error',

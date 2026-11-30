@@ -1,5 +1,5 @@
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
-import { describeError } from '../../provider/errors.js';
+import { describeError } from '@rdk-moss/ai/provider/errors.js';
 import type { Tool } from '../tools/tool-types.js';
 import type { ContentBlock } from '../session/session-jsonl.js';
 

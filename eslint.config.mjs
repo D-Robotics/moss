@@ -167,19 +167,20 @@ export default tseslint.config(
     },
   },
   {
-    name: 'moss/boundary-provider',
-    files: ['src/provider/**/*.ts'],
+    name: 'moss/boundary-ai-package',
+    // The ai package owns both the provider implementations and the LLM port
+    // they share, so inside the package relative imports are the port edges.
+    // Outside the package the only allowed dependency is the inner layers.
+    files: ['packages/ai/src/**/*.ts'],
     rules: {
       'no-restricted-imports': [
         'error',
         {
           patterns: [
             {
-              // 豁免：llm/llm-provider —— 端口，长期合法（T5.1 已移除 llm-error-classifier 豁免）
-              regex: '\\.\\./core/(?!llm/llm-provider)',
-              message: 'provider 只允许依赖 core/llm 端口；其余 core 依赖均为越界',
+              regex: '^@rdk-moss/(?!contracts|foundation)',
+              message: 'ai 包只依赖 @rdk-moss/contracts 与 @rdk-moss/foundation',
             },
-            { regex: '\\.\\./cli/', message: 'provider 不得依赖 UI 层' },
           ],
         },
       ],

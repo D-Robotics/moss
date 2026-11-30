@@ -1,4 +1,4 @@
-import type { LLMProvider } from '../core/llm/llm-provider.js';
+import type { LLMProvider } from '@rdk-moss/ai/llm/llm-provider.js';
 import type { Tool } from '../core/tools/tool-types.js';
 import {
   reportedModelMatchesConfigured,

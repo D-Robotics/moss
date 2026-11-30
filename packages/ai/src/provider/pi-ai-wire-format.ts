@@ -1,4 +1,4 @@
-import type { LLMMessage, LLMContentBlock } from '../core/llm/llm-provider.js';
+import type { LLMMessage, LLMContentBlock } from '../llm/llm-provider.js';
 import { shouldRoundTripAssistantThinking } from './reasoning-policy.js';
 
 export interface PiAiModelInfo {

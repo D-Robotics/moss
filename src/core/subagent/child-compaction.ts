@@ -11,7 +11,7 @@
  * single user message with no tools, which is also how the stage recognizes it.
  */
 import { compactHistoryIfNeeded, type SummarizeFn } from '../../context/compaction.js';
-import type { AssistantMessage, Model, StreamFunction } from '../../provider/pi-ai-types.js';
+import type { AssistantMessage, Model, StreamFunction } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { Message } from '../session/session-jsonl.js';
 
 /** One-shot text answer from the same stream function the loop uses. */

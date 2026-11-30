@@ -5,7 +5,7 @@
  * longer reaches into core internals. These functions are stateless message-shape
  * predicates with no session or loop state.
  */
-import type { LLMContentBlock } from '../core/llm/llm-provider.js';
+import type { LLMContentBlock } from '../llm/llm-provider.js';
 
 type MessageLike = { role: string; content: unknown };
 

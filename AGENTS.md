@@ -9,7 +9,7 @@ Moss 是一个精简的跨平台 coding agent harness：TypeScript / ESM npm wor
 Node ≥ 22.19.0，运行于 Linux / macOS / Windows。
 
 核心能力（也是唯一应当存在的范围）：agent loop、工具框架（`src/tools/`）、上下文管理
-（`src/context/`）、provider（`src/provider/`）、安全（`src/safety/`）、会话
+（`src/context/`）、provider（`packages/ai/src/provider/`）、安全（`packages/foundation/src/safety/`）、会话
 （`src/core/session/`）、子代理（`src/core/subagent/`）与 CLI（`src/cli/`、`src/cli-main.ts`）、
 设备抽象（`src/device/` + `packages/contracts/src/device.ts` + `src/tools/device-tools.ts`，SSH 连 RDK /
 Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→Physical Acceptance）。
@@ -38,8 +38,8 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 - Prettier 负责格式；TypeScript/JavaScript/MJS 文件名用 kebab-case；Node 内置模块用
   `node:` 前缀；仅类型导入用 `import type`；ESM 相对导入带 `.js` 后缀。
 - 禁止 `any`；不要留下未处理的 Promise；跨工具 / provider / CLI 边界的错误转换为
-  `MossError`（`src/errors.ts`）并保留原始 cause；禁止 `catch (err: any)`。
-- 所有子进程必须经 `src/utils/run-process.ts`（`runProcess` / `spawnProcess` /
+  `MossError`（`packages/foundation/src/errors.ts`）并保留原始 cause；禁止 `catch (err: any)`。
+- 所有子进程必须经 `packages/foundation/src/utils/run-process.ts`（`runProcess` / `spawnProcess` /
   `runProcessSync`），工具执行路径禁用 `execFileSync` / `execSync`。
 - 新工具必须声明 side-effect 元数据（readonly vs mutating 驱动审批）。
 - 非流式 LLM provider 必须声明 `capabilities: { streaming: false }`。
@@ -89,34 +89,34 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 
 ## 结构导航
 
-| 想改什么                                                 | 去哪                                                                                                                 |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Agent loop / 轮次控制 / 截断续写与空响应恢复             | `src/core/loop/`                                                                                                     |
-| 达标驱动自主执行（/goal 验收门）                         | `src/core/task/task-engine.ts`、`src/core/task/acceptance-command.ts`                                                |
-| MossAgent / 配置 / 事件                                  | `src/core/agent/`                                                                                                    |
-| 工具注册与执行管线                                       | `src/tools/builtin.ts`、`src/core/tools/`                                                                            |
-| 内置工具实现                                             | `src/tools/*.ts`（`read_pdf` 在 `src/tools/read-pdf.ts`，仅 Node 内置；`diagnostics` 在 `src/tools/diagnostics.ts`） |
-| 设备契约 / SSH 连接 / 观测解析                           | `packages/contracts/src/device.ts`、`src/device/`、`src/tools/device-tools.ts`                                       |
-| 上下文 / 压缩 / token                                    | `src/context/`                                                                                                       |
-| LLM provider                                             | `src/provider/`                                                                                                      |
-| CLI / REPL / 命令                                        | `src/cli/`、`src/cli-main.ts`                                                                                        |
-| CLI 壳（v0.22 起对齐 Claude Code / codex，动态 import）  | `src/cli/tui/`（app.ts 外壳 + transcript.ts 语法投影 + text.ts 单元格宽度 + help.ts 键位表）                         |
-| MCP 客户端（v0.16 起）                                   | `src/core/mcp/`                                                                                                      |
-| 轻量 skills（v0.16 起）                                  | `src/core/skills/`                                                                                                   |
-| 斜杠命令目录（`hidden` = 不进菜单、仍可输入；迁移别名）  | `src/cli/interactive-commands.ts`、`src/cli/commands/`                                                               |
-| 设备风险分级 / 信任 / 审批文案                           | `src/safety/device-risk.ts`、`src/safety/device-trust.ts`、`src/cli/device-safety-prompt.ts`                         |
-| Hooks（事件 / 阻塞语义 / Stop 完成门 recipe / 技能自带） | `src/cli/hooks.ts`、`docs/hooks.md`、`docs/hooks/stop-verified-completion.mjs`、`src/core/skills/skill-hooks.ts`     |
-| 显式记忆写路径（`/remember`）                            | `src/cli/remember-command.ts`（写 `AGENTS.md`）                                                                      |
-| 设备任务基准                                             | `bench/device-tasks/`、`scripts/bench-device.mjs`、`scripts/lib/device-bench*.mjs`                                   |
-| 审批纯策略（allow/ask/deny，无 TTY/UI 依赖）             | `src/core/agent/approval-policy.ts`、`src/core/agent/permission-rules.ts`、`src/safety/readonly-command.ts`          |
-| 会话树读模型（消息父子、pathTo、descendantsOf）          | `src/core/session/session-tree.ts`                                                                                   |
-| 统一 Task Runtime 协议（状态机/事件/快照）               | `packages/contracts/src/task-runtime.ts`                                                                             |
-| 统一 Task Runtime 引擎/存储/裁决/能力发现                | `src/core/task/`（engine、store、verdict、capability、agent-turn）                                                   |
-| TUI 任务投影层（CLI 壳的读路径）                         | `src/core/task-runtime/`（artifacts + runtime 视图模型）                                                             |
-| 契约（prompt、soul、async-task）                         | `packages/contracts/src/`（`@rdk-moss/contracts`）                                                                   |
-| 错误 / 日志                                              | `packages/foundation/src/errors.ts`、`packages/foundation/src/logger.ts`                                             |
+| 想改什么                                                 | 去哪                                                                                                                                 |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Agent loop / 轮次控制 / 截断续写与空响应恢复             | `src/core/loop/`                                                                                                                     |
+| 达标驱动自主执行（/goal 验收门）                         | `src/core/task/task-engine.ts`、`src/core/task/acceptance-command.ts`                                                                |
+| MossAgent / 配置 / 事件                                  | `src/core/agent/`                                                                                                                    |
+| 工具注册与执行管线                                       | `src/tools/builtin.ts`、`src/core/tools/`                                                                                            |
+| 内置工具实现                                             | `src/tools/*.ts`（`read_pdf` 在 `src/tools/read-pdf.ts`，仅 Node 内置；`diagnostics` 在 `src/tools/diagnostics.ts`）                 |
+| 设备契约 / SSH 连接 / 观测解析                           | `packages/contracts/src/device.ts`、`src/device/`、`src/tools/device-tools.ts`                                                       |
+| 上下文 / 压缩 / token                                    | `src/context/`                                                                                                                       |
+| LLM provider / LLM 端口                                  | `packages/ai/src/provider/`、`packages/ai/src/llm/`（`@rdk-moss/ai`）                                                                |
+| CLI / REPL / 命令                                        | `src/cli/`、`src/cli-main.ts`                                                                                                        |
+| CLI 壳（v0.22 起对齐 Claude Code / codex，动态 import）  | `src/cli/tui/`（app.ts 外壳 + transcript.ts 语法投影 + text.ts 单元格宽度 + help.ts 键位表）                                         |
+| MCP 客户端（v0.16 起）                                   | `src/core/mcp/`                                                                                                                      |
+| 轻量 skills（v0.16 起）                                  | `src/core/skills/`                                                                                                                   |
+| 斜杠命令目录（`hidden` = 不进菜单、仍可输入；迁移别名）  | `src/cli/interactive-commands.ts`、`src/cli/commands/`                                                                               |
+| 设备风险分级 / 信任 / 审批文案                           | `packages/foundation/src/safety/device-risk.ts`、`packages/foundation/src/safety/device-trust.ts`、`src/cli/device-safety-prompt.ts` |
+| Hooks（事件 / 阻塞语义 / Stop 完成门 recipe / 技能自带） | `src/cli/hooks.ts`、`docs/hooks.md`、`docs/hooks/stop-verified-completion.mjs`、`src/core/skills/skill-hooks.ts`                     |
+| 显式记忆写路径（`/remember`）                            | `src/cli/remember-command.ts`（写 `AGENTS.md`）                                                                                      |
+| 设备任务基准                                             | `bench/device-tasks/`、`scripts/bench-device.mjs`、`scripts/lib/device-bench*.mjs`                                                   |
+| 审批纯策略（allow/ask/deny，无 TTY/UI 依赖）             | `src/core/agent/approval-policy.ts`、`src/core/agent/permission-rules.ts`、`packages/foundation/src/safety/readonly-command.ts`      |
+| 会话树读模型（消息父子、pathTo、descendantsOf）          | `src/core/session/session-tree.ts`                                                                                                   |
+| 统一 Task Runtime 协议（状态机/事件/快照）               | `packages/contracts/src/task-runtime.ts`                                                                                             |
+| 统一 Task Runtime 引擎/存储/裁决/能力发现                | `src/core/task/`（engine、store、verdict、capability、agent-turn）                                                                   |
+| TUI 任务投影层（CLI 壳的读路径）                         | `src/core/task-runtime/`（artifacts + runtime 视图模型）                                                                             |
+| 契约（prompt、soul、async-task）                         | `packages/contracts/src/`（`@rdk-moss/contracts`）                                                                                   |
+| 错误 / 日志                                              | `packages/foundation/src/errors.ts`、`packages/foundation/src/logger.ts`                                                             |
 
-**分层规则**：依赖只能指向内层（@rdk-moss/contracts → @rdk-moss/foundation → provider/context/device → core → tools → cli）。ESLint `moss/boundary-*` 规则（`eslint.config.mjs`）强制执行——新增 import 前先看边界规则，不要申请豁免除非是新的合法端口。
+**分层规则**：依赖只能指向内层（@rdk-moss/contracts → @rdk-moss/foundation → @rdk-moss/ai → context/device → core → tools → cli）。ESLint `moss/boundary-*` 规则（`eslint.config.mjs`）强制执行——新增 import 前先看边界规则，不要申请豁免除非是新的合法端口。
 
 ## 设备子系统（robotics closed loop P0）
 
@@ -132,7 +132,7 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
   与敏感读取档（`/etc/shadow`、私钥、`sshd_config`、`authorized_keys`）在 TTY 上确认，headless 拒绝，
   除非 `--trust-device`、`MOSS_DEVICE_TRUST=full`、`permissions.deviceTrust=full`、
   `permissions.trustedDevices` / `MOSS_DEVICE_TRUST_DEVICES` 或匹配的 allow 规则。会话里选 `a`
-  只信任提示写明的命令范围。deny 规则在任何模式下都赢。分类器在 `src/safety/device-risk.ts`。
+  只信任提示写明的命令范围。deny 规则在任何模式下都赢。分类器在 `packages/foundation/src/safety/device-risk.ts`。
   工具名已被 subagent scope、截断预算、loop-guard 等按保留名引用，改名等于破坏契约。
 - `device_exec` 默认跑在**每设备一个持久 shell**（`SshDeviceConnection.execPersistent`，无 PTY；帧协议在
   `src/device/shell-protocol.ts`：`eval '<cmd>' 2>&1` + `<sentinel><exit>` 行，`eval` 让非交互 bash 遇到语法错误只返回 2

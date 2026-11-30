@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 import { getMossWorkspacePaths } from '@rdk-moss/foundation/utils/workspace-paths.js';
-import type { LLMMessage } from '../llm/llm-provider.js';
+import type { LLMMessage } from '@rdk-moss/ai/llm/llm-provider.js';
 import type { ContextEpoch } from './context-epoch.js';
 import { loadContextEpoch, saveContextEpoch } from './context-epoch-store.js';
 import { rewriteJsonlFileDurably } from './jsonl-session-store.js';

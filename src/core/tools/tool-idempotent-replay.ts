@@ -1,4 +1,4 @@
-import type { LLMMessage, LLMContentBlock } from '../llm/llm-provider.js';
+import type { LLMMessage, LLMContentBlock } from '@rdk-moss/ai/llm/llm-provider.js';
 import type { ToolSideEffectClass } from './tool-types.js';
 import { isFoldedToolResult } from '../../context/tool-result-fold.js';
 import {

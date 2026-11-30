@@ -28,6 +28,8 @@ export type {
   FleetOutcome,
 } from './device.js';
 
+export type { SummarizeFn } from './compaction.js';
+
 export type {
   CommandExecutionSpec,
   CommandExecutionResult,

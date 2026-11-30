@@ -34,7 +34,7 @@ import { loadCliConfigFile } from './config.js';
 import { hookEventZhName } from './hook-event-names.js';
 import { configuredBaseUrl, pricingOverridesFromConfig } from './model-pricing.js';
 import { sessionReasoningOption } from './thinking-level.js';
-import type { ThinkingLevel } from '../provider/pi-ai-types.js';
+import type { ThinkingLevel } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import { buildGitStatusSnapshot } from '../context/git-status-snapshot.js';
 import { acceptanceShell } from '../core/task/acceptance-command.js';
 import { runStopHooks, type StopHookResult } from './hooks.js';

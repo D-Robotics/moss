@@ -30,7 +30,6 @@ export {
   shouldTriggerCompaction,
   shouldProactiveCompact,
   type CompactionSettings,
-  type SummarizeFn,
   DEFAULT_COMPACTION_SETTINGS,
   clampCompactionSettingsToWindow,
   DEFAULT_SUMMARY_MAX_TOKENS,

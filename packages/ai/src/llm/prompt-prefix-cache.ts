@@ -1,4 +1,4 @@
-import type { Message, ContentBlock } from '../session/session-jsonl.js';
+import type { Message, ContentBlock } from '@rdk-moss/contracts/messages.js';
 import { readEnvFlag } from '@rdk-moss/foundation/utils/env-compat.js';
 
 export interface PromptPrefixStabilityIssue {

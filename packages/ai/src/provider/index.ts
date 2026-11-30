@@ -24,7 +24,7 @@ export type {
   LLMMessage,
   LLMContentBlock,
   LLMToolDeclaration,
-} from '../core/llm/llm-provider.js';
+} from '../llm/llm-provider.js';
 
 export {
   PROVIDER_PRESETS,

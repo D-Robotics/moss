@@ -1,7 +1,7 @@
 import { COMPACTION_SUMMARY_PREFIX } from '@rdk-moss/contracts/messages.js';
 import path from 'node:path';
 import os from 'node:os';
-import type { LLMMessage } from '../llm/llm-provider.js';
+import type { LLMMessage } from '@rdk-moss/ai/llm/llm-provider.js';
 import type { SessionMessage, SessionStore } from '../session/session.js';
 import {
   forkSession as forkStoredSession,
@@ -103,8 +103,8 @@ import {
   createMossAgentLoopEventAdapter,
   createModelDefFromMossConfig,
 } from './moss-agent-loop-adapter.js';
-import { createStreamFunctionFromLlmProvider } from '../llm/llm-provider-stream-adapter.js';
-import { resetProviderImageRejection } from '../../provider/image-capability.js';
+import { createStreamFunctionFromLlmProvider } from '@rdk-moss/ai/llm/llm-provider-stream-adapter.js';
+import { resetProviderImageRejection } from '@rdk-moss/ai/provider/image-capability.js';
 import { runBestOfNFix, describeBestOfNOutcome } from '../loop/best-of-n-fix.js';
 import { runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import {

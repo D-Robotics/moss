@@ -13,6 +13,8 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
+      "@rdk-moss/ai/*": ["packages/ai/src/*"],
+      "@rdk-moss/ai/*.js": ["packages/ai/src/*.ts"],
       "@rdk-moss/contracts": ["packages/contracts/src/index.ts"],
       "@rdk-moss/contracts/*": ["packages/contracts/src/*"],
       "@rdk-moss/contracts/*.js": ["packages/contracts/src/*.ts"],

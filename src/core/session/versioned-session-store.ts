@@ -15,7 +15,7 @@ import type {
   VersionedContextSnapshot,
 } from '@rdk-moss/contracts/versioned-context.js';
 import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
-import type { LLMMessage } from '../llm/llm-provider.js';
+import type { LLMMessage } from '@rdk-moss/ai/llm/llm-provider.js';
 import { redactJsonLine } from './redact-json-line.js';
 import type {
   SessionDeliverySnapshot,

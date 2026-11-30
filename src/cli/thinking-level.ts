@@ -1,4 +1,4 @@
-import type { ThinkingLevel } from '../provider/pi-ai-types.js';
+import type { ThinkingLevel } from '@rdk-moss/ai/provider/pi-ai-types.js';
 
 /**
  * The reasoning level this interactive session asks the model for.

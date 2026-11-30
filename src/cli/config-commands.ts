@@ -3,7 +3,7 @@ import path from 'node:path';
 import { stdout as standardOutput } from 'node:process';
 import { WORKSPACE_WRITE_LIMIT_EN, WORKSPACE_WRITE_LIMIT_ZH } from './workspace-write-copy.js';
 import { OUTPUT_STYLE_NAMES, parseOutputStyle } from './output-style.js';
-import { isHttpUrl } from '../provider/api-v1-url.js';
+import { isHttpUrl } from '@rdk-moss/ai/provider/api-v1-url.js';
 import {
   auditResolvedCliConfig,
   isBroadTrustedToolPattern,

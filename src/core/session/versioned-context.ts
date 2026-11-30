@@ -11,7 +11,7 @@ import type {
 import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 import { hashContextSources, type VersionedSessionStore } from './versioned-session-store.js';
 import { abortable } from '../agent/abort.js';
-import { stripThinkingTagsKeepVisible } from '../llm/inline-thinking-stream.js';
+import { stripThinkingTagsKeepVisible } from '@rdk-moss/ai/llm/inline-thinking-stream.js';
 import { CONTEXT_CLAIMS_TOOL } from './context-claim-declaration.js';
 import { TURN_DECISION_TOOL } from './task-intent-state.js';
 import {
