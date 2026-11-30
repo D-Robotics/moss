@@ -31,9 +31,15 @@ export function parseContextEngine(value: string | undefined): ContextEngine | u
 
 /**
  * Precedence: `MOSS_CONTEXT_ENGINE` wins, then the older
- * `MOSS_VERSIONED_CONTEXT=1` switch, then an existing versioned store, else
- * legacy. The explicit overrides come first so a user can move a workspace off
- * an engine without deleting its store.
+ * `MOSS_VERSIONED_CONTEXT` switch, then an existing versioned store, else
+ * versioned. Legacy is now reachable only by asking for it, which keeps one
+ * engine on the default path while a workspace can still roll back for a
+ * release without deleting its store.
+ *
+ * `taskIntentRequested` is separate on purpose: task intent was only ever on
+ * when the user opted into the versioned engine, so making the engine the
+ * default must not switch a decision tool on for everyone. A run that still
+ * asks for versioned explicitly keeps the old behaviour.
  */
 export function resolveContextEngine(input: ContextEngineInput): ContextEngine {
   const env = input.env ?? process.env;
@@ -41,5 +47,18 @@ export function resolveContextEngine(input: ContextEngineInput): ContextEngine {
   if (explicit) return explicit;
   const legacySwitch = parseContextEngine(env.MOSS_VERSIONED_CONTEXT);
   if (legacySwitch) return legacySwitch;
-  return input.versionedStoreExists ? 'versioned' : 'legacy';
+  return 'versioned';
+}
+
+/**
+ * Whether this run enables task intent. `MOSS_TASK_INTENT` wins; otherwise an
+ * explicit request for the versioned engine keeps the pre-default behaviour.
+ */
+export function taskIntentRequested(env: NodeJS.ProcessEnv = process.env): boolean {
+  const explicit = parseContextEngine(env.MOSS_TASK_INTENT);
+  if (explicit) return explicit === 'versioned';
+  return (
+    parseContextEngine(env.MOSS_CONTEXT_ENGINE) === 'versioned' ||
+    parseContextEngine(env.MOSS_VERSIONED_CONTEXT) === 'versioned'
+  );
 }

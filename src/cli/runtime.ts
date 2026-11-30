@@ -121,7 +121,7 @@ import {
 import { MossAgent } from '../core/agent/moss-agent.js';
 import { JsonlSessionStore } from '../core/session/jsonl-session-store.js';
 import { VersionedSessionStore } from '../core/session/versioned-session-store.js';
-import { resolveContextEngine } from '../core/session/context-engine.js';
+import { resolveContextEngine, taskIntentRequested } from '../core/session/context-engine.js';
 import { registerFileBasedTools } from '../tools/file-based-tools.js';
 import { sanitizeSecrets } from '../safety/secret-sanitizer.js';
 import {
@@ -973,7 +973,7 @@ export async function runCli(): Promise<void> {
     ...createJevIntentRuntime(envBeforeDotenv),
     llmProvider: cliLlmProvider,
     sessionStore,
-    ...(contextEngine === 'versioned' ? { taskIntent: true } : {}),
+    ...(taskIntentRequested() ? { taskIntent: true } : {}),
     model,
     usingBundledDefault: resolvedConfig.usingBundledDefault,
     workspaceDir: workspace,

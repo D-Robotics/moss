@@ -17,11 +17,11 @@ export const stage = {
     'the context engine follows an explicit switch, then the legacy flag, then an existing store',
   async run(context) {
     try {
-      const { resolveContextEngine } = await import(
+      const { resolveContextEngine, taskIntentRequested } = await import(
         pathToFileURL(path.join(context.root, 'dist/core/session/context-engine.js')).href
       );
       const cases = [
-        [{}, false, 'legacy'],
+        [{}, false, 'versioned'],
         [{}, true, 'versioned'],
         [{ MOSS_VERSIONED_CONTEXT: '1' }, false, 'versioned'],
         [{ MOSS_VERSIONED_CONTEXT: '0' }, true, 'legacy'],
@@ -37,6 +37,23 @@ export const stage = {
         if (actual !== expected) {
           failures.push(
             `${JSON.stringify(env)} + store=${String(exists)} → ${actual}, expected ${expected}`
+          );
+        }
+      }
+      // Task intent stays opt-in: the old behaviour turned it on only when the
+      // caller asked for the versioned engine, and the engine is now default.
+      for (const [env, expected] of [
+        [{}, false],
+        [{ MOSS_TASK_INTENT: '1' }, true],
+        [{ MOSS_TASK_INTENT: '0' }, false],
+        [{ MOSS_CONTEXT_ENGINE: 'versioned' }, true],
+        [{ MOSS_VERSIONED_CONTEXT: '1' }, true],
+        [{ MOSS_CONTEXT_ENGINE: 'legacy' }, false],
+      ]) {
+        const actual = taskIntentRequested(env);
+        if (actual !== expected) {
+          failures.push(
+            `taskIntent ${JSON.stringify(env)} → ${String(actual)}, expected ${String(expected)}`
           );
         }
       }
