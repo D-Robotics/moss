@@ -6,6 +6,7 @@ export type {
   ToolResultOutcome,
   ToolContentBlock,
   StructuredToolResult,
+  ToolClassification,
 } from './tool-types.js';
 export { canHostInjectToolWithEmptyInput } from './tool-types.js';
 export {

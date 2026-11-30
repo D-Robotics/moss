@@ -164,7 +164,7 @@ export const execTool: Tool = {
   metadata: {
     leanDescription:
       'Run one shell command; returns stdout, stderr, exit code. Long-running: run_in_background. Not for reads/search/edits.',
-    classification: { verifyShell: true, shellCommand: true },
+    classification: { verifyShell: true, shellCommand: true, execLike: true },
     maxResultTokens: 4_500,
     truncationHint: 'output was cut — narrow the command (grep/head/tail) to the slice you need',
     sideEffectClass: 'local_write',
@@ -645,7 +645,7 @@ export function registerBuiltinTools(agent: {
 }): void {
   for (const tool of builtinTools) {
     // `exit_plan` is registered in every mode and hidden by the run-visibility
-    // filter when the interaction mode is not `plan` (see PLAN_ONLY_TOOL_NAMES).
+    // filter when the interaction mode is not `plan` (see its planOnly metadata).
     // Registration is for SDK hosts and transcripts; visibility is the model's
     // surface, and the two axes are deliberately separate.
     agent.tools.register(

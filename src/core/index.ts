@@ -177,6 +177,7 @@ export type {
   ToolResultOutcome,
   ToolContentBlock,
   StructuredToolResult,
+  ToolClassification,
 } from './tools/index.js';
 export { canHostInjectToolWithEmptyInput } from './tools/index.js';
 export {

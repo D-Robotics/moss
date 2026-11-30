@@ -237,6 +237,25 @@ export type ToolSideEffectClass =
 
 export type ToolPlanMode = 'allow' | 'audit' | 'requires_user_confirmation';
 
+export interface ToolClassification {
+  /** Not counted against a host's single-tool limit (reads, edits). */
+  singleCallExempt?: boolean;
+  /** A discovery/observation probe. */
+  discovery?: boolean;
+  /** Reads a workspace file, using path or file_path, with optional offset/limit. */
+  fileRead?: boolean;
+  /** Surgical edit whose per-path failures take the configured limit. */
+  surgicalEdit?: boolean;
+  /** Shell tool whose non-zero exit is a verification result, not a tool failure. */
+  verifyShell?: boolean;
+  /** File mutation that can lock a path after a partial-read refusal. */
+  fileMutation?: boolean;
+  /** Carries a shell command string for same-command failure tracking. */
+  shellCommand?: boolean;
+  /** Display-only shell-output family; does not change loop-guard policy. */
+  execLike?: boolean;
+}
+
 export interface ToolMetadata {
   /** May yield without a result; such calls always execute serially. */
   canSuspend?: boolean;
@@ -301,15 +320,7 @@ export interface ToolMetadata {
    * Tool classification for loop-guard/thrash policy. Declared on the tool so a
    * new tool cannot silently inherit the generic bucket; see `tool-classes.ts`.
    */
-  classification?: {
-    singleCallExempt?: boolean;
-    discovery?: boolean;
-    fileRead?: boolean;
-    surgicalEdit?: boolean;
-    verifyShell?: boolean;
-    fileMutation?: boolean;
-    shellCommand?: boolean;
-  };
+  classification?: ToolClassification;
 
   /**
    * Short description used instead of `description` when lean tool surface mode
@@ -326,6 +337,9 @@ export interface ToolMetadata {
    * the old names must keep working.
    */
   hiddenFromModel?: boolean;
+
+  /** Offer this tool only while plan mode is active. */
+  planOnly?: boolean;
 }
 
 export interface Tool<TInput = any> {

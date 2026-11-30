@@ -143,7 +143,7 @@ export const deviceExecTool: Tool = {
     // Not `discovery`: this is a mutation-capable tool, and the discovery
     // failure limit (2) is too tight for device work where a pipeline grep
     // exiting 1 is routine. The read-only device probes keep discovery.
-    classification: {},
+    classification: { execLike: true },
     maxResultTokens: 6_000,
     truncationHint: 'output was cut — narrow the remote command to the slice you need',
     sideEffectClass: 'device_mutation',

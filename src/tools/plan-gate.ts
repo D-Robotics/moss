@@ -7,7 +7,7 @@
  * "there is no approval dialog to wait for". Moss keeps the same contract:
  * `exit_plan` is always registered (SDK hosts may call it directly) and is
  * offered to the model only while the interaction mode is `plan`
- * (`toolVisibleForRun` + `PLAN_ONLY_TOOL_NAMES`). The old `MOSS_PLAN_GATE`
+ * (`toolVisibleForRun` + the tool's `planOnly` declaration). The old `MOSS_PLAN_GATE`
  * environment flag was an A/B harness artefact; it is retired because a mode
  * that exists must have its exit action.
  */
@@ -29,6 +29,7 @@ export const exitPlanTool: Tool<ExitPlanInput> = {
       'Call when a read-only plan is ready for approval; then wait. Not for executing the plan.',
     sideEffectClass: 'readonly',
     planMode: 'allow',
+    planOnly: true,
     requiresApproval: false,
   },
   inputSchema: {

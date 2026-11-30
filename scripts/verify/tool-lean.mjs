@@ -54,11 +54,10 @@ await check('the lean surface is substantially smaller than the full one', async
   // registered but hidden without a device, so counting all of builtinTools
   // would attribute their descriptions to the lean surface.
   const offered = builtinTools.filter((tool) =>
-    toolVisibleForRun(tool.name, {
+    toolVisibleForRun(tool, {
       taskFlow: true,
       deviceConfigured: false,
       userQuestions: true,
-      requiresUserQuestion: tool.metadata?.requiresUserQuestion === true,
     })
   );
   const plain = buildProviderToolDeclarations(offered);
@@ -83,8 +82,11 @@ await check('MOSS_HIDE_TOOLS hides exactly the named tools', async () => {
   process.env.MOSS_HIDE_TOOLS = ' todo_write , multi_edit ';
   try {
     assert.deepEqual([...hiddenToolNames()], ['todo_write', 'multi_edit']);
-    const offers = (name) =>
-      toolVisibleForRun(name, { taskFlow: true, requiresUserQuestion: false });
+    const offers = (name) => {
+      const tool = builtinTools.find((candidate) => candidate.name === name);
+      assert.ok(tool, `${name} is registered`);
+      return toolVisibleForRun(tool, { taskFlow: true });
+    };
     assert.equal(offers('todo_write'), false);
     assert.equal(offers('multi_edit'), false);
     assert.equal(offers('write_file'), true);
@@ -92,8 +94,10 @@ await check('MOSS_HIDE_TOOLS hides exactly the named tools', async () => {
   } finally {
     delete process.env.MOSS_HIDE_TOOLS;
   }
+  const todo = builtinTools.find((tool) => tool.name === 'todo_write');
+  assert.ok(todo);
   assert.equal(
-    toolVisibleForRun('todo_write', { taskFlow: true, requiresUserQuestion: false }),
+    toolVisibleForRun(todo, { taskFlow: true }),
     true,
     'without the switch the tool must stay visible'
   );

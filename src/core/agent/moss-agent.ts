@@ -1878,12 +1878,10 @@ ${result.stderr ?? ''}`.trim();
       // D11: a skill that declared allowed-tools/disallowed-tools narrows this
       // run; the filter runs per turn, so it applies right after the load.
       skillScopeAllowsTool(runId, tool.name) &&
-      toolVisibleForRun(tool.name, {
+      toolVisibleForRun(tool, {
         taskFlow: ledgerVisible ? true : options?.taskFlow,
         deviceConfigured: options?.deviceConfigured,
         userQuestions,
-        requiresUserQuestion: tool.metadata?.requiresUserQuestion === true,
-        hiddenFromModel: tool.metadata?.hiddenFromModel === true,
         planMode: this.config.planModeActive?.() === true,
       }) &&
       (options?.toolFilter?.(tool) ?? true);

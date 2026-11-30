@@ -7,7 +7,7 @@ import { ui } from './ui.js';
 import { diffLinesForApproval } from './approval-detail.js';
 import { DIFF_PREVIEW_LINES } from './diff-preview.js';
 import { summarizeVerificationResult } from '../tools/harness-tools.js';
-import { EDIT_TOOL_NAME_SET, EXEC_LIKE_TOOL_NAME_SET } from '../core/tools/tool-catalog.js';
+import { isExecLikeTool, isFileMutationTool } from '../core/tools/tool-classes.js';
 import {
   extractCommandFailurePreview,
   extractCommandOutputPreview,
@@ -37,10 +37,6 @@ import {
   upstreamStallReason,
   type RunProgressTracker,
 } from './run-progress.js';
-
-const CODE_EDIT_TOOLS = new Set([...EDIT_TOOL_NAME_SET, 'move_file']);
-
-const EXEC_LIKE_TOOLS = EXEC_LIKE_TOOL_NAME_SET;
 
 export type CliDetailMode = 'quiet' | 'progress' | 'verbose';
 
@@ -203,7 +199,7 @@ function extractToolCommand(_toolName: string, input: unknown): string | undefin
 }
 
 function extractExecExitCode(toolName: string, result: string | undefined): number | undefined {
-  if (!result || !EXEC_LIKE_TOOLS.has(toolName)) return undefined;
+  if (!result || !isExecLikeTool(toolName)) return undefined;
   const match = result.match(/^Command failed \(exit (\d+)\):/m);
   return match ? Number(match[1]) : undefined;
 }
@@ -708,10 +704,7 @@ export function createCliRunRenderer(options: CliRunRendererOptions = {}) {
             if (summary) {
               targetStr = ` ${ui.dim(`(${summary})`)}`;
             }
-          } else if (
-            typeof event.result === 'string' &&
-            EXEC_LIKE_TOOL_NAME_SET.has(event.toolName)
-          ) {
+          } else if (typeof event.result === 'string' && isExecLikeTool(event.toolName)) {
             if (statusKind === 'fail') {
               const tail = extractCommandFailurePreview(event.result, 1)[0];
               if (tail) {
@@ -783,7 +776,7 @@ export function createCliRunRenderer(options: CliRunRendererOptions = {}) {
           if (
             !event.isError &&
             !event.aborted &&
-            CODE_EDIT_TOOLS.has(event.toolName) &&
+            isFileMutationTool(event.toolName) &&
             toolInput &&
             typeof toolInput === 'object'
           ) {

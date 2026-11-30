@@ -15,7 +15,7 @@
  * outcome vocabulary here.
  */
 import type { MossAgentEvent } from '../core/index.js';
-import { EXEC_LIKE_TOOL_NAME_SET } from '../core/tools/tool-catalog.js';
+import { isExecLikeTool } from '../core/tools/tool-classes.js';
 import {
   createRunCompletionTracker,
   formatOutcomeLine,
@@ -61,8 +61,6 @@ export interface CreateRunProgressTrackerOptions {
   heartbeatMaxGapMs?: number;
   clock?: RunProgressClock;
 }
-
-const EXEC_LIKE = EXEC_LIKE_TOOL_NAME_SET;
 
 function defaultClock(): RunProgressClock {
   return {
@@ -113,7 +111,7 @@ export function summarizeToolTarget(toolName: string, input: Record<string, unkn
       return clip(`${paths[0]} +${paths.length - 1} more`.replace(/\\/g, '/'), 72);
     }
   }
-  if (EXEC_LIKE.has(toolName)) {
+  if (isExecLikeTool(toolName)) {
     const command = pick('command');
     return command ? clip(command, 72) : '';
   }

@@ -18,7 +18,7 @@ import {
   extractCommandOutputPreview,
 } from '../../tools/tool-helpers.js';
 import { summarizeVerificationResult } from '../../tools/harness-tools.js';
-import { EXEC_LIKE_TOOL_NAME_SET } from '../../core/tools/tool-catalog.js';
+import { isExecLikeTool } from '../../core/tools/tool-classes.js';
 
 export interface ToolCompletion {
   /** Headline for the `⎿` row, e.g. `Read 14 lines`. Undefined when redundant. */
@@ -35,7 +35,6 @@ export interface ToolCompletion {
   dropBody?: boolean;
 }
 
-const EXEC_TOOLS = EXEC_LIKE_TOOL_NAME_SET;
 const READ_TOOLS = new Set(['read_file', 'device_file_read']);
 const WRITE_TOOLS = new Set(['write_file', 'device_file_write']);
 const LIST_TOOLS = new Set(['list_directory', 'device_file_list']);
@@ -137,10 +136,10 @@ export function summarizeToolCompletion(
 
   if (isError) {
     // B233: prefer the message line over a stack frame (`at Module._load …`).
-    const execDetail = EXEC_TOOLS.has(toolName) ? execFailureDetail(body) : undefined;
+    const execDetail = isExecLikeTool(toolName) ? execFailureDetail(body) : undefined;
     const lines = execDetail
       ? []
-      : EXEC_TOOLS.has(toolName)
+      : isExecLikeTool(toolName)
         ? extractCommandFailurePreview(body, 1)
         : [];
     const detail = execDetail ?? lines[0] ?? firstLine(body.replace(/^Execution error:\s*/i, ''));
@@ -222,7 +221,7 @@ export function summarizeToolCompletion(
     return { summary: tui('Patched') };
   }
 
-  if (EXEC_TOOLS.has(toolName)) {
+  if (isExecLikeTool(toolName)) {
     // A non-zero exit arrives as a successful tool call whose body begins
     // `exit_code: N`; the compact view must say failed, not "10 lines".
     const failedExit = /^exit_code:\s*(\d+)/m.exec(body);

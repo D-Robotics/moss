@@ -1077,6 +1077,7 @@ export const multiEditTool: Tool = {
   metadata: {
     leanDescription:
       'Apply several edit_file replacements in one all-or-nothing call; prefer for 2+ edits. Not for new files.',
+    hiddenFromModel: true,
     classification: { surgicalEdit: true, fileMutation: true },
     maxResultTokens: 10_000,
     sideEffectClass: 'local_write',

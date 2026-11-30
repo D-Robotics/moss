@@ -12,19 +12,12 @@
  * Plan-only tools (`exit_plan`) are offered only while the interaction mode is
  * `plan`; outside it they stay registered but unreachable from the model.
  */
-import type { ToolContext } from '../tools/tool-types.js';
+import type { Tool, ToolContext } from '../tools/tool-types.js';
 import { deviceTargetConfigured, isDeviceToolName } from '../../device/device-tool-offer.js';
-import { isLegacyAliasToolName, isPlanOnlyToolName } from '../tools/tool-catalog.js';
+import { TASK_DEFERRED_TOOLS } from '../tools/deferred-tool-offer.js';
 
 /** Task ledger. Hidden when taskFlow is false; kept when taskFlow is unset. */
-const TASK_LEDGER_TOOL_NAMES = new Set([
-  'task_define',
-  'task_acceptance',
-  'task_plan_update',
-  'record_evidence',
-  'record_failure',
-  'record_repair',
-]);
+const TASK_LEDGER_TOOL_NAMES = new Set<string>(TASK_DEFERRED_TOOLS);
 
 /**
  * A question is visible when this agent has an asker, a process asker is
@@ -105,29 +98,21 @@ export function unknownHiddenToolNames(
 }
 
 export function toolVisibleForRun(
-  toolName: string,
+  tool: Pick<Tool, 'name' | 'metadata'>,
   options: {
     taskFlow?: boolean;
     deviceConfigured?: boolean;
     userQuestions?: boolean;
-    requiresUserQuestion?: boolean;
     /** True while the interaction mode is `plan` (the mode, not a tool flag). */
     planMode?: boolean;
-    /** Registered but subsumed by a newer tool; never offered to the model. */
-    hiddenFromModel?: boolean;
   } = {}
 ): boolean {
-  // Compatibility aliases stay registered for hosts and old transcripts but are
-  // never offered: each one duplicates a canonical tool the model already has.
-  if (isLegacyAliasToolName(toolName)) return false;
-  if (options.hiddenFromModel === true) return false;
-  if (hiddenToolNames().has(toolName)) return false;
-  // The plan-exit action is part of plan mode, not a global tool: offering it
-  // in normal mode invites a call that cannot open anything.
-  if (isPlanOnlyToolName(toolName) && options.planMode !== true) return false;
+  if (tool.metadata?.hiddenFromModel === true) return false;
+  if (hiddenToolNames().has(tool.name)) return false;
+  if (tool.metadata?.planOnly === true && options.planMode !== true) return false;
   const deviceConfigured = options.deviceConfigured ?? deviceTargetConfigured();
-  if (isDeviceToolName(toolName) && !deviceConfigured) return false;
-  if (options.taskFlow === false && TASK_LEDGER_TOOL_NAMES.has(toolName)) return false;
-  if (options.requiresUserQuestion === true && options.userQuestions === false) return false;
+  if (isDeviceToolName(tool.name) && !deviceConfigured) return false;
+  if (options.taskFlow === false && TASK_LEDGER_TOOL_NAMES.has(tool.name)) return false;
+  if (tool.metadata?.requiresUserQuestion === true && options.userQuestions === false) return false;
   return true;
 }

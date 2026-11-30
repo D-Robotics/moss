@@ -22,7 +22,11 @@
  */
 import type { MossAgentEvent } from '../core/index.js';
 import { listBackgroundProcessSnapshots } from '../core/tools/background-process-registry.js';
-import { EDIT_TOOL_NAME_SET } from '../core/tools/tool-catalog.js';
+import {
+  isExecLikeTool,
+  isFileMutationTool,
+  isSurgicalEditTool,
+} from '../core/tools/tool-classes.js';
 import { parseProtectedPathModMarker } from '../safety/protected-path-snapshot.js';
 import { ExitCode } from './exit-codes.js';
 import path from 'node:path';
@@ -123,7 +127,7 @@ export interface SafetyBlock {
   /**
    * O128 (PM): gate-type refusal. Resolved — removed from the record — when
    * the same file (realpath) is later changed successfully through the
-   * gate's prescribed tools ({@link RESOLVING_TOOLS}). Exec writes never
+   * gate's prescribed tools ({@link resolvesSafetyBlock}). Exec writes never
    * resolve. Safety-type blocks never carry this.
    */
   resolvable?: boolean;
@@ -158,15 +162,10 @@ export interface AssessRunCompletionInput {
   zh?: boolean;
 }
 
-const FILE_WRITE_TOOLS = new Set([
-  'write_file',
-  'edit_file',
-  'multi_edit',
-  'apply_patch',
-  'move_file',
-  'delete_file',
-]);
-const EXEC_TOOLS = new Set(['exec', 'exec_background', 'device_exec']);
+function writesLocalFiles(toolName: string): boolean {
+  // delete_file is a host-only legacy name with no built-in declaration.
+  return toolName === 'delete_file' || isFileMutationTool(toolName);
+}
 const WRITE_LIKE_EXEC =
   /(?:\bnode\s+-e\b|\bsed\s+-i|\bperl\s+-[a-z]*i|>>?\s*[^\s&|]|\btee\b|\bgit\s+(?:apply|am|checkout|restore|mv|rm)\b|\bpatch\b|\b(?:mv|cp|rm|touch|mkdir)\s|\bprettier\b[^|;&]*--write|\beslint\b[^|;&]*--fix|\bnpm\s+run\s+(?:format|lint:fix)\b(?!:check))/;
 
@@ -268,10 +267,11 @@ const BLOCK_LABEL: Record<SafetyBlockKind, { en: string; zh: string }> = {
  * pick the label and to drop non-safety guards (tool budget, read dedupe).
  */
 /** O128: which successful tools resolve each gate-type block. Exec never does. */
-const RESOLVING_TOOLS: Partial<Record<SafetyBlockKind, Set<string>>> = {
-  'partial-read': new Set(EDIT_TOOL_NAME_SET),
-  'truncated-write': new Set(['edit_file', 'multi_edit', 'apply_patch']),
-};
+function resolvesSafetyBlock(kind: SafetyBlockKind, toolName: string): boolean {
+  if (kind === 'partial-read') return isFileMutationTool(toolName);
+  if (kind === 'truncated-write') return isSurgicalEditTool(toolName);
+  return false;
+}
 
 function gatePathKey(raw: string): string {
   return canonicalPath(path.resolve(process.cwd(), raw));
@@ -307,7 +307,7 @@ export function classifySafetyBlock(
   // O97: edit refused because only a partial window was read (edit tools
   // return this as a plain error; the file is untouched).
   if (
-    FILE_WRITE_TOOLS.has(toolName) &&
+    writesLocalFiles(toolName) &&
     /^\s*(?:Error:\s*)?You only read a partial window of /.test(head)
   ) {
     return make('partial-read', filePath ?? step, gatePathExtra(filePath));
@@ -389,7 +389,7 @@ export function noteRunCompletionEvent(tracker: RunCompletionTracker, event: Mos
   tracker.pending.delete(event.toolCallId);
   const input = started?.input ?? {};
   const toolName = started?.toolName ?? event.toolName;
-  const failed = event.isError || (EXEC_TOOLS.has(toolName) && execFailed(event.result));
+  const failed = event.isError || (isExecLikeTool(toolName) && execFailed(event.result));
   // O121: every safety / approval refusal goes into the block record.
   const block = classifySafetyBlock(toolName, input, event.result, event.outcome);
   if (block?.kind === 'loop-guard') {
@@ -407,12 +407,7 @@ export function noteRunCompletionEvent(tracker: RunCompletionTracker, event: Mos
     const keys = new Set(rawMutationPaths(toolName, input).map(gatePathKey));
     tracker.safetyBlocks = tracker.safetyBlocks.filter(
       (b) =>
-        !(
-          b.resolvable &&
-          b.pathKey &&
-          keys.has(b.pathKey) &&
-          RESOLVING_TOOLS[b.kind]?.has(toolName)
-        )
+        !(b.resolvable && b.pathKey && keys.has(b.pathKey) && resolvesSafetyBlock(b.kind, toolName))
     );
   }
   if (failed || block) {
@@ -428,10 +423,10 @@ export function noteRunCompletionEvent(tracker: RunCompletionTracker, event: Mos
     }
   }
 
-  if (FILE_WRITE_TOOLS.has(toolName) && !failed) tracker.wroteFiles = true;
+  if (writesLocalFiles(toolName) && !failed) tracker.wroteFiles = true;
   if (toolName === 'run_tests')
     tracker.checks.set('test', { command: 'run_tests', passed: !failed });
-  if (EXEC_TOOLS.has(toolName) && typeof input.command === 'string') {
+  if (isExecLikeTool(toolName) && typeof input.command === 'string') {
     const command = input.command;
     if (!failed && WRITE_LIKE_EXEC.test(command)) tracker.wroteFiles = true;
     for (const check of checksForCommand(command)) {

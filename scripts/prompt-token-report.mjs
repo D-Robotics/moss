@@ -111,12 +111,11 @@ function declarationsFor(taskFlow) {
   const offered = agent.tools.getAll().filter(
     (tool) =>
       !isDeferredToolName(tool.name) &&
-      toolVisibleForRun(tool.name, {
+      toolVisibleForRun(tool, {
         ...(taskFlow === undefined ? {} : { taskFlow }),
         deviceConfigured: false,
         // Interactive chat has the TUI asker. Headless `-p` (taskFlow unset) does not.
         userQuestions: taskFlow === false,
-        requiresUserQuestion: tool.metadata?.requiresUserQuestion === true,
       })
   );
   return buildProviderToolDeclarations(offered).map((tool) => ({

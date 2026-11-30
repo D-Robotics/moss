@@ -14,24 +14,8 @@
  * register them, and dropping the classification for those names would make
  * loop-guard treat them as generic on the day they appear.
  */
-import type { Tool } from './tool-types.js';
-
-export interface ToolClassification {
-  /** Not counted against a host's single-tool limit (reads, edits). */
-  singleCallExempt?: boolean;
-  /** A discovery/observation probe: takes the discovery failure limit when a host sets one. */
-  discovery?: boolean;
-  /** Reads a workspace file, using path or file_path, with optional offset/limit. */
-  fileRead?: boolean;
-  /** Surgical edit whose per-path failures take the edit failure limit when a host sets one. */
-  surgicalEdit?: boolean;
-  /** Shell tool whose non-zero exit is a verification result, not a tool failure. */
-  verifyShell?: boolean;
-  /** Edit/write tool that can lock a path after a partial-read refusal. */
-  fileMutation?: boolean;
-  /** Carries a shell command string (same-command failure tracking). */
-  shellCommand?: boolean;
-}
+import type { Tool, ToolClassification } from './tool-types.js';
+export type { ToolClassification } from './tool-types.js';
 
 /**
  * Names this build does not register but an optional provider might (MCP
@@ -81,6 +65,17 @@ const EMPTY: ToolClassification = {};
 const declared = new Map<string, ToolClassification>();
 const optionalDiscovery = new Set(OPTIONAL_DISCOVERY_TOOL_NAMES);
 const optionalShell = new Set(OPTIONAL_SHELL_TOOL_NAMES);
+/** Name-only renderers and old transcripts can run before registration. */
+const PRE_REGISTRATION_CLASSIFICATIONS: Readonly<Record<string, ToolClassification>> = {
+  exec: { verifyShell: true, shellCommand: true, execLike: true },
+  exec_background: { shellCommand: true, execLike: true },
+  device_exec: { execLike: true },
+  edit_file: { singleCallExempt: true, surgicalEdit: true, fileMutation: true },
+  multi_edit: { surgicalEdit: true, fileMutation: true },
+  apply_patch: { singleCallExempt: true, surgicalEdit: true, fileMutation: true },
+  write_file: { singleCallExempt: true, fileMutation: true },
+  move_file: { singleCallExempt: true, fileMutation: true },
+};
 
 /** Install declarations from the registered tools. Idempotent. */
 export function installToolClassifications(tools: readonly Tool[]): void {
@@ -94,6 +89,8 @@ export function installToolClassifications(tools: readonly Tool[]): void {
 export function toolClassification(name: string): ToolClassification {
   const own = declared.get(name);
   if (own) return own;
+  const preRegistration = PRE_REGISTRATION_CLASSIFICATIONS[name];
+  if (preRegistration) return preRegistration;
   if (optionalDiscovery.has(name)) return { discovery: true };
   if (optionalShell.has(name)) return { shellCommand: true };
   return EMPTY;
@@ -125,4 +122,8 @@ export function isFileReadTool(name: string): boolean {
 
 export function isShellCommandTool(name: string): boolean {
   return toolClassification(name).shellCommand === true;
+}
+
+export function isExecLikeTool(name: string): boolean {
+  return toolClassification(name).execLike === true;
 }

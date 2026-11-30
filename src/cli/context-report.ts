@@ -248,11 +248,10 @@ export async function buildFreshSessionContextReport(
   const offered = agent.tools.getAll().filter(
     (tool) =>
       !isDeferredToolName(tool.name, deferredGroups) &&
-      toolVisibleForRun(tool.name, {
+      toolVisibleForRun(tool, {
         ...(options.taskFlow === undefined ? {} : { taskFlow: options.taskFlow }),
         deviceConfigured,
         userQuestions,
-        requiresUserQuestion: tool.metadata?.requiresUserQuestion === true,
       })
   );
   const declarations = buildProviderToolDeclarations(offered, {

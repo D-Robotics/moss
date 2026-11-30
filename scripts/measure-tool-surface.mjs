@@ -44,13 +44,11 @@ const scenarios = [
 ];
 
 function visible(tool, options) {
-  return toolVisibleForRun(tool.name, {
+  return toolVisibleForRun(tool, {
     taskFlow: options.taskFlow,
     planMode: options.planMode,
     userQuestions: options.userQuestions,
     deviceConfigured: options.deviceConfigured,
-    requiresUserQuestion: tool.metadata?.requiresUserQuestion === true,
-    hiddenFromModel: tool.metadata?.hiddenFromModel === true,
   });
 }
 
