@@ -121,17 +121,15 @@ import {
 import { MossAgent } from '../core/agent/moss-agent.js';
 import { JsonlSessionStore } from '../core/session/jsonl-session-store.js';
 import { VersionedSessionStore } from '../core/session/versioned-session-store.js';
+import { resolveContextEngine } from '../core/session/context-engine.js';
 import { registerFileBasedTools } from '../tools/file-based-tools.js';
 import { sanitizeSecrets } from '../safety/secret-sanitizer.js';
-import { loadMcpConfigs } from './mcp-config.js';
 import {
+  effectiveMcpConfigs,
   formatMcpStartupLine,
   formatMcpStatusLine,
-  rdkDocsAutoConnectEnabled,
   readRdkDocsFlag,
-  resolveRdkDocsPackage,
   shouldEagerWarmRdkDocs,
-  withBuiltinRdkDocs,
 } from './rdk-docs-mcp.js';
 import { McpToolRegistry, buildMcpStableIndex } from '../core/mcp/registry.js';
 import { RDK_DOCS_SERVER_NAME, rdkDocsKnowledgeLayer } from '../core/mcp/rdk-docs.js';
@@ -566,11 +564,15 @@ export async function runCli(): Promise<void> {
   // gate: "needs a model configuration" was the wrong message for that case.
   // Reuse this store instance later (L489) instead of creating a second one.
   const versionedContextPath = path.join(runtimeDir, 'runtime', 'context.sqlite');
-  const useVersionedContext =
-    process.env.MOSS_VERSIONED_CONTEXT === '1' || fs.existsSync(versionedContextPath);
+  const contextEngine = resolveContextEngine({
+    env: process.env,
+    versionedStoreExists: fs.existsSync(versionedContextPath),
+  });
   const createSessionStore = () => {
     const legacy = new JsonlSessionStore({ dir: workspacePathMigration.paths.sessionsDir });
-    return useVersionedContext ? new VersionedSessionStore(versionedContextPath, legacy) : legacy;
+    return contextEngine === 'versioned'
+      ? new VersionedSessionStore(versionedContextPath, legacy)
+      : legacy;
   };
   let earlySessionStore: ReturnType<typeof createSessionStore> | undefined;
   if (parsedArgs.command === 'resume' || parsedArgs.command === 'fork') {
@@ -971,7 +973,7 @@ export async function runCli(): Promise<void> {
     ...createJevIntentRuntime(envBeforeDotenv),
     llmProvider: cliLlmProvider,
     sessionStore,
-    ...(useVersionedContext ? { taskIntent: true } : {}),
+    ...(contextEngine === 'versioned' ? { taskIntent: true } : {}),
     model,
     usingBundledDefault: resolvedConfig.usingBundledDefault,
     workspaceDir: workspace,
@@ -1184,24 +1186,14 @@ export async function runCli(): Promise<void> {
     });
     if (promptLayersDebugEnabled()) console.error(`[prompt]\n${promptLayers.formatReport()}`);
   };
-  const builtinRdkDocsEnabled = rdkDocsAutoConnectEnabled({
+  const mcpConfigs = effectiveMcpConfigs({
+    workspaceDir: workspace,
+    configDir,
     env: process.env,
     rdkDocs: readRdkDocsFlag(loadedConfig.config.rdkDocs),
-    workspaceDir: workspace,
+    onWarning: (warning) => console.error(warning),
+    loadOptions: projectCapabilities.mcp,
   });
-  const mcpConfigs = withBuiltinRdkDocs(
-    loadMcpConfigs(
-      workspace,
-      configDir,
-      process.env,
-      (warning) => console.error(warning),
-      projectCapabilities.mcp
-    ),
-    builtinRdkDocsEnabled,
-    builtinRdkDocsEnabled
-      ? resolveRdkDocsPackage(loadedConfig.config.rdkDocs, envBeforeDotenv)
-      : undefined
-  );
   if (mcpConfigs.length > 0) {
     // Present whenever the search tools are registered, including `moss -p`
     // which starts before the handshake. No counts: those change on connect.

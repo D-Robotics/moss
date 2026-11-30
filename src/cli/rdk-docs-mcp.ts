@@ -15,7 +15,7 @@ import {
 import type { McpServerConfig } from '../core/mcp/types.js';
 import { ErrorCode, throwMoss } from '../errors.js';
 import { tui } from './tui/copy.js';
-import { loadMcpConfigs } from './mcp-config.js';
+import { loadMcpConfigs, type LoadMcpConfigOptions } from './mcp-config.js';
 
 export interface RdkDocsConfigValue {
   enabled?: boolean;
@@ -75,10 +75,20 @@ export function effectiveMcpConfigs(input: {
   configDir: string;
   env?: NodeJS.ProcessEnv;
   rdkDocs?: unknown;
+  /** Where mcp.json parse warnings go; the run logs them, listing does not. */
+  onWarning?: (message: string) => void;
+  /** Project trust decides whether workspace mcp.json and .mcp.json are read. */
+  loadOptions?: LoadMcpConfigOptions;
 }): McpServerConfig[] {
   const env = input.env ?? process.env;
   const rdkDocs = readRdkDocsFlag(input.rdkDocs);
-  const loaded = loadMcpConfigs(input.workspaceDir, input.configDir, env);
+  const loaded = loadMcpConfigs(
+    input.workspaceDir,
+    input.configDir,
+    env,
+    input.onWarning,
+    input.loadOptions
+  );
   if (rdkDocsOptOut(env, rdkDocs)) return loaded;
   if (rdkDocsAutoConnectEnabled({ env, rdkDocs, workspaceDir: input.workspaceDir })) {
     return withBuiltinRdkDocs(loaded, true, resolveRdkDocsPackage(input.rdkDocs, env));
