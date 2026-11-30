@@ -13,7 +13,7 @@
  * `plan`; outside it they stay registered but unreachable from the model.
  */
 import type { Tool, ToolContext } from '../tools/tool-types.js';
-import { deviceTargetConfigured, isDeviceToolName } from '../../device/device-tool-offer.js';
+import { deviceTargetConfigured, isDeviceToolName } from '@rdk-moss/device/device-tool-offer.js';
 import { TASK_DEFERRED_TOOLS } from '../tools/deferred-tool-offer.js';
 
 /** Task ledger. Hidden when taskFlow is false; kept when taskFlow is unset. */

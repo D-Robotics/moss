@@ -10,7 +10,7 @@ import {
   loadDeviceRegistry,
   saveDeviceRegistry,
   registryIsCredentialSafe,
-} from '../device/device-registry-file.js';
+} from '@rdk-moss/device/device-registry-file.js';
 
 const DEVICE_NAME_RE = /^[a-z0-9][a-z0-9._-]*$/i;
 
@@ -105,8 +105,8 @@ function fleetProbes(): Record<string, FleetCliProbe> {
       needsPath: false,
       async run(conn, target, signal) {
         const { INFO_PROBE_SCRIPT, parseInfoProbe, formatInfoSnapshot } =
-          await import('../device/observation.js');
-        const { formatDeviceTarget } = await import('../device/device-target.js');
+          await import('@rdk-moss/device/observation.js');
+        const { formatDeviceTarget } = await import('@rdk-moss/device/device-target.js');
         const res = await conn.exec(INFO_PROBE_SCRIPT, {
           timeoutMs: 15_000,
           ...(signal ? { signal } : {}),
@@ -119,8 +119,8 @@ function fleetProbes(): Record<string, FleetCliProbe> {
       needsPath: false,
       async run(conn, target, signal) {
         const { PROCESSES_PROBE_SCRIPT, parseProcessesProbe, formatProcessList } =
-          await import('../device/observation.js');
-        const { formatDeviceTarget } = await import('../device/device-target.js');
+          await import('@rdk-moss/device/observation.js');
+        const { formatDeviceTarget } = await import('@rdk-moss/device/device-target.js');
         const res = await conn.exec(PROCESSES_PROBE_SCRIPT, {
           timeoutMs: 15_000,
           ...(signal ? { signal } : {}),
@@ -136,8 +136,8 @@ function fleetProbes(): Record<string, FleetCliProbe> {
       needsPath: false,
       async run(conn, target, signal) {
         const { RESOURCES_PROBE_SCRIPT, parseResourcesProbe, formatResourceSnapshot } =
-          await import('../device/observation.js');
-        const { formatDeviceTarget } = await import('../device/device-target.js');
+          await import('@rdk-moss/device/observation.js');
+        const { formatDeviceTarget } = await import('@rdk-moss/device/device-target.js');
         const res = await conn.exec(RESOURCES_PROBE_SCRIPT, {
           timeoutMs: 15_000,
           ...(signal ? { signal } : {}),
@@ -153,7 +153,7 @@ function fleetProbes(): Record<string, FleetCliProbe> {
       needsPath: false,
       async run(conn, target, signal) {
         const { TEMPERATURE_PROBE_SCRIPT, parseTemperatureProbe, formatTemperatureSnapshot } =
-          await import('../device/observation.js');
+          await import('@rdk-moss/device/observation.js');
         const res = await conn.exec(TEMPERATURE_PROBE_SCRIPT, {
           timeoutMs: 15_000,
           ...(signal ? { signal } : {}),
@@ -166,8 +166,8 @@ function fleetProbes(): Record<string, FleetCliProbe> {
       needsPath: false,
       async run(conn, target, signal) {
         const { ROBOTICS_PROBE_SCRIPT, parseRoboticsProbe, formatRoboticsSnapshot } =
-          await import('../device/observation.js');
-        const { formatDeviceTarget } = await import('../device/device-target.js');
+          await import('@rdk-moss/device/observation.js');
+        const { formatDeviceTarget } = await import('@rdk-moss/device/device-target.js');
         const res = await conn.exec(ROBOTICS_PROBE_SCRIPT, {
           timeoutMs: 15_000,
           ...(signal ? { signal } : {}),
@@ -183,8 +183,8 @@ function fleetProbes(): Record<string, FleetCliProbe> {
       needsPath: false,
       async run(conn, target, signal) {
         const { NETWORK_PROBE_SCRIPT, parseNetworkProbe, formatNetworkSnapshot } =
-          await import('../device/observation.js');
-        const { formatDeviceTarget } = await import('../device/device-target.js');
+          await import('@rdk-moss/device/observation.js');
+        const { formatDeviceTarget } = await import('@rdk-moss/device/device-target.js');
         const res = await conn.exec(NETWORK_PROBE_SCRIPT, {
           timeoutMs: 15_000,
           ...(signal ? { signal } : {}),
@@ -200,8 +200,8 @@ function fleetProbes(): Record<string, FleetCliProbe> {
       needsPath: false,
       async run(conn, target, signal) {
         const { CAMERAS_PROBE_SCRIPT, parseCamerasProbe, formatCamerasSnapshot } =
-          await import('../device/observation.js');
-        const { formatDeviceTarget } = await import('../device/device-target.js');
+          await import('@rdk-moss/device/observation.js');
+        const { formatDeviceTarget } = await import('@rdk-moss/device/device-target.js');
         const res = await conn.exec(CAMERAS_PROBE_SCRIPT, {
           timeoutMs: 15_000,
           ...(signal ? { signal } : {}),
@@ -496,7 +496,7 @@ export async function runDeviceCommand(argv: string[], ctx: DeviceCommandContext
   if (sub === 'test') {
     const id = argv[1];
     const { resolveDefaultDeviceTarget, formatDeviceTarget } =
-      await import('../device/device-target.js');
+      await import('@rdk-moss/device/device-target.js');
     const target =
       id !== undefined
         ? loadDeviceRegistry(ctx.workspaceDir).find((device) => device.deviceId === id)
@@ -514,8 +514,8 @@ export async function runDeviceCommand(argv: string[], ctx: DeviceCommandContext
         ? `正在连接 ${formatDeviceTarget(target)}（${target.kind}）…`
         : `Connecting to ${formatDeviceTarget(target)} (${target.kind})…`
     );
-    const { getDeviceConnection } = await import('../device/device-registry.js');
-    const { INFO_PROBE_SCRIPT } = await import('../device/observation.js');
+    const { getDeviceConnection } = await import('@rdk-moss/device/device-registry.js');
+    const { INFO_PROBE_SCRIPT } = await import('@rdk-moss/device/observation.js');
     try {
       const conn = await getDeviceConnection(target);
       const probe = await conn.exec(INFO_PROBE_SCRIPT, { timeoutMs: 15_000 });
@@ -642,7 +642,7 @@ export async function runDeviceCommand(argv: string[], ctx: DeviceCommandContext
       return 2;
     }
 
-    const { resolveDeviceTargets } = await import('../device/device-target.js');
+    const { resolveDeviceTargets } = await import('@rdk-moss/device/device-target.js');
     const selection = resolveDeviceTargets(deviceIds, { workspaceDir: ctx.workspaceDir });
     if (selection.missing.length > 0) {
       err(
@@ -653,7 +653,7 @@ export async function runDeviceCommand(argv: string[], ctx: DeviceCommandContext
       return 1;
     }
 
-    const { runFleetReadonly } = await import('../device/fleet-readonly.js');
+    const { runFleetReadonly } = await import('@rdk-moss/device/fleet-readonly.js');
     const result = await runFleetReadonly(
       selection.targets,
       (conn, target, signal) => probeDef.run(conn, target, signal, pathArg),

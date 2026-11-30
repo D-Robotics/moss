@@ -126,19 +126,19 @@ export {
   configureDefaultDeviceTarget,
   resolveDefaultDeviceTarget,
   formatDeviceTarget,
-} from './device/device-target.js';
+} from '@rdk-moss/device/device-target.js';
 export {
   getDeviceConnection,
   disconnectAllDevices,
   listDeviceConnections,
-} from './device/device-registry.js';
+} from '@rdk-moss/device/device-registry.js';
 export {
   runDeployment,
   appendDeploymentRecord,
   listDeploymentRecords,
   formatDeploymentRecord,
-} from './device/deployment.js';
-export { SshDeviceConnection } from './device/ssh-device-connection.js';
+} from '@rdk-moss/device/deployment.js';
+export { SshDeviceConnection } from '@rdk-moss/device/ssh-device-connection.js';
 
 export {
   backgroundExecTools,

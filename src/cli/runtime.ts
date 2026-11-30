@@ -133,7 +133,7 @@ import {
 } from './rdk-docs-mcp.js';
 import { McpToolRegistry, buildMcpStableIndex } from '../core/mcp/registry.js';
 import { RDK_DOCS_SERVER_NAME, rdkDocsKnowledgeLayer } from '../core/mcp/rdk-docs.js';
-import { CONFIGURED_DEVICE_PROMPT } from '../device/device-probe-prompt.js';
+import { CONFIGURED_DEVICE_PROMPT } from '@rdk-moss/device/device-probe-prompt.js';
 import { createWebSearchTool } from '../tools/web-search.js';
 import { createWebFetchTool } from '../tools/web-fetch.js';
 import {
@@ -185,7 +185,7 @@ import {
   configureDeviceWorkspace,
   projectDeviceHostWithholdsPassword,
   resolveDefaultDeviceTarget,
-} from '../device/device-target.js';
+} from '@rdk-moss/device/device-target.js';
 import { buildRuntimeCapabilitiesPrompt } from '../context/runtime-capabilities.js';
 import { getEffectiveContextWindowTokens } from '../context/window-economics.js';
 import { resolveModelOutputBudget } from '../core/loop/output-limit.js';
@@ -1128,8 +1128,8 @@ export async function runCli(): Promise<void> {
       ...(loadedConfig.ignoredProjectRouting ?? []),
       ...(loadedConfig.droppedProjectPermissions ?? []),
       ...startup.ignoredRoutingEnv,
-      ...((await import('../device/device-registry-file.js')).loadDeviceRegistry(workspace).length >
-      0
+      ...((await import('@rdk-moss/device/device-registry-file.js')).loadDeviceRegistry(workspace)
+        .length > 0
         ? ['.moss/devices.json']
         : []),
       ...(summary ? [summary] : []),
@@ -2121,7 +2121,7 @@ export async function runCli(): Promise<void> {
       }
       await agent.close();
       if (sessionStore instanceof VersionedSessionStore) sessionStore.close();
-      await (await import('../device/device-registry.js')).disconnectAllDevices();
+      await (await import('@rdk-moss/device/device-registry.js')).disconnectAllDevices();
     } finally {
       // Shut MCP server connections (stdio children) down after the agent is
       // done — closeAll absorbs per-server errors internally.

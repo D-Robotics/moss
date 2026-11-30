@@ -47,7 +47,7 @@ import {
 import type { GoalRunFailure } from './task-list.js';
 import { persistedAcceptanceCommand } from '../core/task/acceptance-authority.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
-import { resolveDefaultDeviceTarget } from '../device/device-target.js';
+import { resolveDefaultDeviceTarget } from '@rdk-moss/device/device-target.js';
 import { isResumableTaskPhase, latestTaskFailureDetail } from '@rdk-moss/contracts/task-runtime.js';
 import type {
   TaskEvent,

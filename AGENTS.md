@@ -11,7 +11,7 @@ Node ≥ 22.19.0，运行于 Linux / macOS / Windows。
 核心能力（也是唯一应当存在的范围）：agent loop、工具框架（`src/tools/`）、上下文管理
 （`src/context/`）、provider（`packages/ai/src/provider/`）、安全（`packages/foundation/src/safety/`）、会话
 （`src/core/session/`）、子代理（`src/core/subagent/`）与 CLI（`src/cli/`、`src/cli-main.ts`）、
-设备抽象（`src/device/` + `packages/contracts/src/device.ts` + `src/tools/device-tools.ts`，SSH 连 RDK /
+设备抽象（`packages/device/src/` + `packages/contracts/src/device.ts` + `src/tools/device-tools.ts`，SSH 连 RDK /
 Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→Physical Acceptance）。
 共享契约在 `packages/contracts/src/`（npm workspace 包 `@rdk-moss/contracts`，私有，随主包打包发布）；
 错误、日志、通用工具与安全分类在 `packages/foundation/src/`（`@rdk-moss/foundation`）。
@@ -96,7 +96,7 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 | MossAgent / 配置 / 事件                                  | `src/core/agent/`                                                                                                                    |
 | 工具注册与执行管线                                       | `src/tools/builtin.ts`、`src/core/tools/`                                                                                            |
 | 内置工具实现                                             | `src/tools/*.ts`（`read_pdf` 在 `src/tools/read-pdf.ts`，仅 Node 内置；`diagnostics` 在 `src/tools/diagnostics.ts`）                 |
-| 设备契约 / SSH 连接 / 观测解析                           | `packages/contracts/src/device.ts`、`src/device/`、`src/tools/device-tools.ts`                                                       |
+| 设备契约 / SSH 连接 / 观测解析                           | `packages/contracts/src/device.ts`、`packages/device/src/`、`src/tools/device-tools.ts`                                              |
 | 上下文 / 压缩 / token                                    | `src/context/`                                                                                                                       |
 | LLM provider / LLM 端口                                  | `packages/ai/src/provider/`、`packages/ai/src/llm/`（`@rdk-moss/ai`）                                                                |
 | CLI / REPL / 命令                                        | `src/cli/`、`src/cli-main.ts`                                                                                                        |
@@ -116,7 +116,7 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 | 契约（prompt、soul、async-task）                         | `packages/contracts/src/`（`@rdk-moss/contracts`）                                                                                   |
 | 错误 / 日志                                              | `packages/foundation/src/errors.ts`、`packages/foundation/src/logger.ts`                                                             |
 
-**分层规则**：依赖只能指向内层（@rdk-moss/contracts → @rdk-moss/foundation → @rdk-moss/ai → context/device → core → tools → cli）。ESLint `moss/boundary-*` 规则（`eslint.config.mjs`）强制执行——新增 import 前先看边界规则，不要申请豁免除非是新的合法端口。
+**分层规则**：依赖只能指向内层（@rdk-moss/contracts → @rdk-moss/foundation → @rdk-moss/ai → @rdk-moss/device → context → core → tools → cli）。ESLint `moss/boundary-*` 规则（`eslint.config.mjs`）强制执行——新增 import 前先看边界规则，不要申请豁免除非是新的合法端口。
 
 ## 设备子系统（robotics closed loop P0）
 
@@ -135,7 +135,7 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
   只信任提示写明的命令范围。deny 规则在任何模式下都赢。分类器在 `packages/foundation/src/safety/device-risk.ts`。
   工具名已被 subagent scope、截断预算、loop-guard 等按保留名引用，改名等于破坏契约。
 - `device_exec` 默认跑在**每设备一个持久 shell**（`SshDeviceConnection.execPersistent`，无 PTY；帧协议在
-  `src/device/shell-protocol.ts`：`eval '<cmd>' 2>&1` + `<sentinel><exit>` 行，`eval` 让非交互 bash 遇到语法错误只返回 2
+  `packages/device/src/shell-protocol.ts`：`eval '<cmd>' 2>&1` + `<sentinel><exit>` 行，`eval` 让非交互 bash 遇到语法错误只返回 2
   而不是退出；`cd`/`export`/`source` 跨调用保留；打开时自动 source 一次 `/opt/tros/humble/setup.bash`（找不到就不 source），
   首个结果尾部带 `[ROS_ENV_SOURCED …]`；超时即拆 shell 重建，状态归零）。`persistent:false` 走一次性 exec。
   `device_sync` 把本地工作区（默认排除 build/install/log/.git/node_modules 等）按 路径+size 增量打成一条 tar 流上传到板端

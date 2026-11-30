@@ -10,18 +10,21 @@ import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import { classifyDeviceOperation } from '@rdk-moss/foundation/safety/device-risk.js';
 import { permitDeviceOperation } from '@rdk-moss/foundation/safety/device-trust.js';
 import type { Tool } from '../core/tools/tool-types.js';
-import { getDeviceConnection } from '../device/device-registry.js';
+import { getDeviceConnection } from '@rdk-moss/device/device-registry.js';
 import {
   appendDeploymentRecord,
   formatDeploymentRecord,
   runDeployment,
-} from '../device/deployment.js';
-import { DEVICE_CREDENTIAL_RULE, DEVICE_PROBE_FIRST } from '../device/device-probe-prompt.js';
+} from '@rdk-moss/device/deployment.js';
+import {
+  DEVICE_CREDENTIAL_RULE,
+  DEVICE_PROBE_FIRST,
+} from '@rdk-moss/device/device-probe-prompt.js';
 import {
   formatDeviceTarget,
   missingTargetHelp,
   resolveDefaultDeviceTarget,
-} from '../device/device-target.js';
+} from '@rdk-moss/device/device-target.js';
 import {
   DEFAULT_SYNC_EXCLUDES,
   formatBytes,
@@ -31,7 +34,7 @@ import {
   planWorkspaceSync,
   remoteFileListingCommand,
   shellQuote as syncShellQuote,
-} from '../device/workspace-sync.js';
+} from '@rdk-moss/device/workspace-sync.js';
 import {
   INFO_PROBE_SCRIPT,
   PROCESSES_PROBE_SCRIPT,
@@ -54,7 +57,7 @@ import {
   parseTemperatureProbe,
   parseNetworkProbe,
   parseCamerasProbe,
-} from '../device/observation.js';
+} from '@rdk-moss/device/observation.js';
 import { EXEC_DEFAULT_TIMEOUT_MS, looksBinary, safePath } from './tool-helpers.js';
 import { createDeviceExecutionAdapter, formatCommandResult } from './execution-adapter.js';
 import { findLatestLiveTaskSnapshot, tryAppendTaskEvent } from '../core/task/task-store.js';

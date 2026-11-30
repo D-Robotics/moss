@@ -90,7 +90,7 @@ import {
   setSessionUiLanguage,
   writeUserLanguageSetting,
 } from '../cli-locale.js';
-import { resolveDefaultDeviceTarget } from '../../device/device-target.js';
+import { resolveDefaultDeviceTarget } from '@rdk-moss/device/device-target.js';
 import { setCliApprovalAsker } from '../approval.js';
 import { formatPreviousSessionHint, renderWelcomeContextLines } from '../onboarding.js';
 import { wrapApprovalAsker, wrapApprovalViewAsker } from '../permission-request.js';

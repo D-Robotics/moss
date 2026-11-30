@@ -15,8 +15,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadEnvFile } from '../dist/cli/config.js';
-import { formatDeviceTarget, resolveDefaultDeviceTarget } from '../dist/device/device-target.js';
-import { disconnectAllDevices, getDeviceConnection } from '../dist/device/device-registry.js';
+import {
+  formatDeviceTarget,
+  resolveDefaultDeviceTarget,
+} from '../packages/device/dist/device-target.js';
+import {
+  disconnectAllDevices,
+  getDeviceConnection,
+} from '../packages/device/dist/device-registry.js';
 
 const args = process.argv.slice(2);
 const flagValue = (name) => {

@@ -80,6 +80,7 @@
     "@earendil-works/pi-mcp": "^1.7.0",
     "@rdk-moss/ai": "0.38.0",
     "@rdk-moss/contracts": "0.38.0",
+    "@rdk-moss/device": "0.38.0",
     "@rdk-moss/foundation": "0.38.0",
     "ink": "^7.1.1",
     "micromatch": "^4.0.8",
@@ -122,6 +123,7 @@
   "bundleDependencies": [
     "@rdk-moss/contracts",
     "@rdk-moss/foundation",
-    "@rdk-moss/ai"
+    "@rdk-moss/ai",
+    "@rdk-moss/device"
   ]
 }

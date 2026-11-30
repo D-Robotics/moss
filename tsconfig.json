@@ -18,6 +18,8 @@
       "@rdk-moss/contracts": ["packages/contracts/src/index.ts"],
       "@rdk-moss/contracts/*": ["packages/contracts/src/*"],
       "@rdk-moss/contracts/*.js": ["packages/contracts/src/*.ts"],
+      "@rdk-moss/device/*": ["packages/device/src/*"],
+      "@rdk-moss/device/*.js": ["packages/device/src/*.ts"],
       "@rdk-moss/foundation/*": ["packages/foundation/src/*"],
       "@rdk-moss/foundation/*.js": ["packages/foundation/src/*.ts"]
     }

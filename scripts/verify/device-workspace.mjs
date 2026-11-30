@@ -27,7 +27,7 @@ const {
   makeShellSentinel,
   parseSourcedRosSetup,
   parseShellFrame,
-} = await load('dist/device/shell-protocol.js');
+} = await load('packages/device/dist/shell-protocol.js');
 const {
   DEFAULT_SYNC_EXCLUDES,
   isExcludedRelPath,
@@ -35,8 +35,8 @@ const {
   parseRemoteFileListing,
   planWorkspaceSync,
   remoteFileListingCommand,
-} = await load('dist/device/workspace-sync.js');
-const { DEVICE_TOOL_NAMES } = await load('dist/device/device-tool-offer.js');
+} = await load('packages/device/dist/workspace-sync.js');
+const { DEVICE_TOOL_NAMES } = await load('packages/device/dist/device-tool-offer.js');
 const { deviceTools, deviceExecTool, deviceSyncTool } = await load('dist/tools/device-tools.js');
 const { isReadonlyExecCommand } = await load('dist/cli/approval.js');
 

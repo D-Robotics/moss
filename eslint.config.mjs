@@ -243,17 +243,18 @@ export default tseslint.config(
     },
   },
   {
-    name: 'moss/boundary-device',
-    files: ['src/device/**/*.ts'],
+    name: 'moss/boundary-device-package',
+    // The device package owns the SSH connection and shell protocol. It may
+    // only reach the inner layers; shared types go through contracts.
+    files: ['packages/device/src/**/*.ts'],
     rules: {
       'no-restricted-imports': [
         'error',
         {
           patterns: [
             {
-              regex: '\\.\\./(provider|context|core|tools|cli)/',
-              message:
-                'device 是设备能力层（与 provider/context 同级），不得依赖更外层模块；共享类型走 contracts',
+              regex: '^@rdk-moss/(?!contracts|foundation)',
+              message: 'device 包只依赖 @rdk-moss/contracts 与 @rdk-moss/foundation',
             },
           ],
         },

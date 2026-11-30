@@ -1,6 +1,6 @@
 # Package layout: splitting `src/` into workspace packages
 
-Status: in progress. Decision date 2026-12-01. Units 1 to 4 landed; next is context and device. Goal: make the module
+Status: in progress. Decision date 2026-12-01. Units 1 to 5 landed; next is context. Goal: make the module
 boundaries real (structural, not only ESLint rules) without changing what users
 install.
 

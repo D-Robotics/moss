@@ -17,9 +17,10 @@
  */
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { distResolve } from './verify/lib/dist-resolve.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
-const load = async (relative) => import(pathToFileURL(path.join(root, 'dist', relative)).href);
+const load = async (relative) => import(pathToFileURL(distResolve(root, relative)).href);
 
 const { builtinTools } = await load('tools/builtin.js');
 const { toolVisibleForRun } = await load('core/agent/session-tool-offer.js');

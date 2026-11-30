@@ -11,7 +11,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { DeploymentRecord } from '@rdk-moss/contracts/deployment.js';
 import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
 import type { AcceptanceVerdict, TaskContract } from '@rdk-moss/contracts/task.js';
-import { listDeploymentRecords } from '../../device/deployment.js';
+import { listDeploymentRecords } from '@rdk-moss/device/deployment.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import { ensureMossRuntimeGitignore } from '@rdk-moss/foundation/utils/workspace-paths.js';

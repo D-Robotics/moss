@@ -697,7 +697,7 @@ export const COMMANDS: Record<string, CommandConfig> = {
         process.exitCode = ExitCode.USAGE;
         return;
       }
-      const { disconnectAllDevices } = await import('../device/device-registry.js');
+      const { disconnectAllDevices } = await import('@rdk-moss/device/device-registry.js');
       let code = 0;
       try {
         code = await runDeviceCommand(ctx.commandArgs, {
