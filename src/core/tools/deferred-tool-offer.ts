@@ -46,12 +46,18 @@ function invalidGroups(message: string): MossError {
   return new MossError({ code: ErrorCode.USER_INPUT_INVALID, message });
 }
 
-function normalizeDeferredToolGroups(groups: DeferredToolGroups): DeferredToolGroups {
+export function normalizeDeferredToolGroups(
+  groups: DeferredToolGroups = DEFAULT_DEFERRED_TOOL_GROUPS
+): DeferredToolGroups {
+  if (groups === DEFAULT_DEFERRED_TOOL_GROUPS) return groups;
   const normalized: Record<string, readonly string[]> = {};
   const owners = new Map<string, string>();
   for (const [rawGroup, rawNames] of Object.entries(groups)) {
     const group = rawGroup.trim();
     if (!group) throw invalidGroups('Deferred tool group names must not be empty');
+    if (normalized[group]) {
+      throw invalidGroups(`Deferred tool group "${group}" is declared more than once`);
+    }
     const names = rawNames.map((name) => {
       const trimmed = name.trim();
       if (!trimmed) throw invalidGroups(`Deferred tool group "${group}" has an empty tool name`);
@@ -103,12 +109,13 @@ export class DeferredToolOffer {
   ) {
     this.groups = normalizeDeferredToolGroups(groups);
     for (const group of options.revealOnStart ?? []) {
-      if (!this.groupNames().includes(group)) {
+      const name = group.trim();
+      if (!this.groupNames().includes(name)) {
         throw invalidGroups(
-          `Error: unknown tool group "${group}". Groups: ${this.groupNames().join(', ')}.`
+          `Error: unknown tool group "${name}". Groups: ${this.groupNames().join(', ')}.`
         );
       }
-      this.reveal(group);
+      this.reveal(name);
     }
   }
 

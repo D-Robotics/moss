@@ -2,6 +2,7 @@ import {
   DEFAULT_DEFERRED_TOOL_GROUPS,
   TOOL_SEARCH_NAME,
   deferredToolGroupNames,
+  normalizeDeferredToolGroups,
   type DeferredToolGroups,
 } from '../core/tools/deferred-tool-offer.js';
 import type { Tool } from '../core/tools/tool-types.js';
@@ -31,8 +32,9 @@ function groupUsage(groups: DeferredToolGroups): string {
 export function createToolSearchTool(
   groups: DeferredToolGroups = DEFAULT_DEFERRED_TOOL_GROUPS
 ): Tool {
-  const names = deferredToolGroupNames(groups);
-  const usage = groupUsage(groups);
+  const registry = normalizeDeferredToolGroups(groups);
+  const names = deferredToolGroupNames(registry);
+  const usage = groupUsage(registry);
   const customLean = `Load deferred tool schemas. Groups: ${usage}. Not for tools already declared.`;
   const namedGroupsLean = `Load deferred tool schemas. Groups: ${names.join(', ')}. Not for tools already declared.`;
   const leanDescription =
@@ -70,7 +72,7 @@ export function createToolSearchTool(
       }
       const requested = typeof input.group === 'string' ? input.group.trim() : '';
       const query = typeof input.query === 'string' ? input.query.trim() : '';
-      const group = requested || groupFromQuery(query, groups) || '';
+      const group = requested || groupFromQuery(query, registry) || '';
       if (!group) {
         return (
           `Error: pass group to load deferred tools. Groups: ${usage}.` +

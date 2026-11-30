@@ -18,7 +18,10 @@ import { toolVisibleForRun } from '../core/agent/session-tool-offer.js';
 import { InMemorySessionStore } from '../core/session/session.js';
 import { buildProviderToolDeclarations } from '../core/loop/agent-loop-context-prep.js';
 import { buildMcpStableIndex, mcpSearchToolDeclaration } from '../core/mcp/registry.js';
-import { isDeferredToolName } from '../core/tools/deferred-tool-offer.js';
+import {
+  isDeferredToolName,
+  normalizeDeferredToolGroups,
+} from '../core/tools/deferred-tool-offer.js';
 import { RDK_DOCS_SERVER_NAME, rdkDocsKnowledgeLayer } from '../core/mcp/rdk-docs.js';
 import { buildEmptySkillsHintLayer } from '../core/skills/skill-registry.js';
 import { renderSkillCatalog, skillCatalogBudgetForWindow } from '../core/skills/skill-catalog.js';
@@ -248,9 +251,10 @@ export async function buildFreshSessionContextReport(
   ];
 
   const userQuestions = options.userQuestions ?? options.taskFlow === false;
+  const deferredGroups = normalizeDeferredToolGroups(agent.config.deferredToolGroups);
   const offered = agent.tools.getAll().filter(
     (tool) =>
-      !isDeferredToolName(tool.name, agent.config.deferredToolGroups) &&
+      !isDeferredToolName(tool.name, deferredGroups) &&
       toolVisibleForRun(tool.name, {
         ...(options.taskFlow === undefined ? {} : { taskFlow: options.taskFlow }),
         deviceConfigured,

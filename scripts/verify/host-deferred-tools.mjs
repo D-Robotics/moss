@@ -59,8 +59,8 @@ const provider = {
 const agent = createAgent({
   llmProvider: provider,
   sessionStore: new InMemorySessionStore(),
-  deferredToolGroups: { mesh: ['mesh_run'], task: ['task_define'] },
-  revealOnStart: ['task'],
+  deferredToolGroups: { ' mesh ': [' mesh_run '], task: ['task_define'] },
+  revealOnStart: [' task '],
   revealTaskGroupOnIntent: false,
   domainPrompt: false,
   maxLLMRetries: 0,
