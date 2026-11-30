@@ -121,17 +121,15 @@ import {
 import { MossAgent } from '../core/agent/moss-agent.js';
 import { JsonlSessionStore } from '../core/session/jsonl-session-store.js';
 import { VersionedSessionStore } from '../core/session/versioned-session-store.js';
+import { resolveContextEngine, taskIntentRequested } from '../core/session/context-engine.js';
 import { registerFileBasedTools } from '../tools/file-based-tools.js';
 import { sanitizeSecrets } from '../safety/secret-sanitizer.js';
-import { loadMcpConfigs } from './mcp-config.js';
 import {
+  effectiveMcpConfigs,
   formatMcpStartupLine,
   formatMcpStatusLine,
-  rdkDocsAutoConnectEnabled,
   readRdkDocsFlag,
-  resolveRdkDocsPackage,
   shouldEagerWarmRdkDocs,
-  withBuiltinRdkDocs,
 } from './rdk-docs-mcp.js';
 import { McpToolRegistry, buildMcpStableIndex } from '../core/mcp/registry.js';
 import { RDK_DOCS_SERVER_NAME, rdkDocsKnowledgeLayer } from '../core/mcp/rdk-docs.js';
@@ -139,13 +137,12 @@ import { CONFIGURED_DEVICE_PROMPT } from '../device/device-probe-prompt.js';
 import { createWebSearchTool } from '../tools/web-search.js';
 import { createWebFetchTool } from '../tools/web-fetch.js';
 import {
-  defaultSkillDirSpecs,
-  loadSkillCatalog,
   selectActiveSkills,
   skillSlashName,
   buildEmptySkillsHintLayer,
 } from '../core/skills/skill-registry.js';
-import { renderSkillCatalog, skillCatalogBudgetForWindow } from '../core/skills/skill-catalog.js';
+import { loadSkillSnapshot } from '../core/skills/skill-snapshot.js';
+import { renderModelCatalog, skillCatalogBudgetForWindow } from '../core/skills/skill-catalog.js';
 import { loadSkillUsage } from '../core/skills/skill-usage.js';
 import { includeBundledRdkDocsSkill } from '../core/skills/rdk-docs-skill.js';
 import {
@@ -567,11 +564,15 @@ export async function runCli(): Promise<void> {
   // gate: "needs a model configuration" was the wrong message for that case.
   // Reuse this store instance later (L489) instead of creating a second one.
   const versionedContextPath = path.join(runtimeDir, 'runtime', 'context.sqlite');
-  const useVersionedContext =
-    process.env.MOSS_VERSIONED_CONTEXT === '1' || fs.existsSync(versionedContextPath);
+  const contextEngine = resolveContextEngine({
+    env: process.env,
+    versionedStoreExists: fs.existsSync(versionedContextPath),
+  });
   const createSessionStore = () => {
     const legacy = new JsonlSessionStore({ dir: workspacePathMigration.paths.sessionsDir });
-    return useVersionedContext ? new VersionedSessionStore(versionedContextPath, legacy) : legacy;
+    return contextEngine === 'versioned'
+      ? new VersionedSessionStore(versionedContextPath, legacy)
+      : legacy;
   };
   let earlySessionStore: ReturnType<typeof createSessionStore> | undefined;
   if (parsedArgs.command === 'resume' || parsedArgs.command === 'fork') {
@@ -973,7 +974,7 @@ export async function runCli(): Promise<void> {
     ...createJevIntentRuntime(envBeforeDotenv),
     llmProvider: cliLlmProvider,
     sessionStore,
-    ...(useVersionedContext ? { taskIntent: true } : {}),
+    ...(taskIntentRequested() ? { taskIntent: true } : {}),
     model,
     usingBundledDefault: resolvedConfig.usingBundledDefault,
     workspaceDir: workspace,
@@ -1186,24 +1187,14 @@ export async function runCli(): Promise<void> {
     });
     if (promptLayersDebugEnabled()) console.error(`[prompt]\n${promptLayers.formatReport()}`);
   };
-  const builtinRdkDocsEnabled = rdkDocsAutoConnectEnabled({
+  const mcpConfigs = effectiveMcpConfigs({
+    workspaceDir: workspace,
+    configDir,
     env: process.env,
     rdkDocs: readRdkDocsFlag(loadedConfig.config.rdkDocs),
-    workspaceDir: workspace,
+    onWarning: (warning) => console.error(warning),
+    loadOptions: projectCapabilities.mcp,
   });
-  const mcpConfigs = withBuiltinRdkDocs(
-    loadMcpConfigs(
-      workspace,
-      configDir,
-      process.env,
-      (warning) => console.error(warning),
-      projectCapabilities.mcp
-    ),
-    builtinRdkDocsEnabled,
-    builtinRdkDocsEnabled
-      ? resolveRdkDocsPackage(loadedConfig.config.rdkDocs, envBeforeDotenv)
-      : undefined
-  );
   if (mcpConfigs.length > 0) {
     // Present whenever the search tools are registered, including `moss -p`
     // which starts before the handshake. No counts: those change on connect.
@@ -1327,13 +1318,14 @@ export async function runCli(): Promise<void> {
   {
     // Discovery scopes: the Moss workspace directory wins, then the cross-client
     // `.agents/skills` / `.claude/skills` conventions, then user-level installs.
-    const skillDirSpecs = defaultSkillDirSpecs(workspace, configDir);
     const announcedSkillSkips = new Set<string>();
     const emitSkillNotice = (line: string) => {
       if (useTui) emitTuiNotice(line);
       else console.error(line);
     };
-    const baseSkills = loadSkillCatalog(skillDirSpecs, {
+    const skillSnapshot = loadSkillSnapshot({
+      workspaceDir: workspace,
+      configDir,
       onSkip(skip) {
         if (announcedSkillSkips.has(skip.file)) return;
         announcedSkillSkips.add(skip.file);
@@ -1343,8 +1335,9 @@ export async function runCli(): Promise<void> {
         emitSkillNotice(`[skill] ${issue.message} (${issue.file})`);
       },
     });
+    const baseSkills = skillSnapshot.skills;
     const sessionSkills = [...baseSkills];
-    const emptySkillsLayer = buildEmptySkillsHintLayer(skillDirSpecs.map(({ dir }) => dir));
+    const emptySkillsLayer = buildEmptySkillsHintLayer(skillSnapshot.dirs);
     const rdkDocsConfigured = mcpConfigs.some((config) => config.name === RDK_DOCS_SERVER_NAME);
     syncRdkDocsSkills = () => {
       // Register once from config, not from the handshake. Swapping the skill
@@ -1367,11 +1360,10 @@ export async function runCli(): Promise<void> {
         const active = selectActiveSkills(sessionSkills, touchedPaths());
         // `disable-model-invocation` skills stay resolvable by the `skill` tool
         // (so a wrong model call gets an explicit refusal) but never enter the
-        // catalog the model reads.
-        const catalogSkills = active.filter((skill) => skill.modelInvocable !== false);
+        // catalog the model reads; renderModelCatalog applies that filter.
         // B10: entries this workspace actually loaded rank first, so a budget
         // cut drops the least-recently-used skill, not the alphabetically first.
-        const catalog = renderSkillCatalog(catalogSkills, {
+        const catalog = renderModelCatalog(active, {
           ...skillCatalogBudget(agent.config.contextTokens),
           usage: loadSkillUsage(workspace),
         });

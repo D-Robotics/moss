@@ -1,0 +1,189 @@
+/**
+ * Sub-agent compaction.
+ *
+ * A child loop used to receive `prepareCompaction: async () => ({})`, so a long
+ * child grew until the provider rejected the request. This stage proves two
+ * things against the built code: the child compaction policy produces a summary
+ * message over its own transcript, and a real child run over a small window
+ * actually asks the same stream function for a summary.
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const SUMMARY_HEADINGS = [
+  '历史脉络',
+  '主要目标',
+  '关键决策与约束',
+  '已完成的工作',
+  '当前进行中',
+  '待办事项',
+  '设备与环境状态',
+  '关键文件与路径',
+  '错误与问题',
+  '后续工作所需上下文',
+];
+
+const SUMMARY_TEXT = SUMMARY_HEADINGS.map((title, index) => `## ${index}. ${title}\n（无）`).join(
+  '\n\n'
+);
+
+function assistantText(text) {
+  return {
+    role: 'assistant',
+    content: [{ type: 'text', text }],
+    api: 'test',
+    provider: 'test',
+    model: 'test-model',
+    usage: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, total: 20 },
+    stopReason: 'stop',
+    timestamp: Date.now(),
+  };
+}
+
+function assistantToolCall(id, name, args) {
+  return {
+    role: 'assistant',
+    content: [{ type: 'toolCall', id, name, arguments: args }],
+    api: 'test',
+    provider: 'test',
+    model: 'test-model',
+    usage: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, total: 20 },
+    stopReason: 'toolUse',
+    timestamp: Date.now(),
+  };
+}
+
+/** An AssistantMessageEventStream the loop can iterate and await. */
+function streamOf(events, final) {
+  const iterable = (async function* () {
+    for (const event of events) yield event;
+  })();
+  iterable.result = async () => final;
+  return iterable;
+}
+
+export const stage = {
+  name: 'subagent-compaction',
+  requires: ['build'],
+  description: 'a child run compacts its own transcript through the same summarizer as the parent',
+  async run(context) {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'moss-child-compact-'));
+    const workspace = path.join(tempRoot, 'workspace');
+    try {
+      fs.mkdirSync(workspace, { recursive: true });
+      const root = context.root;
+      const { compactChildHistory } = await import(
+        pathToFileURL(path.join(root, 'dist/core/subagent/child-compaction.js')).href
+      );
+      const { createSubAgentRunner } = await import(
+        pathToFileURL(path.join(root, 'dist/core/subagent/subagent-runner.js')).href
+      );
+      const failures = [];
+      const check = (condition, message) => {
+        if (!condition) failures.push(message);
+      };
+
+      // Part 1: the policy over a transcript that is over the window.
+      const history = [];
+      for (let index = 0; index < 24; index++) {
+        history.push({
+          role: index % 2 === 0 ? 'user' : 'assistant',
+          content: `${index} `.repeat(400),
+          timestamp: index,
+        });
+      }
+      const policy = await compactChildHistory({
+        messages: history,
+        summarize: async () => SUMMARY_TEXT,
+        contextWindowTokens: 4_000,
+        systemPrompt: 'child system prompt',
+      });
+      check(Boolean(policy.summary), 'the child policy returned no summary');
+      const summaryContent =
+        typeof policy.summaryMessage?.content === 'string'
+          ? policy.summaryMessage.content
+          : JSON.stringify(policy.summaryMessage?.content ?? '');
+      check(
+        summaryContent.includes('## 0.') || summaryContent.includes('历史脉络'),
+        `the summary message does not carry the checkpoint: ${summaryContent.slice(0, 120)}`
+      );
+
+      const belowThreshold = await compactChildHistory({
+        messages: history.slice(0, 2),
+        summarize: async () => SUMMARY_TEXT,
+        contextWindowTokens: 200_000,
+        systemPrompt: 'child system prompt',
+      });
+      check(belowThreshold.summary === undefined, 'a short child transcript was compacted anyway');
+
+      // Part 2: a real child run over a tiny window asks for a summary.
+      let summaryCalls = 0;
+      let turnCalls = 0;
+      const streamFn = (_model, streamContext, _options) => {
+        const systemPrompt =
+          typeof streamContext.systemPrompt === 'string' ? streamContext.systemPrompt : '';
+        if (systemPrompt.includes('上下文摘要助手')) {
+          summaryCalls += 1;
+          return streamOf(
+            [{ type: 'text_delta', delta: SUMMARY_TEXT }],
+            assistantText(SUMMARY_TEXT)
+          );
+        }
+        turnCalls += 1;
+        if (turnCalls <= 3) {
+          const id = `call-${turnCalls}`;
+          return streamOf(
+            [
+              {
+                type: 'toolcall_end',
+                toolCall: { id, name: 'read_file', arguments: { path: 'big' } },
+              },
+            ],
+            assistantToolCall(id, 'read_file', { path: 'big' })
+          );
+        }
+        return streamOf([{ type: 'text_delta', delta: 'done' }], assistantText('done'));
+      };
+      const runner = createSubAgentRunner({
+        parentTools: [
+          {
+            name: 'read_file',
+            description: 'read a file',
+            inputSchema: { type: 'object', properties: {} },
+            metadata: { sideEffectClass: 'readonly' },
+            execute: async () => 'x'.repeat(60_000),
+          },
+        ],
+        streamFn,
+        modelDef: { api: 'test', provider: 'test', id: 'test-model', name: 'test-model' },
+        systemPrompt: 'You are a child agent.',
+        maxOutputTokens: 256,
+        contextTokens: 8_000,
+        workspaceDir: workspace,
+      });
+      const result = await runner(
+        {
+          runId: 'child-compaction-stage',
+          parentRunId: 'parent',
+          scope: 'full',
+          task: 'read the big file until you are sure',
+        },
+        new AbortController().signal
+      );
+      check(summaryCalls > 0, 'the child run never asked for a summary');
+      check(result.success === true, `the child run failed: ${result.error ?? 'unknown'}`);
+
+      if (failures.length > 0) return { ok: false, detail: failures.join('; ') };
+      console.log(
+        `[subagent-compaction] policy ${policy.summaryMessage ? 'ok' : 'missing'}; child run turns=${result.turns} summaryCalls=${summaryCalls}`
+      );
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, detail: error instanceof Error ? error.message : String(error) };
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  },
+};

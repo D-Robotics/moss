@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { defaultSkillDirSpecs, loadSkillCatalog } from '../core/skills/skill-registry.js';
+import { loadSkillSnapshot } from '../core/skills/skill-snapshot.js';
 import { countRememberedFacts } from './remember-command.js';
 import type { MossAgent } from '../core/index.js';
 import type { Tool } from '../core/tools/tool-types.js';
@@ -504,7 +504,8 @@ export function renderCliStatus(
   }
   // B310: one discovery order for the number `/status` reports — the same
   // helper the first screen and /capabilities use.
-  const skillCount = loadSkillCatalog(defaultSkillDirSpecs(rt.workspace, rt.configDir)).length;
+  const skillCount = loadSkillSnapshot({ workspaceDir: rt.workspace, configDir: rt.configDir })
+    .skills.length;
   const sessionDir = path.join(rt.runtimeDir, 'sessions');
   const detailMode = resolveCliDetailMode();
   const toolGroups = groupTools(agent.tools.getAll()).filter((g) => g.enabled);

@@ -6,6 +6,7 @@
  * per-engine ledgers; this only indexes them.
  */
 import {
+  RUN_RECORD_FILE,
   listRunRecords,
   pruneRunRecords,
   readRunRecord,
@@ -41,7 +42,7 @@ export function renderRunsUsage(zh = isZhLocale()): string {
       '  moss runs summary [--since <时长|日期>] [--kind <引擎>] [--by day|week|model] [--json]',
       '  moss runs prune [--keep N] [--dry-run] [--json]',
       '',
-      '统一运行账本（.moss/runs/<run_id>/goal.json）：每次 task / loop 等自动运行一条。',
+      `统一运行账本（.moss/runs/<run_id>/${RUN_RECORD_FILE}）：每次 task / loop 等自动运行一条。`,
       `  状态：${RUN_STATUSES.join(' | ')}`,
       '  interrupted 表示暂停但可续跑（不是失败）。',
       '',
@@ -51,8 +52,6 @@ export function renderRunsUsage(zh = isZhLocale()): string {
       '  moss runs list --kind loop --limit 5',
       '  moss runs list --since 24h --status fail',
       '  moss runs summary --since 7d --by day',
-      '  moss runs summary --since 7d --by day',
-      '  moss runs list --since 24h --status fail',
       '  moss runs export latest > run.md',
       '  moss runs prune --keep 20 --dry-run',
     ].join('\n');
@@ -66,7 +65,7 @@ export function renderRunsUsage(zh = isZhLocale()): string {
     '  moss runs summary [--since <window|date>] [--kind <engine>] [--by day|week|model] [--json]',
     '  moss runs prune [--keep N] [--dry-run] [--json]',
     '',
-    'Unified run ledger (.moss/runs/<run_id>/goal.json): one row per autonomous run.',
+    `Unified run ledger (.moss/runs/<run_id>/${RUN_RECORD_FILE}): one row per autonomous run.`,
     `  statuses: ${RUN_STATUSES.join(' | ')}`,
     '  interrupted means paused and resumable, not failed.',
     '',

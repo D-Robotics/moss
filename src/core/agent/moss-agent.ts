@@ -43,11 +43,7 @@ import { getUserQuestionAsker } from '../tools/user-question-asker.js';
 import { mergeLeasePatch } from '../subagent/worktree-isolation.js';
 import type { AgentLoopRun } from './agent-loop-run-state.js';
 import type { SkillCatalogPort } from '../../contracts/skill.js';
-import {
-  renderSkillCatalog,
-  skillCatalogBudgetForWindow,
-  type SkillCatalogStats,
-} from '../skills/skill-catalog.js';
+import { renderModelCatalog, type SkillCatalogStats } from '../skills/skill-catalog.js';
 import { loadSkillUsage } from '../skills/skill-usage.js';
 import { createSkillTool } from '../skills/skill-tool.js';
 import { skillScopeAllowsTool } from '../skills/skill-tool-scope.js';
@@ -752,17 +748,17 @@ export class MossAgent {
     if (!catalog) return undefined;
     // `disable-model-invocation` skills stay user-invocable but out of the
     // model catalog, so their entry costs the model nothing.
-    const manifestList = catalog.manifests().filter((skill) => skill.modelInvocable !== false);
-    if (manifestList.length === 0) {
+    const workspaceDir = this.config.workspaceDir;
+    const usage = workspaceDir ? loadSkillUsage(workspaceDir) : undefined;
+    const rendered = renderModelCatalog(catalog.manifests(), {
+      contextTokens: this.config.contextTokens,
+      ...(catalog.budgetChars === undefined ? {} : { budgetChars: catalog.budgetChars }),
+      ...(usage ? { usage } : {}),
+    });
+    if (rendered.text === undefined) {
       this.lastSkillCatalogStats = undefined;
       return undefined;
     }
-    const workspaceDir = this.config.workspaceDir;
-    const usage = workspaceDir ? loadSkillUsage(workspaceDir) : undefined;
-    const rendered = renderSkillCatalog(manifestList, {
-      budgetChars: catalog.budgetChars ?? skillCatalogBudgetForWindow(this.config.contextTokens),
-      ...(usage ? { usage } : {}),
-    });
     this.lastSkillCatalogStats = rendered.stats;
     return rendered.text;
   }

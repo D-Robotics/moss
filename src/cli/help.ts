@@ -2,6 +2,14 @@ import { resolveConfigPath } from './config.js';
 import { REPL_COMMAND_SECTIONS } from './interactive-commands.js';
 import { formatVersionLine, getPackageVersion, readBuildStamp } from './package-info.js';
 import { isZhLocale } from './cli-locale.js';
+import {
+  ARTIFACT_KINDS,
+  DEVICE_SUBCOMMANDS,
+  MCP_SUBCOMMANDS,
+  RUNS_SUBCOMMANDS,
+  SESSIONS_SUBCOMMANDS,
+  SKILL_SUBCOMMANDS,
+} from './command-surface.js';
 import { tui } from './tui/copy.js';
 import { workspaceWriteLimit } from './workspace-write-copy.js';
 
@@ -108,15 +116,15 @@ export function fullHelpLines(c: Colors, configPath: string, zh = false): string
     `    ${c.green('setup')} / ${c.green('doctor')} / ${c.green('uninstall')}  configure · health-check · print removal paths`,
     `    ${c.green('init')}                          first-run: detect this project, write AGENTS.md, print the next run`,
     `    ${c.green('capabilities')}                    one screen: tools, skills, commands, agents, hooks, MCP, devices`,
-    `    ${c.green('mcp')} ${c.dim('add|list|remove|test')}          manage MCP servers`,
-    `    ${c.green('device')} ${c.dim('add|list|remove|test|fleet')}  manage robot devices (.moss/devices.json)`,
-    `    ${c.green('skill')} ${c.dim('create|list|install|update')}  manage skills (.moss/skills)`,
-    `    ${c.green('sessions')} ${c.dim('list|delete|search|export')}  manage saved sessions`,
+    `    ${c.green('mcp')} ${c.dim(MCP_SUBCOMMANDS.join('|'))}          manage MCP servers`,
+    `    ${c.green('device')} ${c.dim(DEVICE_SUBCOMMANDS.join('|'))}  manage robot devices (.moss/devices.json)`,
+    `    ${c.green('skill')} ${c.dim(SKILL_SUBCOMMANDS.join('|'))}  manage skills (.moss/skills)`,
+    `    ${c.green('sessions')} ${c.dim(SESSIONS_SUBCOMMANDS.join('|'))}  manage saved sessions`,
     `    ${c.green('superagent')} ${c.dim('init|submit|work|status')}   optional durable ticket coordination`,
     `    ${c.green('task')} ${c.dim('run|resume|status|timeline')}  verified Task OS tasks`,
-    `    ${c.green('artifacts')} ${c.dim('contracts|tasks|evidence|deployments|acceptance|device|failures')}   read-only closed-loop artifacts (no model config)`,
+    `    ${c.green('artifacts')} ${c.dim(ARTIFACT_KINDS.join('|'))}   read-only closed-loop artifacts (no model config)`,
     `    ${c.green('doctor')} ${c.dim('· permissions')}            health-check the install · show safety and approval settings`,
-    `    ${c.green('runs')} ${c.dim('list|show|export|follow|summary|prune')}  one ledger for every autonomous run`,
+    `    ${c.green('runs')} ${c.dim(RUNS_SUBCOMMANDS.join('|'))}  one ledger for every autonomous run`,
     `    ${c.green('goal')} "<intent>" [--accept "<cmd>"]    work until your acceptance command passes (moss task run shortcut)`,
     `    ${c.green('goal')} --resume [<task_id>]     continue the newest (or given) resumable task`,
     `    ${c.green('goal')} "<intent>" --until "<cmd>" · --workflow <plan.json>   closed loop · declarative plan`,
@@ -173,15 +181,15 @@ function fullHelpLinesZh(c: Colors, configPath: string, interactiveLines: string
     `  ${c.bold('设置、会话与任务')}`,
     `    ${c.green('setup')} / ${c.green('doctor')} / ${c.green('uninstall')}   配置 · 检查配置和运行时 · 打印卸载路径`,
     `    ${c.green('init')}                          首次上手：检测项目、写 AGENTS.md、给出下一条验证式运行`,
-    `    ${c.green('mcp')} ${c.dim('add|list|remove|test')}          管理 MCP 服务器`,
-    `    ${c.green('device')} ${c.dim('add|list|remove|test|fleet')}  管理机器人设备（.moss/devices.json）`,
-    `    ${c.green('skill')} ${c.dim('create|list|install|update')}  管理技能（.moss/skills）`,
-    `    ${c.green('sessions')} ${c.dim('list|delete|search|export')}  管理已保存的会话`,
+    `    ${c.green('mcp')} ${c.dim(MCP_SUBCOMMANDS.join('|'))}          管理 MCP 服务器`,
+    `    ${c.green('device')} ${c.dim(DEVICE_SUBCOMMANDS.join('|'))}  管理机器人设备（.moss/devices.json）`,
+    `    ${c.green('skill')} ${c.dim(SKILL_SUBCOMMANDS.join('|'))}  管理技能（.moss/skills）`,
+    `    ${c.green('sessions')} ${c.dim(SESSIONS_SUBCOMMANDS.join('|'))}  管理已保存的会话`,
     `    ${c.green('superagent')} ${c.dim('init|submit|work|status')}   可选的持久化工单协调`,
     `    ${c.green('task')} ${c.dim('run|resume|status|timeline')}  带验收的 Task OS 任务`,
-    `    ${c.green('artifacts')} ${c.dim('contracts|tasks|evidence|deployments|acceptance|device|failures')}   闭环只读工件（不需要模型配置）`,
+    `    ${c.green('artifacts')} ${c.dim(ARTIFACT_KINDS.join('|'))}   闭环只读工件（不需要模型配置）`,
     `    ${c.green('capabilities')}                    一屏看清：工具、技能、命令、子代理、钩子、MCP、设备`,
-    `    ${c.green('runs')} ${c.dim('list|show|export|follow|summary|prune')}  所有自主运行共用的账本（task / loop / workflow）`,
+    `    ${c.green('runs')} ${c.dim(RUNS_SUBCOMMANDS.join('|'))}  所有自主运行共用的账本（task / loop / workflow）`,
     `    ${c.green('goal')} "<意图>" [--accept "<cmd>"]     工作到你的验收命令通过（${c.green('task')} ${c.dim('run')} 的快捷方式）`,
     `    ${c.green('goal')} --resume [<task_id>]    续跑最新（或指定）可恢复任务`,
     `    ${c.green('goal')} "<意图>" --until "<cmd>" · --workflow <plan.json>   本地闭环 · 声明式计划`,

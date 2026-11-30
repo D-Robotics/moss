@@ -258,4 +258,98 @@ ok('the advertised probe count does not exceed the real stage count');
   ok(`cli-reference and KNOWN_COMMANDS agree (${known.length} commands + 3 aliases)`);
 }
 
+// 13. B400: AGENTS.md is an instruction file, and the loader cuts a file at a
+//     byte cap. It grew to 130 KB, 81% of it one command table, so every
+//     operating section after the table never reached the model. The cap is the
+//     contract; the file must fit under it.
+{
+  const agents = read('AGENTS.md');
+  const bytes = Buffer.byteLength(agents, 'utf8');
+  const capSource = read('src/cli/project-instructions.ts');
+  const capMatch = /PROJECT_INSTRUCTION_MAX_FILE_BYTES\s*=\s*(\d+)\s*\*\s*(\d+)/.exec(capSource);
+  assert.ok(capMatch, 'the project-instruction cap is no longer a readable literal');
+  const cap = Number(capMatch[1]) * Number(capMatch[2]);
+  assert.ok(
+    bytes < cap,
+    `AGENTS.md is ${bytes} B, over the ${cap} B loader cap, so its tail never reaches the model`
+  );
+  assert.ok(
+    agents.includes('docs/cli-commands.md'),
+    'AGENTS.md no longer points at the detailed command page'
+  );
+  ok(`AGENTS.md fits the ${cap} B loader cap (${bytes} B)`);
+}
+
+// 14. B401: one command surface. Help, the index page and the detail page used
+//     to spell their own subcommand lists, and each drifted differently
+//     (artifacts had 10/9/8/7). The lists now live in command-surface.ts, help
+//     derives from them, and the docs must carry every entry.
+{
+  const surface = read('src/cli/command-surface.ts');
+  const listOf = (name) => {
+    const block = new RegExp(`export const ${name} = \\[([\\s\\S]*?)\\]\\s*(?:as const)?;`).exec(
+      surface
+    )?.[1];
+    assert.ok(block !== undefined, `command-surface.ts lost ${name}`);
+    return [...block.matchAll(/'([a-z0-9-]+)'/g)].map((match) => match[1]);
+  };
+  const help = read('src/cli/help.ts');
+  const reference = read('docs/cli-reference.md').replace(/\\\|/g, '|');
+  for (const [constant, command] of [
+    ['ARTIFACT_KINDS', 'artifacts'],
+    ['RUNS_SUBCOMMANDS', 'runs'],
+    ['SKILL_SUBCOMMANDS', 'skill'],
+    ['MCP_SUBCOMMANDS', 'mcp'],
+    ['DEVICE_SUBCOMMANDS', 'device'],
+    ['SESSIONS_SUBCOMMANDS', 'sessions'],
+  ]) {
+    const entries = listOf(constant);
+    assert.ok(entries.length >= 4, `${constant} parsed only ${entries.length} entries`);
+    assert.ok(
+      help.includes(`c.dim(${constant}.join('|'))`),
+      `help.ts hardcodes the ${command} list instead of deriving ${constant}`
+    );
+    const missing = entries.filter(
+      (entry) => !new RegExp(`moss ${command}[^\\n]*\\b${entry}\\b`).test(reference)
+    );
+    assert.deepEqual(
+      missing,
+      [],
+      `docs/cli-reference.md omits ${command} entries: ${missing.join(', ')}`
+    );
+  }
+  ok('help derives the subcommand lists and the reference page carries every entry');
+}
+
+// 15. B402: the example count is stated in prose and enforced by a stage list.
+//     It was "3", "四个" and "5" in three places. Prose may state the number,
+//     but it must equal the stage's list.
+{
+  const stage = read('scripts/verify/stages/examples.mjs');
+  const count = [...stage.matchAll(/'examples\/[^']+\.mjs'/g)].length;
+  assert.ok(count >= 3, `the examples stage lists only ${count} paths`);
+  const chineseDigits = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+  for (const [name, text] of [
+    ['AGENTS.md', read('AGENTS.md')],
+    ['README.md', zh],
+    ['README.en.md', en],
+  ]) {
+    for (const match of text.matchAll(
+      /([0-9]+|[一二三四五六七八九十])\s*个\s*[\u4e00-\u9fa5]*示例/g
+    )) {
+      const raw = match[1];
+      const claimed = /^\d+$/.test(raw) ? Number(raw) : chineseDigits[raw];
+      assert.equal(claimed, count, `${name} claims ${raw} examples but the stage runs ${count}`);
+    }
+    for (const match of text.matchAll(/\b([0-9]+)\s+(?:offline\s+|embedded\s+)*examples?\b/gi)) {
+      assert.equal(
+        Number(match[1]),
+        count,
+        `${name} claims ${match[1]} examples but the stage runs ${count}`
+      );
+    }
+  }
+  ok(`prose states the ${count} examples the stage actually runs`);
+}
+
 console.log(`[readme-parity] ${checks}/${checks} checks passed`);

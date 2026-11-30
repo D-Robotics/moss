@@ -1,4 +1,6 @@
 import path from 'node:path';
+import { defaultMaxTurnsForScope } from './subagent-defaults.js';
+import { compactChildHistory, summarizeFromStreamFn } from './child-compaction.js';
 import { TOOL_SEARCH_NAME } from '../tools/deferred-tool-offer.js';
 import type { ProtectedPathChangeReport, SubagentRunProgress, Tool } from '../tools/tool-types.js';
 import type { Model, StreamFunction, ThinkingLevel } from '../../provider/pi-ai-types.js';
@@ -241,7 +243,7 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
         scope: config.scope,
         task: config.task,
         status: 'running',
-        maxTurns: config.maxTurns ?? 10,
+        maxTurns: config.maxTurns ?? defaultMaxTurnsForScope(config.scope),
         turn: turnCount || undefined,
         toolResults: toolResultCount,
         ...(lastTool ? { lastTool } : {}),
@@ -339,7 +341,7 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
     log.info('starting child agent', {
       runId: childRunId,
       scope: config.scope,
-      maxTurns: config.maxTurns ?? 10,
+      maxTurns: config.maxTurns ?? defaultMaxTurnsForScope(config.scope),
       toolCount: filteredTools.length,
       parentRunId: config.parentRunId,
       isolatedWorkspace: isolated,
@@ -384,7 +386,7 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
         streamFn: deps.streamFn,
         temperature: deps.temperature,
         reasoning: deps.reasoning,
-        maxTurns: config.maxTurns ?? 10,
+        maxTurns: config.maxTurns ?? defaultMaxTurnsForScope(config.scope),
         contextTokens: config.contextTokens ?? deps.contextTokens,
         appendMessage: async (_key, msg) => {
           inMemoryMessages.push(msg);
@@ -392,7 +394,26 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
         replaceMessages: async (_key, msgs) => {
           inMemoryMessages.splice(0, inMemoryMessages.length, ...msgs);
         },
-        prepareCompaction: async () => ({}),
+        // A child now compacts like the parent: same summarizer, same keep
+        // policy, over its in-memory transcript. Before this it returned {} and
+        // a long child grew until the provider rejected it.
+        prepareCompaction: async ({
+          messages: compactMessages,
+          forceCompaction,
+          includeThinking,
+          skipLlmCompaction,
+          abortSignal: compactAbortSignal,
+        }) =>
+          compactChildHistory({
+            messages: compactMessages,
+            summarize: summarizeFromStreamFn(deps.streamFn, resolveSubagentModelDef(deps, config)),
+            contextWindowTokens: config.contextTokens ?? deps.contextTokens,
+            systemPrompt: childSystemPrompt,
+            ...(forceCompaction ? { forceCompaction: true } : {}),
+            ...(includeThinking ? { includeThinking: true } : {}),
+            ...(skipLlmCompaction ? { skipLlmCompaction: true } : {}),
+            abortSignal: compactAbortSignal ?? workPhaseController.signal,
+          }),
         abortSignal: workPhaseController.signal,
         maxOutputTokens: deps.maxOutputTokens,
         maxLLMRetries: deps.maxLLMRetries,
@@ -508,7 +529,7 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
           ...inMemoryMessages,
           { role: 'user', content: FORCED_FINALIZATION_PROMPT, timestamp: Date.now() },
         ];
-        const finalizationMaxTurns = (config.maxTurns ?? 10) + 1;
+        const finalizationMaxTurns = (config.maxTurns ?? defaultMaxTurnsForScope(config.scope)) + 1;
         emitProgress({
           phase: 'finalizing',
           turn: turnCount + 1,

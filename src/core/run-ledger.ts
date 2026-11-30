@@ -92,7 +92,7 @@ export interface RunRecord {
 }
 
 const RUNS_DIR = path.join('.moss', 'runs');
-const RECORD_FILE = 'run.json';
+export const RUN_RECORD_FILE = 'run.json';
 const DEFAULT_KEEP = 50;
 const GOAL_LIMIT = 200;
 
@@ -105,7 +105,7 @@ export function runRecordDir(workspaceDir: string, runId: string): string {
 }
 
 export function runRecordPath(workspaceDir: string, runId: string): string {
-  return path.join(runRecordDir(workspaceDir, runId), RECORD_FILE);
+  return path.join(runRecordDir(workspaceDir, runId), RUN_RECORD_FILE);
 }
 
 /** `/` and `\` would escape the runs directory; ids are engine-generated, but be strict. */
@@ -141,7 +141,7 @@ export async function writeRunRecord(workspaceDir: string, record: RunRecord): P
     goal: truncate(record.goal),
     ...(record.reason ? { reason: truncate(record.reason, 400) } : {}),
   };
-  const target = path.join(dir, RECORD_FILE);
+  const target = path.join(dir, RUN_RECORD_FILE);
   const temp = `${target}.${process.pid}.${crypto.randomUUID().slice(0, 8)}.tmp`;
   await fs.writeFile(temp, `${JSON.stringify(normalized, null, 2)}\n`, 'utf8');
   await fs.rename(temp, target);
@@ -212,7 +212,7 @@ export async function listRunRecords(workspaceDir: string): Promise<RunRecord[]>
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     try {
-      const text = await fs.readFile(path.join(dir, entry.name, RECORD_FILE), 'utf8');
+      const text = await fs.readFile(path.join(dir, entry.name, RUN_RECORD_FILE), 'utf8');
       const record = parseRecord(text);
       if (record) records.push(reconcileStaleRunning(record));
     } catch {
@@ -307,7 +307,7 @@ export async function pruneRunRecords(
   const removed: string[] = [];
   for (const record of doomed) {
     const dir = runRecordDir(workspaceDir, record.runId);
-    for (const file of [RECORD_FILE]) {
+    for (const file of [RUN_RECORD_FILE]) {
       try {
         const stat = await fs.stat(path.join(dir, file));
         bytes += stat.size;

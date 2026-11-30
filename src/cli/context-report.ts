@@ -5,7 +5,6 @@
  * the tools the model is actually offered). Token counts use the harness
  * estimator (`estimateTokensForText`): CJK characters / 1.5, everything else / 4.
  */
-import path from 'node:path';
 import { buildSoftwareEngineeringPromptQuick } from '../contracts/prompts/software-engineering-prompt.js';
 import { buildLanguagePolicyPromptQuick } from '../contracts/prompts/language-policy-prompt.js';
 import { buildAgentBehaviorPromptQuick } from '../contracts/prompts/agent-behavior-prompt.js';
@@ -24,14 +23,15 @@ import {
 } from '../core/tools/deferred-tool-offer.js';
 import { RDK_DOCS_SERVER_NAME, rdkDocsKnowledgeLayer } from '../core/mcp/rdk-docs.js';
 import { buildEmptySkillsHintLayer } from '../core/skills/skill-registry.js';
-import { renderSkillCatalog, skillCatalogBudgetForWindow } from '../core/skills/skill-catalog.js';
+import { renderModelCatalog } from '../core/skills/skill-catalog.js';
+import { loadSkillSnapshot } from '../core/skills/skill-snapshot.js';
 import { bundledRdkDocsSkill, includeBundledRdkDocsSkill } from '../core/skills/rdk-docs-skill.js';
 import { createSkillTool } from '../tools/skill-tool.js';
 import { registerBuiltinTools } from '../tools/builtin.js';
 import { createModelInfoTool } from './model-info-tool.js';
 import { buildAgentsMdLayer } from './project-instructions.js';
 import { buildAnswerLanguageLayer } from './cli-locale.js';
-import { CONSERVATIVE_DEFAULT_UNPROBED } from './config.js';
+import { CONSERVATIVE_DEFAULT_UNPROBED, resolveConfigDir } from './config.js';
 import type { Tool } from '../core/tools/tool-types.js';
 
 export const FRESH_SESSION_USER_MESSAGE =
@@ -149,22 +149,15 @@ export async function buildFreshSessionContextReport(
   });
   const agents = buildAgentsMdLayer(options.workspaceDir);
   const answerLanguage = buildAnswerLanguageLayer(locale);
-  const skillDirs = [
-    path.join(options.workspaceDir, '.moss', 'skills'),
-    path.join(options.workspaceDir, '.agents', 'skills'),
-    path.join(options.workspaceDir, '.claude', 'skills'),
-    path.join(options.workspaceDir, '.config', 'skills'),
-  ];
-  const skills = rdkDocsConnected
-    ? includeBundledRdkDocsSkill([], true)
-    : includeBundledRdkDocsSkill([], false);
-  const modelSkills = skills.filter((skill) => skill.modelInvocable !== false);
+  // The same discovery pass the run uses, so the report cannot undercount.
+  const skillSnapshot = loadSkillSnapshot({
+    workspaceDir: options.workspaceDir,
+    configDir: options.configDir ?? resolveConfigDir(),
+  });
+  const skills = includeBundledRdkDocsSkill(skillSnapshot.skills, rdkDocsConnected);
   const skillsLayer =
-    modelSkills.length > 0
-      ? (renderSkillCatalog(modelSkills, {
-          budgetChars: skillCatalogBudgetForWindow(contextTokens),
-        }).text ?? '')
-      : buildEmptySkillsHintLayer(skillDirs);
+    renderModelCatalog(skills, { contextTokens }).text ??
+    buildEmptySkillsHintLayer(skillSnapshot.dirs);
   const mcpLayer = rdkDocsConnected ? connectedRdkDocsMcpLayer() : '';
   const rdkLayer = rdkDocsConnected
     ? rdkDocsKnowledgeLayer([{ name: RDK_DOCS_SERVER_NAME, state: 'connected' }])

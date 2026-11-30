@@ -50,19 +50,7 @@ export { createStreamFunctionFromLlmProvider } from './llm/index.js';
 export type { LlmProviderStreamAdapterOptions } from './llm/index.js';
 export { totalPromptTokens } from './llm/index.js';
 export type { NormalizedPromptUsage } from './llm/index.js';
-export {
-  createClientLlmSummarizationStrategy,
-  createProviderServerCompactionStrategy,
-  createSummarizeFnFromLlmProvider,
-} from './llm/index.js';
-export type {
-  ProviderServerCompactionFn,
-  ProviderServerCompactionPayload,
-  SummarizationStrategy,
-  SummarizationStrategyInput,
-  SummarizationStrategyKind,
-  SummarizationStrategyResult,
-} from './llm/index.js';
+export { createSummarizeFnFromLlmProvider } from './llm/index.js';
 
 export {
   runAgentLoop,
