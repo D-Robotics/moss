@@ -1,11 +1,11 @@
 /**
  * Defaults for sub-agent runs, in one table.
  *
- * The turn budget existed twice: `create_subagent` picked a per-scope default
- * (20/24/30/64) and the runner fell back to `?? 10` when the caller passed
- * nothing. A sub-agent created by anything other than that tool got 10 turns
- * regardless of scope, and the progress line reported a different number than
- * the loop would spend. The table is the single source; both call sites read it.
+ * The turn budget existed twice: `create_subagent` carried the per-scope table
+ * (20/24/30/64) while the runner fell back to a hardcoded 10. A child created by
+ * anything other than that tool got 10 turns whatever its scope, and the tool's
+ * table was the only place that knew better. The table is the single source;
+ * the runner, the tool and the forced-finalization budget all read it.
  *
  * `full` is also the fallback for an unspecified scope, because a writable
  * implementation task is the widest default the tool allows.

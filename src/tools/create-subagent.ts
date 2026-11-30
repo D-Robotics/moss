@@ -537,9 +537,6 @@ export function inferFanOutScopeWithExploreDefault(
   return inferred;
 }
 
-/** Re-exported so callers keep one import path; the table lives in core. */
-export { defaultMaxTurnsForScope };
-
 // ── v0.10 W3: cross-review fleet mode + machine-checkable evidence gate ─────
 
 const EVIDENCE_RE =
