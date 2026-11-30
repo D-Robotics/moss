@@ -857,6 +857,41 @@ export class McpToolRegistry {
     );
   }
 
+  private async readyMetaClient(
+    client: McpClient,
+    operation: { en: string; zh: string; plural?: boolean; reconnectHint?: boolean }
+  ): Promise<McpClient> {
+    const entry = this.entryFor(client.name);
+    let liveClient = entry?.client ?? client;
+    if (entry && (entry.status.state === 'deferred' || entry.status.state === 'connecting')) {
+      this.ensureStarted(entry);
+      await entry.ready;
+    }
+    if (entry && entry.status.state !== 'connected') {
+      if (!entry.connectedOnce) throw this.serverDidNotStart(client.name, entry.status.error);
+      if (!(await this.reconnect(entry))) {
+        throw new MossError({
+          code: ErrorCode.TOOL_EXECUTION_FAILED,
+          message: uiText(
+            `${operation.en} on "${client.name}" ${operation.plural ? 'are' : 'is'} not callable: server state is "${entry.status.state}".`,
+            `「${client.name}」${operation.zh}不可调用：服务器状态为「${entry.status.state}」。`
+          ),
+          ...(operation.reconnectHint
+            ? {
+                hint: uiText(
+                  'The MCP connection dropped and a reconnect attempt failed; check the server, then retry.',
+                  'MCP 连接已断开且重连失败；请检查服务器后再试。'
+                ),
+              }
+            : {}),
+          recoverable: true,
+        });
+      }
+      liveClient = entry.client;
+    }
+    return liveClient;
+  }
+
   /**
    * D4: per-server resources meta-tool. List with no uri; read with a uri.
    * Resources are read-only context the server publishes (docs, device state),
@@ -882,26 +917,11 @@ export class McpToolRegistry {
         input: { name?: string; arguments?: Record<string, string> },
         ctx: ToolContext
       ) => {
-        const entry = this.entryFor(client.name);
-        let liveClient = entry?.client ?? client;
-        if (entry && (entry.status.state === 'deferred' || entry.status.state === 'connecting')) {
-          this.ensureStarted(entry);
-          await entry.ready;
-        }
-        if (entry && entry.status.state !== 'connected') {
-          if (!entry.connectedOnce) throw this.serverDidNotStart(client.name, entry.status.error);
-          if (!(await this.reconnect(entry))) {
-            throw new MossError({
-              code: ErrorCode.TOOL_EXECUTION_FAILED,
-              message: uiText(
-                `mcp prompts on "${client.name}" are not callable: server state is "${entry.status.state}".`,
-                `「${client.name}」的提示词不可调用：服务器状态为「${entry.status.state}」。`
-              ),
-              recoverable: true,
-            });
-          }
-          liveClient = entry.client;
-        }
+        const liveClient = await this.readyMetaClient(client, {
+          en: 'mcp prompts',
+          zh: '的提示词',
+          plural: true,
+        });
         const name = typeof input?.name === 'string' ? input.name.trim() : '';
         if (!name) {
           const prompts = await liveClient.listPrompts({ signal: ctx.abortSignal });
@@ -939,30 +959,6 @@ export class McpToolRegistry {
 
   private buildResourceTool(client: McpClient): Tool {
     const declared = mcpResourceToolDeclaration(client.name);
-    const prepare = async (ctx: ToolContext): Promise<{ client: McpClient }> => {
-      const entry = this.entryFor(client.name);
-      let liveClient = entry?.client ?? client;
-      if (entry && (entry.status.state === 'deferred' || entry.status.state === 'connecting')) {
-        this.ensureStarted(entry);
-        await entry.ready;
-      }
-      if (entry && entry.status.state !== 'connected') {
-        if (!entry.connectedOnce) throw this.serverDidNotStart(client.name, entry.status.error);
-        if (!(await this.reconnect(entry))) {
-          throw new MossError({
-            code: ErrorCode.TOOL_EXECUTION_FAILED,
-            message: uiText(
-              `mcp resources on "${client.name}" are not callable: server state is "${entry.status.state}".`,
-              `「${client.name}」的资源不可调用：服务器状态为「${entry.status.state}」。`
-            ),
-            recoverable: true,
-          });
-        }
-        liveClient = entry.client;
-      }
-      void ctx;
-      return { client: liveClient };
-    };
     return {
       name: declared.name,
       description: declared.description,
@@ -974,7 +970,11 @@ export class McpToolRegistry {
       },
       inputSchema: declared.inputSchema,
       execute: async (input: { uri?: string; refresh?: boolean }, ctx: ToolContext) => {
-        const { client: live } = await prepare(ctx);
+        const live = await this.readyMetaClient(client, {
+          en: 'mcp resources',
+          zh: '的资源',
+          plural: true,
+        });
         const uri = typeof input?.uri === 'string' ? input.uri.trim() : '';
         if (!uri) {
           const resources = await live.listResources({
@@ -1023,34 +1023,12 @@ export class McpToolRegistry {
       },
       inputSchema: declared.inputSchema,
       execute: async (input: { query?: string; refresh?: boolean }, ctx: ToolContext) => {
-        // Same guard as revealed tools, plus one lazy reconnect so a bounced
-        // server heals on the next search instead of erroring until restart.
+        const liveClient = await this.readyMetaClient(client, {
+          en: 'mcp search',
+          zh: '上的 mcp 搜索',
+          reconnectHint: true,
+        });
         const entry = this.entryFor(client.name);
-        let liveClient = entry?.client ?? client;
-        if (entry && (entry.status.state === 'deferred' || entry.status.state === 'connecting')) {
-          this.ensureStarted(entry);
-          await entry.ready;
-        }
-        if (entry && entry.status.state !== 'connected') {
-          if (!entry.connectedOnce) {
-            throw this.serverDidNotStart(client.name, entry.status.error);
-          }
-          if (!(await this.reconnect(entry))) {
-            throw new MossError({
-              code: ErrorCode.TOOL_EXECUTION_FAILED,
-              message: uiText(
-                `mcp search on "${client.name}" is not callable: server state is "${entry.status.state}".`,
-                `「${client.name}」上的 mcp 搜索不可调用：服务器状态为「${entry.status.state}」。`
-              ),
-              hint: uiText(
-                'The MCP connection dropped and a reconnect attempt failed; check the server, then retry.',
-                'MCP 连接已断开且重连失败；请检查服务器后再试。'
-              ),
-              recoverable: true,
-            });
-          }
-          liveClient = entry.client;
-        }
         const query = typeof input?.query === 'string' ? input.query.trim().toLowerCase() : '';
         const tools = await liveClient.listTools({
           refresh: input?.refresh === true,

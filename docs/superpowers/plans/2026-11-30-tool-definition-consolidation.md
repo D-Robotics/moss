@@ -220,3 +220,74 @@ git diff --stat 34bdc17c..HEAD
 ```
 
 The tracked source total must be below 168,673 and every migrated predicate must have a behavior assertion. Commit only after those checks pass.
+
+## Task 4: Share MCP meta-tool connection readiness
+
+**Files:**
+
+- Modify: `src/core/mcp/registry.ts`
+- Modify: `scripts/verify/mcp-protocol.mjs`
+
+- [x] **Step 1: Pin deferred startup through all three public tools**
+
+Add a real `McpToolRegistry` case to `mcp-protocol.mjs` with `deferStart: true` and the existing stdio fixture:
+
+```js
+const registry = McpToolRegistry.connectInBackground([{ ...config, deferStart: true }]);
+const tools = Object.fromEntries(registry.getTools().map((tool) => [tool.name, tool]));
+const context = { workspaceDir: ws, sessionKey: 'mcp-deferred-probe' };
+assert.match(await tools['mcp__mock__search'].execute({}, context), /mock_echo/);
+assert.match(await tools['mcp__mock__resources'].execute({}, context), /mock:\/\/doc\/one/);
+assert.match(await tools['mcp__mock__prompts'].execute({}, context), /greet/);
+await registry.closeAll();
+```
+
+Run `node scripts/verify/mcp-protocol.mjs` before the structural change. This case passes on the old code and becomes the behavior pin.
+
+- [x] **Step 2: Replace three copies with one method**
+
+Add this private method, with per-operation text supplied by each caller:
+
+```ts
+private async readyMetaClient(
+  client: McpClient,
+  operation: { en: string; zh: string; plural?: boolean; reconnectHint?: boolean }
+): Promise<McpClient> {
+  const entry = this.entryFor(client.name);
+  let liveClient = entry?.client ?? client;
+  if (entry && (entry.status.state === 'deferred' || entry.status.state === 'connecting')) {
+    this.ensureStarted(entry);
+    await entry.ready;
+  }
+  if (entry && entry.status.state !== 'connected') {
+    if (!entry.connectedOnce) throw this.serverDidNotStart(client.name, entry.status.error);
+    if (!(await this.reconnect(entry))) {
+      throw new MossError({
+        code: ErrorCode.TOOL_EXECUTION_FAILED,
+        message: uiText(
+          `${operation.en} on "${client.name}" ${operation.plural ? 'are' : 'is'} not callable: server state is "${entry.status.state}".`,
+          `「${client.name}」${operation.zh}不可调用：服务器状态为「${entry.status.state}」。`
+        ),
+        ...(operation.reconnectHint
+          ? {
+              hint: uiText(
+                'The MCP connection dropped and a reconnect attempt failed; check the server, then retry.',
+                'MCP 连接已断开且重连失败；请检查服务器后再试。'
+              ),
+            }
+          : {}),
+        recoverable: true,
+      });
+    }
+    liveClient = entry.client;
+  }
+  return liveClient;
+}
+```
+
+The search caller uses `en: 'mcp search'`, `zh: '上的 mcp 搜索'`, and `reconnectHint: true`. Resource and prompt callers use `plural: true` and their current English and Chinese text without the hint. `executeRealTool` remains separate because its connecting-state behavior differs.
+
+- [x] **Step 3: Verify the same public behavior and smaller implementation**
+
+Run `npm run build && node scripts/verify/mcp-protocol.mjs && node scripts/verify/cli.mjs --stage mcp-prompt-slash`.
+Expected: PASS. The three old readiness blocks and the resource-only `prepare` wrapper are deleted. The source total remains below the previous commit.

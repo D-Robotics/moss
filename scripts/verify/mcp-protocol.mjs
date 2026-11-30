@@ -16,6 +16,9 @@ const root = path.resolve(import.meta.dirname, '../..');
 const fixture = path.join(root, 'scripts/verify/fixtures/mcp-mock-server.mjs');
 const cli = path.join(root, 'dist/cli.js');
 const { McpClient } = await import(pathToFileURL(path.join(root, 'dist/core/mcp/client.js')).href);
+const { McpToolRegistry } = await import(
+  pathToFileURL(path.join(root, 'dist/core/mcp/registry.js')).href
+);
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-proto-home-'));
 const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-proto-ws-'));
@@ -83,6 +86,22 @@ try {
 } finally {
   await client?.close().catch(() => undefined);
 }
+
+await check(
+  'deferred search, resources, and prompts start through their public tools',
+  async () => {
+    const registry = McpToolRegistry.connectInBackground([{ ...config, deferStart: true }]);
+    try {
+      const tools = Object.fromEntries(registry.getTools().map((tool) => [tool.name, tool]));
+      const context = { workspaceDir: ws, sessionKey: 'mcp-deferred-probe' };
+      assert.match(await tools['mcp__mock__search'].execute({}, context), /mock_echo/);
+      assert.match(await tools['mcp__mock__resources'].execute({}, context), /mock:\/\/doc\/one/);
+      assert.match(await tools['mcp__mock__prompts'].execute({}, context), /greet/);
+    } finally {
+      await registry.closeAll();
+    }
+  }
+);
 
 // `moss mcp test` must now report tools, resources and prompts.
 await check('moss mcp test lists tools, resources and prompts', async () => {
