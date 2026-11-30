@@ -14,7 +14,7 @@ import path from 'node:path';
 import { builtinTools } from '../tools/builtin.js';
 import { DISPATCHABLE_SLASH_COMMANDS } from './interactive-commands.js';
 import { reservedBuiltinNames, loadCustomCommands } from './commands/custom-commands.js';
-import { defaultSkillDirSpecs, loadSkillCatalog } from '../core/skills/skill-registry.js';
+import { loadSkillSnapshot } from '../core/skills/skill-snapshot.js';
 import { loadAgentFiles } from '../core/subagent/agent-file-loader.js';
 import { isFolderTrusted } from '../utils/folder-trust-store.js';
 import { loadDeviceRegistry } from '../device/device-registry-file.js';
@@ -88,7 +88,7 @@ function previewNames(names: readonly string[], max = 8): string {
 
 export function collectCapabilities(workspaceDir: string, configDir: string): CapabilitiesSnapshot {
   const deviceTools = builtinTools.filter((tool) => tool.name.startsWith('device_')).length;
-  const skills = loadSkillCatalog(defaultSkillDirSpecs(workspaceDir, configDir));
+  const skills = loadSkillSnapshot({ workspaceDir, configDir }).skills;
   const commands = loadCustomCommands(
     { workspace: workspaceDir, configDir, reservedNames: reservedBuiltinNames() },
     () => {},

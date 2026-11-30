@@ -139,13 +139,12 @@ import { CONFIGURED_DEVICE_PROMPT } from '../device/device-probe-prompt.js';
 import { createWebSearchTool } from '../tools/web-search.js';
 import { createWebFetchTool } from '../tools/web-fetch.js';
 import {
-  defaultSkillDirSpecs,
-  loadSkillCatalog,
   selectActiveSkills,
   skillSlashName,
   buildEmptySkillsHintLayer,
 } from '../core/skills/skill-registry.js';
-import { renderSkillCatalog, skillCatalogBudgetForWindow } from '../core/skills/skill-catalog.js';
+import { loadSkillSnapshot } from '../core/skills/skill-snapshot.js';
+import { renderModelCatalog, skillCatalogBudgetForWindow } from '../core/skills/skill-catalog.js';
 import { loadSkillUsage } from '../core/skills/skill-usage.js';
 import { includeBundledRdkDocsSkill } from '../core/skills/rdk-docs-skill.js';
 import {
@@ -1326,13 +1325,14 @@ export async function runCli(): Promise<void> {
   {
     // Discovery scopes: the Moss workspace directory wins, then the cross-client
     // `.agents/skills` / `.claude/skills` conventions, then user-level installs.
-    const skillDirSpecs = defaultSkillDirSpecs(workspace, configDir);
     const announcedSkillSkips = new Set<string>();
     const emitSkillNotice = (line: string) => {
       if (useTui) emitTuiNotice(line);
       else console.error(line);
     };
-    const baseSkills = loadSkillCatalog(skillDirSpecs, {
+    const skillSnapshot = loadSkillSnapshot({
+      workspaceDir: workspace,
+      configDir,
       onSkip(skip) {
         if (announcedSkillSkips.has(skip.file)) return;
         announcedSkillSkips.add(skip.file);
@@ -1342,8 +1342,9 @@ export async function runCli(): Promise<void> {
         emitSkillNotice(`[skill] ${issue.message} (${issue.file})`);
       },
     });
+    const baseSkills = skillSnapshot.skills;
     const sessionSkills = [...baseSkills];
-    const emptySkillsLayer = buildEmptySkillsHintLayer(skillDirSpecs.map(({ dir }) => dir));
+    const emptySkillsLayer = buildEmptySkillsHintLayer(skillSnapshot.dirs);
     const rdkDocsConfigured = mcpConfigs.some((config) => config.name === RDK_DOCS_SERVER_NAME);
     syncRdkDocsSkills = () => {
       // Register once from config, not from the handshake. Swapping the skill
@@ -1366,11 +1367,10 @@ export async function runCli(): Promise<void> {
         const active = selectActiveSkills(sessionSkills, touchedPaths());
         // `disable-model-invocation` skills stay resolvable by the `skill` tool
         // (so a wrong model call gets an explicit refusal) but never enter the
-        // catalog the model reads.
-        const catalogSkills = active.filter((skill) => skill.modelInvocable !== false);
+        // catalog the model reads; renderModelCatalog applies that filter.
         // B10: entries this workspace actually loaded rank first, so a budget
         // cut drops the least-recently-used skill, not the alphabetically first.
-        const catalog = renderSkillCatalog(catalogSkills, {
+        const catalog = renderModelCatalog(active, {
           ...skillCatalogBudget(agent.config.contextTokens),
           usage: loadSkillUsage(workspace),
         });

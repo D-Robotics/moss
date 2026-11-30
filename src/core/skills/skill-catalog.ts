@@ -15,6 +15,17 @@
  *
  * Uncertainty is surfaced, not hidden: `stats` carries `uncappedChars`,
  * `omitted`, `truncatedDescriptions` and the chosen `strategy`.
+ *
+ * Format deviation (deliberate): agentskills.io renders the listing as
+ * `<available_skills>` XML with `<name>`, `<description>` and `<location>`. This
+ * module renders a Markdown list with a `when` hint instead. The reasons are
+ * that Moss re-renders the catalog every turn under a character budget and
+ * reports its cost, the Markdown line is cheaper per entry, and `when` carries
+ * a trigger hint the spec has no slot for. Skills are authored for other
+ * clients (`~/.claude/skills`, `.agents/skills`) and load unchanged, since only
+ * the listing format differs and the body is plain Markdown in both cases.
+ * Changing this format changes prompt bytes for every run, so it needs its own
+ * change and a prompt-cache/bench check.
  */
 import type { SkillManifest, SkillScope } from '../../contracts/skill.js';
 import type { SkillUsage } from './skill-usage.js';
@@ -298,4 +309,32 @@ export function renderSkillCatalog(
       usageAware,
     },
   };
+}
+
+export interface ModelCatalogOptions {
+  contextTokens?: number;
+  /** Explicit budget (host override); wins over the window share. */
+  budgetChars?: number;
+  usage?: SkillUsage;
+}
+
+/**
+ * The model-facing catalog: drop `disable-model-invocation` entries, then apply
+ * the budget, in one place.
+ *
+ * Three surfaces used to repeat this policy: the agent's own layer, the CLI's
+ * prompt-layer refresh, and `/context`. A surface that forgot the filter spent
+ * tokens on skills the model may not call; one that forgot the budget ignored
+ * the window. `/context` also passed no skills at all. The policy lives here.
+ */
+export function renderModelCatalog(
+  skills: readonly SkillManifest[],
+  options: ModelCatalogOptions = {}
+): SkillCatalogResult {
+  const modelSkills = skills.filter((skill) => skill.modelInvocable !== false);
+  if (modelSkills.length === 0) return renderSkillCatalog([]);
+  return renderSkillCatalog(modelSkills, {
+    budgetChars: options.budgetChars ?? skillCatalogBudgetForWindow(options.contextTokens),
+    ...(options.usage ? { usage: options.usage } : {}),
+  });
 }

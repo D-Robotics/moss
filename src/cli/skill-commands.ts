@@ -6,7 +6,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { defaultSkillDirSpecs } from '../core/skills/skill-registry.js';
+import { loadSkillSnapshot } from '../core/skills/skill-snapshot.js';
 import { isZhLocale } from './cli-locale.js';
 
 const SKILL_NAME_RE = /^[a-z0-9][a-z0-9._-]*$/i;
@@ -133,15 +133,15 @@ export async function loadSkillListData(
   configDir: string,
   contextTokens?: number
 ): Promise<SkillListData | null> {
-  const { loadSkillCatalog } = await import('../core/skills/skill-registry.js');
   const {
     rankSkillsForCatalog,
+    renderModelCatalog,
     renderSkillCatalog,
     skillCatalogBudgetForWindow,
     SKILL_CATALOG_DEFAULT_BUDGET_CHARS,
   } = await import('../core/skills/skill-catalog.js');
   const { loadSkillUsage } = await import('../core/skills/skill-usage.js');
-  const skills = loadSkillCatalog(defaultSkillDirSpecs(workspaceDir, configDir));
+  const skills = loadSkillSnapshot({ workspaceDir, configDir }).skills;
   if (skills.length === 0) return null;
   const usage = loadSkillUsage(workspaceDir);
   // Same order the catalog budget uses, so the table shows which entries
@@ -149,12 +149,11 @@ export async function loadSkillListData(
   const ranked = rankSkillsForCatalog(skills, usage);
   // `disable-model-invocation` entries are not in the model catalog: they cost
   // the model 0 chars and only appear here (and in slash completion).
-  const modelSkills = skills.filter((skill) => skill.modelInvocable !== false);
   const budget =
     contextTokens === undefined
       ? SKILL_CATALOG_DEFAULT_BUDGET_CHARS
       : skillCatalogBudgetForWindow(contextTokens);
-  const total = renderSkillCatalog(modelSkills, { usage, budgetChars: budget });
+  const total = renderModelCatalog(skills, { usage, budgetChars: budget });
   const rows: SkillListRow[] = ranked.map((skill) => ({
     name: skill.name,
     scope: skill.scope,
@@ -301,8 +300,7 @@ export async function runSkillCommand(argv: string[], ctx: SkillCommandContext):
       else err(renderSkillUsage(zh));
       return 2;
     }
-    const { readSkillManifest, loadSkillCatalog } =
-      await import('../core/skills/skill-registry.js');
+    const { readSkillManifest } = await import('../core/skills/skill-registry.js');
     const resolved = path.resolve(ctx.workspaceDir, target);
     let file =
       fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()
@@ -314,15 +312,19 @@ export async function runSkillCommand(argv: string[], ctx: SkillCommandContext):
     // (workspace → shared conventions → user-level) instead of failing with
     // "no SKILL.md at <workspace>/<name>".
     if (!fs.existsSync(file) && !target.includes(path.sep) && !target.includes('/')) {
-      const dirs = defaultSkillDirSpecs(ctx.workspaceDir, ctx.configDir);
-      const found = loadSkillCatalog(dirs).find((skill) => skill.name === target);
+      const snapshot = loadSkillSnapshot({
+        workspaceDir: ctx.workspaceDir,
+        configDir: ctx.configDir,
+      });
+      const dirs = snapshot.dirs;
+      const found = snapshot.skills.find((skill) => skill.name === target);
       if (found) file = path.join(found.dir, 'SKILL.md');
       else {
         // B303: an invalid skill is skipped by the catalog, so a bare name could
         // not reach its own validation report. Try the conventional scoped
         // locations before saying "no skill named".
         const direct = dirs
-          .map((entry) => path.join(entry.dir, target, 'SKILL.md'))
+          .map((dir) => path.join(dir, target, 'SKILL.md'))
           .find((candidate) => fs.existsSync(candidate));
         if (direct) file = direct;
       }
@@ -331,7 +333,7 @@ export async function runSkillCommand(argv: string[], ctx: SkillCommandContext):
           emitValidateJson({ ok: false, error: 'not-found', searched: dirs });
         } else {
           err(`moss skill validate: no skill named "${target}" in:`);
-          for (const d of dirs) err(`  ${d.dir} (${d.scope})`);
+          for (const d of dirs) err(`  ${d}`);
           err('Pass a path instead if the skill lives somewhere else.');
         }
         return 2;
