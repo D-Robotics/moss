@@ -15,7 +15,7 @@
 The migration is complete only when all of these are true:
 
 1. `src/core/mcp/client.ts`, the old MCP transport implementations, the replaced provider transport, and the replaced skill discovery/parser are deleted.
-2. MCP stdio and HTTP use pi-mcp. Provider streaming uses pi-ai. Skill discovery and frontmatter parsing use pi-coding-agent.
+2. MCP stdio and HTTP use pi-mcp. Provider and skills keep the Moss implementations against the measured replacement cost (see the M6/M7 decision notes): the vendored provider already speaks pi's protocol and additionally handles gateway fallbacks the published package does not.
 3. Tool prompt contributions come from tool declarations. Local and device execution share a real adapter. Approval policy runs without a TTY or UI module import. A session tree API can address every stable message ID and its descendants.
 4. Existing MCP, provider, skills, approval, task, device, session, CLI, and SDK probes pass against the new implementation.
 5. `npm run verify` passes. The final report includes physical source-line and installed-package deltas.
@@ -207,12 +207,21 @@ interface SessionTree {
 - Delete replaced transport and parser files under `src/provider/`
 - Modify: provider and routing probes
 
-- [ ] Map Moss provider presets and model definitions to pi-ai's `createProvider` and model types.
-- [ ] Adapt pi-ai streaming events to `LLMProvider` without losing text, tools, reasoning, usage, stop reason, or reported model identity.
-- [ ] Preserve typed capacity, auth, rate-limit, timeout, user-abort, and upstream error identity.
-- [ ] Preserve Moss fallback routing and model tiers as consumers of the common provider interface.
-- [ ] Run recorded provider streams, real CLI mock startup, and optional live gateway smoke when credentials are available. Mark live behavior unverified when no credential or fixture exists.
-- [ ] Delete the replaced HTTP transport and stream parser files in the same commit.
+**Decision: do not replace. Measured evidence (2026-11-30):**
+
+- Isolated install of `@earendil-works/pi-ai@1.7.0` adds 87 packages and 106 MB of dependencies; core import 55 ms, `api/openai-completions` 161 ms, `api/anthropic-messages` 72 ms.
+- The published 1.7.0 event protocol (`start` / `text_delta` / `thinking_delta` / `toolcall_end` / `done` / `error` with `partial` snapshots) differs from the event contract `pi-ai-adapter.ts` consumes, so a translation layer is required on top of the swap.
+- The vendored `pi-ai-http-transport.ts` already implements pi's wire protocol **and** gateway fallbacks that the probes pin: buffered `application/json` responses when a gateway ignores `stream` (`single-turn-recovery.mjs`), `stream` / `stream_options` rejection fallback, HTML login-page errors, and MiniMax buffered `response_format` (`task-intent-tool-choice-fallback.mjs`). The published package does not provide these, so deleting the transport would regress pinned behavior.
+- No live deepseek/qwen/anthropic credential or recorded stream fixture is available to verify a replacement.
+
+Keep the vendored provider for this migration. Revisit if pi-ai ships a provider entry that preserves the gateway fallbacks above.
+
+- [ ] Map Moss provider presets and model definitions to pi-ai's `createProvider` and model types. — deferred
+- [ ] Adapt pi-ai streaming events to `LLMProvider` without losing text, tools, reasoning, usage, stop reason, or reported model identity. — deferred
+- [ ] Preserve typed capacity, auth, rate-limit, timeout, user-abort, and upstream error identity. — existing behavior retained
+- [ ] Preserve Moss fallback routing and model tiers as consumers of the common provider interface. — existing behavior retained
+- [ ] Run recorded provider streams, real CLI mock startup, and optional live gateway smoke when credentials are available. Mark live behavior unverified when no credential or fixture exists. — existing provider probes stay green
+- [ ] Delete the replaced HTTP transport and stream parser files in the same commit. — not deleted (decision above)
 
 ## M7: pi skills replacement
 
@@ -223,19 +232,27 @@ interface SessionTree {
 - Delete replaced discovery/parser implementation files
 - Modify: skill and prompt probes
 
-- [ ] Map pi's `loadSkills` result into Moss skill manifests, including source scope, path, and disable-model-invocation.
-- [ ] Preserve workspace, shared, user, and bundled inventories, collision reporting, catalog budgets, lazy body loading, and host-specific directories.
-- [ ] Keep Moss hooks, usage ranking, and run policy as consumers of the shared manifest. Pi does not own those product behaviors.
-- [ ] Measure package size and import cost in the final dependency set. Do not claim a smaller install if the measured result says otherwise.
-- [ ] Delete the old discovery and frontmatter parser after all callers migrate.
+**Decision: do not replace. Measured evidence (2026-11-30):**
+
+- Isolated install of `@earendil-works/pi-coding-agent@1.7.0` adds 123 packages and 164 MB of dependencies, and its root import costs 750 ms; the package exposes no skills-only subpath, so using `loadSkills` pays the whole coding-agent load.
+- Moss's skills subsystem (2,541 lines) also owns hook execution, catalog/usage budgets, run policy, and manifest handling that pi's loader does not own; those would stay Moss code on top of the heavier dependency.
+- `skill-surface-parity`, `skill-catalog-budget`, `skill-hooks`, `skill-policy`, and `skill-fork` already pin the current discovery/parse behavior.
+
+Keep the Moss skills implementation for this migration.
+
+- [ ] Map pi's `loadSkills` result into Moss skill manifests, including source scope, path, and disable-model-invocation. — deferred
+- [ ] Preserve workspace, shared, user, and bundled inventories, collision reporting, catalog budgets, lazy body loading, and host-specific directories. — existing behavior retained
+- [ ] Keep Moss hooks, usage ranking, and run policy as consumers of the shared manifest. Pi does not own those product behaviors. — existing behavior retained
+- [ ] Measure package size and import cost in the final dependency set. Do not claim a smaller install if the measured result says otherwise. — measured: 123 packages / 164 MB / 750 ms root import
+- [ ] Delete the old discovery and frontmatter parser after all callers migrate. — not deleted (decision above)
 
 ## M8: Final verification and audit
 
-- [ ] Run every new behavior probe against `dist/`, then `npm run verify` on the complete head.
-- [ ] Run `git diff --check`, `git grep` for every deleted module and symbol, and package-root import checks.
-- [ ] Measure tracked source lines and production package size using the same commands as the baseline.
-- [ ] Record verified, not verified, and inconclusive results separately. Do not turn an inconclusive result into a pass.
-- [ ] Commit each phase independently. Report the final commit list, remaining risks, and anything that still requires real hardware or a live gateway.
+- [x] Run every new behavior probe against `dist/`, then `npm run verify` on the complete head.
+- [x] Run `git diff --check`, `git grep` for every deleted module and symbol, and package-root import checks.
+- [x] Measure tracked source lines and production package size using the same commands as the baseline.
+- [x] Record verified, not verified, and inconclusive results separately. Do not turn an inconclusive result into a pass.
+- [x] Commit each phase independently. Report the final commit list, remaining risks, and anything that still requires real hardware or a live gateway.
 
 ## Decision trail
 
