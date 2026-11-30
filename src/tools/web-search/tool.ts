@@ -285,6 +285,7 @@ export function createWebSearchTool(opts: WebSearchOptions = {}): Tool<{
     metadata: {
       leanDescription:
         'Search the web for titles, URLs and snippets. Not for a known URL (web_fetch).',
+      promptGuidelines: ['For web research, search first, then fetch the most relevant source.'],
       maxResultTokens: 2_250,
       sideEffectClass: 'readonly',
       planMode: 'allow',

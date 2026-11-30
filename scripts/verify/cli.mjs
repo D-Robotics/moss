@@ -65,6 +65,7 @@ import { stage as subagentResumeStage } from './stages/subagent-resume.mjs';
 import { stage as subagentPromptStage } from './stages/subagent-prompt-contract.mjs';
 import { stage as toolSurfaceStage } from './stages/tool-surface.mjs';
 import { stage as toolDefinitionContractStage } from './stages/tool-definition-contract.mjs';
+import { stage as toolPromptContributionsStage } from './stages/tool-prompt-contributions.mjs';
 import { stage as imageBudgetStage } from './stages/image-budget.mjs';
 import { stage as taskLedgerRevealStage } from './stages/task-ledger-reveal.mjs';
 import { stage as hostDeferredToolsStage } from './stages/host-deferred-tools.mjs';
@@ -192,6 +193,7 @@ const STAGES = new Map(
     subagentResumeStage,
     toolSurfaceStage,
     toolDefinitionContractStage,
+    toolPromptContributionsStage,
     imageBudgetStage,
     taskLedgerRevealStage,
     hostDeferredToolsStage,
@@ -326,6 +328,7 @@ const FAST_GATE = [
   'subagent-resume',
   'tool-surface',
   'tool-definition-contract',
+  'tool-prompt-contributions',
   'image-budget',
   'task-ledger-reveal',
   'host-deferred-tools',

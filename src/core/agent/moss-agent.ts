@@ -34,6 +34,7 @@ import {
 import {
   enrichRunToolContext,
   hiddenUserQuestionMessage,
+  renderToolPromptContributions,
   toolVisibleForRun,
   userQuestionsOffered,
 } from './session-tool-offer.js';
@@ -1695,6 +1696,7 @@ ${result.stderr ?? ''}`.trim();
 
     let readOnlyIntentSurface = false;
     let renderedInputId: string | undefined;
+    const promptState: { resolveTools?: () => Tool[] } = {};
     const composeRunPrompt = (): { stable: string; dynamic: string; full: string } => {
       const composed = this.composeSystemPrompt({
         ...(options?.platform ? { platform: options.platform } : {}),
@@ -1702,6 +1704,13 @@ ${result.stderr ?? ''}`.trim();
         ...(tinyToolSurface ? { omitSubagentExperts: true, compactGuidance: true } : {}),
         ...(readOnlyIntentSurface ? { omitSubagentExperts: true, readOnlyGuidance: true } : {}),
       });
+      const toolContributions = promptState.resolveTools
+        ? renderToolPromptContributions(promptState.resolveTools())
+        : '';
+      if (toolContributions) {
+        composed.stable = `${composed.stable}\n\n${toolContributions}`;
+        composed.full = [composed.stable, composed.dynamic].filter(Boolean).join('\n\n');
+      }
       if (intentTurn) {
         composed.dynamic = [
           composed.dynamic,
@@ -1725,7 +1734,7 @@ ${result.stderr ?? ''}`.trim();
         full: dynamic ? `${composed.stable}\n\n${dynamic}` : composed.stable,
       };
     };
-    const composedPrompt = composeRunPrompt();
+    let composedPrompt = composeRunPrompt();
     let extraContext = options?.extraContext ?? '';
     if (isFirstUserTurn && experienceEnabled()) {
       const experience = await buildExperienceBlock(
@@ -1800,9 +1809,9 @@ ${result.stderr ?? ''}`.trim();
         observeIntent({ source: 'prompt', text: intentText }, abortSignal);
       }
     }
-    const systemPrompt = composedPrompt.full;
+    let systemPrompt = composedPrompt.full;
     const promptCacheEnabled = this.config.promptCache?.enabled !== false;
-    const systemPromptParts =
+    let systemPromptParts =
       promptCacheEnabled && composedPrompt.stable
         ? {
             stable: composedPrompt.stable,
@@ -1937,6 +1946,16 @@ ${result.stderr ?? ''}`.trim();
       return [...tools.filter((tool) => !names.has(tool.name)), ...declarations];
     };
     const allTools = resolveRunTools();
+    promptState.resolveTools = resolveRunTools;
+    composedPrompt = composeRunPrompt();
+    systemPrompt = composedPrompt.full;
+    systemPromptParts =
+      promptCacheEnabled && composedPrompt.stable
+        ? {
+            stable: composedPrompt.stable,
+            ...(composedPrompt.dynamic ? { dynamic: composedPrompt.dynamic } : {}),
+          }
+        : undefined;
     const hostResolveMissingTool = this.config.resolveMissingTool;
     // A name that appears after the tool list was built (MCP handshake, or
     // tool_search earlier in this turn) still has to pass this run's filter.

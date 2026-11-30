@@ -26,7 +26,7 @@ A pi import with the old Moss implementation still present is not a replacement.
 ## Baseline and constraints
 
 - Base commit: `60dca850`.
-- Tracked source baseline: 168,574 physical lines.
+- Tracked source baseline: 169,439 physical lines, counted by per-file `git ls-tree` and `git show` reads.
 - Existing subsystem lines: MCP 2,980, provider 5,532, skills 2,541.
 - Published package sizes: pi-mcp 0.62 MB, pi-ai 4.71 MB, pi-coding-agent 25 MB. The combined install probe produced 167 MB of dependencies.
 - Published import probe: pi-mcp 35 ms, pi-ai 34 ms, pi-coding-agent 828 ms on this machine. These are one-run observations, not performance benchmarks.
@@ -87,11 +87,11 @@ interface ToolMetadata {
 }
 ```
 
-- [ ] Capture current first-request prompt sections, tool lists, and token counts from the pre-change build.
-- [ ] Render prompt contributions from the actual tools offered to the run, not from a second global list.
-- [ ] Keep stable tool guidance in stable prompt layers. Do not put changing MCP or deferred-tool metadata into the cached prefix.
-- [ ] Prove that hidden and unrevealed tools contribute no prompt text, and revealed host tools contribute their declared guidance.
-- [ ] Delete migrated static tool rules. Run the tool-surface and prompt-token probes.
+- [x] Capture current first-request prompt sections, tool lists, and token counts from the pre-change build.
+- [x] Render prompt contributions from the actual tools offered to the run, not from a second global list.
+- [x] Keep stable tool guidance in stable prompt layers. Do not put changing MCP or deferred-tool metadata into the cached prefix.
+- [x] Prove that hidden and unrevealed tools contribute no prompt text, and revealed host tools contribute their declared guidance.
+- [x] Delete migrated static tool rules. Run the tool-surface and prompt-token probes.
 
 ## M3: Shared execution adapters
 

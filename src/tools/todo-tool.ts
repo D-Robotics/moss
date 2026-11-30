@@ -99,6 +99,9 @@ export const todoWriteTool: Tool = {
   metadata: {
     leanDescription:
       'Replace the checklist for 3+ steps; one in_progress. Not for a single trivial action.',
+    promptGuidelines: [
+      'For 3+ steps, maintain a visible checklist. Update it as steps complete and keep exactly one in_progress.',
+    ],
     sideEffectClass: 'runtime_state',
     planMode: 'allow',
     retainResult: true,

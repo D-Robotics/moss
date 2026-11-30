@@ -588,6 +588,9 @@ export const searchFilesTool: Tool = {
   metadata: {
     leanDescription:
       'Find files by glob (gitignore-aware, newest first). Prefer over exec find. Not for contents (search_code).',
+    promptGuidelines: [
+      'Batch independent reads and searches. Find paths with search_files, not shell find.',
+    ],
     classification: { singleCallExempt: true, discovery: true },
     sideEffectClass: 'readonly',
     planMode: 'allow',
@@ -666,6 +669,7 @@ export const searchCodeTool: Tool = {
   metadata: {
     leanDescription:
       'Search file contents by regex/literal (ripgrep). Not for a known file (read_file) or listing (list_directory).',
+    promptGuidelines: ['Search content with search_code. Do not use shell grep for code search.'],
     classification: { singleCallExempt: true, discovery: true },
     sideEffectClass: 'readonly',
     planMode: 'allow',

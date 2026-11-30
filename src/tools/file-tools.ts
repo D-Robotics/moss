@@ -417,6 +417,9 @@ export const writeFileTool: Tool = {
   metadata: {
     leanDescription:
       'Create or overwrite a file (dirs created); read an existing path first. Not for targeted edits (edit_file).',
+    promptGuidelines: [
+      'After a successful file write or edit, do not re-read merely to confirm the write. Run the changed behavior.',
+    ],
     classification: { singleCallExempt: true, fileMutation: true },
     maxResultTokens: 10_000,
     sideEffectClass: 'local_write',
@@ -958,6 +961,9 @@ export const editFileTool: Tool = {
   metadata: {
     leanDescription:
       'Replace exact unique strings in an existing file (read first); empty new_string deletes. Not for new files.',
+    promptGuidelines: [
+      'After a successful file write or edit, do not re-read merely to confirm the write. Run the changed behavior.',
+    ],
     classification: { singleCallExempt: true, surgicalEdit: true, fileMutation: true },
     maxResultTokens: 10_000,
     sideEffectClass: 'local_write',

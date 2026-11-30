@@ -54,6 +54,9 @@ export function createToolSearchTool(
       leanDescription,
       sideEffectClass: 'readonly',
       planMode: 'allow',
+      promptGuidelines: [
+        'For 3+ independent subtasks, a background child, or an open-ended explore pass, load the subagent group; then use create_subagent for one or fan_out_subagents for two or more.',
+      ],
     },
     inputSchema: {
       type: 'object',

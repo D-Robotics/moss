@@ -164,6 +164,10 @@ export const execTool: Tool = {
   metadata: {
     leanDescription:
       'Run one shell command; returns stdout, stderr, exit code. Long-running: run_in_background. Not for reads/search/edits.',
+    promptGuidelines: [
+      'For a server, watcher, or anything that may not exit, use run_in_background, then read output with exec_logs or stop it with exec_stop.',
+      'Before finishing, stop jobs you started unless the user asked them to stay live.',
+    ],
     classification: { verifyShell: true, shellCommand: true, execLike: true },
     maxResultTokens: 4_500,
     truncationHint: 'output was cut — narrow the command (grep/head/tail) to the slice you need',

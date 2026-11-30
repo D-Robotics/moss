@@ -497,6 +497,7 @@ export function createWebFetchTool(opts: WebFetchOptions = {}): Tool<{
     metadata: {
       leanDescription:
         'Fetch an http(s) URL as readable text; focus/max_chars tune it. Not for private hosts or JS apps.',
+      promptGuidelines: ['Prefer article and documentation URLs over SPA marketing homepages.'],
       maxResultTokens: 8_000,
       sideEffectClass: 'readonly',
       planMode: 'allow',

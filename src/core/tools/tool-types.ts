@@ -331,6 +331,11 @@ export interface ToolMetadata {
    */
   leanDescription?: string;
 
+  /** One-line tool contribution to the system prompt when the tool is offered. */
+  promptSnippet?: string;
+  /** Tool-owned guidelines appended when the tool is offered. */
+  promptGuidelines?: readonly string[];
+
   /**
    * Registered (SDK hosts and old transcripts still resolve the name) but not
    * offered to the model. Used when one newer tool subsumes several old ones and

@@ -116,3 +116,23 @@ export function toolVisibleForRun(
   if (tool.metadata?.requiresUserQuestion === true && options.userQuestions === false) return false;
   return true;
 }
+
+/** Render prompt contributions from the tools offered to one model call. */
+export function renderToolPromptContributions(tools: readonly Tool[]): string {
+  const sections: string[] = [];
+  const snippets = tools.flatMap((tool) => {
+    const snippet = tool.metadata?.promptSnippet?.trim();
+    return snippet ? [`- ${tool.name}: ${snippet}`] : [];
+  });
+  if (snippets.length > 0) sections.push(['## Available tools', ...snippets].join('\n'));
+  const guidelines = [
+    ...new Set(
+      tools.flatMap((tool) =>
+        (tool.metadata?.promptGuidelines ?? []).map((line) => line.trim()).filter(Boolean)
+      )
+    ),
+  ];
+  if (guidelines.length > 0)
+    sections.push(['## Tool guidelines', ...guidelines.map((line) => `- ${line}`)].join('\n'));
+  return sections.join('\n\n');
+}

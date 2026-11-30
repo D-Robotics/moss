@@ -47,6 +47,9 @@ export const applyPatchTool: Tool = {
   metadata: {
     leanDescription:
       'Apply an add/update/delete patch (validated, restores on failure). Not for one replacement (edit_file).',
+    promptGuidelines: [
+      'After a successful file write or edit, do not re-read merely to confirm the write. Run the changed behavior.',
+    ],
     classification: { singleCallExempt: true, surgicalEdit: true, fileMutation: true },
     maxResultTokens: 10_000,
     sideEffectClass: 'local_write',
