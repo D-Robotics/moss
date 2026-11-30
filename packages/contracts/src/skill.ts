@@ -17,7 +17,6 @@ export const SKILL_DESCRIPTION_MAX_CHARS = 1024;
 /** Hard cap on a SKILL.md body; the skill tool truncates at its declared budget. */
 export const SKILL_BODY_MAX_BYTES = 64 * 1024;
 export const SKILL_RESOURCE_MAX_FILES = 64;
-export const SKILL_RESOURCE_MAX_BYTES = 1024 * 1024;
 
 /** `shared` is the cross-client `.agents/skills/` convention. */
 export type SkillScope = 'workspace' | 'shared' | 'user' | 'bundled';

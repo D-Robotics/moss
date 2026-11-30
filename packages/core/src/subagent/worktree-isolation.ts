@@ -15,10 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { runGit } from '@rdk-moss/foundation/utils/git-spawn.js';
 import type { RunProcessResult } from '@rdk-moss/foundation/utils/run-process.js';
-import { getRootLogger } from '@rdk-moss/foundation/logger.js';
-import { errorMessage } from '@rdk-moss/foundation/errors.js';
 
-const log = getRootLogger().child('worktree-isolation');
 const GIT_TIMEOUT_MS = 60_000;
 
 async function git(
@@ -250,26 +247,4 @@ export async function mergeLeasePatch(opts: {
     patchPath,
     signal: opts.signal,
   });
-}
-
-export async function cleanupWorktree(opts: {
-  parentWorkspace: string;
-  worktreePath: string;
-}): Promise<void> {
-  try {
-    await git(['worktree', 'remove', '--force', opts.worktreePath], {
-      cwd: opts.parentWorkspace,
-      readOnly: false,
-    });
-  } catch (err) {
-    log.warn('worktree remove failed', {
-      error: errorMessage(err),
-      path: opts.worktreePath,
-    });
-  }
-  try {
-    await git(['worktree', 'prune'], { cwd: opts.parentWorkspace, readOnly: false });
-  } catch {
-    /* best-effort */
-  }
 }

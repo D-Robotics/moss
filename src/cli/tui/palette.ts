@@ -153,8 +153,3 @@ export function movePaletteSelection(selected: number, count: number, delta: num
   if (next >= count) return 0;
   return next;
 }
-
-/** The command a Tab/Enter should act on. */
-export function paletteCommand(row: PaletteRow | undefined): string | undefined {
-  return row?.[0];
-}

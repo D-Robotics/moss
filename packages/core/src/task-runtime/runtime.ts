@@ -25,7 +25,7 @@ import {
 } from './artifacts.js';
 import { listTaskStateSnapshots } from '../task/task-store.js';
 import type { TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
-import { isEffectiveUiZh, uiText } from '@rdk-moss/foundation/utils/ui-language.js';
+import { uiText } from '@rdk-moss/foundation/utils/ui-language.js';
 
 export type MissionState = 'IDLE' | 'PLANNING' | 'EXECUTING' | 'BLOCKED' | 'COMPLETED';
 export type MissionResult = 'PASS' | 'FAIL' | 'NEEDS USER' | 'ABORTED';
@@ -740,48 +740,6 @@ export class TaskRuntime {
  * read as "running" and "running" read as "verified" — the tail names the
  * stage the record actually proves, including the health-check result.
  */
-const CARD_ZH: Record<string, string> = {
-  IDLE: '空闲',
-  PLANNING: '规划中',
-  EXECUTING: '执行中',
-  BLOCKED: '受阻',
-  COMPLETED: '已完成',
-  'NEEDS USER': '需要你',
-  ABORTED: '已中止',
-  camera: '相机',
-  ros: 'ROS',
-  model: '模型',
-  navigation: '导航',
-  general: '通用',
-};
-
-function cardWord(token: string): string {
-  const zh = CARD_ZH[token];
-  return zh ? uiText(token, zh) : token;
-}
-
-/** One task-navigator row. English padding stays; Chinese uses the translated words. */
-export function formatTaskSummaryLine(summary: TaskSummary): string {
-  const zh = isEffectiveUiZh();
-  const kind = zh ? cardWord(summary.kind) : summary.kind.toUpperCase().padEnd(8);
-  const body =
-    summary.result === 'ABORTED'
-      ? cardWord('ABORTED')
-      : `${zh ? cardWord(summary.result ?? summary.state) : (summary.result ?? summary.state).padEnd(10)} ${summary.criteriaMet}/${summary.criteriaTotal} ${uiText('met', '达成')}`;
-  const reason = summary.blockedReason
-    ? `\n  ${uiText(`blocked: ${summary.blockedReason}`, `受阻：${summary.blockedReason}`)}`
-    : '';
-  return `${kind} ${body}  ${summary.goal}${reason}`;
-}
-
-export function formatEvidenceCardLine(
-  record: Pick<EvidenceRecord, 'result' | 'metric' | 'observed' | 'expected'>
-): string {
-  const want = record.expected
-    ? uiText(` (want ${record.expected})`, `（期望 ${record.expected}）`)
-    : '';
-  return `${record.result.toUpperCase().padEnd(5)} ${record.metric} = ${record.observed ?? '?'}${want}`;
-}
 
 export function formatDeploymentLine(deployment: DeploymentRecord): string {
   const head = `${deployment.status.toUpperCase().padEnd(9)} ${deployment.deviceId} ${deployment.remotePath}`;

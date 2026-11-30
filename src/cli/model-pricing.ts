@@ -314,12 +314,6 @@ function matchOverride(
   return best?.price ?? null;
 }
 
-export function lookupModelPrice(model: string, options: PricingOptions = {}): ModelPrice | null {
-  const id = normalizeId(model);
-  if (!id) return null;
-  return matchOverride(id, options.overrides) ?? matchBuiltin(id, options.baseUrl)?.price ?? null;
-}
-
 /** Live base URL: the agent config wins over the runtime snapshot. */
 export function configuredBaseUrl(
   config: { baseUrl?: string } | undefined,
@@ -463,17 +457,4 @@ export function unknownPriceMessage(model: string | undefined, zh = false): stri
   return zh
     ? `费用：未知（运行 moss config set pricing.models.${id}.input <每百万 token 单价>）`
     : `cost: unpriced (moss config set pricing.models.${id}.input <usd-per-1M-tokens>)`;
-}
-
-let unknownNoted = false;
-
-/** Unsolicited notice. `/usage` may repeat the same sentence; this fires once. */
-export function takeUnknownPriceNotice(model: string | undefined, zh = false): string | null {
-  if (unknownNoted) return null;
-  unknownNoted = true;
-  return unknownPriceMessage(model, zh);
-}
-
-export function resetUnknownPriceNoticeForTests(): void {
-  unknownNoted = false;
 }

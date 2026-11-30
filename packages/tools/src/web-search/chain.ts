@@ -54,15 +54,6 @@ export function noteSearchBackendOutcome(name: string, err: unknown | null | und
   blockedStreaks.set(name, (blockedStreaks.get(name) ?? 0) + 1);
 }
 
-export function searchBackendBlockedStreak(name: string): number {
-  return blockedStreaks.get(name) ?? 0;
-}
-
-/** Test hook: clear the session breaker state. */
-export function resetSearchBackendStreaksForTests(): void {
-  blockedStreaks.clear();
-}
-
 function demoteBlockedBackends(chain: NamedBackend[]): NamedBackend[] {
   if (blockedStreaks.size === 0) return chain;
   const healthy = chain.filter((c) => (blockedStreaks.get(c.name) ?? 0) < BLOCKED_TRIP_THRESHOLD);

@@ -60,11 +60,6 @@ export function getRecentFailoverEvents(): readonly FailoverEvent[] {
   return recentFailoverEvents;
 }
 
-/** Test hook: clear the recorded failover history. */
-export function resetFailoverEventsForTests(): void {
-  recentFailoverEvents.length = 0;
-}
-
 export class MultiProviderRouter implements LLMProvider {
   readonly id = 'multi-provider-router';
   readonly displayName = 'Multi-Provider Router';

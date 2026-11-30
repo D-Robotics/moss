@@ -1542,14 +1542,6 @@ export interface RegistryMatch {
   args: string;
 }
 
-export function registryCommandNames(): string[] {
-  const names: string[] = [];
-  for (const command of COMMANDS) {
-    names.push(command.name, ...(command.aliases ?? []));
-  }
-  return names;
-}
-
 export function findRegistryCommand(
   input: string,
   customCommands: readonly CommandSpec[] = []

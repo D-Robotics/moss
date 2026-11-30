@@ -46,20 +46,6 @@ function L(en: string, locale?: string, vars?: Record<string, string | number>):
   return setupCopy(locale, en, vars);
 }
 
-/** The provider menu `moss setup` prints. Localized when the locale is Chinese. */
-export function setupMenuLines(locale?: string): string[] {
-  return [
-    L('Moss model setup', locale),
-    '',
-    L('Choose provider:', locale),
-    ...SETUP_PROVIDERS.map((item) => {
-      const label = isZhLocale(locale) ? item.zh : item.en;
-      // O57: no "(recommended)" on the D-Robotics gateway; it is for internal users.
-      return `  ${item.key}. ${label}`;
-    }),
-  ];
-}
-
 export async function probeSetupReachability(
   config: Partial<ResolvedCliConfig>,
   options: { fetchImpl?: typeof fetch; timeoutMs?: number } = {}
@@ -77,40 +63,6 @@ export async function probeSetupReachability(
   });
   if (result.ok) return result.message;
   return `${result.message} ${L('The config was saved. Fix this, then run moss.')}`;
-}
-
-/** How many gateway models `moss setup` prints before it says "showing N of M". */
-export const SETUP_MODEL_LIST_CAP = 30;
-
-/**
- * The heading count and the printed rows describe the same set.
- * A catalog longer than the cap says how many rows are shown.
- */
-export function formatDiscoveredModels(
-  ids: readonly string[],
-  listCap = SETUP_MODEL_LIST_CAP
-): { heading: string; lines: string[]; choices: string[] } {
-  const choices: string[] = [];
-  const seen = new Set<string>();
-  for (const id of ids) {
-    const name = id.trim();
-    if (!name || seen.has(name)) continue;
-    seen.add(name);
-    if (choices.length < listCap) choices.push(name);
-  }
-  const total = seen.size;
-  const heading =
-    total > choices.length
-      ? uiText(
-          `Found ${total} model(s), showing ${choices.length} of ${total}:`,
-          `找到 ${total} 个模型，显示其中 ${choices.length} 个：`
-        )
-      : uiText(`Found ${choices.length} model(s):`, `找到 ${choices.length} 个模型：`);
-  return {
-    heading,
-    choices,
-    lines: choices.map((name, index) => `  ${index + 1}. ${name}`),
-  };
 }
 
 export function renderSetupHelp(zh: boolean = isZhLocale()): string {

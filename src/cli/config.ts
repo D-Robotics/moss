@@ -2982,11 +2982,6 @@ export function commitProjectRoutingEnv(input: {
   return { keys, directories };
 }
 
-/** Test hook: drop routing assignments captured while importing config. */
-export function resetDeferredRoutingEnvForTests(): void {
-  deferredRoutingEnv.length = 0;
-}
-
 export function loadEnvFromAncestors(startDir: string, maxHops = 16): void {
   let dir = resolvePathFromSafeCwd(startDir);
   for (let i = 0; i < maxHops; i++) {

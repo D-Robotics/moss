@@ -349,21 +349,3 @@ export function nextTaskPhase(
   const next = row?.[phase];
   return next ?? null;
 }
-
-export function formatTaskPhase(phase: TaskPhase): string {
-  return phase.charAt(0).toUpperCase() + phase.slice(1);
-}
-
-/** Format a failure + its repair the way the user should read it. */
-export function formatFailureRecord(failure: FailureRecord, repairs: RepairRecord[]): string {
-  const lines = [`FAIL #${failure.attempt} [${failure.stage}] ${failure.symptom}`];
-  if (failure.diagnosis) lines.push(`Diagnosis: ${failure.diagnosis}`);
-  if (failure.rootCause) lines.push(`Root cause: ${failure.rootCause}`);
-  const linked = repairs.filter((r) => r.failureId === failure.failureId);
-  for (const repair of linked) {
-    lines.push(`Repair: ${repair.action}`);
-    if (repair.changedFiles?.length) lines.push(`Changed: ${repair.changedFiles.join(', ')}`);
-  }
-  lines.push(failure.resolved ? 'Status: resolved' : 'Status: unresolved');
-  return lines.join('\n');
-}

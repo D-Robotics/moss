@@ -220,28 +220,3 @@ export function scrollThumb(
   const top = maxStart === 0 ? 0 : Math.round((Math.min(start, maxStart) / maxStart) * travel);
   return { top, size };
 }
-
-/**
- * After a width change, keep the visual line that was at the top of the
- * window on screen. `previousTop` is that line's identity.
- */
-export function rebaseViewport(
-  lines: readonly ViewportLine[],
-  previousTop: { rowId: number; lineIndex: number } | undefined,
-  viewportRows: number,
-  wasPinned: boolean
-): ViewportState {
-  if (wasPinned || !previousTop) return pinViewport();
-  const height = Math.max(1, viewportRows);
-  const index = anchorIndex(lines, previousTop);
-  if (index < 0) return pinViewport();
-  const bottom = Math.min(lines.length, index + height);
-  const offset = Math.max(0, lines.length - bottom);
-  if (offset === 0) return pinViewport();
-  return {
-    offsetFromBottom: offset,
-    pinned: false,
-    total: lines.length,
-    anchor: { rowId: previousTop.rowId, lineIndex: previousTop.lineIndex },
-  };
-}

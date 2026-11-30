@@ -22,8 +22,6 @@ import { parseSkillFile } from '@rdk-moss/core/skills/skill-registry.js';
 export const PROJECT_INSTRUCTION_MAX_FILE_BYTES = 32 * 1024;
 /** Total cap across every loaded project instruction file. */
 export const PROJECT_INSTRUCTION_MAX_TOTAL_BYTES = 48 * 1024;
-/** Back-compat alias for the single-file cap's previous name. */
-export const AGENTS_MD_MAX_BYTES = PROJECT_INSTRUCTION_MAX_FILE_BYTES;
 
 /** Candidate file names in priority order; one file per directory is loaded. */
 const CANDIDATES = ['AGENTS.md', 'agents.md', 'CLAUDE.md', 'claude.md'] as const;

@@ -17,19 +17,6 @@
  */
 export const MOSS_DISABLE_NUDGES_ENV = 'MOSS_DISABLE_NUDGES';
 
-/** Stable ablation ids. The shell soft-failure appendix lives in frozen `src/safety/**` and is intentionally absent: naming it here would not disable it. */
-export const NUDGE_IDS = [
-  'reasoning-only',
-  'output-continuation',
-  'empty-response',
-  'truncated-tool-json',
-  'background-completion',
-  'background-lifecycle-gate',
-  'acceptance-gate',
-] as const;
-
-export type NudgeId = (typeof NUDGE_IDS)[number];
-
 /** Split a comma list. Empty pieces are dropped. The set may contain unknown ids. */
 export function parseDisabledNudgeIds(raw: string | undefined): ReadonlySet<string> {
   if (!raw || !raw.trim()) return EMPTY_IDS;

@@ -410,21 +410,6 @@ export function renderComposerEditor(
   return { placeholder: false, lines, caretRow, caretCol };
 }
 
-/** Take at most `cells` cells from the head of a string, without a marker. */
-export function takeCells(text: string, cells: number): string {
-  // A zero-width cluster (a tab) must NOT survive a zero-cell budget: returning
-  // it is what let a caret row reach one cell past its budget.
-  if (cells <= 0) return '';
-  let out = '';
-  let used = 0;
-  for (const cluster of graphemes(text)) {
-    if (used + cluster.cells > cells) break;
-    out += cluster.text;
-    used += cluster.cells;
-  }
-  return out;
-}
-
 /** Clip a plain string to a cell budget (keeps the head, marks the cut). */
 export function clipCells(text: string, width: number): string {
   const budget = Math.max(1, width);

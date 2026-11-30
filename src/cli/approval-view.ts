@@ -107,14 +107,4 @@ export function normalizeApprovalAnswer(raw: string): CliApprovalAnswer {
   return 'n';
 }
 
-/** Does this answer let the tool run? */
-export function approvalAnswerAllows(answer: CliApprovalAnswer): boolean {
-  return answer === 'y' || answer === 'a' || answer === 'amend';
-}
-
-/** Does this answer also grant session-wide trust? */
-export function approvalAnswerTrusts(answer: CliApprovalAnswer): boolean {
-  return answer === 'a';
-}
-
 export type { ApprovalDialog, CliToolApprovalPreview };

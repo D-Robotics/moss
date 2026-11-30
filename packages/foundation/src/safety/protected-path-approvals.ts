@@ -21,12 +21,3 @@ export function isProtectedPathApproved(resolved: string): boolean {
   if (!resolved) return false;
   return approved.has(grantKey(resolved));
 }
-
-/** Test helper. */
-export function clearProtectedPathApprovals(): void {
-  approved.clear();
-}
-
-export function listProtectedPathApprovals(): string[] {
-  return [...approved];
-}

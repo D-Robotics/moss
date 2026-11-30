@@ -425,9 +425,7 @@ export function reached(
 }
 export const latestAssignment = (ticket: Ticket): Assignment | undefined =>
   ticket.assignments.at(-1);
-/** The latest report any of a ticket's Assignments made, which is what the ticket last said. */
-export const latestReport = (ticket: Pick<Ticket, 'assignments'>): Assignment['report'] =>
-  [...ticket.assignments].reverse().find((assignment) => assignment.report)?.report;
+
 /**
  * Until when a ticket's worker had a turn to read what reached it: its latest report, but a progress report when `progress`
  * is false, or the end of its latest turn, whichever is later.

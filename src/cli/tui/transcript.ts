@@ -19,7 +19,6 @@ import {
   type CliApprovalView,
 } from '../approval-view.js';
 import { formatCliInteractionModeLabel, type CliInteractionMode } from '../interaction-mode.js';
-import { COMPOSER_MAX_ROWS, createComposer, renderComposerEditor, takeCells } from './composer.js';
 import { highlightCodeLine, normalizeCodeLang } from './code-style.js';
 import { isTuiZh, localizeApprovalText, tui } from './copy.js';
 import { renderMarkdown, renderStreamingMarkdown, type MarkdownLine } from './markdown.js';
@@ -1008,14 +1007,6 @@ export function renderTranscriptRow(
   }
 }
 
-export function renderTranscriptRows(
-  rows: TranscriptRow[],
-  width: number,
-  verbose = false
-): TuiLine[] {
-  return rows.flatMap((row) => renderTranscriptRow(row, width, verbose));
-}
-
 // ─── boot banner ─────────────────────────────────────────────────────────
 
 export interface BannerInfo {
@@ -1222,16 +1213,6 @@ export function renderRunSummary(
 }
 
 // ─── inline information blocks (slash commands, `?`) ─────────────────────
-
-export function infoBlock(title: string, lines: string[], width: number): TuiLine[] {
-  const out: TuiLine[] = [line(''), line(clip(`${ANSWER_MARK} ${title}`, width), { bold: true })];
-  for (const raw of lines) {
-    for (const text of wrap(raw, width - 5)) {
-      out.push(line(clip(`${RESULT_INDENT}${text}`, width), { dim: true }));
-    }
-  }
-  return out;
-}
 
 // ─── live todo checklist ────────────────────────────────────────────────
 
@@ -1441,37 +1422,6 @@ export function renderApproval(
 // ─── composer + bottom chrome ───────────────────────────────────────────
 
 export { COMPOSER_MAX_ROWS } from './composer.js';
-
-/**
- * Plain-text composer projection (the shape specs and previews assert on):
- * `❯ ` prefix, `▌` block caret, `…` elision — same wrapping engine as the
- * interactive shell, so the two can never disagree about how a goal wraps.
- */
-export function renderComposer(input: string, width: number, placeholder: boolean): TuiLine[] {
-  const view = renderComposerEditor(createComposer(input), {
-    width,
-    maxRows: COMPOSER_MAX_ROWS,
-    placeholder: placeholder ? composerPlaceholderText() : undefined,
-    firstPrefix: `${USER_MARK} `,
-    restPrefix: '  ',
-    markElision: true,
-  });
-  return view.lines.map((runs, index) => {
-    const text = runs.map((run) => run.text).join('');
-    if (view.placeholder || index !== view.caretRow) return line(text);
-    // Plain previews still mark the caret. The interactive shell uses the
-    // hardware cursor and must not insert this glyph.
-    const body = displayWidth(text) + 1 <= width ? text : takeCells(text, Math.max(0, width - 1));
-    return line(`${body}▌`);
-  });
-}
-
-export const PLACEHOLDER_TEXT = 'Try "stream the camera at 30 fps and verify it"';
-
-/** Composer hint. Localized when the shell locale is Chinese. */
-export function composerPlaceholderText(): string {
-  return tui(PLACEHOLDER_TEXT);
-}
 
 export interface StatusView {
   running: boolean;

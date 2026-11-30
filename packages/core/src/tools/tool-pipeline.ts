@@ -22,10 +22,6 @@ export function registerPreToolHook(hook: PreToolHook): () => void {
   };
 }
 
-export function clearPreToolHooksForTests(): void {
-  preToolHooks.length = 0;
-}
-
 type JsonSchemaProperty = {
   type?: string;
   enum?: unknown[];

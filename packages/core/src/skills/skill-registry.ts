@@ -26,7 +26,6 @@ import {
   type SkillResources,
   type SkillScope,
 } from '@rdk-moss/contracts/skill.js';
-import { renderSkillCatalog } from './skill-catalog.js';
 import { asString, asStringList, parseFrontmatter } from './skill-parse.js';
 import { loadSkillEvals } from './skill-evals.js';
 
@@ -543,11 +542,6 @@ export function findSkill(
   name: string
 ): SkillManifest | undefined {
   return skills.find((s) => s.name === name);
-}
-
-/** Compatibility wrapper: renders the catalog with the default budget. */
-export function buildSkillsPromptLayer(skills: readonly SkillManifest[]): string | undefined {
-  return renderSkillCatalog(skills).text;
 }
 
 /** Prompt layer for the no-skills case: anchors the model to Moss's own directories. */

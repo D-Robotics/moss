@@ -68,6 +68,3 @@ export function buildSummaryCorrectionPrompt(missing: readonly number[]): string
     'Keep every user constraint, exact path, command, and error literal from the conversation.',
   ].join('\n');
 }
-
-/** Per-compaction cap: one correction, then the summary is accepted. */
-export const SUMMARY_CORRECTION_ATTEMPTS = 1;

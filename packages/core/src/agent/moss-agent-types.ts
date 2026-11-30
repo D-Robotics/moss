@@ -1,11 +1,6 @@
 import type { AgentTurnGoal } from '../task/agent-turn.js';
 import type { RuntimeJudgeConfig } from './runtime-judge-types.js';
-import type {
-  LLMProvider,
-  LLMMessage,
-  LLMContentBlock,
-  LLMStreamEvent,
-} from '@rdk-moss/ai/llm/llm-provider.js';
+import type { LLMProvider, LLMStreamEvent } from '@rdk-moss/ai/llm/llm-provider.js';
 import type { PromptLayersPort } from '@rdk-moss/contracts/prompt-layer.js';
 import type { TurnDecision } from '@rdk-moss/contracts/task-intent.js';
 import type { Message, ContentBlock } from '@rdk-moss/contracts/messages.js';
@@ -616,37 +611,6 @@ export function fromSessionMessages(msgs: Message[]): InternalMessage[] {
               : {}),
           })),
     timestamp: m.timestamp,
-    ...(m.thinking ? { thinking: m.thinking } : {}),
-  }));
-}
-
-export function toLLMMessages(msgs: InternalMessage[]): LLMMessage[] {
-  return msgs.map((m) => ({
-    role: m.role,
-    content:
-      typeof m.content === 'string'
-        ? m.content
-        : m.content.map((b): LLMContentBlock => {
-            if (b.type === 'text') return { type: 'text', text: b.text ?? '' };
-            if (b.type === 'image')
-              return {
-                type: 'image',
-                data: b.data ?? '',
-                mimeType: b.mimeType ?? 'application/octet-stream',
-                ...(b.filename !== undefined ? { filename: b.filename } : {}),
-              };
-            if (b.type === 'tool_use')
-              return { type: 'tool_use', id: b.id ?? '', name: b.name ?? '', input: b.input ?? {} };
-            return {
-              type: 'tool_result',
-              tool_use_id: b.tool_use_id ?? '',
-              content: b.content ?? '',
-              ...(b.is_error !== undefined ? { is_error: b.is_error } : {}),
-              ...(b.structuredContent !== undefined
-                ? { structuredContent: b.structuredContent }
-                : {}),
-            };
-          }),
     ...(m.thinking ? { thinking: m.thinking } : {}),
   }));
 }

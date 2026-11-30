@@ -260,30 +260,6 @@ export function summarizeTrustItems(items: readonly TrustItem[], zh = false): st
   return parts.join(zh ? '、' : ', ');
 }
 
-/**
- * Fullscreen hides anything printed before the alternate screen. An interactive
- * TUI therefore keeps this one line for the transcript; `-p` and the REPL stay
- * on stderr.
- */
-export function deliverWorkspaceTrustNotice(
-  notice: string | undefined,
-  useTui: boolean,
-  sinks: {
-    transcript: (line: string) => void;
-    stderr: (line: string) => void;
-  }
-): void {
-  if (!notice) return;
-  if (useTui) sinks.transcript(notice);
-  else sinks.stderr(notice);
-}
-
-export function trustQuestion(summary: string, zh: boolean): string {
-  return zh
-    ? `信任此工作区并运行 ${summary}？[y/N] `
-    : `Trust this workspace to run ${summary}? [y/N] `;
-}
-
 export function untrustedWorkspaceLine(summary: string, zh: boolean): string {
   return zh
     ? `[moss] 工作区未信任 — 已跳过 ${summary}。用 --trust-workspace 或 MOSS_TRUST_WORKSPACE=1 启用。`

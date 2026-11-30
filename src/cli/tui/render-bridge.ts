@@ -876,15 +876,6 @@ export function beginRun(store: TuiStore, options: { resumeHint?: boolean } = {}
   store.version++;
 }
 
-export function formatUsage(usage: TuiUsageState): string {
-  const fmt = (n: number) => (n >= 1000 ? `${Math.round(n / 100) / 10}k` : String(n));
-  const cache =
-    usage.cacheReadTokens > 0 ? ` · ${fmt(usage.cacheReadTokens)} prompt-cache hits` : '';
-  return `${fmt(usage.runTokensIn + usage.runTokensOut)} in run / ${fmt(
-    usage.tokensIn + usage.tokensOut
-  )} session${cache}`;
-}
-
 function fmtDuration(ms: number): string {
   if (ms >= 60_000) return `${Math.round(ms / 6000) / 10}min`;
   if (ms >= 1000) return `${Math.round(ms / 100) / 10}s`;
@@ -975,15 +966,4 @@ export function endRun(store: TuiStore, halted: boolean): void {
   };
   store.usage.runs += 1;
   store.version++;
-}
-
-/** Rows visible in the transcript window, newest at the bottom. */
-export function visibleRows(
-  store: TuiStore,
-  height: number,
-  scrollOffset: number
-): TranscriptRow[] {
-  if (height <= 0) return store.rows.slice(-10);
-  const start = Math.max(0, store.rows.length - height - scrollOffset);
-  return store.rows.slice(start, start + height);
 }

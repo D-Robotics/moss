@@ -51,10 +51,6 @@ export function sanitizeTextForTerminal(
     .join('\n');
 }
 
-export function sanitizeRenderableText(text: string): string {
-  return sanitizeTextForTerminal(text, { breakLongTokens: true });
-}
-
 /**
  * Terminal cell width of `text` (CJK/emoji are 2 cells, combining marks 0).
  * Any layout math in the CLI must go through this instead of `String.length`,

@@ -21,11 +21,7 @@ export function errnoCode(error: unknown): string | undefined {
   return typeof error.code === 'string' ? error.code : undefined;
 }
 
-let killEscalationMs = 2000;
-
-export function setKillEscalationMsForTests(ms: number): void {
-  killEscalationMs = ms;
-}
+const KILL_ESCALATION_MS = 2000;
 
 type BackgroundStatus = 'running' | 'exited' | 'killed' | 'error';
 
@@ -379,7 +375,7 @@ function scheduleSigkillEscalation(proc: BackgroundProc, pid: number | undefined
       if (pid) process.kill(-pid, 'SIGKILL');
       else proc.child.kill('SIGKILL');
     } catch {}
-  }, killEscalationMs);
+  }, KILL_ESCALATION_MS);
   if (typeof timer.unref === 'function') timer.unref();
   proc.killTimer = timer;
 }
