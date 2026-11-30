@@ -23,16 +23,4 @@ export { createStreamFunctionFromLlmProvider } from './llm-provider-stream-adapt
 export type { LlmProviderStreamAdapterOptions } from './llm-provider-stream-adapter.js';
 export { totalPromptTokens } from './usage.js';
 export type { NormalizedPromptUsage } from './usage.js';
-export {
-  createClientLlmSummarizationStrategy,
-  createProviderServerCompactionStrategy,
-  createSummarizeFnFromLlmProvider,
-} from './summarization-strategy.js';
-export type {
-  ProviderServerCompactionFn,
-  ProviderServerCompactionPayload,
-  SummarizationStrategy,
-  SummarizationStrategyInput,
-  SummarizationStrategyKind,
-  SummarizationStrategyResult,
-} from './summarization-strategy.js';
+export { createSummarizeFnFromLlmProvider } from './summarization-strategy.js';
