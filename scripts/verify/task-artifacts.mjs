@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { captureProcess } from './lib/proc.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
@@ -95,7 +96,12 @@ try {
   // 5. The command surface has one artifacts entry, not the retired `tasks` row.
   const full = await cli(['--help', '--all']);
   assert.equal(full.status, 0, full.stderr);
-  assert.match(full.stdout, /artifacts contracts\|tasks\|evidence/);
+  // Expect the list the dispatcher actually accepts, not a hand-copied subset:
+  // this assertion froze the old seven-kind row and hid `list` and `snapshots`.
+  const { ARTIFACT_KINDS } = await import(
+    pathToFileURL(path.join(root, 'dist/cli/command-surface.js')).href
+  );
+  assert.match(full.stdout, new RegExp(`artifacts ${ARTIFACT_KINDS.join('\\|')}`));
   assert.ok(!/tasks list\|evidence/.test(full.stdout), 'the retired `tasks` help row must be gone');
   ok('help lists one artifacts entry and no retired `tasks` row');
 
