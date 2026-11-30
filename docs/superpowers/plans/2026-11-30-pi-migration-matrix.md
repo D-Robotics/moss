@@ -41,13 +41,13 @@ Linux/macOS/Windows with Node 22.19 and 24.
 
 ## Verification levels
 
-| Level            | Command                                               | Result on 2026-11-30                                      |
-| ---------------- | ----------------------------------------------------- | --------------------------------------------------------- |
-| Local fast gate  | `npm run verify`                                      | PASS 1m 52.8s before the gateway contract probe was added |
-| Local new stages | `npm run verify -- --stage <name>`                    | all new stages PASS individually                          |
-| CI fast gate     | GitHub `Fast gate` (`VERIFY_BUDGET_SECONDS=60`)       | not run locally; the local gate exceeds the 60 s budget   |
-| Deep matrix      | GitHub `Deep verification` (3 OS × Node, nightly/tag) | not run in this session                                   |
-| Live provider    | real deepseek/qwen/openai/anthropic keys              | not verified: no credentials in this session              |
-| Real hardware    | `MOSS_DEVICE_*` SSH into an RDK board                 | not verified in this session: no board attached           |
+| Level            | Command                                               | Result on 2026-11-30                                    |
+| ---------------- | ----------------------------------------------------- | ------------------------------------------------------- |
+| Local fast gate  | `npm run verify`                                      | PASS 1m 35.7s with every stage below                    |
+| Local new stages | `npm run verify -- --stage <name>`                    | all new stages PASS individually                        |
+| CI fast gate     | GitHub `Fast gate` (`VERIFY_BUDGET_SECONDS=60`)       | not run locally; the local gate exceeds the 60 s budget |
+| Deep matrix      | GitHub `Deep verification` (3 OS × Node, nightly/tag) | not run in this session                                 |
+| Live provider    | real deepseek/qwen/openai/anthropic keys              | not verified: no credentials in this session            |
+| Real hardware    | `MOSS_DEVICE_*` SSH into an RDK board                 | not verified in this session: no board attached         |
 
 Inconclusive results above are recorded as inconclusive, not as passes.
