@@ -8,6 +8,19 @@ export type {
   StructuredToolResult,
 } from './tool-types.js';
 export { canHostInjectToolWithEmptyInput } from './tool-types.js';
+export {
+  DEFAULT_DEFERRED_TOOL_GROUPS,
+  SUBAGENT_DEFERRED_TOOLS,
+  TASK_DEFERRED_TOOLS,
+  TOOL_SEARCH_NAME,
+  DeferredToolOffer,
+  deferredGroupFor,
+  deferredToolGroupNames,
+  isDeferredToolName,
+  messageRequestsTaskLedger,
+  workspaceHasTaskLedger,
+} from './deferred-tool-offer.js';
+export type { DeferredToolGroups } from './deferred-tool-offer.js';
 export { filterToolsForRun } from './tool-filter.js';
 export type { ToolFilter } from './tool-filter.js';
 export { ToolRegistry } from './tool-registry.js';

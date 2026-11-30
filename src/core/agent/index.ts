@@ -11,7 +11,7 @@ export type {
 } from './agent-hooks.js';
 export { CommandQueueRegistry } from './command-queue.js';
 export type { EnqueueOpts } from './command-queue.js';
-export { MossAgent } from './moss-agent.js';
+export { MossAgent, createAgent } from './moss-agent.js';
 export type { UserIntentInput, UserIntentDecision } from './moss-agent-types.js';
 export { hashHarnessAdapter } from './harness-adapter.js';
 export type { HarnessAdapter, HarnessAdapterReceipt } from './harness-adapter.js';

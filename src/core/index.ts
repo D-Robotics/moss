@@ -23,7 +23,7 @@ export type {
 } from './agent/index.js';
 export { CommandQueueRegistry } from './agent/index.js';
 export type { EnqueueOpts } from './agent/index.js';
-export { MossAgent } from './agent/index.js';
+export { MossAgent, createAgent } from './agent/index.js';
 export type { UserIntentInput, UserIntentDecision } from './agent/index.js';
 export { hashHarnessAdapter } from './agent/index.js';
 export type { HarnessAdapter, HarnessAdapterReceipt } from './agent/index.js';
@@ -175,6 +175,19 @@ export type {
   StructuredToolResult,
 } from './tools/index.js';
 export { canHostInjectToolWithEmptyInput } from './tools/index.js';
+export {
+  DEFAULT_DEFERRED_TOOL_GROUPS,
+  SUBAGENT_DEFERRED_TOOLS,
+  TASK_DEFERRED_TOOLS,
+  TOOL_SEARCH_NAME,
+  DeferredToolOffer,
+  deferredGroupFor,
+  deferredToolGroupNames,
+  isDeferredToolName,
+  messageRequestsTaskLedger,
+  workspaceHasTaskLedger,
+} from './tools/index.js';
+export type { DeferredToolGroups } from './tools/index.js';
 export { filterToolsForRun } from './tools/index.js';
 export type { ToolFilter } from './tools/index.js';
 export { ToolRegistry } from './tools/index.js';

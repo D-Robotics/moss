@@ -18,6 +18,7 @@ import type {
   ToolContentBlock,
 } from '../tools/tool-types.js';
 import type { ToolFilter } from '../tools/tool-filter.js';
+import type { DeferredToolGroups } from '../tools/deferred-tool-offer.js';
 import type { ContextPruningSettings } from '../../context/pruning.js';
 import type { CompactionSettings } from '../../context/compaction.js';
 import type { CompactHookRegistry } from '../loop/compact-hooks.js';
@@ -171,6 +172,12 @@ export interface UserIntentDecision {
 export interface MossAgentConfig
   extends ProviderConfig, ContextManagementConfig, ToolExecutionConfig, PromptConfig {
   sessionStore: SessionStore;
+  /** Replace the deferred tool map for this agent. Unlisted tools are offered directly. */
+  deferredToolGroups?: DeferredToolGroups;
+  /** Groups revealed before the first model call. Reveal remains sticky for this agent. */
+  revealOnStart?: readonly string[];
+  /** Automatic reveal after task wording or an existing ledger. Explicit taskFlow still reveals. */
+  revealTaskGroupOnIntent?: boolean;
   runtimeJudge?: RuntimeJudgeConfig;
   /** Optional shadow observer for host-marked input and live steering. Its result is never used by the loop. */
   observeUserIntent?: (input: UserIntentInput, signal: AbortSignal) => Promise<void>;

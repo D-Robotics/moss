@@ -250,7 +250,7 @@ export async function buildFreshSessionContextReport(
   const userQuestions = options.userQuestions ?? options.taskFlow === false;
   const offered = agent.tools.getAll().filter(
     (tool) =>
-      !isDeferredToolName(tool.name) &&
+      !isDeferredToolName(tool.name, agent.config.deferredToolGroups) &&
       toolVisibleForRun(tool.name, {
         ...(options.taskFlow === undefined ? {} : { taskFlow: options.taskFlow }),
         deviceConfigured,

@@ -581,7 +581,8 @@ import { applyPatchTool } from './patch-tool.js';
 import { todoWriteTool } from './todo-tool.js';
 import { askUserQuestionTool } from './ask-user-question.js';
 import { exitPlanTool } from './plan-gate.js';
-import { toolSearchTool } from './tool-search.js';
+import { createToolSearchTool, toolSearchTool } from './tool-search.js';
+import type { DeferredToolGroups } from '../core/tools/deferred-tool-offer.js';
 import { installToolOutputDeclarations } from '../core/tools/tool-output-declarations.js';
 import { installToolClassifications } from '../core/tools/tool-classes.js';
 
@@ -638,12 +639,17 @@ export const builtinTools: Tool[] = [
 installToolOutputDeclarations(builtinTools);
 installToolClassifications(builtinTools);
 
-export function registerBuiltinTools(agent: { tools: { register: (tool: Tool) => void } }): void {
+export function registerBuiltinTools(agent: {
+  tools: { register: (tool: Tool) => void };
+  config?: { deferredToolGroups?: DeferredToolGroups };
+}): void {
   for (const tool of builtinTools) {
     // `exit_plan` is registered in every mode and hidden by the run-visibility
     // filter when the interaction mode is not `plan` (see PLAN_ONLY_TOOL_NAMES).
     // Registration is for SDK hosts and transcripts; visibility is the model's
     // surface, and the two axes are deliberately separate.
-    agent.tools.register(tool);
+    agent.tools.register(
+      tool === toolSearchTool ? createToolSearchTool(agent.config?.deferredToolGroups) : tool
+    );
   }
 }

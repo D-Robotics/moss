@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { ErrorCode, MossError } from '../../errors.js';
 
 /**
  * Sub-agent tools stay registered (callers and tests still reach them) but
@@ -34,59 +35,124 @@ export const TASK_DEFERRED_TOOLS = [
   'record_repair',
 ] as const;
 
-const DEFERRED_GROUPS: Record<string, readonly string[]> = {
+export type DeferredToolGroups = Readonly<Record<string, readonly string[]>>;
+
+export const DEFAULT_DEFERRED_TOOL_GROUPS = {
   subagent: SUBAGENT_DEFERRED_TOOLS,
   task: TASK_DEFERRED_TOOLS,
-};
+} satisfies DeferredToolGroups;
 
-const DEFERRED_NAMES = new Set<string>(Object.values(DEFERRED_GROUPS).flat());
+function invalidGroups(message: string): MossError {
+  return new MossError({ code: ErrorCode.USER_INPUT_INVALID, message });
+}
 
-export function isDeferredToolName(name: string): boolean {
-  return DEFERRED_NAMES.has(name);
+function normalizeDeferredToolGroups(groups: DeferredToolGroups): DeferredToolGroups {
+  const normalized: Record<string, readonly string[]> = {};
+  const owners = new Map<string, string>();
+  for (const [rawGroup, rawNames] of Object.entries(groups)) {
+    const group = rawGroup.trim();
+    if (!group) throw invalidGroups('Deferred tool group names must not be empty');
+    const names = rawNames.map((name) => {
+      const trimmed = name.trim();
+      if (!trimmed) throw invalidGroups(`Deferred tool group "${group}" has an empty tool name`);
+      const previous = owners.get(trimmed);
+      if (previous) {
+        throw invalidGroups(
+          `Deferred tool "${trimmed}" is assigned to both "${previous}" and "${group}"`
+        );
+      }
+      owners.set(trimmed, group);
+      return trimmed;
+    });
+    normalized[group] = Object.freeze([...new Set(names)]);
+  }
+  return Object.freeze(normalized);
+}
+
+export function isDeferredToolName(
+  name: string,
+  groups: DeferredToolGroups = DEFAULT_DEFERRED_TOOL_GROUPS
+): boolean {
+  return deferredGroupFor(name, groups) !== null;
 }
 
 /** Group a deferred tool belongs to, for the "load this first" error path. */
-export function deferredGroupFor(name: string): string | null {
-  for (const [group, names] of Object.entries(DEFERRED_GROUPS)) {
+export function deferredGroupFor(
+  name: string,
+  groups: DeferredToolGroups = DEFAULT_DEFERRED_TOOL_GROUPS
+): string | null {
+  for (const [group, names] of Object.entries(groups)) {
     if (names.includes(name)) return group;
   }
   return null;
 }
 
-export function deferredToolGroupNames(): readonly string[] {
-  return Object.keys(DEFERRED_GROUPS);
+export function deferredToolGroupNames(
+  groups: DeferredToolGroups = DEFAULT_DEFERRED_TOOL_GROUPS
+): readonly string[] {
+  return Object.keys(groups);
 }
 
 export class DeferredToolOffer {
+  private readonly groups: DeferredToolGroups;
   private readonly revealed = new Set<string>();
+
+  constructor(
+    groups: DeferredToolGroups = DEFAULT_DEFERRED_TOOL_GROUPS,
+    options: { revealOnStart?: readonly string[] } = {}
+  ) {
+    this.groups = normalizeDeferredToolGroups(groups);
+    for (const group of options.revealOnStart ?? []) {
+      if (!this.groupNames().includes(group)) {
+        throw invalidGroups(
+          `Error: unknown tool group "${group}". Groups: ${this.groupNames().join(', ')}.`
+        );
+      }
+      this.reveal(group);
+    }
+  }
+
+  groupNames(): readonly string[] {
+    return Object.keys(this.groups);
+  }
+
+  toolsFor(group: string): readonly string[] {
+    return this.groups[group] ?? [];
+  }
+
+  groupFor(name: string): string | null {
+    return deferredGroupFor(name, this.groups);
+  }
 
   isRevealed(group: string): boolean {
     return this.revealed.has(group);
   }
 
   isOffered(name: string): boolean {
-    for (const [group, names] of Object.entries(DEFERRED_GROUPS)) {
-      if (names.includes(name) && !this.revealed.has(group)) return false;
-    }
-    return true;
+    const group = this.groupFor(name);
+    return group === null || this.revealed.has(group);
   }
 
   /** Reveal one group. Returns the model-facing note. */
   reveal(group: string): string {
-    const names = DEFERRED_GROUPS[group];
+    const names = this.groups[group];
     if (!names) {
-      return `Error: unknown tool group "${group}". Groups: ${deferredToolGroupNames().join(', ')}.`;
+      return `Error: unknown tool group "${group}". Groups: ${this.groupNames().join(', ')}.`;
     }
     this.revealed.add(group);
     const guidance =
       group === 'task'
         ? 'task_define takes a goal plus machine-checkable acceptance criteria; record_evidence records Expected/Observed/Result for each criterion, and task_acceptance evaluates the latest evidence (no evidence means not done).'
-        : 'Empty sub-agent output is failure. One task uses create_subagent; two or more use fan_out_subagents.';
+        : group === 'subagent'
+          ? 'Empty sub-agent output is failure. One task uses create_subagent; two or more use fan_out_subagents.'
+          : '';
     return [
       `Loaded ${group} tools: ${names.join(', ')}.`,
       'Their schemas are on the tool list for the next model call.',
       guidance,
-    ].join(' ');
+    ]
+      .filter(Boolean)
+      .join(' ');
   }
 }
 
