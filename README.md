@@ -173,7 +173,7 @@ Moss 的交互目标是：**敢让它跑、随时能停、停了能续、错了�
 
 **嵌入与自动化。** `-p` 的末行是稳定契约：只有 `accepted` 才 exit 0；"未验证"与"未完成"
 可区分（exit 9）。`--output-format json|stream-json` 给 CI 消费；`src/index.ts` 的导出面受
-semver 保护，`examples/` 是可运行的集成示例。
+semver 保护，`examples/` 是可运行的集成示例。宿主扩展见 [SDK 宿主集成](docs/sdk-host-integration.md)。
 
 ## 连真机
 

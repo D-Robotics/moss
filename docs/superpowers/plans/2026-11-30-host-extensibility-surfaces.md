@@ -1,6 +1,6 @@
 # Host Extensibility Surfaces Implementation Plan
 
-> **For agentic workers:** Use the current runtime's plan-execution workflow to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** Use the current runtime's plan-execution workflow to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Give embedded hosts four public Moss capabilities: configurable deferred tools, injected acceptance execution, external acceptance verdict recording, and message-boundary session forks.
 
@@ -102,7 +102,7 @@ export interface ForkSessionInput {
 - Create: `scripts/verify/stages/host-deferred-tools.mjs`
 - Modify: `scripts/verify/cli.mjs`
 
-- [ ] **Step 1: Write the failing public behavior probe**
+- [x] **Step 1: Write the failing public behavior probe**
 
 ```js
 const { createAgent, InMemorySessionStore, DeferredToolOffer } = await import('@rdk-moss/agent');
@@ -144,12 +144,12 @@ assert.deepEqual(
 );
 ```
 
-- [ ] **Step 2: Build and confirm the red probe**
+- [x] **Step 2: Build and confirm the red probe**
 
 Run: `npm run build && node scripts/verify/host-deferred-tools.mjs`
 Expected: FAIL because `createAgent` and configurable `DeferredToolOffer` do not exist.
 
-- [ ] **Step 3: Implement the instance-owned group registry**
+- [x] **Step 3: Implement the instance-owned group registry**
 
 ```ts
 export const DEFAULT_DEFERRED_TOOL_GROUPS = {
@@ -188,7 +188,7 @@ Make `createToolSearchTool(groups)` generate its description, schema enum, usage
 
 Add `normalizeDeferredToolGroups` in the same file. Copy every group into a new object, trim each tool name, reject empty group names and empty tool names, and reject a tool assigned to two groups. Throw `MossError` with `ErrorCode.USER_INPUT_INVALID` for each invalid case. For each `revealOnStart` group that is absent from the map, throw `MossError` with `ErrorCode.USER_INPUT_INVALID`. Reveal each valid startup group in the constructor. Export the types and default helpers through `src/core/tools/index.ts` and `src/core/index.ts`.
 
-- [ ] **Step 4: Wire config and the task-intent switch**
+- [x] **Step 4: Wire config and the task-intent switch**
 
 ```ts
 export function createAgent(config: MossAgentConfig): MossAgent {
@@ -212,12 +212,12 @@ if (
 
 Call `reveal('task')` only when that group exists. Use `this.deferredTools.groupFor(name)` for missing-tool guidance instead of the default global lookup.
 
-- [ ] **Step 5: Run the green probe and existing regression probe**
+- [x] **Step 5: Run the green probe and existing regression probe**
 
 Run: `npm run build && node scripts/verify/host-deferred-tools.mjs && node scripts/verify/task-ledger-reveal.mjs`
 Expected: both PASS. The default probe still sees `subagent, task` and the original reveal guidance.
 
-- [ ] **Step 6: Commit the verified unit**
+- [x] **Step 6: Commit the verified unit**
 
 ```bash
 git add src/core/tools/deferred-tool-offer.ts src/tools/tool-search.ts src/tools/builtin.ts src/core/agent src/core/tools/index.ts src/core/index.ts scripts/verify/host-deferred-tools.mjs scripts/verify/stages/host-deferred-tools.mjs scripts/verify/cli.mjs
@@ -244,7 +244,7 @@ git commit -m "feat(tools): make deferred groups host configurable"
 - Create: `scripts/verify/stages/host-acceptance.mjs`
 - Modify: `scripts/verify/cli.mjs`
 
-- [ ] **Step 1: Write the failing acceptance probe**
+- [x] **Step 1: Write the failing acceptance probe**
 
 ```js
 const {
@@ -290,12 +290,12 @@ assert.equal(decision.ok, true);
 
 Add an agent-level case that passes `acceptanceExecutor` to `createAgent`, invokes `task_acceptance`, and checks the board output in the tool result. Add `runTask` and `resumeTask` cases so the engine cannot bypass the executor.
 
-- [ ] **Step 2: Build and confirm the red probe**
+- [x] **Step 2: Build and confirm the red probe**
 
 Run: `npm run build && node scripts/verify/host-acceptance.mjs`
 Expected: FAIL because the executor option and verdict recorder do not exist. The existing `createDraftTask` root assertion already passes and must remain green.
 
-- [ ] **Step 3: Inject the executor through every acceptance path**
+- [x] **Step 3: Inject the executor through every acceptance path**
 
 ```ts
 export async function runAcceptanceCommandInWorkspace(
@@ -321,7 +321,7 @@ Rename the existing local function to `runLocalAcceptanceCommandInWorkspace` and
 
 Pass the option through `createCommandVerdictProvider`, `createTaskVerdictProvider`, `TaskEngineDeps`, `AgentTurnRunner`, and `ToolContext`. Add `location?: 'workspace' | 'board'` to the provider options and copy it into each command spec. Read `agent.config.acceptanceExecutor` in `createAgentTurnRunner` so a host that calls `runTask` with the standard runner gets the same executor. Also accept an explicit `TaskEngineDeps.acceptanceExecutor` override.
 
-- [ ] **Step 4: Implement the run-scoped external verdict ledger**
+- [x] **Step 4: Implement the run-scoped external verdict ledger**
 
 ```ts
 export function recordAcceptanceVerdict(
@@ -342,12 +342,12 @@ export function recordAcceptanceVerdict(
 
 Use a bounded map of 1000 entries because this is the public in-process channel between the host and one run. The completion gate reads the exact session/run key. PASS and PARTIAL count as recorded outcomes. FAIL uses the existing repair gate and accepts a successful repair tool after `recordedAt`. A record for another run has no effect.
 
-- [ ] **Step 5: Run behavior and existing acceptance regressions**
+- [x] **Step 5: Run behavior and existing acceptance regressions**
 
 Run: `npm run build && node scripts/verify/host-acceptance.mjs && node scripts/verify/acceptance-blocked.mjs`
 Expected: both PASS. The host probe proves the injected tail reaches the verdict, and the existing blocked semantics stay intact.
 
-- [ ] **Step 6: Commit the verified unit**
+- [x] **Step 6: Commit the verified unit**
 
 ```bash
 git add src/core/task src/core/tools/tool-types.ts src/core/agent src/core/loop src/core/index.ts src/tools/task-tools.ts src/cli/task-run.ts scripts/verify/host-acceptance.mjs scripts/verify/stages/host-acceptance.mjs scripts/verify/cli.mjs
@@ -371,7 +371,7 @@ git commit -m "feat(task): inject acceptance execution and external verdicts"
 - Create: `scripts/verify/stages/session-fork.mjs`
 - Modify: `scripts/verify/cli.mjs`
 
-- [ ] **Step 1: Write failing fork probes for all built-in stores**
+- [x] **Step 1: Write failing fork probes for all built-in stores**
 
 ```js
 for (const store of [new InMemorySessionStore(), jsonlStore, versionedStore]) {
@@ -398,12 +398,12 @@ for (const store of [new InMemorySessionStore(), jsonlStore, versionedStore]) {
 
 Record a two-turn event log and a context epoch before the fork. Assert that the new aggregate owns only the prefix events, its sequence starts at 1, and its epoch file is independent. Mutate the branch epoch and confirm that the source file does not change. Add unknown-ID, target-collision, active-run, and unalignable-ledger failures.
 
-- [ ] **Step 2: Build and confirm the red probe**
+- [x] **Step 2: Build and confirm the red probe**
 
 Run: `npm run build && node scripts/verify/session-fork.mjs`
 Expected: FAIL because `listSessionMessages` and `forkSession` do not exist.
 
-- [ ] **Step 3: Add stable message entries to built-in stores**
+- [x] **Step 3: Add stable message entries to built-in stores**
 
 ```ts
 export interface SessionMessage {
@@ -429,7 +429,7 @@ export async function listSessionMessages(
 
 Use random persisted IDs for new in-memory and JSONL messages. Reuse a delivery ID when `appendMessageOnce` has one. Store JSONL IDs in message rows and `state_replace.messageIds`. Derive deterministic legacy IDs when reading old rows, then persist generated IDs on the next replacement. Versioned stores use source IDs and deterministic overlay IDs.
 
-- [ ] **Step 4: Implement the fork and artifact boundary**
+- [x] **Step 4: Implement the fork and artifact boundary**
 
 ```ts
 export async function forkSession(input: ForkSessionInput): Promise<{ sessionKey: string }> {
@@ -464,7 +464,7 @@ Define `prepareArtifactPrefix` in `src/core/session/fork-session.ts`. Return the
 
 Derive the event prefix by aligning visible user and assistant messages with `prompt.promoted` and `step.*` ranges. Treat tool-result and internal runtime messages as part of the preceding model step. Rewrite copied events with the new aggregate ID and contiguous sequence numbers. Clamp `ContextEpoch.baselineSeq` to the copied event count. Reject a partial branch if the event history cannot be aligned. Roll back only the newly created branch if a later write fails.
 
-- [ ] **Step 5: Expose the agent method and migrate the CLI caller**
+- [x] **Step 5: Expose the agent method and migrate the CLI caller**
 
 ```ts
 listSessionMessages(sessionKey: string): Promise<SessionMessage[]> {
@@ -486,12 +486,12 @@ async forkSession(input: Omit<ForkSessionInput, 'sessionStore' | 'workspaceDir'>
 
 Pass `workspaceDir` from `src/cli/runtime.ts` into `resolveCliSession`. Replace the direct `loadMessages` plus `replaceMessages` fork in `src/cli/session.ts` with `forkSession`. Omit `atMessageId` for the existing whole-session CLI fork.
 
-- [ ] **Step 6: Run fork and session regressions**
+- [x] **Step 6: Run fork and session regressions**
 
 Run: `npm run build && node scripts/verify/session-fork.mjs && node scripts/verify/rewind-conversation.mjs`
 Expected: both PASS. Run the versioned-context probe as well because it shares the store implementation.
 
-- [ ] **Step 7: Commit the verified unit**
+- [x] **Step 7: Commit the verified unit**
 
 ```bash
 git add src/core/session src/core/agent/moss-agent.ts src/core/index.ts src/cli/session.ts src/cli/runtime.ts scripts/verify/session-fork.mjs scripts/verify/stages/session-fork.mjs scripts/verify/cli.mjs
@@ -506,11 +506,11 @@ git commit -m "feat(session): fork messages and runtime state at stable boundari
 - Modify: `README.en.md`
 - Review: `docs/superpowers/plans/2026-11-30-host-extensibility-surfaces.md`
 
-- [ ] **Step 1: Document the four host entry points**
+- [x] **Step 1: Document the four host entry points**
 
 Add a concise SDK example that uses `createAgent`, custom groups, `revealOnStart`, `acceptanceExecutor`, `recordAcceptanceVerdict`, and `agent.forkSession`. Document full-map replacement and the custom-store index fallback.
 
-- [ ] **Step 2: Run the mechanical self-review**
+- [x] **Step 2: Run the mechanical self-review**
 
 ```bash
 git diff --check
@@ -521,18 +521,18 @@ rg "listSessionMessages|forkSession|loadMessageEntries" src scripts/verify
 
 Confirm every declaration has a runtime reader and a behavior assertion. Check sibling callers of `createTaskVerdictProvider`, `replaceMessages`, and `toolSearchTool`.
 
-- [ ] **Step 3: Run the real package and repository gates**
+- [x] **Step 3: Run the real package and repository gates**
 
 ```bash
 npm run check
 npm run verify
 node --input-type=module -e "import('@rdk-moss/agent').then((m) => { for (const k of ['createAgent','createDraftTask','recordAcceptanceVerdict','forkSession','listSessionMessages']) if (typeof m[k] !== 'function') throw new Error(k); })"
-npm pack --dry-run --json
+npm pack --dry-run --json --ignore-scripts
 ```
 
 Expected: all commands exit 0. The package import loads `dist/index.js` through `package.json.exports`. The pack output includes the new declarations and implementation files.
 
-- [ ] **Step 4: Review and commit the documentation**
+- [x] **Step 4: Review and commit the documentation**
 
 ```bash
 git add README.md README.en.md docs/superpowers/plans/2026-11-30-host-extensibility-surfaces.md scripts/verify/cli.mjs scripts/verify/stages

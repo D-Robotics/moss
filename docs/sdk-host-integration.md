@@ -1,0 +1,101 @@
+# SDK host integration
+
+Use the package-root API to configure deferred tools, run acceptance through a host device connection, and fork sessions at stable message boundaries.
+
+## Configure deferred tools
+
+```ts
+import { DEFAULT_DEFERRED_TOOL_GROUPS, createAgent } from '@rdk-moss/agent';
+
+const agent = createAgent({
+  llmProvider,
+  sessionStore,
+  deferredToolGroups: {
+    ...DEFAULT_DEFERRED_TOOL_GROUPS,
+    mesh: ['mesh_run', 'mesh_status'],
+  },
+  revealOnStart: ['task'],
+  revealTaskGroupOnIntent: false,
+});
+```
+
+`deferredToolGroups` replaces the default map. Spread `DEFAULT_DEFERRED_TOOL_GROUPS` when the host also needs the default `subagent` and `task` groups. Tools omitted from the map are offered directly.
+
+Moss normalizes group names and tool names once for deferral, `tool_search`, query matching, and missing-tool guidance. A tool cannot belong to two groups. An unknown startup group is a configuration error.
+
+`revealOnStart` reveals each listed group before the first model call. Reveal is sticky for the agent. `revealTaskGroupOnIntent: false` disables automatic reveal from task wording and an existing task ledger. Explicit `taskFlow: true` still reveals the `task` group when that group exists.
+
+## Execute acceptance in the host
+
+```ts
+import type { AcceptanceExecutor, AcceptanceResult } from '@rdk-moss/agent';
+
+const acceptanceExecutor: AcceptanceExecutor = async (spec, signal) => {
+  const result: AcceptanceResult = await boardExecutor(spec, signal);
+  return result;
+};
+
+const agent = createAgent({
+  llmProvider,
+  sessionStore,
+  acceptanceLocation: 'board',
+  acceptanceExecutor,
+});
+```
+
+The executor receives the command, timeout, workspace, location, and caller cancellation signal. `boardExecutor` is host code that runs the command through its SSH or device connection and returns an `AcceptanceResult`. Moss does not invent an SSH implementation.
+
+The same executor serves `task_acceptance`, `runTask`, and `resumeTask`. `createAgentTurnRunner` carries the agent configuration into a standard task run. Explicit `TaskEngineDeps.acceptanceExecutor` and `acceptanceLocation` override the runner values.
+
+Moss includes a non-empty result `tail` in the verdict and the model-visible `task_acceptance` result. `location: 'board'` without an executor throws `USER_INPUT_INVALID` instead of running the command in the local workspace.
+
+After the host evaluates acceptance outside Moss tools, record the result for the live run:
+
+```ts
+import { recordAcceptanceVerdict } from '@rdk-moss/agent';
+
+recordAcceptanceVerdict(sessionKey, runId, result.passed ? 'pass' : 'fail');
+```
+
+The completion gate reads only the exact `sessionKey` and `runId`. PASS and PARTIAL satisfy the missing-verdict gate. FAIL still requires a later repair record. This receipt store is process-local and bounded to 1000 entries. It is not a restart recovery format.
+
+## Fork a session
+
+```ts
+const messages = await agent.listSessionMessages(sessionKey);
+const branch = await agent.forkSession({
+  sessionKey,
+  atMessageId: messages[0].id,
+});
+
+console.log(branch.sessionKey);
+```
+
+`atMessageId` includes the identified message. Omit it to copy the current history. Pass `newSessionKey` when the host owns branch IDs. Otherwise Moss generates a key.
+
+The fork copies these items into independent state:
+
+- The message prefix and delivery receipts needed by that prefix.
+- The event ledger prefix that can be aligned with the message boundary.
+- The context epoch with its baseline sequence clamped to the copied ledger.
+
+The source session remains unchanged. Later writes to either session do not modify the other. An active source run or pending-tool resume must stop before `agent.forkSession` proceeds. An unknown message ID, an existing target key, or an unalignable event ledger fails without publishing a partial branch.
+
+`InMemorySessionStore`, `JsonlSessionStore`, and `VersionedSessionStore` implement `loadMessageEntries`. Their message IDs survive repeated reads. JSONL and versioned IDs also survive restart, including deterministic IDs for legacy rows without stored identity.
+
+A custom store without `loadMessageEntries` receives `message-1`, `message-2`, and similar IDs for its current array. These compatibility IDs are valid only until a replacement or compaction changes the array. Implement `loadMessageEntries` when the host needs durable branch points.
+
+The standalone `forkSession({ sessionStore, sessionKey, atMessageId, workspaceDir })` function provides the same store operation without an agent. Use `agent.forkSession` when the agent must enforce its active-run boundary.
+
+## Prepare a task contract
+
+```ts
+import { createDraftTask } from '@rdk-moss/agent';
+
+const task = await createDraftTask(workspaceDir, goal, {
+  acceptanceCommand: 'node scripts/check-board.mjs',
+  targetDeviceId: 'rdk-01',
+});
+```
+
+The package root exports the existing task-store implementation. The draft enters the same task runtime used by `/goal`, `runTask`, and `resumeTask`.

@@ -177,7 +177,7 @@ disclosure), custom slash commands, file-defined sub-agents, lifecycle hooks, lo
 
 **Embed & automate.** The last line of `-p` is a contract: only `accepted` exits 0, and
 "unverified" vs "incomplete" are distinguishable (exit 9). `--output-format json|stream-json` feeds
-CI; the `src/index.ts` export surface is semver-protected, and `examples/` are runnable integrations.
+CI; the `src/index.ts` export surface is semver-protected, and `examples/` are runnable integrations. See [SDK host integration](docs/sdk-host-integration.md).
 
 ## Real hardware
 
