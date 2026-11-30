@@ -30,6 +30,11 @@
  *   (the page has two prompt-length tiers). Opus 4 is the retired list price
  *   on that page ($15 / $75), not the Opus 4.5 price.
  */
+import {
+  catalogProviderForBaseUrl,
+  isDatedRelease,
+  lookupModelMetadata,
+} from './model-metadata.js';
 
 export type PriceCurrency = 'USD' | 'CNY';
 
@@ -93,6 +98,8 @@ export interface CostQuote {
   source?: PriceSource;
   /** Built-in rate clause, when every slice shares one. */
   rateNote?: RateNote;
+  /** The day the built-in rows were last checked or snapshotted, when every slice shares one. */
+  checkedOn?: string;
 }
 
 /** Date the built-in table was checked against the vendor pages. */
@@ -220,12 +227,6 @@ function officialHost(entry: BuiltinEntry, host: string): boolean {
   return false;
 }
 
-function isDateSnapshot(id: string, key: string): boolean {
-  if (!id.startsWith(key) || id.length === key.length || id[key.length] !== '-') return false;
-  const rest = id.slice(key.length);
-  return /^-\d{8}$/.test(rest) || /^-\d{4}-\d{2}-\d{2}$/.test(rest);
-}
-
 function matchBuiltin(id: string, baseUrl: string | undefined): BuiltinEntry | null {
   const host = hostnameOf(baseUrl);
   if (!host) return null;
@@ -238,11 +239,34 @@ function matchBuiltin(id: string, baseUrl: string | undefined): BuiltinEntry | n
       exact = entry;
       continue;
     }
-    if (entry.snapshots && isDateSnapshot(id, key) && (!snapshot || key.length > snapshot.len)) {
+    if (entry.snapshots && isDatedRelease(id, key) && (!snapshot || key.length > snapshot.len)) {
       snapshot = { len: key.length, entry };
     }
   }
   return exact ?? snapshot?.entry ?? null;
+}
+
+/** The catalog row for a model served by its own provider, when the hand table has none. */
+function matchCatalog(
+  id: string,
+  baseUrl: string | undefined
+): { price: ModelPrice; rate: RateNote; checkedOn: string } | null {
+  const provider = catalogProviderForBaseUrl(baseUrl);
+  const metadata = lookupModelMetadata(provider, id);
+  if (!metadata) return null;
+  return {
+    price: usd(
+      metadata.cost.input,
+      metadata.cost.output,
+      metadata.cost.cacheRead,
+      metadata.cost.cacheWrite || undefined
+    ),
+    rate: {
+      en: 'pi model catalog snapshot (models.dev)',
+      zh: 'pi 模型目录快照（models.dev）',
+    },
+    checkedOn: metadata.snapshotDate,
+  };
 }
 
 function finiteNonNegative(value: unknown): number | undefined {
@@ -329,6 +353,8 @@ interface PricedSlice {
   price: ModelPrice;
   source: PriceSource;
   rateNote?: RateNote;
+  /** The day this row's facts were last checked or snapshotted. */
+  checkedOn?: string;
 }
 
 function priceForSlice(slice: UsageSlice, options: PricingOptions): PricedSlice | null {
@@ -338,7 +364,23 @@ function priceForSlice(slice: UsageSlice, options: PricingOptions): PricedSlice 
     const override = matchOverride(id, options.overrides);
     if (override) return { price: override, source: 'config' };
     const builtin = matchBuiltin(id, options.baseUrl);
-    if (builtin) return { price: builtin.price, source: 'builtin', rateNote: builtin.rate };
+    if (builtin) {
+      return {
+        price: builtin.price,
+        source: 'builtin',
+        rateNote: builtin.rate,
+        checkedOn: BUILTIN_PRICE_CHECKED,
+      };
+    }
+    const cataloged = matchCatalog(id, options.baseUrl);
+    if (cataloged) {
+      return {
+        price: cataloged.price,
+        source: 'builtin',
+        rateNote: cataloged.rate,
+        checkedOn: cataloged.checkedOn,
+      };
+    }
   }
   const env = envPrice(options.env);
   return env ? { price: env, source: 'env' } : null;
@@ -365,6 +407,7 @@ export function quoteUsage(slices: readonly UsageSlice[], options: PricingOption
   let currency: PriceCurrency | undefined;
   let source: PriceSource | undefined;
   let rateNote: RateNote | undefined;
+  let checkedOn: string | undefined;
   for (const slice of slices) {
     const priced = priceForSlice(slice, options);
     if (!priced) {
@@ -382,9 +425,13 @@ export function quoteUsage(slices: readonly UsageSlice[], options: PricingOption
     if (!source) {
       source = priced.source;
       rateNote = priced.rateNote;
+      checkedOn = priced.checkedOn;
     } else if (source !== priced.source || source === 'mixed') {
       source = 'mixed';
       rateNote = undefined;
+      checkedOn = undefined;
+    } else if (checkedOn !== priced.checkedOn) {
+      checkedOn = undefined;
     } else if (
       rateNote &&
       priced.rateNote &&
@@ -402,6 +449,7 @@ export function quoteUsage(slices: readonly UsageSlice[], options: PricingOption
     totalUsd: currency === 'USD' ? rounded : null,
     ...(source ? { source } : {}),
     ...(source === 'builtin' && rateNote ? { rateNote } : {}),
+    ...(source === 'builtin' && checkedOn ? { checkedOn } : {}),
   };
 }
 
@@ -443,7 +491,8 @@ export function priceSourceLine(quote: CostQuote, zh = false): string | null {
       : 'price source  built-in list price and your config';
   }
   const note = zh ? quote.rateNote?.zh : quote.rateNote?.en;
-  const checked = zh ? `核对日期 ${BUILTIN_PRICE_CHECKED}` : `checked ${BUILTIN_PRICE_CHECKED}`;
+  const day = quote.checkedOn ?? BUILTIN_PRICE_CHECKED;
+  const checked = zh ? `核对日期 ${day}` : `checked ${day}`;
   const detail = note ? `${note}; ${checked}` : checked;
   return zh ? `价格来源    内置标价（${detail}）` : `price source  built-in list price (${detail})`;
 }

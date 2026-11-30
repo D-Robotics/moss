@@ -1,3 +1,4 @@
+import { catalogAcceptsImages, catalogContextWindow } from './model-metadata.js';
 import {
   endpointHost,
   officialBaseUrl,
@@ -471,14 +472,18 @@ export function resolveCliConfig(
     'agent.contextTokens'
   );
   const envContextTokens = parsePositiveIntegerEnv(env.MOSS_CONTEXT_TOKENS);
-  // Do NOT call resolveModelContextWindow here — that table is stale and must
-  // not be a source of truth. Instead, contextTokens is left undefined until
-  // the CLI startup probe (cli-main.ts) fills it in from the provider API.
-  // Source 'unprobed' signals to doctor / /model that a real probe is needed.
+  const resolvedModel = namedWithoutEndpoint
+    ? overrides.model || activeConfig.model || ''
+    : overrides.model || activeConfig.model || preset.defaultModel;
+  // No probe and no hand-kept name table here (that table went stale): after
+  // the user's settings a dated catalog snapshot gives a known model's window
+  // ('catalog'); the startup probe then asks the provider and live data wins.
+  const catalogedContextTokens = catalogContextWindow(provider, resolvedModel);
   const contextTokens =
     overrides.contextTokens ??
     envContextTokens ??
     configContextTokens ??
+    catalogedContextTokens ??
     CONSERVATIVE_DEFAULT_UNPROBED;
   const contextTokensSource =
     overrides.contextTokens !== undefined
@@ -487,15 +492,20 @@ export function resolveCliConfig(
         ? 'MOSS_CONTEXT_TOKENS'
         : configContextTokens !== undefined
           ? fileLayer('agent.contextTokens')
-          : 'unprobed';
-  // The model's image-input capability is a host declaration, not a probe: a
-  // text-only endpoint either drops image parts or 400s, and read_image should
-  // say so before the request is built. Defaults to true for compatibility.
+          : catalogedContextTokens !== undefined
+            ? 'catalog'
+            : 'unprobed';
+  // Image input is a declaration, not a probe: the host's declaration wins, a
+  // known model's catalog entry decides, anything else is true (read_image explains).
   const declaredSupportsImages = activeConfig.agent?.supportsImages;
-  const supportsImages =
-    typeof declaredSupportsImages === 'boolean' ? declaredSupportsImages : true;
-  const supportsImagesSource =
-    typeof declaredSupportsImages === 'boolean' ? fileLayer('agent.supportsImages') : 'default';
+  const imageDeclared = typeof declaredSupportsImages === 'boolean';
+  const catalogAccepts = catalogAcceptsImages(provider, resolvedModel);
+  const supportsImages = imageDeclared ? declaredSupportsImages : (catalogAccepts ?? true);
+  const supportsImagesSource = imageDeclared
+    ? fileLayer('agent.supportsImages')
+    : catalogAccepts === undefined
+      ? 'default'
+      : 'catalog';
   // Max output tokens per response. Host/user can pin via agent.maxOutputTokens
   // or MOSS_MAX_OUTPUT_TOKENS. If unset, leave undefined here — the runtime
   // derives a default from the (probed) context window so it scales with the
@@ -700,9 +710,7 @@ export function resolveCliConfig(
     usingBundledDefault,
     ...(bundledDefaultSuppressedBy ? { bundledDefaultSuppressedBy } : {}),
     ignoredModelEnvVars,
-    model: namedWithoutEndpoint
-      ? overrides.model || activeConfig.model || ''
-      : overrides.model || activeConfig.model || preset.defaultModel,
+    model: resolvedModel,
 
     modelSource:
       namedWithoutEndpoint && !overrides.model && !activeConfig.model

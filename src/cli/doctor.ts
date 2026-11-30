@@ -1,3 +1,4 @@
+import { CATALOG_SNAPSHOT_DATE } from './model-catalog-snapshot.js';
 import { envBeforeDotenv } from '@rdk-moss/foundation/utils/startup-env.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -857,6 +858,16 @@ export async function renderCliDoctor(options: DoctorOptions): Promise<string> {
             uiText(
               `not yet probed — assuming ${humanTokens(tokens)} tokens (the real window may be smaller). Run /model to auto-probe, or set agent.contextTokens in moss config`,
               `尚未探测 — 正在使用保守默认值 ${humanTokens(tokens)} 词元。运行 /model 自动探测，或在 moss 配置里设置 \`agent.contextTokens\``
+            )
+          )
+        );
+      } else if (src === 'catalog') {
+        lines.push(
+          ok(
+            uiText('context window', '上下文窗口'),
+            uiText(
+              `${humanTokens(tokens)} tokens (model catalog snapshot ${CATALOG_SNAPSHOT_DATE}; /model probes the provider)`,
+              `${humanTokens(tokens)} 词元（模型目录快照 ${CATALOG_SNAPSHOT_DATE}；/model 向服务商探测）`
             )
           )
         );

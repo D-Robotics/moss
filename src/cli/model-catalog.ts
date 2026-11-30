@@ -1,3 +1,4 @@
+import { catalogContextWindow } from './model-metadata.js';
 import fs from 'node:fs';
 import {
   ensureKeepAliveDispatcherInstalled,
@@ -592,9 +593,15 @@ export async function resolveContextTokensForModel(params: {
     return { contextTokens: fromApi, source: 'provider-api' };
   }
 
-  // Do NOT fall back to the static name-matching table. It goes stale as
-  // provider models change (e.g. deepseek-v4-flash is 1M, not 64k). Be
-  // honest: we couldn't probe, so return the unprobed default (an assumption).
-  // The caller (doctor, TUI /model switch) will surface this to the user.
+  // No hand-kept name table: the one Moss had went stale (deepseek-v4-flash was
+  // listed at 64k while the API said 1M). What stands in its place is a dated
+  // snapshot of pi's catalog, read only now that the live probe failed and
+  // reported as the snapshot it is. The runtime re-probes in the background,
+  // so live data can still correct it.
+  const cataloged = catalogContextWindow(params.provider, params.model);
+  if (cataloged) return { contextTokens: cataloged, source: 'catalog' };
+
+  // Unknown to the catalog too. Be honest: this is an assumption, and the
+  // caller (doctor, TUI /model switch) surfaces it to the user as one.
   return { contextTokens: CONSERVATIVE_DEFAULT_UNPROBED, source: 'unprobed' };
 }

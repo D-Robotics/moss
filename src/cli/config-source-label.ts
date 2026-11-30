@@ -19,6 +19,7 @@ const ZH_SOURCE: Readonly<Record<string, string>> = {
   unprobed: '未探测',
   cwd: '当前目录',
   'provider-api': '服务商接口',
+  catalog: '模型目录快照',
 };
 
 /**

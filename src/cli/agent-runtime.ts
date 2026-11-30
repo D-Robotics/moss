@@ -49,6 +49,7 @@ export function resolveCliAgentRuntimeOptions(
     maxOutputTokensPinned: config.maxOutputTokens !== undefined,
     ...(config.modelMaxOutputTokens ? { modelMaxOutputTokens: config.modelMaxOutputTokens } : {}),
     compactionSettings: config.compactionSettings,
+    // Decided in resolveCliConfig: the host's declaration, else the model catalog.
     supportsImages: config.supportsImages ?? true,
     promptCache: {
       enabled: config.promptCacheEnabled,

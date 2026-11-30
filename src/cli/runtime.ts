@@ -1507,14 +1507,20 @@ export async function runCli(): Promise<void> {
     resolvedConfig.contextTokensSource;
   try {
     // Startup context-window probe: if the user didn't explicitly set
-    // contextTokens (source is 'unprobed'), ask the provider API.  On success
-    // the value flows into the agent's compaction logic immediately.  On failure
-    // (provider has no /v1/models, 401, network error, etc.) we keep the
-    // unprobed 1M default; doctor will tell user to run /model for exact probe.
+    // contextTokens (source is 'unprobed', or 'catalog' for a dated snapshot
+    // value), ask the provider API.  On success the value flows into the agent's
+    // compaction logic immediately.  On failure (provider has no /v1/models,
+    // 401, network error, etc.) we keep what we had: the catalog's number, or
+    // the unprobed 1M default; doctor will tell user to run /model for exact probe.
     // probe runs before the TUI starts so the first turn already has the correct
     // window — doctor and the status-bar will show it immediately.
     const probeContextWindow = async (): Promise<void> => {
-      if (resolvedConfig.contextTokensSource !== 'unprobed' || !resolvedConfig.baseUrl) return;
+      if (
+        !['unprobed', 'catalog'].includes(resolvedConfig.contextTokensSource) ||
+        !resolvedConfig.baseUrl
+      ) {
+        return;
+      }
       try {
         const probed = await resolveContextTokensForModel({
           model: resolvedConfig.model,
