@@ -27,6 +27,7 @@ import fs from 'node:fs';
 import { formatDuration, isGithubActions, annotateError } from './lib/proc.mjs';
 import { stage as staticStage } from './stages/static.mjs';
 import { stage as structureStage } from './stages/structure.mjs';
+import { stage as publishContractStage } from './stages/publish-contract.mjs';
 import { stage as buildStage } from './stages/build.mjs';
 import { stage as smokeStage } from './stages/smoke.mjs';
 import { stage as examplesStage } from './stages/examples.mjs';
@@ -162,6 +163,7 @@ import { stage as rsiSharedStage } from './stages/rsi-shared.mjs';
 const STAGES = new Map(
   [
     structureStage,
+    publishContractStage,
     staticStage,
     buildStage,
     smokeStage,
@@ -304,6 +306,7 @@ const FAST_GATE = [
   'reasoning-follow-up',
   'command-extras',
   'structure',
+  'publish-contract',
   'static',
   'smoke',
   'examples',
