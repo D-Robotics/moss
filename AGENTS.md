@@ -106,6 +106,8 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 | Hooks（事件 / 阻塞语义 / Stop 完成门 recipe / 技能自带） | `src/cli/hooks.ts`、`docs/hooks.md`、`docs/hooks/stop-verified-completion.mjs`、`src/core/skills/skill-hooks.ts`     |
 | 显式记忆写路径（`/remember`）                            | `src/cli/remember-command.ts`（写 `AGENTS.md`）                                                                      |
 | 设备任务基准                                             | `bench/device-tasks/`、`scripts/bench-device.mjs`、`scripts/lib/device-bench*.mjs`                                   |
+| 审批纯策略（allow/ask/deny，无 TTY/UI 依赖）             | `src/core/agent/approval-policy.ts`、`src/core/agent/permission-rules.ts`、`src/safety/readonly-command.ts`          |
+| 会话树读模型（消息父子、pathTo、descendantsOf）          | `src/core/session/session-tree.ts`                                                                                   |
 | 统一 Task Runtime 协议（状态机/事件/快照）               | `src/contracts/task-runtime.ts`                                                                                      |
 | 统一 Task Runtime 引擎/存储/裁决/能力发现                | `src/core/task/`（engine、store、verdict、capability、agent-turn）                                                   |
 | TUI 任务投影层（CLI 壳的读路径）                         | `src/core/task-runtime/`（artifacts + runtime 视图模型）                                                             |

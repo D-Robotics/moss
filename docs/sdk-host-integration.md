@@ -114,6 +114,19 @@ The source session remains unchanged. Later writes to either session do not modi
 
 `InMemorySessionStore`, `JsonlSessionStore`, and `VersionedSessionStore` implement `loadMessageEntries`. Their message IDs survive repeated reads. JSONL and versioned IDs also survive restart, including deterministic IDs for legacy rows without stored identity.
 
+## Walk a session tree
+
+```ts
+import { loadSessionTree } from '@rdk-moss/agent';
+
+const tree = await loadSessionTree(sessionStore, sessionKey);
+console.log(tree.roots); // root message IDs
+console.log(tree.pathTo(messageId)); // root -> message
+console.log(tree.descendantsOf(messageId)); // every message below it
+```
+
+The tree comes from parentage recorded at the storage boundary, so a forked branch keeps its real shape instead of being rebuilt from array order. Messages are appended with their parent ID; `forkSession` copies the source parentage into the branch. Sessions written before parentage existed, and custom stores that do not record it, keep a linear tree from array order. `buildSessionTree` runs the same read model over a message list without a store.
+
 A custom store without `loadMessageEntries` receives `message-1`, `message-2`, and similar IDs for its current array. These compatibility IDs are valid only until a replacement or compaction changes the array. Implement `loadMessageEntries` when the host needs durable branch points.
 
 The standalone `forkSession({ sessionStore, sessionKey, atMessageId, workspaceDir })` function provides the same store operation without an agent. Use `agent.forkSession` when the agent must enforce its active-run boundary.
