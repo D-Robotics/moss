@@ -1,6 +1,7 @@
 // Command dispatcher with explicit initialization phases.
 // Replaces 22 if-else branches in main() with a declarative routing table.
 
+import type { CliConfigOverrides } from './config-types.js';
 import type { WorkspacePathMigrationResult } from '@rdk-moss/foundation/utils/workspace-paths.js';
 import { isZhLocale, uiText } from './cli-locale.js';
 import {
@@ -276,7 +277,7 @@ export interface CommandConfig {
 export interface CommandContext {
   argv: string[];
   commandArgs: string[];
-  configOverrides: any;
+  configOverrides: CliConfigOverrides;
 
   // Available at ConfigOnly phase and above
   fallbackStartDir?: string;

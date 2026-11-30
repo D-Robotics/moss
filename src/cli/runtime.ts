@@ -9,7 +9,6 @@
  * conservative unprobed window, which is exactly what a failed probe yields
  * anyway (doctor surfaces it).
  */
-const STARTUP_CONTEXT_PROBE_TIMEOUT_MS = 1_500;
 
 /**
  * CLI runtime: everything one `moss` process wires up.
@@ -25,6 +24,8 @@ const STARTUP_CONTEXT_PROBE_TIMEOUT_MS = 1_500;
  */
 // Moss Agent CLI main — see --help for usage, config, and environment variables.
 
+import { runCommandWithoutAgent } from './command-phase.js';
+import { probeContextWindowAtStartup } from './context-window-probe.js';
 import { envBeforeDotenv } from '@rdk-moss/foundation/utils/startup-env.js';
 import {
   ensureKeepAliveDispatcherInstalled,
@@ -35,12 +36,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { configureWindowsUtf8Console } from '@rdk-moss/foundation/utils/run-process.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
-import { noteKnownSecret } from '@rdk-moss/foundation/safety/known-secrets.js';
 import { buildResumeReplay } from './resume-replay.js';
 import { countRememberedFacts } from './remember-command.js';
 import { exitCodeForError, ExitCode } from './exit-codes.js';
 import { createStartupTiming } from './startup-timing.js';
-import { resolveCliAgentRuntimeOptions, deriveMaxOutputTokens } from './agent-runtime.js';
+import { resolveCliAgentRuntimeOptions } from './agent-runtime.js';
 import { createJevIntentRuntime } from './jev-intent.js';
 import {
   createCliToolApprovalHook,
@@ -202,7 +202,6 @@ import {
   getPhaseForCommand,
   isUnimplementedCommand,
   getCommandConfig,
-  type CommandContext,
 } from './command-dispatcher.js';
 
 import {
@@ -277,105 +276,18 @@ export async function runCli(): Promise<void> {
     process.exit(ExitCode.USAGE);
   }
 
-  // CliPhase.None: no initialization needed (e.g., setup, --help, --version)
-  if (requiredPhase === CliPhase.None && commandConfig) {
-    deliverDotenvSafetyEnvNotices(false, () => {});
-    const ctx: CommandContext = {
+  // A command that needs no agent (phase None, ConfigOnly or WorkspaceReady) is
+  // dispatched with what its phase provides and the process is done.
+  if (commandConfig && requiredPhase !== CliPhase.AgentReady) {
+    await runCommandWithoutAgent({
+      phase: requiredPhase,
+      handler: commandConfig.handler,
       argv,
       commandArgs: parsedArgs.commandArgs,
       configOverrides: parsedArgs.configOverrides,
-    };
-    await commandConfig.handler(ctx);
-    return;
-  }
-
-  // CliPhase.ConfigOnly: load config file, resolve it, and dispatch
-  if (requiredPhase === CliPhase.ConfigOnly && commandConfig) {
-    if (parsedArgs.configOverrides.workspace) {
-      loadEnvFromAncestors(parsedArgs.configOverrides.workspace as string);
-    }
-    const startup = await loadTrustedStartupConfig({
-      startDir: fallbackStartDir,
-      argv: process.argv.slice(2),
       trustFlag: parsedArgs.trustWorkspace,
-      prompt: false,
-    });
-    const loadedConfig = startup.loadedConfig;
-    const resolvedConfig = resolveCliConfig(
-      process.env,
-      loadedConfig.config,
-      parsedArgs.configOverrides,
-      loadedConfig
-    );
-
-    deliverDotenvSafetyEnvNotices(false, () => {});
-    const ctx: CommandContext = {
-      argv,
-      commandArgs: parsedArgs.commandArgs,
-      configOverrides: parsedArgs.configOverrides,
       fallbackStartDir,
-      loadedConfig,
-      resolvedConfig,
-      workspacePathMigration: migrateWorkspacePaths(resolvedConfig.workspace as string),
-    };
-    await commandConfig.handler(ctx);
-    return;
-  }
-
-  // CliPhase.WorkspaceReady: validate workspace and dispatch
-  if (requiredPhase === CliPhase.WorkspaceReady && commandConfig) {
-    if (parsedArgs.configOverrides.workspace) {
-      loadEnvFromAncestors(parsedArgs.configOverrides.workspace as string);
-    }
-    const startup = await loadTrustedStartupConfig({
-      startDir: fallbackStartDir,
-      argv: process.argv.slice(2),
-      trustFlag: parsedArgs.trustWorkspace,
-      prompt: false,
     });
-    const loadedConfig = startup.loadedConfig;
-    const resolvedConfig = resolveCliConfig(
-      process.env,
-      loadedConfig.config,
-      parsedArgs.configOverrides,
-      loadedConfig
-    );
-    noteKnownSecret(resolvedConfig.apiKey);
-    const workspace = resolvedConfig.workspace as string;
-
-    let workspaceStat: fs.Stats;
-    try {
-      workspaceStat = fs.statSync(workspace);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-        console.error(`[moss] workspace path does not exist: ${workspace}`);
-        console.error(
-          'Pass an existing directory with -C/--cd, or run moss from inside your project.'
-        );
-      } else {
-        console.error(`[moss] cannot access workspace: ${errorMessage(err)}`);
-      }
-      process.exit(ExitCode.CONFIG);
-    }
-    if (!workspaceStat.isDirectory()) {
-      console.error(`[moss] workspace path is not a directory: ${workspace}`);
-      console.error('Pass a directory with -C/--cd.');
-      process.exit(ExitCode.CONFIG);
-    }
-
-    deliverDotenvSafetyEnvNotices(false, () => {});
-    const ctx: CommandContext = {
-      argv,
-      commandArgs: parsedArgs.commandArgs,
-      configOverrides: parsedArgs.configOverrides,
-      fallbackStartDir,
-      loadedConfig,
-      resolvedConfig,
-      workspace,
-      workspaceStat,
-      workspacePathMigration: migrateWorkspacePaths(workspace),
-    };
-    await commandConfig.handler(ctx);
     return;
   }
 
@@ -1514,38 +1426,8 @@ export async function runCli(): Promise<void> {
     // the unprobed 1M default; doctor will tell user to run /model for exact probe.
     // probe runs before the TUI starts so the first turn already has the correct
     // window — doctor and the status-bar will show it immediately.
-    const probeContextWindow = async (): Promise<void> => {
-      if (
-        !['unprobed', 'catalog'].includes(resolvedConfig.contextTokensSource) ||
-        !resolvedConfig.baseUrl
-      ) {
-        return;
-      }
-      try {
-        const probed = await resolveContextTokensForModel({
-          model: resolvedConfig.model,
-          baseUrl: resolvedConfig.baseUrl,
-          ...(resolvedConfig.apiKey ? { apiKey: resolvedConfig.apiKey } : {}),
-          ...(resolvedConfig.provider ? { provider: String(resolvedConfig.provider) } : {}),
-          timeoutMs: STARTUP_CONTEXT_PROBE_TIMEOUT_MS,
-        });
-        if (probed.source === 'provider-api') {
-          agent.config.contextTokens = probed.contextTokens;
-          resolvedConfig.contextTokens = probed.contextTokens;
-          (resolvedConfig as { contextTokensSource: string }).contextTokensSource = 'provider-api';
-          // Also re-derive maxTokens from the freshly-probed context window,
-          // but only if the user didn't pin agent.maxOutputTokens explicitly.
-          if (resolvedConfig.maxOutputTokens === undefined) {
-            const derived = deriveMaxOutputTokens(probed.contextTokens, resolvedConfig.model);
-            if (derived) agent.config.maxTokens = derived;
-          }
-        }
-      } catch {
-        // Best-effort — keep unprobed default; doctor will surface this.
-      } finally {
-        startupTiming.mark('probe');
-      }
-    };
+    const probeContextWindow = (): Promise<void> =>
+      probeContextWindowAtStartup({ resolvedConfig, agent, startupTiming });
     // The probe talks to the provider API with a short timeout. Headless waits for
     // it before the first turn unless the window is already a dated catalog value;
     // then it is a refinement and runs in the background, as in the TUI, which
