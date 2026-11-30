@@ -1,6 +1,6 @@
 # SDK host integration
 
-Use the package-root API to configure deferred tools, run acceptance through a host device connection, and fork sessions at stable message boundaries.
+Use the package-root API to configure deferred tools, run shell commands and acceptance through host connections, and fork sessions at stable message boundaries.
 
 ## Configure deferred tools
 
@@ -58,6 +58,37 @@ recordAcceptanceVerdict(sessionKey, runId, result.passed ? 'pass' : 'fail');
 ```
 
 The completion gate reads only the exact `sessionKey` and `runId`. PASS and PARTIAL satisfy the missing-verdict gate. FAIL still requires a later repair record. This receipt store is process-local and bounded to 1000 entries. It is not a restart recovery format.
+
+## Run shell commands through the host
+
+```ts
+import type { CommandExecutionAdapter } from '@rdk-moss/agent';
+
+const executionAdapter: CommandExecutionAdapter = {
+  async execute(spec) {
+    const result = await hostSandbox.run(spec.command, {
+      cwd: spec.workspaceDir,
+      timeoutMs: spec.timeoutMs,
+      signal: spec.signal,
+      onOutput: spec.onOutput,
+    });
+    return {
+      exitCode: result.code,
+      stdout: result.stdout,
+      stderr: result.stderr,
+      timedOut: result.timedOut,
+    };
+  },
+};
+
+const agent = createAgent({ llmProvider, sessionStore, executionAdapter });
+```
+
+The adapter replaces local process spawning for the `exec` tool. Moss still owns approval, protected-path tracking, OS sandbox planning, shell-file mutation notices, and output shaping, so the host only runs the command. `onOutput` is optional and receives stdout chunks when the caller renders live output.
+
+An ordinary non-zero exit can be reported either way: reject with `ProcessError` to keep the historical `Command failed (exit N)` wording and shell-fault classification, or resolve the result to use the shared `exit_code: N` failure form. Both mark the tool result as failed. Reject when no exit code can be reported, and reject on cancellation rather than resolving `timedOut: true`.
+
+`device_exec` keeps its own `DeviceConnection` adapter: the persistent device shell, device trust, and device risk classification stay in the device subsystem.
 
 ## Fork a session
 

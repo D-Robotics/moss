@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { runProcess, ProcessError } from '../utils/run-process.js';
+import { ProcessError } from '../utils/run-process.js';
+import { createLocalExecutionAdapter, formatCommandResult } from './execution-adapter.js';
 import {
   hostShellChildEnv,
   resolveHostShell,
@@ -48,7 +49,7 @@ import {
   shellCommandHasWriteAction,
 } from '../context/stale-read-invalidate.js';
 import { deviceEnvFootnote } from '../utils/safe-child-env.js';
-import { createRedactingChunkWriter, presentToolOutput } from '../safety/tool-output-redact.js';
+import { createRedactingChunkWriter } from '../safety/tool-output-redact.js';
 import {
   filesWithIncreasedPlaceholderCount,
   formatRedactedWritebackWarning,
@@ -68,7 +69,6 @@ import {
   type ProtectedPathChange,
 } from '../safety/protected-path-snapshot.js';
 import { isProtectedPathApproved } from '../safety/protected-path-approvals.js';
-import { spillToolOutput } from './tool-output-spill.js';
 
 // Re-export tools from extracted modules for backward compatibility.
 export {
@@ -392,81 +392,39 @@ export const execTool: Tool = {
     }
     const sandboxNote = sandbox ? `\n\n[os-sandbox] ${sandbox.label}` : '';
     try {
-      const result = await runProcess(sandbox?.command ?? shell.executable, {
-        args: sandbox?.args ?? shell.argsFor(String(input.command ?? '')),
-        windowsVerbatimArguments: shell.kind === 'cmd',
-        timeout: timeoutMs,
-        maxBuffer: 10 * 1024 * 1024,
+      const adapter =
+        ctx.executionAdapter ??
+        createLocalExecutionAdapter({
+          invocation: (command) => ({
+            cmd: sandbox?.command ?? shell.executable,
+            args: sandbox?.args ?? shell.argsFor(command),
+            windowsVerbatimArguments: shell.kind === 'cmd',
+          }),
+          env: hostShellChildEnv(opened.env, shell),
+        });
+      const result = await adapter.execute({
+        command: commandText,
+        workspaceDir: ctx.workspaceDir,
+        timeoutMs,
         signal: ctx.abortSignal,
-        env: hostShellChildEnv(opened.env, shell),
-        cwd: ctx.workspaceDir,
-        // Live streaming: forward stdout chunks to the host (TUI/headless
-        // renderer) so long-running commands show output incrementally.
-        // Line-buffered so a secret on its own line is redacted before display.
         ...(ctx.onToolOutput || eventCollector
           ? {
-              onStdoutChunk: (chunk: string) => {
+              onOutput: (chunk: string) => {
                 if (eventCollector) eventCollector.push(chunk, 'stdout');
                 else streamer?.write(chunk);
               },
             }
           : {}),
       });
-      const STDERR_MAX = 4096;
-      const STDOUT_MAX = 80_000;
-      const stderrRaw = result.stderr.trim();
-      const stderrFmt = stderrRaw
-        ? stderrRaw.length > STDERR_MAX
-          ? `--- stderr (truncated ${stderrRaw.length}→${STDERR_MAX} chars) ---\n${stderrRaw.slice(0, STDERR_MAX)}`
-          : `--- stderr ---\n${stderrRaw}`
-        : '';
-      // Detect binary output (e.g. `cat /bin/ls`) — runProcess captures as
-      // UTF-8, so binary produces U+FFFD replacement chars + control chars.
-      // Returning MB of garbage floods the model's context. If the output
-      // looks binary, return a safe summary instead.
-      const stdoutTrimmed = result.stdout.trim();
-      let outText: string;
       if (eventCollector) {
         eventCollector.push(result.stderr, 'stderr');
         eventCollector.flush();
-        outText = looksBinary(stdoutTrimmed)
-          ? `(binary output, ${stdoutTrimmed.length} chars — suppressed to avoid flooding context; use hexdump or xxd if you need to inspect it)`
-          : formatExecEventResult(eventCollector);
-      } else {
-        outText = looksBinary(stdoutTrimmed)
-          ? `(binary output, ${stdoutTrimmed.length} chars — suppressed to avoid flooding context; use hexdump or xxd if you need to inspect it)`
-          : stdoutTrimmed;
       }
-      if (!looksBinary(stdoutTrimmed) && !eventCollector && outText.length > STDOUT_MAX) {
-        // The spill is a copy of the result the model would have seen, so it
-        // goes through the same egress filter: a secret the hook masks on the
-        // way out must not survive on disk just because it fell in the middle.
-        const spilled = spillToolOutput({
-          workspaceDir: ctx.workspaceDir,
-          toolName: 'exec',
-          text: presentToolOutput({
-            toolName: 'exec',
-            input: { command: commandText },
-            text: outText,
-            workspaceDir: ctx.workspaceDir,
-          }),
-        });
-        const head = outText.slice(0, Math.floor(STDOUT_MAX * 0.7));
-        const tail = outText.slice(-Math.floor(STDOUT_MAX * 0.25));
-        outText =
-          `${head}\n\n... [${outText.length - STDOUT_MAX} chars omitted] ...\n\n${tail}\n` +
-          (spilled
-            ? `(stdout truncated to ~${STDOUT_MAX} chars; full output: ${spilled} — read the omitted region from there)`
-            : `(stdout truncated to ~${STDOUT_MAX} chars; re-run with a narrower command or pipe through tail/head/rg)`);
-      }
-      const exitNote =
-        result.exitCode !== undefined && result.exitCode !== 0
-          ? `exit_code: ${result.exitCode}\n`
-          : '';
-      const outParts = eventCollector
-        ? [exitNote + outText]
-        : [exitNote + outText, stderrFmt].filter(Boolean);
-      let text = outParts.join('\n\n') || '(no output)';
+      let text = formatCommandResult(result, {
+        command: commandText,
+        workspaceDir: ctx.workspaceDir,
+        ...(eventCollector ? { eventText: formatExecEventResult(eventCollector) } : {}),
+      });
       // Shell file rewrites (sed -i, redirects, …) leave prior read_file bodies
       // and ToolStateManager prior-read credit stale — clear credit for high-
       // confidence paths so the next surgical edit must re-read (Claude FileEdit).

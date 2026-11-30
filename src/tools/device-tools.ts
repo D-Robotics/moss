@@ -56,12 +56,8 @@ import {
   parseCamerasProbe,
 } from '../device/observation.js';
 import { EXEC_DEFAULT_TIMEOUT_MS, looksBinary, safePath } from './tool-helpers.js';
-import { spillToolOutput } from './tool-output-spill.js';
-import { presentToolOutput } from '../safety/tool-output-redact.js';
+import { createDeviceExecutionAdapter, formatCommandResult } from './execution-adapter.js';
 import { findLatestLiveTaskSnapshot, tryAppendTaskEvent } from '../core/task/task-store.js';
-
-const EXEC_STDOUT_MAX = 80_000;
-const EXEC_STDERR_MAX = 4_096;
 
 interface ResolvedDevice {
   conn: DeviceConnection;
@@ -199,55 +195,21 @@ export const deviceExecTool: Tool = {
         ? requestedTimeout
         : EXEC_DEFAULT_TIMEOUT_MS;
     const conn = resolved.conn;
-    const run: DeviceConnection['exec'] =
-      input.persistent === false || !conn.execPersistent
-        ? (cmd, opts) => conn.exec(cmd, opts)
-        : (cmd, opts) => conn.execPersistent!(cmd, opts);
     try {
-      const result = await run(command, {
+      const result = await createDeviceExecutionAdapter(conn, {
+        persistent: input.persistent !== false,
+      }).execute({
+        command,
+        workspaceDir: ctx.workspaceDir,
         timeoutMs,
         ...(ctx.abortSignal ? { signal: ctx.abortSignal } : {}),
       });
-      const stdoutRaw = result.stdout.trim();
-      let outText = looksBinary(stdoutRaw)
-        ? `(binary output, ${stdoutRaw.length} chars — suppressed; pipe through hexdump/xxd on the device if needed)`
-        : stdoutRaw;
-      if (!looksBinary(stdoutRaw) && outText.length > EXEC_STDOUT_MAX) {
-        // Same egress filter as the visible result: the spill must not keep a
-        // secret that the model-facing text would have masked.
-        const spilled = spillToolOutput({
-          workspaceDir: ctx.workspaceDir,
-          toolName: 'device-exec',
-          text: presentToolOutput({
-            toolName: 'device_exec',
-            input: { command },
-            text: outText,
-            workspaceDir: ctx.workspaceDir,
-          }),
-        });
-        const head = outText.slice(0, Math.floor(EXEC_STDOUT_MAX * 0.7));
-        const tail = outText.slice(-Math.floor(EXEC_STDOUT_MAX * 0.25));
-        outText =
-          `${head}\n\n... [${outText.length - EXEC_STDOUT_MAX} chars omitted] ...\n\n${tail}\n` +
-          (spilled
-            ? `(device stdout truncated to ~${EXEC_STDOUT_MAX} chars; full output: ${spilled} — read the omitted region from there)`
-            : `(device stdout truncated to ~${EXEC_STDOUT_MAX} chars; re-run with a narrower command)`);
-      }
-      const stderrRaw = result.stderr.trim();
-      const stderrFmt = stderrRaw
-        ? stderrRaw.length > EXEC_STDERR_MAX
-          ? `--- stderr (truncated ${stderrRaw.length}→${EXEC_STDERR_MAX} chars) ---\n${stderrRaw.slice(0, EXEC_STDERR_MAX)}`
-          : `--- stderr ---\n${stderrRaw}`
-        : '';
-      if (result.timedOut) {
-        return (
-          `Command failed (device timeout after ${timeoutMs}ms):\n${outText || '(no output)'}\n\n` +
-          `(hint: raise timeout_ms; for long-running device processes run them with nohup and poll with device_exec)`
-        );
-      }
-      const exitNote =
-        result.exitCode !== null && result.exitCode !== 0 ? `exit_code: ${result.exitCode}\n` : '';
-      return [exitNote + (outText || '(no output)'), stderrFmt].filter(Boolean).join('\n\n');
+      return formatCommandResult(result, {
+        command,
+        workspaceDir: ctx.workspaceDir,
+        device: true,
+        timeoutMs,
+      });
     } catch (err) {
       return `Command failed (device ${resolved.endpoint}): ${errorMessage(err)}`;
     }

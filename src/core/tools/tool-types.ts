@@ -3,6 +3,7 @@ import type { ToolContentBlock, ToolResultOutcome } from '../../contracts/messag
 import type { Message } from '../session/session-jsonl.js';
 import type { TaskObservationPolicy, ToolWaitProgress } from './task-observation.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from '../task/acceptance-command.js';
+import type { CommandExecutionAdapter } from '../../contracts/execution.js';
 
 export type { ToolContentBlock, ToolResultOutcome } from '../../contracts/messages.js';
 
@@ -87,6 +88,8 @@ export interface ToolContext {
   /** Host-owned acceptance command execution for task_acceptance. */
   acceptanceExecutor?: AcceptanceExecutor;
   acceptanceLocation?: AcceptanceLocation;
+  /** Host-selected local command execution. Device tools keep their own adapter. */
+  executionAdapter?: CommandExecutionAdapter;
   sessionKey: string;
   sessionId?: string;
   agentId?: string;

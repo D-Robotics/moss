@@ -1852,6 +1852,7 @@ ${result.stderr ?? ''}`.trim();
       ...(this.config.acceptanceLocation
         ? { acceptanceLocation: this.config.acceptanceLocation }
         : {}),
+      ...(this.config.executionAdapter ? { executionAdapter: this.config.executionAdapter } : {}),
       ...(options?.toolInputLimits ? { toolInputLimits: options.toolInputLimits } : {}),
       ...(options?.toolInputOverrides ? { toolInputOverrides: options.toolInputOverrides } : {}),
       ...(options?.taskFlow === false ? { taskContracts: 'deny' as const } : {}),

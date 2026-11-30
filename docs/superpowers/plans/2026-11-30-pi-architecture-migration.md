@@ -97,9 +97,12 @@ interface ToolMetadata {
 
 **Files:**
 
-- Create: `src/core/tools/execution-adapter.ts`
-- Modify: `src/tools/builtin.ts`, `src/tools/background-exec.ts`, `src/tools/device-tools.ts`
+- Create: `src/contracts/execution.ts` (adapter types), `src/tools/execution-adapter.ts` (implementations)
+- Modify: `src/contracts/index.ts`, `src/core/tools/tool-types.ts`, `src/core/agent/moss-agent.ts`, `src/core/agent/moss-agent-types.ts`
+- Modify: `src/tools/builtin.ts`, `src/tools/device-tools.ts`, `docs/sdk-host-integration.md`
 - Create: `scripts/verify/execution-adapter-contract.mjs` and its verify stage
+
+The planned `src/core/tools/execution-adapter.ts` location violates the boundary rules (`core` may not import `tools` helpers); the implementations live in the tools layer and only the types live in contracts. `src/tools/background-exec.ts` had no duplicated result-processing block, so it keeps its own job runner.
 
 Target shape:
 
@@ -120,11 +123,11 @@ interface CommandExecutionAdapter {
 }
 ```
 
-- [ ] Implement local execution with `runProcess` and device execution with the existing `DeviceConnection`.
-- [ ] Share timeout, output truncation, and redaction where the existing behavior is genuinely common.
-- [ ] Keep persistent shell, device trust, protected paths, and local write roots in their owning adapters.
-- [ ] Run the same success, nonzero, timeout, binary-output, cancellation, and secret-redaction scenarios against both adapters.
-- [ ] Delete the duplicated result-processing blocks. Revert if the adapter only forwards every field and deletes no caller complexity.
+- [x] Implement local execution with `runProcess` and device execution with the existing `DeviceConnection`.
+- [x] Share timeout, output truncation, and redaction where the existing behavior is genuinely common.
+- [x] Keep persistent shell, device trust, protected paths, and local write roots in their owning adapters.
+- [x] Run the same success, nonzero, timeout, binary-output, cancellation, and secret-redaction scenarios against both adapters.
+- [x] Delete the duplicated result-processing blocks. Revert if the adapter only forwards every field and deletes no caller complexity.
 
 ## M4: Approval policy without UI
 

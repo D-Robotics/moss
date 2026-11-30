@@ -29,6 +29,13 @@ export type {
 } from './device.js';
 
 export type {
+  CommandExecutionSpec,
+  CommandExecutionResult,
+  CommandExecutionAdapter,
+  LocalCommandInvocation,
+} from './execution.js';
+
+export type {
   DeploymentStatus,
   DeploymentStepLog,
   DeploymentHealthCheck,
