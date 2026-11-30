@@ -47,7 +47,7 @@ import {
   setCliInteractionMode,
   type CliInteractionMode,
 } from '../approval.js';
-import { parsePermissionRuleSpec } from '../permission-rules.js';
+import { parsePermissionRuleSpec } from '@rdk-moss/core/agent/permission-rules.js';
 import { appendUserPermissionRule } from '../config-commands.js';
 import { stopAllBackgroundProcesses } from '@rdk-moss/core/tools/background-process-registry.js';
 import { probeDoctorModelPing } from '../doctor-model-ping.js';

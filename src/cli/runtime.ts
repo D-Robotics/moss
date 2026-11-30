@@ -72,7 +72,7 @@ import {
   unmatchedRuleToolNames,
   type PermissionRule,
   type ResolvedPermissionRules,
-} from './permission-rules.js';
+} from '@rdk-moss/core/agent/permission-rules.js';
 import { loadOrgPolicy, orgPolicyNotice } from './org-policy.js';
 import { createConfiguredGuardrailHooks } from './guardrails.js';
 import { mossConfigDirs } from './protected-path-prompt.js';

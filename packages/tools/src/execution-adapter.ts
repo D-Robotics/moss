@@ -2,7 +2,7 @@ import type { DeviceConnection } from '@rdk-moss/contracts/device.js';
 import { presentToolOutput } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import { runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import { looksBinary } from './tool-helpers.js';
-import { spillToolOutput } from './tool-output-spill.js';
+import { spillToolOutput } from '@rdk-moss/context/tool-output-spill.js';
 import type {
   CommandExecutionAdapter,
   CommandExecutionResult,

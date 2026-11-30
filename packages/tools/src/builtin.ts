@@ -24,7 +24,7 @@ import { readImageTool } from './read-image-tool.js';
 import { readPdfTool } from './read-pdf.js';
 import { reviewChangesTool } from './review-tools.js';
 import { createWebFetchTool } from './web-fetch.js';
-import { createWebSearchTool } from './web-search.js';
+import { createWebSearchTool } from './web-search/index.js';
 import { backgroundExecTools } from './background-exec.js';
 import { createExecEventCollector, formatExecEventResult } from './exec-events.js';
 import { harnessTools } from './harness-tools.js';

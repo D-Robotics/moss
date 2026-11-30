@@ -28,7 +28,12 @@ import {
 import { isZhLocale } from './cli-locale.js';
 import { userTextWithoutTurnContext } from '@rdk-moss/core/session/internal-transcript.js';
 import { currentOutputStyle } from './output-style.js';
-import { PermissionRuleRegistry, unmatchedRuleToolNames } from './permission-rules.js';
+import {
+  PermissionRuleRegistry,
+  unmatchedRuleToolNames,
+  type PermissionRule,
+  type ResolvedPermissionRules,
+} from '@rdk-moss/core/agent/permission-rules.js';
 import { workspaceWriteLimit } from './workspace-write-copy.js';
 import { formatCliInteractionModeLabel, type CliInteractionMode } from './interaction-mode.js';
 
@@ -46,12 +51,12 @@ export interface CliRuntimeStatus {
    * merged). In-session commands (/permissions, T04) mutate the registry;
    * consumers read through this getter so changes apply to the next call.
    */
-  permissionsRules?: () => import('./permission-rules.js').ResolvedPermissionRules;
+  permissionsRules?: () => ResolvedPermissionRules;
   /**
    * v0.26 (T04 will wire /permissions add/remove): the session registry.
    * Present from T03 wiring on.
    */
-  permissionRuleRegistry?: import('./permission-rules.js').PermissionRuleRegistry;
+  permissionRuleRegistry?: PermissionRuleRegistry;
   /**
    * Live lifecycle hooks (user + project merged, after capability resolution).
    * `/hooks` reads this: `config` here is the resolved CLI config, which does not
@@ -860,7 +865,7 @@ export function permissionRuleLines(
  * count. Patterns with glob syntax are skipped: they cannot be checked exactly.
  */
 function unmatchedRuleToolLines(
-  rules: readonly import('./permission-rules.js').PermissionRule[],
+  rules: readonly PermissionRule[],
   knownToolNames: readonly string[],
   zh: boolean
 ): string[] {

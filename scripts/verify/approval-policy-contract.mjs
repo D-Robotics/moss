@@ -19,7 +19,7 @@ const load = (rel) => import(pathToFileURL(path.join(root, rel)).href);
 
 const { createCliToolApprovalHook, describeCliToolApproval, isReadonlyExecCommand } =
   await load('dist/cli/approval.js');
-const { parsePermissionRuleSpec } = await load('dist/cli/permission-rules.js');
+const { parsePermissionRuleSpec } = await load('packages/core/dist/agent/permission-rules.js');
 const { writeFileTool } = await load('packages/tools/dist/file-tools.js');
 const { execTool } = await load('packages/tools/dist/builtin.js');
 const { deviceExecTool, deviceFileWriteTool } = await load('packages/tools/dist/device-tools.js');

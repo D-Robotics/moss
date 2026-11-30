@@ -87,8 +87,10 @@ function missingOutputs(target, root) {
   return missing;
 }
 
+/** Remove outputs whose source is gone. Returns how many were removed. */
 function sweepStaleOutputs(distDir, srcDir) {
-  if (!fs.existsSync(distDir)) return;
+  if (!fs.existsSync(distDir)) return 0;
+  let removed = 0;
   const stack = [distDir];
   while (stack.length > 0) {
     const current = stack.pop();
@@ -99,9 +101,12 @@ function sweepStaleOutputs(distDir, srcDir) {
         continue;
       }
       if (!entry.isFile()) continue;
-      if (!hasSource(srcDir, path.relative(distDir, file))) fs.rmSync(file);
+      if (hasSource(srcDir, path.relative(distDir, file))) continue;
+      fs.rmSync(file);
+      removed += 1;
     }
   }
+  return removed;
 }
 
 export const stage = {
@@ -111,7 +116,7 @@ export const stage = {
   async run(context) {
     const root = context.root;
     const targets = compileTargets(root);
-    const { srcDir, distDir } = targets[0];
+    const { distDir } = targets[0];
     const buildInfo = path.join(root, '.cache', 'moss.tsbuildinfo');
     // Walk up from the checkout: an npm workspace consumer hoists typescript to
     // its repo root, so `<root>/node_modules/typescript` may not exist.
@@ -135,16 +140,32 @@ export const stage = {
     // and no-ops entirely when every project is up to date. Warm runs are a
     // fraction of a second, which keeps the CI gate budget about the probes.
     //
-    // `tsc -b` trusts its build info over the presence of output files, so a
-    // deleted output next to intact build info reads as up to date and stays
-    // missing (observed with a composite package). Check every output a source
-    // must have produced before trusting an incremental result.
+    // Two things make an incremental result untrustworthy, and both are checked
+    // against the sources rather than against tsc's own state.
+    //
+    // A deleted output: `tsc -b` trusts its build info over the presence of
+    // output files, so a deleted `.js` next to intact build info reads as up to
+    // date and stays missing (observed with a composite package).
+    //
+    // A deleted source: its output stays behind as an orphan, and `tsc -b` still
+    // considers the projects that import it up to date because no other output
+    // changed. The orphan would keep resolving for the type checker and at
+    // runtime, hiding the dangling import. Sweep orphans first and let either
+    // condition force one full rebuild, so the dangling import fails here.
+    const orphans = targets.reduce(
+      (sum, target) => sum + sweepStaleOutputs(target.distDir, target.srcDir),
+      0
+    );
     const missingBefore = targets.flatMap((target) => missingOutputs(target, root));
-    const force = context.clean || missingBefore.length > 0;
+    const force = context.clean || missingBefore.length > 0 || orphans > 0;
     if (force && !context.clean) {
-      console.warn(
-        `[build] ${missingBefore.length} output file(s) missing, e.g. ${missingBefore.slice(0, 3).join(', ')}; rebuilding all projects`
-      );
+      const reasons = [
+        missingBefore.length > 0
+          ? `${missingBefore.length} output file(s) missing, e.g. ${missingBefore.slice(0, 3).join(', ')}`
+          : '',
+        orphans > 0 ? `${orphans} orphaned output file(s) without a source` : '',
+      ].filter(Boolean);
+      console.warn(`[build] ${reasons.join('; ')}; rebuilding all projects`);
     }
     const compiled = await runProcess(
       process.execPath,
@@ -164,8 +185,6 @@ export const stage = {
         detail: `the build did not produce ${missingAfter.length} expected file(s), e.g. ${missingAfter.slice(0, 3).join(', ')}`,
       };
     }
-
-    sweepStaleOutputs(distDir, srcDir);
 
     // Optional worker is shipped inside the existing dist closure, from one canonical source.
     const hermitOutput = path.join(distDir, 'integrations', 'hermit');

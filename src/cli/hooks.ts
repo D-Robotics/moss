@@ -19,7 +19,7 @@ import {
   matchPermissionRule,
   parsePermissionRuleSpec,
   type PermissionRule,
-} from './permission-rules.js';
+} from '@rdk-moss/core/agent/permission-rules.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import {
   DEFAULT_MAX_BUFFER,

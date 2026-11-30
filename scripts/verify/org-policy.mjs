@@ -14,7 +14,7 @@ import { pathToFileURL } from 'node:url';
 const root = path.resolve(import.meta.dirname, '../..');
 const policyModule = await import(pathToFileURL(path.join(root, 'dist/cli/org-policy.js')).href);
 const rulesModule = await import(
-  pathToFileURL(path.join(root, 'dist/cli/permission-rules.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/agent/permission-rules.js')).href
 );
 const errorsModule = await import(
   pathToFileURL(path.join(root, 'packages/foundation/dist/errors.js')).href

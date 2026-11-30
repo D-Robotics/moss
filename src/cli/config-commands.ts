@@ -31,7 +31,7 @@ import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import { isZhLocale, parseLanguageSetting, uiText } from './cli-locale.js';
 import { guessModelProvider, print, renderAuthStatus, sanitizeBaseUrl } from './setup-wizard.js';
 import { withoutSecret } from './config-snapshot.js';
-import { parsePermissionRuleSpec } from './permission-rules.js';
+import { parsePermissionRuleSpec } from '@rdk-moss/core/agent/permission-rules.js';
 import { parseCliInteractionMode } from './interaction-mode.js';
 import { untrustedFolderLine } from './workspace-trust.js';
 

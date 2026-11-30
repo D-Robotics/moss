@@ -90,11 +90,23 @@ when `npm run check` and `npm run verify` pass on the real tree.
 
 ## Progress
 
-| Unit         | State | Evidence                                                                                                                                                                                |
-| ------------ | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 scaffold   | done  | publish-contract stage; probe packs the real tree                                                                                                                                       |
-| 2 contracts  | done  | `packages/contracts` (24 files, no external imports); src 588/169055 -> 564/166439 lines; tarball 1238 files / 7.1 MB with bundled package; shards 48.0s and 55.2s under the 60s budget |
-| 3 foundation | next  | errors/logger/utils/safety                                                                                                                                                              |
+Line counts in this table are whole-tree numbers (`src/` plus every
+`packages/*/src`). The earlier commits reported root-only counts that fell as
+code moved into packages; those measured location, not size.
+
+| Unit            | State | Evidence                                                                                                                                                                                  |
+| --------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 scaffold      | done  | workspaces, package manifests, composite tsconfigs, publish-contract stage                                                                                                                |
+| 2 contracts     | done  | `packages/contracts`, 24 files, no internal imports                                                                                                                                       |
+| 3 foundation    | done  | `packages/foundation` (errors, logger, utils, safety); depends on contracts only                                                                                                          |
+| 4 ai            | done  | `packages/ai` (provider and the LLM port); `SummarizeFn` moved to contracts so the port has no peer dependency on context                                                                 |
+| 5 device        | done  | `packages/device` (SSH connection, shell protocol, deployment, sync)                                                                                                                      |
+| 6 context       | done  | `packages/context` (compaction, pruning, token accounting, spill)                                                                                                                         |
+| 7 core          | done  | `packages/core` (loop, agent, session, tools pipeline, task engine, MCP, skills, subagents, RSI, prompts); `RunOutcomeStatus` moved to contracts, which removed a core to CLI type import |
+| 8 tools         | done  | `packages/tools` (built-in tool implementations and registration)                                                                                                                         |
+| 9 ratchet scope | done  | the structure budget counts every first-party source and resolves package imports to files; 589 files, 169,186 lines, 52 files over 800 lines, 0 shims, 0 dead modules                    |
+| 10 build trust  | done  | the build stage checks outputs against sources in both directions; a missing output or an orphaned one forces one full rebuild                                                            |
+| 11 cli          | next  | `src/cli/` including the TUI; the root keeps the assembly entries                                                                                                                         |
 
 ## Risks
 

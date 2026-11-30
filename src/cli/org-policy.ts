@@ -15,7 +15,7 @@ import {
   parsePermissionRuleSpec,
   type PermissionLevel,
   type PermissionRule,
-} from './permission-rules.js';
+} from '@rdk-moss/core/agent/permission-rules.js';
 
 export interface OrgPolicy {
   /** Rules in file order (deny/ask/allow); deny still wins in the engine. */

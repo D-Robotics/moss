@@ -51,7 +51,7 @@ import {
   type PermissionRule,
   type PermissionRuleRegistry,
   type ResolvedPermissionRules,
-} from './permission-rules.js';
+} from '@rdk-moss/core/agent/permission-rules.js';
 import { buildApprovalDetailLines, type ApprovalDetailContext } from './approval-detail.js';
 import { getCliInteractionMode } from './interaction-mode.js';
 import { setUserQuestionAsker } from '@rdk-moss/core/tools/user-question-asker.js';
