@@ -70,6 +70,14 @@ export {
   resolveEffectiveCaps,
   PendingToolAbortStore,
   resolveRoutedModel,
+  createAcceptanceCompletionGate,
+  evaluateAcceptanceCompletionGate,
+  recordAcceptanceVerdict,
+} from './loop/index.js';
+export type {
+  AcceptanceGateDecision,
+  AcceptanceVerdictReceipt,
+  RecordedAcceptanceVerdict,
 } from './loop/index.js';
 export type {
   AgentLoopDeps,
@@ -241,6 +249,18 @@ export type {
 } from './task-runtime/runtime.js';
 
 // Unified task runtime (Task OS M5): one model, four interfaces.
+export {
+  acceptanceShell,
+  runAcceptanceCommand,
+  runAcceptanceCommandInWorkspace,
+} from './task/acceptance-command.js';
+export type {
+  AcceptanceExecutor,
+  AcceptanceFailureKind,
+  AcceptanceLocation,
+  AcceptanceResult,
+  AcceptanceSpec,
+} from './task/acceptance-command.js';
 export { runTask, resumeTask, summarizeTaskRun } from './task/task-engine.js';
 export { applyTaskRevision } from './task/task-revision.js';
 export type { ApplyTaskRevisionInput, TaskRevisionChanges } from './task/task-revision.js';
@@ -279,7 +299,12 @@ export {
   createTaskVerdictProvider,
   evaluateContractAcceptance,
 } from './task/verdict.js';
-export type { VerdictProvider, VerdictSource, TaskVerdict } from './task/verdict.js';
+export type {
+  CommandVerdictProviderOptions,
+  VerdictProvider,
+  VerdictSource,
+  TaskVerdict,
+} from './task/verdict.js';
 export { matchTaskCapabilities, buildCapabilityPromptLayer } from './task/capability.js';
 export type {
   CapabilityCandidate,

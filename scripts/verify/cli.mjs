@@ -67,6 +67,7 @@ import { stage as toolSurfaceStage } from './stages/tool-surface.mjs';
 import { stage as imageBudgetStage } from './stages/image-budget.mjs';
 import { stage as taskLedgerRevealStage } from './stages/task-ledger-reveal.mjs';
 import { stage as hostDeferredToolsStage } from './stages/host-deferred-tools.mjs';
+import { stage as hostAcceptanceStage } from './stages/host-acceptance.mjs';
 import { stage as skillCatalogUsageStage } from './stages/skill-catalog-usage.mjs';
 import { stage as toolOutputSpillStage } from './stages/tool-output-spill.mjs';
 import { stage as loopCommandStage } from './stages/loop-command.mjs';
@@ -187,6 +188,7 @@ const STAGES = new Map(
     imageBudgetStage,
     taskLedgerRevealStage,
     hostDeferredToolsStage,
+    hostAcceptanceStage,
     skillCatalogUsageStage,
     toolOutputSpillStage,
     loopCommandStage,
@@ -318,6 +320,7 @@ const FAST_GATE = [
   'provider-tool-choice',
   'goal-runs',
   'acceptance-blocked',
+  'host-acceptance',
   'goal-resume-args',
   'loop-history',
   'loop-watch',

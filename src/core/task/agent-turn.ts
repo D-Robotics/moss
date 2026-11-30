@@ -5,6 +5,7 @@
  */
 import type { MossAgentEvent } from '../agent/moss-agent-types.js';
 import type { HarnessAdapter } from '../agent/harness-adapter.js';
+import type { AcceptanceExecutor, AcceptanceLocation } from './acceptance-command.js';
 
 export interface AgentTurnGoal {
   userGoal: string;
@@ -76,6 +77,8 @@ export interface AgentTurnRunner {
   stopReason?: string;
   captureAcceptanceGuard?(taskId: string): (() => void) | undefined;
   pendingUserInput?(): boolean;
+  acceptanceExecutor?: AcceptanceExecutor;
+  acceptanceLocation?: AcceptanceLocation;
 }
 
 function stringRunner(
@@ -99,11 +102,17 @@ export function createAgentTurnRunner(
     chat?: ChatFn;
     captureTaskExecutionGuard?(sessionKey: string, taskId: string): (() => void) | undefined;
     getTaskIntent?(sessionKey: string): { pending: boolean } | undefined;
+    config?: {
+      acceptanceExecutor?: AcceptanceExecutor;
+      acceptanceLocation?: AcceptanceLocation;
+    };
   };
   const bind = (runner: AgentTurnRunner): AgentTurnRunner => {
     runner.captureAcceptanceGuard = (taskId) =>
       duck.captureTaskExecutionGuard?.(sessionKey, taskId);
     runner.pendingUserInput = () => duck.getTaskIntent?.(sessionKey)?.pending === true;
+    runner.acceptanceExecutor = duck.config?.acceptanceExecutor;
+    runner.acceptanceLocation = duck.config?.acceptanceLocation;
     return runner;
   };
   if (typeof duck.streamChat === 'function') {

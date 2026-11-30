@@ -1815,6 +1815,12 @@ ${result.stderr ?? ''}`.trim();
       runId,
       sessionKey,
       abortSignal,
+      ...(this.config.acceptanceExecutor
+        ? { acceptanceExecutor: this.config.acceptanceExecutor }
+        : {}),
+      ...(this.config.acceptanceLocation
+        ? { acceptanceLocation: this.config.acceptanceLocation }
+        : {}),
       ...(options?.toolInputLimits ? { toolInputLimits: options.toolInputLimits } : {}),
       ...(options?.toolInputOverrides ? { toolInputOverrides: options.toolInputOverrides } : {}),
       ...(options?.taskFlow === false ? { taskContracts: 'deny' as const } : {}),

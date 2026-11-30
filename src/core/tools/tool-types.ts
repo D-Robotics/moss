@@ -2,6 +2,7 @@ import type { MossAsyncTaskRegistry } from '../../contracts/index.js';
 import type { ToolContentBlock, ToolResultOutcome } from '../../contracts/messages.js';
 import type { Message } from '../session/session-jsonl.js';
 import type { TaskObservationPolicy, ToolWaitProgress } from './task-observation.js';
+import type { AcceptanceExecutor, AcceptanceLocation } from '../task/acceptance-command.js';
 
 export type { ToolContentBlock, ToolResultOutcome } from '../../contracts/messages.js';
 
@@ -83,6 +84,9 @@ export interface ToolContext {
   reportWorkspaceRecoveryPath?: (workspacePath: string) => void;
   bootstrapDir?: string;
   runId?: string;
+  /** Host-owned acceptance command execution for task_acceptance. */
+  acceptanceExecutor?: AcceptanceExecutor;
+  acceptanceLocation?: AcceptanceLocation;
   sessionKey: string;
   sessionId?: string;
   agentId?: string;

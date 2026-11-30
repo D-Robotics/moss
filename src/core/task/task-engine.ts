@@ -31,6 +31,7 @@ import {
 import type { TaskVerdict, VerdictProvider } from './verdict.js';
 import { withTaskExecutionGuard } from './task-execution-guard.js';
 import type { AgentTurnResult } from './agent-turn.js';
+import type { AcceptanceExecutor, AcceptanceLocation } from './acceptance-command.js';
 import {
   acceptanceAlreadySatisfied,
   createTaskVerdictProvider,
@@ -58,9 +59,14 @@ export interface TaskEngineDeps {
     ): Promise<string | AgentTurnResult>;
     captureAcceptanceGuard?(taskId: string): (() => void) | undefined;
     pendingUserInput?(): boolean;
+    acceptanceExecutor?: AcceptanceExecutor;
+    acceptanceLocation?: AcceptanceLocation;
   };
   /** Defaults to contract acceptance; a command provider overrides it. */
   verdictProvider?: VerdictProvider;
+  /** Host-owned command execution, for example SSH on a bound board. */
+  acceptanceExecutor?: AcceptanceExecutor;
+  acceptanceLocation?: AcceptanceLocation;
   /** Repair cycles before the task is declared failed (default 5). */
   maxRepairAttempts?: number;
   /** Safety bound on total agent turns (default 24). */
@@ -697,6 +703,17 @@ async function acceptPlanningIfSatisfied(
   return true;
 }
 
+function defaultVerdictProvider(deps: TaskEngineDeps, command?: string): VerdictProvider {
+  const acceptanceExecutor = deps.acceptanceExecutor ?? deps.runTurn.acceptanceExecutor;
+  const acceptanceLocation = deps.acceptanceLocation ?? deps.runTurn.acceptanceLocation;
+  return createTaskVerdictProvider({
+    workspaceDir: deps.workspaceDir,
+    ...(command ? { command } : {}),
+    ...(acceptanceExecutor ? { acceptanceExecutor } : {}),
+    ...(acceptanceLocation ? { location: acceptanceLocation } : {}),
+  });
+}
+
 /**
  * Run a task end to end. The engine never trusts the agent's prose: PASS can
  * only come from the verdict provider, and every phase move is a validated
@@ -713,12 +730,7 @@ export async function runTask(
     capabilityLayer?: string;
   } = {}
 ): Promise<TaskRunResult> {
-  const provider =
-    deps.verdictProvider ??
-    createTaskVerdictProvider({
-      workspaceDir: deps.workspaceDir,
-      ...(options.acceptanceCommand ? { command: options.acceptanceCommand } : {}),
-    });
+  const provider = deps.verdictProvider ?? defaultVerdictProvider(deps, options.acceptanceCommand);
   const maxRepairAttempts = deps.maxRepairAttempts ?? DEFAULT_MAX_REPAIR_ATTEMPTS;
 
   const contract = await createDraftTask(deps.workspaceDir, goal, {
@@ -835,12 +847,7 @@ export async function resumeTask(
   const override = options.acceptanceCommand?.trim();
   if (override) await setPersistedAcceptanceCommand(deps.workspaceDir, taskId, override);
   const command = override || (await persistedAcceptanceCommand(deps.workspaceDir, taskId));
-  const provider =
-    deps.verdictProvider ??
-    createTaskVerdictProvider({
-      workspaceDir: deps.workspaceDir,
-      ...(command ? { command } : {}),
-    });
+  const provider = deps.verdictProvider ?? defaultVerdictProvider(deps, command);
   const creation = (await listTaskEvents(deps.workspaceDir, taskId)).find(
     (event) => event.type === 'task_created'
   );

@@ -228,6 +228,8 @@ export const taskAcceptanceTool: Tool = {
     const result = await createTaskVerdictProvider({
       workspaceDir: ctx.workspaceDir,
       ...(command ? { command } : {}),
+      ...(ctx.acceptanceExecutor ? { acceptanceExecutor: ctx.acceptanceExecutor } : {}),
+      ...(ctx.acceptanceLocation ? { location: ctx.acceptanceLocation } : {}),
     }).evaluate(task.taskId, ctx.abortSignal);
     await emitAcceptanceLifecycle(
       ctx.workspaceDir,

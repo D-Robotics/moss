@@ -2,9 +2,11 @@
  * Exit-code acceptance command. The task engine's command verdict runs this
  * and treats exit 0 as pass. The output tail is the failure evidence.
  */
-import { errorMessage } from '../../errors.js';
+import { ErrorCode, errorMessage, MossError } from '../../errors.js';
 import { runProcess } from '../../utils/run-process.js';
 import { assertTaskExecutionCurrent } from './task-execution-guard.js';
+
+export type AcceptanceLocation = 'workspace' | 'board';
 
 export interface AcceptanceSpec {
   /** Shell command that must exit 0 for the goal to be complete. */
@@ -12,6 +14,8 @@ export interface AcceptanceSpec {
   timeoutMs?: number;
   /** Task workspace. The command runs here, not in the process cwd. */
   workspaceDir?: string;
+  /** Host-selected execution target. Board commands require an injected executor. */
+  location?: AcceptanceLocation;
 }
 
 /**
@@ -31,6 +35,11 @@ export interface AcceptanceResult {
   /** Set only when `passed` is false. */
   failureKind?: AcceptanceFailureKind;
 }
+
+export type AcceptanceExecutor = (
+  spec: AcceptanceSpec,
+  signal?: AbortSignal
+) => Promise<AcceptanceResult>;
 
 export const DEFAULT_ACCEPTANCE_TIMEOUT_MS = 5 * 60_000;
 
@@ -125,13 +134,32 @@ async function acceptanceEnv(): Promise<Record<string, string>> {
 
 export async function runAcceptanceCommand(
   spec: AcceptanceSpec,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  executor?: AcceptanceExecutor
 ): Promise<AcceptanceResult> {
-  return runAcceptanceCommandInWorkspace(spec, signal);
+  return runAcceptanceCommandInWorkspace(spec, signal, spec.workspaceDir, executor);
 }
 
-/** Internal host-cwd-independent execution; the public runner stays compatible. */
+/** Dispatch host-owned execution before falling back to the local shell. */
 export async function runAcceptanceCommandInWorkspace(
+  spec: AcceptanceSpec,
+  signal?: AbortSignal,
+  workspaceDir: string | undefined = spec.workspaceDir,
+  executor?: AcceptanceExecutor
+): Promise<AcceptanceResult> {
+  const effectiveSpec = { ...spec, ...(workspaceDir !== undefined ? { workspaceDir } : {}) };
+  assertTaskExecutionCurrent();
+  if (executor) return executor(effectiveSpec, signal);
+  if (effectiveSpec.location === 'board') {
+    throw new MossError({
+      code: ErrorCode.USER_INPUT_INVALID,
+      message: 'Board acceptance requires an injected acceptanceExecutor',
+    });
+  }
+  return runLocalAcceptanceCommandInWorkspace(effectiveSpec, signal, workspaceDir);
+}
+
+async function runLocalAcceptanceCommandInWorkspace(
   spec: AcceptanceSpec,
   signal?: AbortSignal,
   workspaceDir: string | undefined = spec.workspaceDir

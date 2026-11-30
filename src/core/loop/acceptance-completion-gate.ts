@@ -10,6 +10,7 @@ import type { Message } from '../session/session-jsonl.js';
 import type { AgentLoopExtensions } from './agent-loop-types.js';
 import { isNudgeDisabled } from './nudges/disable.js';
 import { parseAcceptanceVerdictText } from './acceptance-verdict-text.js';
+import { readAcceptanceVerdict } from './acceptance-verdict-ledger.js';
 
 /** Extract readable text from a tool_result content block. */
 function toolResultText(block: { content?: unknown }): string {
@@ -41,6 +42,58 @@ export type AcceptanceGateDecision =
 
 /** Tools that count as entering the diagnose → repair loop after a FAIL. */
 const REPAIR_AFTER_FAIL = new Set(['record_failure', 'record_repair', 'record_evidence']);
+
+function unrepairedFailDecision(): AcceptanceGateDecision {
+  return {
+    ok: false,
+    gate: 'acceptance',
+    kind: 'unrepaired-fail',
+    reason: 'acceptance failed and the repair loop has not started',
+    correction:
+      'task_acceptance returned FAIL and nothing since has entered the repair loop. ' +
+      'Do not end the run on the first red verdict. Record the failure (record_failure), repair the cause, ' +
+      'record fresh evidence (record_evidence), then re-run task_acceptance. ' +
+      'If the task genuinely cannot pass, record that failure and then report the FAIL honestly — do not claim success.',
+    retryLimit: 2,
+  };
+}
+
+function repairedAfterExternalFail(messages: Message[], recordedAt: number): boolean {
+  const repairIds = new Set<string>();
+  for (const message of messages) {
+    if (
+      message.role === 'assistant' &&
+      message.timestamp >= recordedAt &&
+      Array.isArray(message.content)
+    ) {
+      for (const block of message.content) {
+        if (
+          block.type === 'tool_use' &&
+          typeof block.id === 'string' &&
+          block.name &&
+          REPAIR_AFTER_FAIL.has(block.name)
+        ) {
+          repairIds.add(block.id);
+        }
+      }
+    }
+  }
+  return messages.some(
+    (message) =>
+      message.role === 'user' &&
+      message.timestamp >= recordedAt &&
+      Array.isArray(message.content) &&
+      message.content.some(
+        (block) =>
+          block.type === 'tool_result' &&
+          typeof block.tool_use_id === 'string' &&
+          repairIds.has(block.tool_use_id) &&
+          block.is_error !== true &&
+          block.outcome !== 'error' &&
+          !block.aborted
+      )
+  );
+}
 
 /**
  * Latest acceptance verdict, and whether a repair-path tool was invoked
@@ -140,18 +193,7 @@ export function evaluateAcceptanceCompletionGate(request: {
     return { ok: true };
   }
   if (progress.outcome === 'fail') {
-    return {
-      ok: false,
-      gate: 'acceptance',
-      kind: 'unrepaired-fail',
-      reason: 'acceptance failed and the repair loop has not started',
-      correction:
-        'task_acceptance returned FAIL and nothing since has entered the repair loop. ' +
-        'Do not end the run on the first red verdict. Record the failure (record_failure), repair the cause, ' +
-        'record fresh evidence (record_evidence), then re-run task_acceptance. ' +
-        'If the task genuinely cannot pass, record that failure and then report the FAIL honestly — do not claim success.',
-      retryLimit: 2,
-    };
+    return unrepairedFailDecision();
   }
   return {
     ok: false,
@@ -184,6 +226,20 @@ export function createAcceptanceCompletionGate(
   let blockedUnrepairedFail = false;
   return async (request) => {
     const decision = evaluateAcceptanceCompletionGate(request);
+    if (!decision.ok && decision.kind === 'no-verdict') {
+      const recorded = readAcceptanceVerdict(request.sessionKey, request.runId);
+      if (recorded) {
+        if (
+          recorded.verdict !== 'fail' ||
+          repairedAfterExternalFail(request.messages, recorded.recordedAt)
+        ) {
+          return { ok: true as const };
+        }
+        if (blockedUnrepairedFail) return { ok: true as const };
+        blockedUnrepairedFail = true;
+        return unrepairedFailDecision();
+      }
+    }
     if (!decision.ok && options.workspaceDir) {
       const settled = await runtimeHasSettledAcceptance(options.workspaceDir);
       if (settled) return { ok: true as const };

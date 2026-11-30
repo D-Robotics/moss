@@ -9,6 +9,7 @@
 import type { AcceptanceVerdict, TaskContract } from '../../contracts/task.js';
 import { evaluateAcceptance, formatAcceptanceVerdict } from '../../contracts/task.js';
 import { runAcceptanceCommandInWorkspace } from './acceptance-command.js';
+import type { AcceptanceExecutor, AcceptanceLocation } from './acceptance-command.js';
 import { recordHarnessSuiteEvidence } from './suite-evidence.js';
 import {
   appendAcceptanceVerdict,
@@ -62,16 +63,23 @@ export function isCommittedTaskVerdict(verdict: TaskVerdict): boolean {
  * Exit-code acceptance: pass = exit 0, fail detail = combined output tail.
  * Used as-is by the engine's VERIFYING phase.
  */
+export interface CommandVerdictProviderOptions {
+  timeoutMs?: number;
+  workspaceDir?: string;
+  acceptanceExecutor?: AcceptanceExecutor;
+  location?: AcceptanceLocation;
+}
+
 export function createCommandVerdictProvider(
   command: string,
-  options: { timeoutMs?: number; workspaceDir?: string } = {}
+  options: CommandVerdictProviderOptions = {}
 ): VerdictProvider {
   return commandVerdictProvider(command, options, options.workspaceDir);
 }
 
 function commandVerdictProvider(
   command: string,
-  options: { timeoutMs?: number },
+  options: CommandVerdictProviderOptions,
   workspaceDir?: string
 ): VerdictProvider {
   return {
@@ -85,9 +93,14 @@ function commandVerdictProvider(
       if (workspaceDir && (await getTaskStateSnapshot(workspaceDir, taskId))?.needsReplan)
         throw new TaskExecutionSupersededError(`task ${taskId}: a current plan is required`);
       const result = await runAcceptanceCommandInWorkspace(
-        { command, ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}) },
+        {
+          command,
+          ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
+          ...(options.location ? { location: options.location } : {}),
+        },
         signal,
-        workspaceDir
+        workspaceDir,
+        options.acceptanceExecutor
       );
       signal?.throwIfAborted();
       assertTaskExecutionCurrent();
@@ -107,7 +120,7 @@ function commandVerdictProvider(
       signal?.throwIfAborted();
       if (workspaceDir) assertTaskAppendScopeOpen(workspaceDir, true);
       const detail = result.passed
-        ? `acceptance command exited 0`
+        ? `acceptance command exited 0${result.tail ? `\n${result.tail}` : ''}`
         : `acceptance command failed (exit ${result.exitCode}${result.timedOut ? ', timed out' : ''})\n${result.tail}`;
       const blocked =
         result.failureKind === 'timeout'
@@ -337,10 +350,19 @@ async function recordCommandVerdictRow(
 export function createTaskVerdictProvider(options: {
   workspaceDir: string;
   command?: string;
+  acceptanceExecutor?: AcceptanceExecutor;
+  location?: AcceptanceLocation;
 }): VerdictProvider {
   const contract = createContractVerdictProvider(options.workspaceDir);
   if (!options.command) return contract;
-  const command = commandVerdictProvider(options.command, {}, options.workspaceDir);
+  const command = commandVerdictProvider(
+    options.command,
+    {
+      ...(options.acceptanceExecutor ? { acceptanceExecutor: options.acceptanceExecutor } : {}),
+      ...(options.location ? { location: options.location } : {}),
+    },
+    options.workspaceDir
+  );
   return {
     source: 'command',
     async evaluate(taskId, signal) {

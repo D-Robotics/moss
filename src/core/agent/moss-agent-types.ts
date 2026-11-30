@@ -19,6 +19,7 @@ import type {
 } from '../tools/tool-types.js';
 import type { ToolFilter } from '../tools/tool-filter.js';
 import type { DeferredToolGroups } from '../tools/deferred-tool-offer.js';
+import type { AcceptanceExecutor, AcceptanceLocation } from '../task/acceptance-command.js';
 import type { ContextPruningSettings } from '../../context/pruning.js';
 import type { CompactionSettings } from '../../context/compaction.js';
 import type { CompactHookRegistry } from '../loop/compact-hooks.js';
@@ -178,6 +179,9 @@ export interface MossAgentConfig
   revealOnStart?: readonly string[];
   /** Automatic reveal after task wording or an existing ledger. Explicit taskFlow still reveals. */
   revealTaskGroupOnIntent?: boolean;
+  /** Host-owned acceptance command execution shared by tools and task runs. */
+  acceptanceExecutor?: AcceptanceExecutor;
+  acceptanceLocation?: AcceptanceLocation;
   runtimeJudge?: RuntimeJudgeConfig;
   /** Optional shadow observer for host-marked input and live steering. Its result is never used by the loop. */
   observeUserIntent?: (input: UserIntentInput, signal: AbortSignal) => Promise<void>;

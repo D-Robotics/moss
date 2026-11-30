@@ -1,0 +1,293 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  createAcceptanceCompletionGate,
+  createAgent,
+  createAgentTurnRunner,
+  createDraftTask,
+  createTaskVerdictProvider,
+  InMemorySessionStore,
+  recordAcceptanceVerdict,
+  registerBuiltinTools,
+  runAcceptanceCommandInWorkspace,
+  runTask,
+  resumeTask,
+} from '@rdk-moss/agent';
+
+let checks = 0;
+function ok(name) {
+  checks += 1;
+  console.log(`[host-acceptance] ok ${name}`);
+}
+
+const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'moss-host-acceptance-'));
+const workspace = path.join(temporary, 'provider');
+await fs.mkdir(workspace, { recursive: true });
+
+try {
+  assert.equal(typeof createDraftTask, 'function');
+  const task = await createDraftTask(workspace, 'board acceptance', {
+    acceptanceCommand: 'probe-board',
+  });
+  let executorCalls = 0;
+  const provider = createTaskVerdictProvider({
+    workspaceDir: workspace,
+    command: 'probe-board',
+    location: 'board',
+    acceptanceExecutor: async (spec, signal) => {
+      executorCalls += 1;
+      assert.equal(spec.command, 'probe-board');
+      assert.equal(spec.workspaceDir, workspace);
+      assert.equal(spec.location, 'board');
+      assert.equal(signal, undefined);
+      return {
+        passed: true,
+        exitCode: 0,
+        tail: 'board: PASS camera=42fps',
+        timedOut: false,
+        endedAt: Date.now(),
+      };
+    },
+  });
+  const verdict = await provider.evaluate(task.taskId);
+  assert.equal(verdict.passed, true);
+  assert.equal(executorCalls, 1);
+  assert.match(verdict.detail, /acceptance command exited 0/);
+  assert.match(verdict.detail, /board: PASS camera=42fps/);
+  ok('the provider uses the injected board executor and returns its real output');
+
+  const controller = new AbortController();
+  await runAcceptanceCommandInWorkspace(
+    { command: 'cancelable', location: 'board' },
+    controller.signal,
+    workspace,
+    async (_spec, signal) => {
+      assert.equal(signal, controller.signal);
+      return {
+        passed: true,
+        exitCode: 0,
+        tail: 'cancelable PASS',
+        timedOut: false,
+        endedAt: Date.now(),
+      };
+    }
+  );
+  ok('the host executor receives the caller cancellation signal');
+
+  await assert.rejects(
+    runAcceptanceCommandInWorkspace({ command: 'printf should-not-run', location: 'board' }),
+    /requires an injected acceptanceExecutor/
+  );
+  ok('board acceptance never falls back to the local shell');
+
+  const engineWorkspace = path.join(temporary, 'engine');
+  await fs.mkdir(engineWorkspace, { recursive: true });
+  const engineCalls = [];
+  let enginePass = true;
+  const engineDeps = {
+    workspaceDir: engineWorkspace,
+    acceptanceLocation: 'board',
+    acceptanceExecutor: async (spec) => {
+      engineCalls.push(spec.command);
+      return {
+        passed: enginePass,
+        exitCode: enginePass ? 0 : 1,
+        tail: enginePass ? 'engine board PASS' : 'engine board FAIL',
+        timedOut: false,
+        endedAt: Date.now(),
+      };
+    },
+    runTurn: async () => 'implemented',
+    maxRepairAttempts: 0,
+  };
+  const running = await runTask(engineDeps, 'verify through the engine', {
+    acceptanceCommand: 'engine-initial',
+  });
+  assert.equal(running.outcome, 'pass');
+  assert.deepEqual(engineCalls, ['engine-initial']);
+
+  enginePass = false;
+  const failed = await runTask(engineDeps, 'fail then resume on the board', {
+    acceptanceCommand: 'engine-failing',
+  });
+  assert.equal(failed.outcome, 'fail');
+  enginePass = true;
+  const resumed = await resumeTask(engineDeps, failed.snapshot.taskId);
+  assert.equal(resumed.outcome, 'pass');
+  assert.equal(resumed.turns, 0);
+  assert.deepEqual(engineCalls, ['engine-initial', 'engine-failing', 'engine-failing']);
+  ok('runTask and resumeTask share the injected executor and preserve revision checks');
+
+  const agentWorkspace = path.join(temporary, 'agent');
+  await fs.mkdir(agentWorkspace, { recursive: true });
+  const agentTask = await createDraftTask(agentWorkspace, 'agent board acceptance', {
+    acceptanceCommand: 'agent-board',
+  });
+  const providerRequests = [];
+  const agent = createAgent({
+    llmProvider: {
+      id: 'scripted-host-acceptance',
+      displayName: 'Scripted host acceptance',
+      capabilities: { streaming: false },
+      async complete(request) {
+        providerRequests.push(structuredClone(request));
+        if (providerRequests.length === 1) {
+          return {
+            stopReason: 'tool_use',
+            content: [
+              {
+                type: 'tool_use',
+                id: 'board-acceptance',
+                name: 'task_acceptance',
+                input: { task_id: agentTask.taskId },
+              },
+            ],
+          };
+        }
+        return { stopReason: 'end_turn', content: [{ type: 'text', text: 'accepted' }] };
+      },
+    },
+    sessionStore: new InMemorySessionStore(),
+    workspaceDir: agentWorkspace,
+    acceptanceLocation: 'board',
+    acceptanceExecutor: async (spec) => ({
+      passed: true,
+      exitCode: 0,
+      tail: `agent saw ${spec.command}`,
+      timedOut: false,
+      endedAt: Date.now(),
+    }),
+    domainPrompt: false,
+    maxLLMRetries: 0,
+  });
+  registerBuiltinTools(agent);
+  try {
+    await agent.chat('agent-acceptance', 'verify the board', { maxTurns: 3 });
+    const history = await agent.config.sessionStore.loadMessages('agent-acceptance');
+    assert.match(JSON.stringify(history), /agent saw agent-board/);
+    ok('task_acceptance uses agent config and exposes the host output to the model');
+  } finally {
+    await agent.close();
+  }
+
+  const runnerWorkspace = path.join(temporary, 'runner');
+  await fs.mkdir(runnerWorkspace, { recursive: true });
+  let runnerExecutorCalls = 0;
+  const runnerAgent = createAgent({
+    llmProvider: {
+      id: 'scripted-task-runner',
+      displayName: 'Scripted task runner',
+      capabilities: { streaming: false },
+      async complete() {
+        return { stopReason: 'end_turn', content: [{ type: 'text', text: 'implemented' }] };
+      },
+    },
+    sessionStore: new InMemorySessionStore(),
+    workspaceDir: runnerWorkspace,
+    acceptanceLocation: 'board',
+    acceptanceExecutor: async () => {
+      runnerExecutorCalls += 1;
+      return {
+        passed: true,
+        exitCode: 0,
+        tail: 'runner PASS',
+        timedOut: false,
+        endedAt: Date.now(),
+      };
+    },
+    domainPrompt: false,
+  });
+  try {
+    const runnerResult = await runTask(
+      {
+        workspaceDir: runnerWorkspace,
+        runTurn: createAgentTurnRunner(runnerAgent, 'runner-session'),
+        maxRepairAttempts: 0,
+      },
+      'standard runner acceptance',
+      { acceptanceCommand: 'runner-board' }
+    );
+    assert.equal(runnerResult.outcome, 'pass');
+    assert.equal(runnerExecutorCalls, 1);
+    ok('the standard agent turn runner carries acceptance config into runTask');
+  } finally {
+    await runnerAgent.close();
+  }
+
+  const definedAt = Date.now() - 1000;
+  const messages = [
+    {
+      role: 'assistant',
+      timestamp: definedAt,
+      content: [
+        {
+          type: 'tool_use',
+          id: 'define',
+          name: 'task_define',
+          input: { task_id: task.taskId },
+        },
+      ],
+    },
+    {
+      role: 'user',
+      timestamp: definedAt + 1,
+      content: [{ type: 'tool_result', tool_use_id: 'define', content: 'defined' }],
+    },
+  ];
+  const gateRequest = (sessionKey, runId, currentMessages = messages) => ({
+    sessionKey,
+    runId,
+    turn: 1,
+    response: 'done',
+    messages: currentMessages,
+    totalToolCalls: 1,
+    toolCallsByName: { task_define: 1 },
+  });
+  const gate = createAcceptanceCompletionGate();
+  assert.equal((await gate(gateRequest('external', 'run-1'))).ok, false);
+  recordAcceptanceVerdict('external', 'run-1', 'pass');
+  assert.equal((await createAcceptanceCompletionGate()(gateRequest('external', 'run-1'))).ok, true);
+  assert.equal(
+    (await createAcceptanceCompletionGate()(gateRequest('external', 'run-2'))).ok,
+    false
+  );
+  recordAcceptanceVerdict('external', 'run-3', 'fail');
+  const failedDecision = await createAcceptanceCompletionGate()(gateRequest('external', 'run-3'));
+  assert.equal(failedDecision.ok, false);
+  assert.equal(failedDecision.kind, 'unrepaired-fail');
+  recordAcceptanceVerdict('external', 'run-4', 'partial');
+  assert.equal((await createAcceptanceCompletionGate()(gateRequest('external', 'run-4'))).ok, true);
+  const repairedMessages = [
+    ...messages,
+    {
+      role: 'assistant',
+      timestamp: Date.now() + 10,
+      content: [
+        {
+          type: 'tool_use',
+          id: 'repair',
+          name: 'record_failure',
+          input: { task_id: task.taskId },
+        },
+      ],
+    },
+    {
+      role: 'user',
+      timestamp: Date.now() + 11,
+      content: [{ type: 'tool_result', tool_use_id: 'repair', content: 'recorded' }],
+    },
+  ];
+  recordAcceptanceVerdict('external', 'run-5', 'fail');
+  assert.equal(
+    (await createAcceptanceCompletionGate()(gateRequest('external', 'run-5', repairedMessages))).ok,
+    true
+  );
+  ok('external verdicts are run-scoped and retain fail-then-repair semantics');
+
+  console.log(`[host-acceptance] PASS (${checks} checks)`);
+} finally {
+  await fs.rm(temporary, { recursive: true, force: true });
+}
