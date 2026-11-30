@@ -18,19 +18,10 @@ import {
 import { runTasksCommand } from './tasks-commands.js';
 import { errorMessage } from '../errors.js';
 
-const KINDS = [
-  'contracts',
-  'list',
-  'tasks',
-  'snapshots',
-  'history',
-  'evidence',
-  'deployments',
-  'acceptance',
-  'device',
-  'failures',
-] as const;
-type Kind = (typeof KINDS)[number];
+import { ARTIFACT_KINDS } from './command-surface.js';
+
+const KINDS = ARTIFACT_KINDS;
+type Kind = (typeof ARTIFACT_KINDS)[number];
 
 /** Kinds implemented by the original `moss tasks` command. */
 const DELEGATED: ReadonlySet<Kind> = new Set([
