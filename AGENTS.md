@@ -5,7 +5,7 @@
 ## 仓库身份
 
 Moss 是一个精简的跨平台 coding agent harness：TypeScript / ESM 单包仓库（根 `package.json`，
-包名 `@rdk-moss/agent`，bin 为 `dist/cli.js`），Node ≥ 22.16.0，运行于 Linux / macOS / Windows。
+包名 `@rdk-moss/agent`，bin 为 `dist/cli.js`），Node ≥ 22.19.0，运行于 Linux / macOS / Windows。
 
 核心能力（也是唯一应当存在的范围）：agent loop、工具框架（`src/tools/`）、上下文管理
 （`src/context/`）、provider（`src/provider/`）、安全（`src/safety/`）、会话
@@ -78,7 +78,7 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 
 | 维度     | 支持                                                                                                                                                                                                        | 验证方式                                   |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| Node     | ≥ 22.16.0（快车道钉 22.16.0；deep 矩阵覆盖 22.16 三平台 + 24 Linux）                                                                                                                                        | CI `Fast gate` + `Deep verification`       |
+| Node     | ≥ 22.19.0（快车道钉 22.19.0；deep 矩阵覆盖 22.19 三平台 + 24 Linux）                                                                                                                                        | CI `Fast gate` + `Deep verification`       |
 | 平台     | Linux / macOS / Windows（Windows 无 PTY smoke）                                                                                                                                                             | deep 矩阵（同一 verify 命令）              |
 | provider | deepseek / qwen / openai / anthropic / openai-compatible                                                                                                                                                    | 冒烟 + examples；真实 key 回归按需人工     |
 | 交互面   | TTY：全屏渲染器为默认（备用屏 + 鼠标 + 应用内滚动）；`MOSS_TUI_RENDERER=inline`、矮终端、dumb、tmux 鼠标关闭或 GNU screen 回退为 primary screen 内联形态；非 TTY / `MOSS_NO_TUI=1` / Windows：readline REPL | PTY smoke（macOS/Linux）+ `bench:tui-feel` |
@@ -195,7 +195,7 @@ Linux CI 不是 macOS。改 shell 片段、临时目录或 git 路径时按这�
   examples；CI 的 `Fast gate`（`.github/workflows/ci.yml`）跑同一条命令，并用
   `VERIFY_BUDGET_SECONDS=60` 强制 60s 预算。
 - **全平台 / Node 24 证据走 deep workflow**（`.github/workflows/deep.yml`）：夜跑、tag、手动触发，
-  三平台 22.16 + Linux 24 跑同一门，`Deep gate` 聚合为单一状态。tag 发版必须 deep 全绿。
+  三平台 22.19 + Linux 24 跑同一门，`Deep gate` 聚合为单一状态。tag 发版必须 deep 全绿。
 - **改逻辑后必须真实跑这次改动的行为**：那条命令、那次探测、或对应的 bench。`verify` 只证明编译、
   CLI 启动、示例契约与静态规范，不证明行为回归。
 - 静态检查（format / lint / typecheck）是交付门的一部分，不是每一轮都跑；每一轮跑它既慢又

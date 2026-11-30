@@ -6,8 +6,8 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { McpClient } from '../core/mcp/client.js';
-import type { McpServerConfig } from '../core/mcp/types.js';
+import { McpClient } from '../core/mcp/pi-client.js';
+import type { McpServerConfig } from '../core/mcp/config.js';
 import { isZhLocale } from './cli-locale.js';
 import { loadMcpConfigs } from './mcp-config.js';
 import {

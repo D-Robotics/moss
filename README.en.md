@@ -7,7 +7,7 @@ Not "the model says it is done" — "the acceptance command says it is done". Fo
 
 [![npm](https://img.shields.io/npm/v/@rdk-moss/agent.svg)](https://www.npmjs.com/package/@rdk-moss/agent)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Node](https://img.shields.io/badge/node-22.16%2B-339933.svg)](https://nodejs.org)
+[![Node](https://img.shields.io/badge/node-22.19%2B-339933.svg)](https://nodejs.org)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey.svg)](#support-matrix)
 
 [中文](README.md) · **English**
@@ -58,7 +58,7 @@ measure and verify stay inside the loop — something IDE-only agents cannot do.
 
 ## Get started
 
-**1. Install (one line, Node ≥ 22.16):**
+**1. Install (one line, Node ≥ 22.19):**
 
 ```bash
 npm install -g @rdk-moss/agent@latest && moss setup
@@ -226,7 +226,7 @@ by `npm run bench` and the nightly matrix; see [release policy](docs/release-pol
 
 | Dimension | Supported                                                    | Verified by                                   |
 | --------- | ------------------------------------------------------------ | --------------------------------------------- |
-| Node      | ≥ 22.16.0                                                    | fast gate 22.16 + deep matrix (3 OS, Node 24) |
+| Node      | ≥ 22.19.0                                                    | fast gate 22.19 + deep matrix (3 OS, Node 24) |
 | Platforms | Linux / macOS / Windows                                      | same verify command; Windows has no PTY smoke |
 | Providers | deepseek / qwen / openai / anthropic / openai-compatible     | smoke + examples                              |
 | Surfaces  | TTY: TUI; non-TTY / `MOSS_NO_TUI=1` / Windows: readline REPL | PTY smoke (macOS/Linux) + TUI bench           |

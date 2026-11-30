@@ -5,7 +5,7 @@
 
 ## 环境
 
-先看 Node 版本（**硬性前提：Node ≥ 22.16.0**）：
+先看 Node 版本（**硬性前提：Node ≥ 22.19.0**）：
 
 ```bash
 node -v
@@ -18,7 +18,7 @@ node -v
 - **Windows（PowerShell）：** `winget install OpenJS.NodeJS.LTS`
 - **国内网络：** `npm config set registry https://registry.npmmirror.com`；nvm 下载 Node 可设 `NVM_NODEJS_ORG_MIRROR=https://npmmirror.com/mirrors/node`
 
-Node 低于 22.16 时，`npm install -g @rdk-moss/agent@latest`（以及源码路径的 `preinstall` / `prepare`）会**立刻非零退出**，打印当前 Node 版本和可复制的升级命令（含成功后再跑的 `npm install -g @rdk-moss/agent@latest`），**不会**留下坏掉的全局 `moss`。Node 22.16 自带 npm 10，不要按 npm 的提示升级到 npm 12：这个 Node 不支持 npm 12。
+Node 低于 22.19 时，`npm install -g @rdk-moss/agent@latest`（以及源码路径的 `preinstall` / `prepare`）会**立刻非零退出**，打印当前 Node 版本和可复制的升级命令（含成功后再跑的 `npm install -g @rdk-moss/agent@latest`），**不会**留下坏掉的全局 `moss`。Node 22.19 自带 npm 10，不要按 npm 的提示升级到 npm 12：这个 Node 不支持 npm 12。
 
 ### macOS
 
@@ -36,7 +36,7 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 
 ## 快速开始
 
-**推荐（一行）：** 已装 Node ≥ 22.16 时：
+**推荐（一行）：** 已装 Node ≥ 22.19 时：
 
 ```bash
 npm install -g @rdk-moss/agent@latest
@@ -169,7 +169,7 @@ export NO_PROXY=localhost,127.0.0.1,::1
 
 1. **git clone：** 用 `git clone --depth 1 https://github.com/D-Robotics/moss.git`；完整 clone 在慢网 / 代理下容易 GnuTLS / early EOF。
 2. **npm：** 国内可 `npm config set registry https://registry.npmmirror.com`；镜像**不能代替** `HTTPS_PROXY`——仍需代理才能出网时两者都要。
-3. **Node：** 许多 RDK 镜像已带 Node ≥ 22.16；若需 nvm，安装脚本依赖 `raw.githubusercontent.com`，不出网会超时——优先用系统 Node，或经代理装。
+3. **Node：** 许多 RDK 镜像已带 Node ≥ 22.19；若需 nvm，安装脚本依赖 `raw.githubusercontent.com`，不出网会超时——优先用系统 Node，或经代理装。
 4. **用户级 prefix：** root 下 `npm i -g` 会写 `/usr`；推荐 `npm config set prefix "$HOME/.npm-global"` 并把 `bin` 加进 PATH。
 
 **如何确认代理生效（必须两条都过）：**

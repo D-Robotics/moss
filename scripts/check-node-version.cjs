@@ -10,7 +10,7 @@
  *   `npm install -g --install-links .` exits before linking a broken bin when
  *   Node is too old (npm `-g` does not apply a project engine-strict config).
  *
- * On Node >= 22.16 it exits 0. The script imports nothing.
+ * On Node >= 22.19 it exits 0. The script imports nothing.
  *
  * MOSS_TEST_FAKE_NODE_VERSION is a test-only override of the version this
  * process checks. Nothing else in Moss reads it.
@@ -42,7 +42,7 @@ function preferredLocale(env) {
 
 function upgradeCommands() {
   return [
-    '  # After Node >= 22.16, install Moss with:',
+    '  # After Node >= 22.19, install Moss with:',
     '  npm install -g @rdk-moss/agent@latest',
     '',
     '  # macOS (Homebrew):',
@@ -73,12 +73,12 @@ function nextSteps(zh) {
   return (
     zh
       ? [
-          '下一步（Node >= 22.16）：',
+          '下一步（Node >= 22.19）：',
           '  nvm install 22 && nvm use 22   # 或用上面的 brew / apt / winget',
           '  npm install -g @rdk-moss/agent@latest',
         ]
       : [
-          'Next steps (Node >= 22.16):',
+          'Next steps (Node >= 22.19):',
           '  nvm install 22 && nvm use 22   # or brew / apt / winget above',
           '  npm install -g @rdk-moss/agent@latest',
         ]
@@ -91,11 +91,11 @@ function upgradeMessage(version, env) {
   var zh = locale && /^zh/i.test(locale);
   var lead = zh
     ? [
-        '检测到 Node ' + shown + '，Moss 需要 >= 22.16。',
+        '检测到 Node ' + shown + '，Moss 需要 >= 22.19。',
         '请先升级 Node，再用下面的命令安装（可复制）：',
       ].join('\n')
     : [
-        'Moss needs Node >= 22.16, but this is Node ' + shown + '.',
+        'Moss needs Node >= 22.19, but this is Node ' + shown + '.',
         'Upgrade Node, then install again with the copyable commands below:',
       ].join('\n');
   return lead + '\n' + upgradeCommands() + '\n\n' + nextSteps(zh) + '\n';

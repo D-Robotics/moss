@@ -12,7 +12,7 @@ import {
   RDK_DOCS_SERVER_NAME,
   builtinRdkDocsServerConfig,
 } from '../core/mcp/rdk-docs.js';
-import type { McpServerConfig } from '../core/mcp/types.js';
+import type { McpServerConfig } from '../core/mcp/config.js';
 import { ErrorCode, throwMoss } from '../errors.js';
 import { tui } from './tui/copy.js';
 import { loadMcpConfigs, type LoadMcpConfigOptions } from './mcp-config.js';

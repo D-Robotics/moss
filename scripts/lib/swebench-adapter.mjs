@@ -16,8 +16,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
-export const NODE_RUNTIME_URL = 'https://nodejs.org/dist/v22.16.0/node-v22.16.0-linux-x64.tar.gz';
-const NODE_RUNTIME_TARBALL = 'node-v22.16.0-linux-x64.tar.gz';
+export const NODE_RUNTIME_URL = 'https://nodejs.org/dist/v22.19.0/node-v22.19.0-linux-x64.tar.gz';
+const NODE_RUNTIME_TARBALL = 'node-v22.19.0-linux-x64.tar.gz';
 
 function docker(args, { timeoutMs = 120_000, quiet = false } = {}) {
   return new Promise((resolve) => {
@@ -182,12 +182,12 @@ export async function cleanupContainer(containerName) {
 
 export function ensureNodeTarballForArch(cacheDir, arch = 'x64') {
   const mapping = {
-    x64: 'node-v22.16.0-linux-x64.tar.gz',
-    arm64: 'node-v22.16.0-linux-arm64.tar.gz',
+    x64: 'node-v22.19.0-linux-x64.tar.gz',
+    arm64: 'node-v22.19.0-linux-arm64.tar.gz',
   };
   const file = mapping[arch];
   if (!file) throw new Error(`unsupported node arch: ${arch}`);
-  const url = `https://nodejs.org/dist/v22.16.0/${file}`;
+  const url = `https://nodejs.org/dist/v22.19.0/${file}`;
   fs.mkdirSync(cacheDir, { recursive: true });
   const target = path.join(cacheDir, file);
   if (fs.existsSync(target) && fs.statSync(target).size > 10_000_000) return target;

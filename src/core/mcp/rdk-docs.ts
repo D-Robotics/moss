@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { envBeforeDotenv, isStartupEnvCaptured } from '../../utils/startup-env.js';
-import type { McpServerConfig } from './types.js';
+import type { McpServerConfig } from './config.js';
 
 export const RDK_DOCS_SERVER_NAME = 'rdk-docs';
 

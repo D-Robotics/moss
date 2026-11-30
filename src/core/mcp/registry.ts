@@ -12,17 +12,14 @@
  *    They deliberately declare NO sideEffectClass — the approval layer's
  *    default (local_write) routes every MCP call through approval.
  */
+import { normalizeMcpInputSchema } from '@earendil-works/pi-mcp';
 import type { Tool, ToolContext } from '../tools/tool-types.js';
 import { MossError, ErrorCode, errorMessage } from '../../errors.js';
 import { getRootLogger } from '../../logger.js';
 import { uiText } from '../../utils/ui-language.js';
-import { McpClient } from './client.js';
-import type {
-  McpPromptMessage,
-  McpServerConfig,
-  McpToolCallResult,
-  McpToolDescriptor,
-} from './types.js';
+import { McpClient } from './pi-client.js';
+import type { McpPromptMessage, McpToolCallResult, McpToolDescriptor } from './pi-client.js';
+import type { McpServerConfig } from './config.js';
 
 const log = getRootLogger().child('mcp:registry');
 
@@ -168,7 +165,7 @@ function toolCallResultToText(result: McpToolCallResult): string {
   for (const block of result.content ?? []) {
     if (block.type === 'text' && typeof block.text === 'string') {
       parts.push(block.text);
-    } else if (block.type === 'resource' && typeof block.resource?.text === 'string') {
+    } else if (block.type === 'resource' && 'text' in block.resource) {
       parts.push(block.resource.text);
     } else if (block.type === 'image') {
       parts.push(`[image: ${typeof block.mimeType === 'string' ? block.mimeType : 'unknown'}]`);
@@ -826,8 +823,25 @@ export class McpToolRegistry {
     if (tool.inputSchema.properties && Object.keys(tool.inputSchema.properties).length === 0) {
       const fresh = liveClient.findCachedTool(descriptor.name) ?? undefined;
       const schema = (fresh ?? descriptor).inputSchema;
-      if (schema && schema.type === 'object') {
-        tool.inputSchema = { ...schema, properties: schema.properties ?? {} };
+      const normalized = normalizeMcpInputSchema(schema);
+      if (
+        normalized.type === 'object' &&
+        typeof normalized.properties === 'object' &&
+        normalized.properties !== null &&
+        !Array.isArray(normalized.properties)
+      ) {
+        tool.inputSchema = {
+          ...normalized,
+          type: 'object',
+          properties: normalized.properties as Record<string, unknown>,
+          ...(Array.isArray(normalized.required)
+            ? {
+                required: normalized.required.filter(
+                  (name): name is string => typeof name === 'string'
+                ),
+              }
+            : {}),
+        };
       }
     }
     const result = await liveClient.callTool(descriptor.name, input ?? {}, {

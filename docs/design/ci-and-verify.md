@@ -122,7 +122,7 @@ This section is part of the design, not a disclaimer hidden in a log.
 
 ### `.github/workflows/ci.yml` — per push / PR
 
-One Ubuntu job on Node 22.16.0:
+One Ubuntu job on Node 22.19.0:
 
 1. checkout, setup-node (npm cache);
 2. restore `node_modules` from `actions/cache` keyed by the lockfile hash (the
@@ -143,10 +143,10 @@ break; the OS matrix is the next tier.
 
 ### `.github/workflows/deep.yml` — nightly, tags, manual
 
-The full gate on `ubuntu-latest` / `macos-latest` at Node 22.16.0 plus
+The full gate on `ubuntu-latest` / `macos-latest` at Node 22.19.0 plus
 `ubuntu-latest` at Node 24 (runtime-version coverage is OS-independent, so one
 Linux leg is enough), and the Windows-supported subset (`static,build,smoke,
-examples`) on `windows-latest` 22.16.0. Aggregated by `Deep gate`
+examples`) on `windows-latest` 22.19.0. Aggregated by `Deep gate`
 (`scripts/verify/ci-gate.mjs`, fed by `toJSON(needs)`). Nightly cost is four
 short jobs; a version tag carries the same matrix as release evidence.
 

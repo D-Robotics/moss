@@ -7,7 +7,7 @@
 
 [![npm](https://img.shields.io/npm/v/@rdk-moss/agent.svg)](https://www.npmjs.com/package/@rdk-moss/agent)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Node](https://img.shields.io/badge/node-22.16%2B-339933.svg)](https://nodejs.org)
+[![Node](https://img.shields.io/badge/node-22.19%2B-339933.svg)](https://nodejs.org)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey.svg)](#支持矩阵)
 
 **中文** · [English](README.en.md)
@@ -59,7 +59,7 @@ task_define（目标 + 可机检验收标准）
 
 ## 上手
 
-**1. 装（一行，Node ≥ 22.16）：**
+**1. 装（一行，Node ≥ 22.19）：**
 
 ```bash
 npm install -g @rdk-moss/agent@latest && moss setup
@@ -221,7 +221,7 @@ CI 把同一条门禁拆成两片并行、每片仍是 60s 预算；改坏会在
 
 | 维度     | 支持                                                     | 验证方式                                       |
 | -------- | -------------------------------------------------------- | ---------------------------------------------- |
-| Node     | ≥ 22.16.0                                                | fast gate 22.16 + deep 矩阵（三平台、Node 24） |
+| Node     | ≥ 22.19.0                                                | fast gate 22.19 + deep 矩阵（三平台、Node 24） |
 | 平台     | Linux / macOS / Windows                                  | 同一 verify 命令；Windows 无 PTY smoke         |
 | provider | deepseek / qwen / openai / anthropic / openai-compatible | 冒烟 + examples                                |
 | 交互面   | TTY：全屏 TUI；非 TTY / `MOSS_NO_TUI=1` / Windows：REPL  | PTY smoke（macOS/Linux）+ TUI bench            |

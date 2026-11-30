@@ -7,6 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -15,7 +16,9 @@ import { captureProcess } from './lib/proc.mjs';
 const root = path.resolve(import.meta.dirname, '../..');
 const fixture = path.join(root, 'scripts/verify/fixtures/mcp-mock-server.mjs');
 const cli = path.join(root, 'dist/cli.js');
-const { McpClient } = await import(pathToFileURL(path.join(root, 'dist/core/mcp/client.js')).href);
+const { McpClient } = await import(
+  pathToFileURL(path.join(root, 'dist/core/mcp/pi-client.js')).href
+);
 const { McpToolRegistry } = await import(
   pathToFileURL(path.join(root, 'dist/core/mcp/registry.js')).href
 );
@@ -79,7 +82,7 @@ try {
   await check('the client survives a method-not-found capabilities answer', async () => {
     // The mock answers unknown methods with -32601; a server without prompts
     // must not look like a connection failure.
-    assert.equal(client.transport.state, 'connected');
+    assert.equal(client.state, 'connected');
   });
 } catch (err) {
   checks.push(`FAIL setup: ${err instanceof Error ? err.message : String(err)}`);
@@ -102,6 +105,80 @@ await check(
     }
   }
 );
+
+await check('streamable HTTP uses pi-mcp for initialize, tools, and close', async () => {
+  const server = http.createServer(async (request, response) => {
+    if (request.method === 'DELETE') {
+      response.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+      return;
+    }
+    let raw = '';
+    for await (const chunk of request) raw += chunk;
+    const message = JSON.parse(raw || '{}');
+    if (message.id === undefined) {
+      response.writeHead(202).end();
+      return;
+    }
+    let result;
+    if (message.method === 'initialize') {
+      result = {
+        protocolVersion: '2025-06-18',
+        capabilities: { tools: {} },
+        serverInfo: { name: 'http-fixture', version: '1.0.0' },
+      };
+    } else if (message.method === 'tools/list') {
+      result = {
+        tools: [
+          {
+            name: 'http_echo',
+            description: 'HTTP fixture echo',
+            inputSchema: { type: 'object', properties: { text: { type: 'string' } } },
+          },
+        ],
+      };
+    } else if (message.method === 'tools/call') {
+      result = {
+        content: [{ type: 'text', text: `http:${message.params.arguments.text}` }],
+      };
+    } else {
+      response.writeHead(200, { 'content-type': 'application/json' }).end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: message.id,
+          error: { code: -32601, message: 'method not found' },
+        })
+      );
+      return;
+    }
+    response
+      .writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'probe-session' })
+      .end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const httpClient = new McpClient({
+    name: 'http-fixture',
+    transport: 'http',
+    url: `http://127.0.0.1:${address.port}/mcp`,
+    connectTimeoutMs: 2000,
+    requestTimeoutMs: 2000,
+  });
+  try {
+    await httpClient.connect();
+    const tools = await httpClient.listTools();
+    assert.deepEqual(
+      tools.map((tool) => tool.name),
+      ['http_echo']
+    );
+    const result = await httpClient.callTool('http_echo', { text: 'ok' });
+    assert.equal(result.content[0].text, 'http:ok');
+  } finally {
+    await httpClient.close();
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
 
 // `moss mcp test` must now report tools, resources and prompts.
 await check('moss mcp test lists tools, resources and prompts', async () => {

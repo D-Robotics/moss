@@ -6,7 +6,7 @@
  * steps instead of throwing a SyntaxError while loading the ESM CLI.
  * The text comes from node-version-message.cjs (the same message the ESM
  * check prints, including Chinese). Ink requires Node 22; this build is
- * verified on Node >= 22.16.
+ * verified on Node >= 22.19.
  */
 var nodeVersion = require('./node-version-message.cjs');
 var problem = nodeVersion.nodeVersionProblem(process.version, process.env);

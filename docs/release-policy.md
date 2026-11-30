@@ -28,8 +28,8 @@
 - **唯一验证入口**：`scripts/verify/cli.mjs`。`npm run verify` = static（format/lint/typecheck 并行）
   - build + CLI smoke + 三个 examples，2026-11-04 实测 **30.9s**；CI 用
     `VERIFY_BUDGET_SECONDS=60` 强制预算。
-- **CI 结构**：`.github/workflows/ci.yml` 的 `Fast gate`（Ubuntu 22.16，单作业，含 `node_modules`
-  缓存）每次 push/PR 跑；`.github/workflows/deep.yml` 在夜跑、tag、手动触发时跑三平台 22.16 +
+- **CI 结构**：`.github/workflows/ci.yml` 的 `Fast gate`（Ubuntu 22.19，单作业，含 `node_modules`
+  缓存）每次 push/PR 跑；`.github/workflows/deep.yml` 在夜跑、tag、手动触发时跑三平台 22.19 +
   Linux 24 的同一门，`Deep gate` 聚合。设计见 [`docs/design/ci-and-verify.md`](ci-and-verify.md)。
 - **未验证、因此不主张**：agent loop / 工具 / provider / 权限 / TUI / MCP / 设备 / task-runtime 的
   行为回归；安装 e2e；真实终端；benchmark 与真机闭环。

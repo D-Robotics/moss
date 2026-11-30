@@ -35,9 +35,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, node: 22.16.0 }
-          - { os: macos-latest, node: 22.16.0 }
-          - { os: windows-latest, node: 22.16.0 }
+          - { os: ubuntu-latest, node: 22.19.0 }
+          - { os: macos-latest, node: 22.19.0 }
+          - { os: windows-latest, node: 22.19.0 }
           - { os: ubuntu-latest, node: 24 }
     steps:
       - name: Checkout

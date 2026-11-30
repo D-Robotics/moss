@@ -26,7 +26,7 @@ function preferredLocale(env) {
 
 function upgradeCommands() {
   return [
-    '  # After Node >= 22.16, install / reinstall Moss with:',
+    '  # After Node >= 22.19, install / reinstall Moss with:',
     '  npm install -g @rdk-moss/agent@latest',
     '',
     '  # macOS (Homebrew):',
