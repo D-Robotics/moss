@@ -18,7 +18,7 @@ import {
   extractCommandOutputPreview,
 } from '../../tools/tool-helpers.js';
 import { summarizeVerificationResult } from '../../tools/harness-tools.js';
-import { isExecLikeTool } from '../../core/tools/tool-classes.js';
+import { isExecLikeTool } from '@rdk-moss/core/tools/tool-classes.js';
 
 export interface ToolCompletion {
   /** Headline for the `⎿` row, e.g. `Read 14 lines`. Undefined when redundant. */

@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isZhLocale } from './cli-locale.js';
-import type { SkillSkipReason } from '../core/skills/skill-registry.js';
+import type { SkillSkipReason } from '@rdk-moss/core/skills/skill-registry.js';
 import { ensureMossRuntimeGitignore } from '@rdk-moss/foundation/utils/workspace-paths.js';
 
 const REASONS_EN: Record<SkillSkipReason, string> = {

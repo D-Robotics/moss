@@ -23,6 +23,7 @@ import {
   ensureNodeTarballForArch,
   metricsFromStreamJson,
 } from './lib/swebench-adapter.mjs';
+import { distResolve } from './verify/lib/dist-resolve.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const BOARDS = path.join(repoRoot, 'bench', 'boards', 'tbench-instances.json');
@@ -222,7 +223,7 @@ async function main() {
   const runDir = path.join(RESULTS, label);
   fs.mkdirSync(runDir, { recursive: true });
 
-  const distDir = path.join(repoRoot, 'dist');
+  const distDir = distResolve(repoRoot, '');
   if (!fs.existsSync(path.join(distDir, 'cli.js'))) {
     console.error('[tb] dist/cli.js missing — build first');
     process.exit(2);

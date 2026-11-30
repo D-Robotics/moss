@@ -9,7 +9,12 @@
  * not an auditable run, and one row per chat turn would drown `moss runs`.
  */
 import type { RunOutcomeStatus } from './run-outcome.js';
-import type { RunGate, RunRecord, RunRecordStatus, RunRecordUsage } from '../core/run-ledger.js';
+import type {
+  RunGate,
+  RunRecord,
+  RunRecordStatus,
+  RunRecordUsage,
+} from '@rdk-moss/core/run-ledger.js';
 
 /** Progress hint for a non-completed one-shot run (printed AND recorded). */
 export function nextStepForChatOutcome(status: RunOutcomeStatus): string | undefined {

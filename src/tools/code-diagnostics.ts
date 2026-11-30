@@ -4,7 +4,7 @@ import { runProcess, ProcessError } from '@rdk-moss/foundation/utils/run-process
 import { safeChildEnv } from '@rdk-moss/foundation/utils/safe-child-env.js';
 import { isCommandDangerous } from '@rdk-moss/foundation/safety/channel-safety.js';
 import { assertSandboxPath } from '@rdk-moss/foundation/safety/sandbox-paths.js';
-import type { Tool, ToolContext } from '../core/tools/tool-types.js';
+import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
 
 const IS_WIN = process.platform === 'win32';

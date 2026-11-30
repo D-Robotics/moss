@@ -1,4 +1,4 @@
-import { resumeUserText } from '../core/session/internal-transcript.js';
+import { resumeUserText } from '@rdk-moss/core/session/internal-transcript.js';
 import { toolLabel } from './tui/transcript.js';
 
 /**

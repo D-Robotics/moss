@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { Tool, ToolContext } from '../core/tools/tool-types.js';
+import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { ErrorCode, wrapAsMoss } from '@rdk-moss/foundation/errors.js';
 import { atomicWriteBytes } from '@rdk-moss/foundation/utils/atomic-write.js';
 import {

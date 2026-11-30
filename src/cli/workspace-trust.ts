@@ -46,7 +46,7 @@ import {
 import {
   loadAgentFiles,
   projectAgentDeclaresWriteTools,
-} from '../core/subagent/agent-file-loader.js';
+} from '@rdk-moss/core/subagent/agent-file-loader.js';
 import { describeMcpFile, type LoadMcpConfigOptions } from './mcp-config.js';
 
 export interface TrustItem {

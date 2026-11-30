@@ -23,7 +23,7 @@ const {
   runRecordPath,
   writeRunRecord,
   writeRunningRecord,
-} = await import(pathToFileURL(path.join(root, 'dist/core/run-ledger.js')).href);
+} = await import(pathToFileURL(path.join(root, 'packages/core/dist/run-ledger.js')).href);
 
 let checks = 0;
 const ok = (name) => {

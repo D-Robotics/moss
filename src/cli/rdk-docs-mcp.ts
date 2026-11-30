@@ -11,8 +11,8 @@ import {
   DEFAULT_RDK_DOCS_MCP_PACKAGE,
   RDK_DOCS_SERVER_NAME,
   builtinRdkDocsServerConfig,
-} from '../core/mcp/rdk-docs.js';
-import type { McpServerConfig } from '../core/mcp/config.js';
+} from '@rdk-moss/core/mcp/rdk-docs.js';
+import type { McpServerConfig } from '@rdk-moss/core/mcp/config.js';
 import { ErrorCode, throwMoss } from '@rdk-moss/foundation/errors.js';
 import { tui } from './tui/copy.js';
 import { loadMcpConfigs, type LoadMcpConfigOptions } from './mcp-config.js';

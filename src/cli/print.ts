@@ -1,4 +1,4 @@
-import type { ChatResult, MossAgentEvent } from '../core/index.js';
+import type { ChatResult, MossAgentEvent } from '@rdk-moss/core';
 import { redactSensitiveData } from '@rdk-moss/foundation/safety/redact.js';
 import { OUTPUT_CONTINUATION_NOTICE, OUTPUT_LIMIT_EXHAUSTED_NOTICE, tui } from './tui/copy.js';
 import {

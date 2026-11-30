@@ -6,7 +6,7 @@
  * `moss runs show/export --json` can answer "what did this run cost?" without
  * the reader knowing which engine wrote it.
  */
-import type { RunRecordUsage } from '../core/run-ledger.js';
+import type { RunRecordUsage } from '@rdk-moss/core/run-ledger.js';
 import {
   formatCostEstimate,
   quoteUsage,

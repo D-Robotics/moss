@@ -1,4 +1,4 @@
-import type { MossAgent } from '../core/index.js';
+import type { MossAgent } from '@rdk-moss/core';
 
 export function formatCompactSessionResult(
   result: Awaited<ReturnType<MossAgent['compactSession']>>

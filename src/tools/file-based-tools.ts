@@ -25,7 +25,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Tool } from '../core/tools/tool-types.js';
+import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
 import { ProcessError, runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import { isCommandDangerous } from '@rdk-moss/foundation/safety/channel-safety.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';

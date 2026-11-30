@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const gate = await import(
-  pathToFileURL(path.join(root, 'dist/core/loop/plan-completion-gate.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/loop/plan-completion-gate.js')).href
 );
 const prompt = await import(
   pathToFileURL(path.join(root, 'packages/contracts/dist/prompts/plan-mode-prompt.js')).href

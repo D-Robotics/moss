@@ -3,7 +3,7 @@
  * loop. Pure diff helpers live here so probes can exercise new/update detection
  * without spawning a second writer mid-run.
  */
-import type { RunRecord } from '../core/run-ledger.js';
+import type { RunRecord } from '@rdk-moss/core/run-ledger.js';
 
 /** Parse a follow duration (`500ms`, `1s`, `5m`, `1h`, optional space). */
 export function parseFollowDuration(raw: string): number | undefined {

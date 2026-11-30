@@ -3,7 +3,7 @@
  * run-state updates. Kept pure (no ink imports) so specs can drive it
  * directly.
  */
-import type { MossAgentEvent } from '../../core/agent/moss-agent-types.js';
+import type { MossAgentEvent } from '@rdk-moss/core/agent/moss-agent-types.js';
 import {
   formatCostEstimate,
   priceSourceLine,

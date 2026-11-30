@@ -4,8 +4,8 @@ import {
   deferredToolGroupNames,
   normalizeDeferredToolGroups,
   type DeferredToolGroups,
-} from '../core/tools/deferred-tool-offer.js';
-import type { Tool } from '../core/tools/tool-types.js';
+} from '@rdk-moss/core/tools/deferred-tool-offer.js';
+import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
 
 /**
  * Claude Code's `ToolSearch` takes `query`, so a model trained there emits

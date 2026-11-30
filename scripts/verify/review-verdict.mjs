@@ -17,9 +17,9 @@ import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const load = (relative) => import(pathToFileURL(path.join(root, relative)).href);
-const { readLatestReviewSummary } = await load('dist/core/loop/review-ledger.js');
+const { readLatestReviewSummary } = await load('packages/core/dist/loop/review-ledger.js');
 const { evaluateVerificationCompletionGate, createVerificationCompletionGate } = await load(
-  'dist/core/loop/verification-completion-gate.js'
+  'packages/core/dist/loop/verification-completion-gate.js'
 );
 
 let checks = 0;

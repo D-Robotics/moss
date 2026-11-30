@@ -25,7 +25,7 @@ export const stage = {
     const workspace = path.join(tempRoot, 'workspace');
     try {
       const registry = await import(
-        pathToFileURL(path.join(root, 'dist/core/skills/skill-registry.js')).href
+        pathToFileURL(path.join(root, 'packages/core/dist/skills/skill-registry.js')).href
       );
       const write = (scopeDir, name, text) => {
         const dir = path.join(scopeDir, name);

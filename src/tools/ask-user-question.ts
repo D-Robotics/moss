@@ -6,8 +6,8 @@
  * before implementing. In non-interactive runs, returns a clear error so the
  * model continues with best judgment rather than hanging.
  */
-import type { Tool } from '../core/tools/tool-types.js';
-import { getUserQuestionAsker } from '../core/tools/user-question-asker.js';
+import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
+import { getUserQuestionAsker } from '@rdk-moss/core/tools/user-question-asker.js';
 
 /**
  * A question the user cannot see must not block. Non-interactive runs (no

@@ -1,6 +1,6 @@
 export { createJevIntentRuntime } from './cli/jev-intent.js';
 export * from '@rdk-moss/contracts';
-export * from './core/index.js';
+export * from '@rdk-moss/core';
 
 export {
   sanitizeSecrets,
@@ -28,7 +28,7 @@ export {
   hashSystemPromptForTelemetry,
   hashSystemPromptLayers,
   hashStableDynamicSystemPrompt,
-} from './prompts/index.js';
+} from '@rdk-moss/core/prompts/index.js';
 
 export {
   buildMossDefaultWorkflowPrompt,
@@ -171,7 +171,7 @@ export {
   type BackgroundOutputChunk,
   type BackgroundOutputListener,
   type BackgroundLifecycleListener,
-} from './core/tools/background-process-registry.js';
+} from '@rdk-moss/core/tools/background-process-registry.js';
 
 export {
   ensureBackgroundCompletionTracker,
@@ -179,7 +179,7 @@ export {
   buildBackgroundCompletionSystemText,
   markBackgroundCompletionReported,
   hasPendingBackgroundCompletions,
-} from './core/loop/background-completion.js';
+} from '@rdk-moss/core/loop/background-completion.js';
 
 export { createWebFetchTool, type WebFetchOptions } from './tools/web-fetch.js';
 export {
@@ -236,9 +236,9 @@ export {
 export const mossScopedInferenceVersion = 1;
 
 // Optional proactive admission and coordination. SQLite is loaded only when this runtime is opened.
-export { createMossSuperagent } from './core/superagent/runtime.js';
-export type { MossSuperagent, MossSuperagentOptions } from './core/superagent/runtime.js';
-export type { SuperagentWorker } from './core/superagent/worker.js';
+export { createMossSuperagent } from '@rdk-moss/core/superagent/runtime.js';
+export type { MossSuperagent, MossSuperagentOptions } from '@rdk-moss/core/superagent/runtime.js';
+export type { SuperagentWorker } from '@rdk-moss/core/superagent/worker.js';
 export type {
   SuperagentRequest,
   SuperagentConfig,
@@ -249,13 +249,13 @@ export type {
   SuperagentWorkerResult,
   SuperagentAssessment,
 } from '@rdk-moss/contracts/superagent.js';
-export { suspendToolCall } from './core/tools/tool-suspension.js';
-export type { SuspendedToolCall } from './core/tools/tool-suspension.js';
-export { readTaskObservation } from './core/tools/task-observation.js';
+export { suspendToolCall } from '@rdk-moss/core/tools/tool-suspension.js';
+export type { SuspendedToolCall } from '@rdk-moss/core/tools/tool-suspension.js';
+export { readTaskObservation } from '@rdk-moss/core/tools/task-observation.js';
 export type {
   TaskObservationPolicy,
   TaskObservation,
   ToolWaitProgress,
-} from './core/tools/task-observation.js';
+} from '@rdk-moss/core/tools/task-observation.js';
 
 export { codeDiagnosticsTool } from './tools/code-diagnostics.js';

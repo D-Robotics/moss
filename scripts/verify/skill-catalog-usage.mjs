@@ -18,7 +18,7 @@ import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const catalog = await import(
-  pathToFileURL(path.join(root, 'dist/core/skills/skill-catalog.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/skills/skill-catalog.js')).href
 );
 
 let checks = 0;

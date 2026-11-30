@@ -4,7 +4,7 @@ import type {
   InputGuardrailRequest,
   OutputGuardrailDecision,
   OutputGuardrailRequest,
-} from '../core/agent/agent-hooks.js';
+} from '@rdk-moss/core/agent/agent-hooks.js';
 import type {
   ResolvedCliConfig,
   ResolvedGuardrailsConfig,

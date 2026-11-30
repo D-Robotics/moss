@@ -16,9 +16,10 @@
  */
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { distResolve } from './lib/dist-resolve.mjs';
 
 const root = path.resolve(import.meta.dirname, '..', '..');
-const load = async (relative) => import(pathToFileURL(path.join(root, 'dist', relative)).href);
+const load = async (relative) => import(pathToFileURL(distResolve(root, relative)).href);
 
 const { COMMANDS } = await load('cli/command-dispatcher.js');
 const { briefHelpLines, fullHelpLines } = await load('cli/help.js');

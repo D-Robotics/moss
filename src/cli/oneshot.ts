@@ -1,13 +1,13 @@
 import fs from 'node:fs';
-import type { MossAgent, MossAgentEvent } from '../core/index.js';
-import type { ToolFilter } from '../core/index.js';
+import type { MossAgent, MossAgentEvent } from '@rdk-moss/core';
+import type { ToolFilter } from '@rdk-moss/core';
 import { createCliRunRenderer } from './output.js';
 import { loadImageMentions } from './image-mentions.js';
 import {
   listBackgroundProcessSnapshots,
   waitForBackgroundProcessesIdle,
   type BackgroundProcSnapshot,
-} from '../core/tools/background-process-registry.js';
+} from '@rdk-moss/core/tools/background-process-registry.js';
 import { isZhLocale } from './cli-locale.js';
 import { exitCodeForError, ExitCode } from './exit-codes.js';
 import {
@@ -36,7 +36,7 @@ import { configuredBaseUrl, pricingOverridesFromConfig } from './model-pricing.j
 import { sessionReasoningOption } from './thinking-level.js';
 import type { ThinkingLevel } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import { buildGitStatusSnapshot } from '@rdk-moss/context/git-status-snapshot.js';
-import { acceptanceShell } from '../core/task/acceptance-command.js';
+import { acceptanceShell } from '@rdk-moss/core/task/acceptance-command.js';
 import { runStopHooks, type StopHookResult } from './hooks.js';
 import { ProcessError, runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import {
@@ -754,7 +754,7 @@ export async function runOneShot(
     const mirrorGoalVerdict = async (passed: boolean, exitCode: number, tail: string) => {
       try {
         const { findLatestLiveTaskSnapshot, emitAcceptanceLifecycle } =
-          await import('../core/index.js');
+          await import('@rdk-moss/core');
         const live = await findLatestLiveTaskSnapshot(workspaceDir);
         if (!live) return;
         await emitAcceptanceLifecycle(
@@ -936,7 +936,7 @@ export async function runOneShot(
     try {
       const [{ writeRunRecord }, { buildChatRunRecord }, { runUsageFromSlices }] =
         await Promise.all([
-          import('../core/run-ledger.js'),
+          import('@rdk-moss/core/run-ledger.js'),
           import('./chat-run-record.js'),
           import('./run-usage.js'),
         ]);

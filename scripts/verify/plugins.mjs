@@ -140,7 +140,7 @@ await check('the installed assets are discoverable by the real loaders', async (
   const mcp = await run(['mcp', 'list']);
   assert.match(`${mcp.stdout}${mcp.stderr}`, /demo-server/);
   const { loadAgentFiles } = await import(
-    new URL(`file://${path.join(root, 'dist/core/subagent/agent-file-loader.js')}`).href
+    new URL(`file://${path.join(root, 'packages/core/dist/subagent/agent-file-loader.js')}`).href
   );
   const loaded = loadAgentFiles({ workspaceDir: workspace, projectTrust: { trusted: true } });
   assert.ok(

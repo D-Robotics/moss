@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { formatDuration, runProcess } from '../lib/proc.mjs';
 import { resolveNodeModulesTool } from '../lib/resolve-tool.mjs';
+import { distResolve } from '../lib/dist-resolve.mjs';
 
 const SRC_EXTENSIONS = ['.ts', '.tsx'];
 
@@ -98,7 +99,7 @@ export const stage = {
   description: 'compile src/ into dist/ (incremental by default)',
   async run(context) {
     const root = context.root;
-    const distDir = path.join(root, 'dist');
+    const distDir = distResolve(root, '');
     const srcDir = path.join(root, 'src');
     const buildInfoDir = path.join(root, '.cache');
     const buildInfo = path.join(buildInfoDir, 'moss.tsbuildinfo');

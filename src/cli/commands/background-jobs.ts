@@ -3,7 +3,7 @@
  * current session's background shell processes and sub-agents. Task OS
  * contracts stay on `/task view`.
  */
-import type { BackgroundProcSnapshot } from '../../core/tools/background-process-registry.js';
+import type { BackgroundProcSnapshot } from '@rdk-moss/core/tools/background-process-registry.js';
 import { tui } from '../tui/copy.js';
 
 export function formatBackgroundJobLines(input: {

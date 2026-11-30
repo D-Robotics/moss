@@ -37,6 +37,8 @@ const LARGE_FILE_LINES = 800;
  * the CLI or the SDK. Listed here so it is not reported as dead product code.
  */
 const TOOLING_MODULES = new Set(['src/cli/context-report.ts']);
+/** Public entry files the root package exposes through its exports map. */
+const ENTRY_MODULES = new Set(['src/rsi-managed-package.ts', 'src/rsi-shared.ts']);
 /** Layers that the core loop must not reach into once decoupling lands. */
 const LOOP_FORBIDDEN_TARGETS = new Set();
 
@@ -135,11 +137,14 @@ function importedSpecifiers(file) {
 }
 
 const files = walk(srcRoot);
-const fileSet = new Set(files);
+const coreRoot = path.join(root, 'packages/core/src');
+const coreFiles = fs.existsSync(coreRoot) ? walk(coreRoot) : [];
+const analysisFiles = [...files, ...coreFiles];
+const fileSet = new Set(analysisFiles);
 const edges = new Map();
 const packageDeps = new Map();
 const importEdges = [];
-for (const file of files) {
+for (const file of analysisFiles) {
   const resolved = [];
   const external = new Set();
   for (const specifier of importedSpecifiers(file)) {
@@ -177,7 +182,7 @@ while (queue.length > 0) {
 const deadModules = files
   .filter((file) => !reached.has(file))
   .map(toRel)
-  .filter((rel) => !TOOLING_MODULES.has(rel))
+  .filter((rel) => !TOOLING_MODULES.has(rel) && !ENTRY_MODULES.has(rel))
   .sort();
 
 const sizes = files.map((file) => ({ path: toRel(file), lines: countLines(file) }));
@@ -192,15 +197,27 @@ const shimFiles = files
     return bodyLineCount(file) <= SHIM_MAX_BODY_LINES;
   })
   .map(toRel)
+  .filter((rel) => !ENTRY_MODULES.has(rel))
   .sort();
 
 // Coupling: distinct top-level src areas imported by the core loop.
-const loopFiles = files.filter((file) => toRel(file).startsWith('src/core/loop/'));
+const loopDir = path.join(root, 'packages/core/src/loop');
+const loopFiles = fs.existsSync(loopDir)
+  ? walk(loopDir).filter((file) => file.endsWith('.ts'))
+  : [];
 const loopTargets = new Set();
 for (const file of loopFiles) {
   for (const target of edges.get(file) ?? []) {
     const rel = toRel(target);
     const segments = rel.split('/');
+    if (segments[0] === 'packages') {
+      if (segments[1] === 'core') {
+        if (segments[3]) loopTargets.add(`core/${segments[3]}`);
+      } else {
+        loopTargets.add(`@rdk-moss/${segments[1]}`);
+      }
+      continue;
+    }
     if (segments[1] !== 'core') loopTargets.add(segments[1]);
     else if (segments.length > 2) loopTargets.add(`core/${segments[2]}`);
   }

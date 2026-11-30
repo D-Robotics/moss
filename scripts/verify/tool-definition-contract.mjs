@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { captureProcess } from './lib/proc.mjs';
+import { distResolve } from './lib/dist-resolve.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const load = (file) => import(pathToFileURL(path.join(root, 'dist', file)).href);
+const load = (file) => import(pathToFileURL(distResolve(root, file)).href);
 const { builtinTools } = await load('tools/builtin.js');
 const { toolVisibleForRun } = await load('core/agent/session-tool-offer.js');
 const { isExecLikeTool, isFileMutationTool } = await load('core/tools/tool-classes.js');
@@ -63,7 +64,7 @@ const hidden = { name: 'host_hidden', metadata: { hiddenFromModel: true } };
 assert.equal(toolVisibleForRun(hidden), false);
 ok('unregistered host tools use their own declaration, not global state');
 
-const classesUrl = pathToFileURL(path.join(root, 'dist/core/tools/tool-classes.js')).href;
+const classesUrl = pathToFileURL(path.join(root, 'packages/core/dist/tools/tool-classes.js')).href;
 const standalone = await captureProcess(
   process.execPath,
   [

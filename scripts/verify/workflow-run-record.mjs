@@ -21,7 +21,9 @@ const {
   buildWorkflowRunRecord,
   workflowRunStatus,
 } = await load('dist/cli/workflow-run-record.js');
-const { listRunRecords, writeRunRecord, readRunRecord } = await load('dist/core/run-ledger.js');
+const { listRunRecords, writeRunRecord, readRunRecord } = await load(
+  'packages/core/dist/run-ledger.js'
+);
 
 let checks = 0;
 const ok = (name) => {

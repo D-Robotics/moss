@@ -1,5 +1,8 @@
 import * as readline from 'node:readline';
-import type { ToolApprovalDecision, ToolApprovalRequest } from '../core/agent/agent-hooks.js';
+import type {
+  ToolApprovalDecision,
+  ToolApprovalRequest,
+} from '@rdk-moss/core/agent/agent-hooks.js';
 import {
   classifyApprovalDeviceCall,
   decideToolApproval,
@@ -12,7 +15,7 @@ import {
   workspaceTrustRoot,
   type ApprovalSafetyMode,
   type ToolApprovalPreview,
-} from '../core/agent/approval-policy.js';
+} from '@rdk-moss/core/agent/approval-policy.js';
 import {
   deviceIdsMatchTrustList,
   grantDeviceOperation,
@@ -51,7 +54,7 @@ import {
 } from './permission-rules.js';
 import { buildApprovalDetailLines, type ApprovalDetailContext } from './approval-detail.js';
 import { getCliInteractionMode } from './interaction-mode.js';
-import { setUserQuestionAsker } from '../core/tools/user-question-asker.js';
+import { setUserQuestionAsker } from '@rdk-moss/core/tools/user-question-asker.js';
 import type { CliDetailMode } from './output.js';
 import { afterPermissionRequestHook } from './permission-request.js';
 import { runNotificationHooks } from './hooks.js';
@@ -69,7 +72,7 @@ export {
 /** Canonical safety ceiling lives in the core approval policy. */
 export type CliSafetyMode = ApprovalSafetyMode;
 
-export { isAllowedDuringPlanMode } from '../core/agent/approval-policy.js';
+export { isAllowedDuringPlanMode } from '@rdk-moss/core/agent/approval-policy.js';
 export { isReadonlyExecCommand } from '@rdk-moss/foundation/safety/readonly-command.js';
 
 /**
@@ -1080,7 +1083,7 @@ export function createCliToolApprovalHook(
     // decisions (what/why/impact), not raw tool prompts.
     let taskCtx: TaskApprovalContext | undefined;
     try {
-      const { findLatestLiveTaskSnapshot } = await import('../core/task/task-store.js');
+      const { findLatestLiveTaskSnapshot } = await import('@rdk-moss/core/task/task-store.js');
       const snapshot = await findLatestLiveTaskSnapshot(options.workspaceDir ?? workspaceRoot);
       if (snapshot) {
         taskCtx = {

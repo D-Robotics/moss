@@ -4,8 +4,8 @@
 // delete it (destructive). onBeforeToolExec approves the archive, rejects
 // the delete; onToolResult logs every execution. Offline:
 // `node examples/custom-tool-approval.mjs`
-import { MossAgent } from '../dist/core/agent/moss-agent.js';
-import { InMemorySessionStore } from '../dist/core/session/session.js';
+import { MossAgent } from '../dist/index.js';
+import { InMemorySessionStore } from '../dist/index.js';
 
 const audit = [];
 

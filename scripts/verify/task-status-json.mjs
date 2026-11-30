@@ -31,7 +31,7 @@ const root = path.resolve(import.meta.dirname, '../..');
 const cli = path.join(root, 'dist', 'cli.js');
 const load = (relative) => import(pathToFileURL(path.join(root, relative)).href);
 const { createDraftTask, appendTaskEvent, recordFailure, recordRepair } = await load(
-  'dist/core/task/task-store.js'
+  'packages/core/dist/task/task-store.js'
 );
 
 const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'moss-task-status-json-'));

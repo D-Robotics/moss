@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runProcess } from '../../packages/foundation/dist/utils/run-process.js';
-import { diskUsage } from '../../dist/core/rsi/asset-io.js';
+import { diskUsage } from '../../packages/core/dist/rsi/asset-io.js';
 import {
   RsiAssetStore,
   RsiStore,

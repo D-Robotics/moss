@@ -22,7 +22,7 @@ import {
   validatePlugin,
   type PluginFile,
   type PluginValidation,
-} from '../core/skills/plugin-manifest.js';
+} from '@rdk-moss/core/skills/plugin-manifest.js';
 
 /**
  * B287: installed-file records and `plugins list --json` are data, not OS paths;

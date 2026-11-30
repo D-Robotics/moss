@@ -17,10 +17,10 @@ import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const { createSkillTool } = await import(
-  pathToFileURL(path.join(root, 'dist/core/skills/skill-tool.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/skills/skill-tool.js')).href
 );
 const { loadSkillCatalog } = await import(
-  pathToFileURL(path.join(root, 'dist/core/skills/skill-registry.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/skills/skill-registry.js')).href
 );
 const { createInMemoryMossAsyncTaskRegistry } = await import(
   pathToFileURL(path.join(root, 'packages/contracts/dist/async-task.js')).href

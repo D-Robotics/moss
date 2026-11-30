@@ -23,7 +23,7 @@ const compaction = await import(
   pathToFileURL(path.join(root, 'packages/context/dist/compaction.js')).href
 );
 const storeMod = await import(
-  pathToFileURL(path.join(root, 'dist/core/session/jsonl-session-store.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/session/jsonl-session-store.js')).href
 );
 
 let checks = 0;

@@ -5,8 +5,8 @@ import type {
 } from '@rdk-moss/contracts/task.js';
 import type { TaskPlanStep } from '@rdk-moss/contracts/task-runtime.js';
 import { isTerminalTaskPhase } from '@rdk-moss/contracts/task-runtime.js';
-import type { Tool } from '../core/tools/tool-types.js';
-import { appendTaskRecord, listTaskRecords } from '../core/task-runtime/artifacts.js';
+import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
+import { appendTaskRecord, listTaskRecords } from '@rdk-moss/core/task-runtime/artifacts.js';
 import {
   appendTaskEvent,
   getTaskStateSnapshot,
@@ -15,13 +15,13 @@ import {
   recordRepair,
   tryAppendTaskEvent,
   emitAcceptanceLifecycle,
-} from '../core/task/task-store.js';
-import { createTaskVerdictProvider, isCommittedTaskVerdict } from '../core/task/verdict.js';
-import { persistedAcceptanceCommand } from '../core/task/acceptance-authority.js';
+} from '@rdk-moss/core/task/task-store.js';
+import { createTaskVerdictProvider, isCommittedTaskVerdict } from '@rdk-moss/core/task/verdict.js';
+import { persistedAcceptanceCommand } from '@rdk-moss/core/task/acceptance-authority.js';
 
 // Canonical artifact IO lives in core (shared task runtime); re-exported here
 // to keep the SDK surface stable.
-export { appendTaskRecord, listTaskRecords } from '../core/task-runtime/artifacts.js';
+export { appendTaskRecord, listTaskRecords } from '@rdk-moss/core/task-runtime/artifacts.js';
 
 /**
  * Task contract tools (robotics closed loop P0-1/P0-2, Task OS M4): define

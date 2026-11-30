@@ -1,5 +1,5 @@
-import type { MossAgentEvent } from '../core/index.js';
-import type { SessionMeta } from '../core/session/session.js';
+import type { MossAgentEvent } from '@rdk-moss/core';
+import type { SessionMeta } from '@rdk-moss/core/session/session.js';
 import { formatSessionTimestamp } from './session-format.js';
 
 export { formatSessionTimestamp, humanTokens } from './session-format.js';

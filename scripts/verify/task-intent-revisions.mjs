@@ -4,15 +4,20 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+import { distResolve } from './lib/dist-resolve.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const dist = process.env.MOSS_VERIFY_DIST_ROOT ?? path.join(root, 'dist');
-const { MossAgent } = await import(pathToFileURL(path.join(dist, 'core/agent/moss-agent.js')).href);
+const repoRoot = process.env.MOSS_VERIFY_DIST_ROOT
+  ? path.resolve(process.env.MOSS_VERIFY_DIST_ROOT, '..')
+  : root;
+const { MossAgent } = await import(
+  pathToFileURL(distResolve(repoRoot, 'core/agent/moss-agent.js')).href
+);
 const { InMemorySessionStore } = await import(
-  pathToFileURL(path.join(dist, 'core/session/session.js')).href
+  pathToFileURL(distResolve(repoRoot, 'core/session/session.js')).href
 );
 const { VersionedSessionStore } = await import(
-  pathToFileURL(path.join(dist, 'core/session/versioned-session-store.js')).href
+  pathToFileURL(distResolve(repoRoot, 'core/session/versioned-session-store.js')).href
 );
 const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'moss-intent-'));
 const agents = [];

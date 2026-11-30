@@ -14,8 +14,8 @@
  * {@link resolveRunOutcome} + {@link formatOutcomeLine}. Do not invent a second
  * outcome vocabulary here.
  */
-import type { MossAgentEvent } from '../core/index.js';
-import { isExecLikeTool } from '../core/tools/tool-classes.js';
+import type { MossAgentEvent } from '@rdk-moss/core';
+import { isExecLikeTool } from '@rdk-moss/core/tools/tool-classes.js';
 import {
   createRunCompletionTracker,
   formatOutcomeLine,

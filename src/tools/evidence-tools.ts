@@ -4,17 +4,20 @@ import type {
   EvidenceStoreSummary,
 } from '@rdk-moss/contracts/evidence.js';
 import { evaluateExpectation } from '@rdk-moss/contracts/evidence.js';
-import type { Tool } from '../core/tools/tool-types.js';
+import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
 import {
   appendEvidenceRecord,
   listEvidenceRecords,
   listTaskRecords,
-} from '../core/task-runtime/artifacts.js';
-import { tryAppendTaskEvent } from '../core/task/task-store.js';
+} from '@rdk-moss/core/task-runtime/artifacts.js';
+import { tryAppendTaskEvent } from '@rdk-moss/core/task/task-store.js';
 
 // Canonical artifact IO lives in core (shared task runtime); re-exported here
 // to keep the SDK surface stable.
-export { appendEvidenceRecord, listEvidenceRecords } from '../core/task-runtime/artifacts.js';
+export {
+  appendEvidenceRecord,
+  listEvidenceRecords,
+} from '@rdk-moss/core/task-runtime/artifacts.js';
 
 function newEvidenceId(): string {
   return `ev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import micromatch from 'micromatch';
-import { parseSkillFile } from '../core/skills/skill-registry.js';
+import { parseSkillFile } from '@rdk-moss/core/skills/skill-registry.js';
 
 /**
  * Project instructions — the workspace-level system prompt layer.

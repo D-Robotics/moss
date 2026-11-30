@@ -75,10 +75,10 @@ export const stage = {
       fs.mkdirSync(workspace, { recursive: true });
       const root = context.root;
       const { compactChildHistory } = await import(
-        pathToFileURL(path.join(root, 'dist/core/subagent/child-compaction.js')).href
+        pathToFileURL(path.join(root, 'packages/core/dist/subagent/child-compaction.js')).href
       );
       const { createSubAgentRunner } = await import(
-        pathToFileURL(path.join(root, 'dist/core/subagent/subagent-runner.js')).href
+        pathToFileURL(path.join(root, 'packages/core/dist/subagent/subagent-runner.js')).href
       );
       const failures = [];
       const check = (condition, message) => {

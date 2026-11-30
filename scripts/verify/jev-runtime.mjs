@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import os from 'node:os';
 import path from 'node:path';
 import { createJevIntentRuntime } from '../../dist/cli/jev-intent.js';
-import { RuntimeJudgeRun } from '../../dist/core/agent/runtime-judge.js';
+import { RuntimeJudgeRun } from '../../packages/core/dist/agent/runtime-judge.js';
 import { InMemorySessionStore, MossAgent } from '../../dist/index.js';
 import { execTool } from '../../dist/tools/builtin.js';
 import { readFileTool, writeFileTool } from '../../dist/tools/file-tools.js';

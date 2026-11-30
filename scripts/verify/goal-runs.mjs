@@ -15,7 +15,7 @@ import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const load = (relative) => import(pathToFileURL(path.join(root, relative)).href);
-const { recordGoalRun, listGoalRuns } = await load('dist/core/task-runtime/goal-runs.js');
+const { recordGoalRun, listGoalRuns } = await load('packages/core/dist/task-runtime/goal-runs.js');
 const { formatGoalRunRows } = await load('dist/cli/task-list.js');
 
 let checks = 0;

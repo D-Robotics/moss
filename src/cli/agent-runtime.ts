@@ -1,5 +1,5 @@
-import type { MossAgentConfig } from '../core/index.js';
-import { resolveModelOutputBudget } from '../core/loop/output-limit.js';
+import type { MossAgentConfig } from '@rdk-moss/core';
+import { resolveModelOutputBudget } from '@rdk-moss/core/loop/output-limit.js';
 import type { ResolvedCliConfig } from './config.js';
 
 /**

@@ -12,12 +12,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { captureProcess } from './lib/proc.mjs';
+import { distResolve } from './lib/dist-resolve.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const distModule = (name) =>
   name.startsWith('contracts/')
     ? path.join(root, 'packages', 'contracts', 'dist', name.slice('contracts/'.length))
-    : path.join(root, 'dist', name);
+    : distResolve(root, name);
 
 const { MossAgent } = await import(distModule('core/agent/moss-agent.js'));
 const { InMemorySessionStore } = await import(distModule('core/session/session.js'));

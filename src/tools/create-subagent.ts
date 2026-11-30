@@ -1,18 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { defaultMaxTurnsForScope } from '../core/subagent/subagent-defaults.js';
+import { defaultMaxTurnsForScope } from '@rdk-moss/core/subagent/subagent-defaults.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import {
   listSubagentTranscripts,
   loadSubagentTranscript,
   saveSubagentTranscript,
-} from '../core/subagent/subagent-transcript.js';
+} from '@rdk-moss/core/subagent/subagent-transcript.js';
 import type { MossAsyncTaskSnapshot, MossAsyncTaskStartRequest } from '@rdk-moss/contracts';
 import type {
   ProtectedPathChangeReport,
   SubagentRunProgress,
   Tool,
   ToolContext,
-} from '../core/tools/tool-types.js';
+} from '@rdk-moss/core/tools/tool-types.js';
 
 interface CreateSubagentInput {
   task: string;
@@ -121,7 +121,7 @@ function snapshotProgressLines(snapshot: MossAsyncTaskSnapshot | undefined): str
 async function withTaskContext(workspaceDir: string | undefined, task: string): Promise<string> {
   if (!workspaceDir) return task;
   try {
-    const { buildTaskContextBrief } = await import('../core/task/task-store.js');
+    const { buildTaskContextBrief } = await import('@rdk-moss/core/task/task-store.js');
     const brief = await buildTaskContextBrief(workspaceDir);
     if (!brief) return task;
     if (!task) return brief;

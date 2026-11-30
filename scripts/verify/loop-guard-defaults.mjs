@@ -12,9 +12,10 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { distResolve } from './lib/dist-resolve.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const load = (file) => import(pathToFileURL(path.join(root, 'dist', file)).href);
+const load = (file) => import(pathToFileURL(distResolve(root, file)).href);
 const { builtinTools } = await load('tools/builtin.js');
 const { installToolClassifications } = await load('core/tools/tool-classes.js');
 const { createToolLoopGuardState, recordToolLoopOutcome, shouldShortCircuitToolCall } = await load(

@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { Tool, ToolContext, StructuredToolResult } from '../core/tools/tool-types.js';
+import type { Tool, ToolContext, StructuredToolResult } from '@rdk-moss/core/tools/tool-types.js';
 import type { ToolContentBlock } from '@rdk-moss/contracts/messages.js';
 import { resolveReadPath } from '@rdk-moss/foundation/safety/read-scope.js';
 import { providerRejectsImageInput } from '@rdk-moss/ai/provider/image-capability.js';

@@ -19,7 +19,7 @@ const { classifyRunMode } = await import(
   pathToFileURL(path.join(root, 'dist/cli/run-mode-args.js')).href
 );
 const { listRunRecords } = await import(
-  pathToFileURL(path.join(root, 'dist/core/run-ledger.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/run-ledger.js')).href
 );
 
 let checks = 0;

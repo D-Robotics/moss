@@ -33,7 +33,7 @@
  *   - A ranking engine — it returns the provider's order verbatim.
  */
 
-import type { Tool, ToolContext } from '../../core/tools/tool-types.js';
+import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { MossError, ErrorCode } from '@rdk-moss/foundation/errors.js';
 import type { WebSearchBackendOptions, WebSearchOptions, WebSearchResult } from './types.js';

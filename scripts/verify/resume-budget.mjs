@@ -16,7 +16,7 @@ import { pathToFileURL } from 'node:url';
 const root = path.resolve(import.meta.dirname, '../..');
 const load = (relative) => import(pathToFileURL(path.join(root, relative)).href);
 const { runTask, resumeTask, DEFAULT_MAX_REPAIR_ATTEMPTS, DEFAULT_MAX_TURNS } = await load(
-  'dist/core/task/task-engine.js'
+  'packages/core/dist/task/task-engine.js'
 );
 
 let checks = 0;

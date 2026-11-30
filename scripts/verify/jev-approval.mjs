@@ -11,7 +11,7 @@ import {
   setPermissionRequestRunner,
   wrapApprovalAsker,
 } from '../../dist/cli/permission-request.js';
-import { RuntimeJudgeRun } from '../../dist/core/agent/runtime-judge.js';
+import { RuntimeJudgeRun } from '../../packages/core/dist/agent/runtime-judge.js';
 import { InMemorySessionStore, MossAgent } from '../../dist/index.js';
 import { writeFileTool, readFileTool } from '../../dist/tools/file-tools.js';
 

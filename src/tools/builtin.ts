@@ -8,7 +8,7 @@ import {
   takeCmdFallbackToolNote,
 } from '@rdk-moss/foundation/utils/host-shell.js';
 import { windowsMissingCommand } from '@rdk-moss/foundation/utils/windows-missing-command.js';
-import type { Tool } from '../core/tools/tool-types.js';
+import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
 import { isCommandDangerous } from '@rdk-moss/foundation/safety/channel-safety.js';
 import { assertShellWritesWithinRoots } from '@rdk-moss/foundation/safety/shell-write-sandbox.js';
 import { buildOsSandboxPlan, type SandboxPlan } from '@rdk-moss/foundation/safety/os-sandbox.js';
@@ -544,9 +544,9 @@ import { todoWriteTool } from './todo-tool.js';
 import { askUserQuestionTool } from './ask-user-question.js';
 import { exitPlanTool } from './plan-gate.js';
 import { createToolSearchTool, toolSearchTool } from './tool-search.js';
-import type { DeferredToolGroups } from '../core/tools/deferred-tool-offer.js';
-import { installToolOutputDeclarations } from '../core/tools/tool-output-declarations.js';
-import { installToolClassifications } from '../core/tools/tool-classes.js';
+import type { DeferredToolGroups } from '@rdk-moss/core/tools/deferred-tool-offer.js';
+import { installToolOutputDeclarations } from '@rdk-moss/core/tools/tool-output-declarations.js';
+import { installToolClassifications } from '@rdk-moss/core/tools/tool-classes.js';
 
 /** QA #149 F1: detection never breaks the exec result; on any error, keep the exit-code wording. */
 function isWindowsMissingCommand(stderr: string): boolean {

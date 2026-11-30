@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { distResolve } from './lib/dist-resolve.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const load = (name) =>
@@ -10,7 +11,7 @@ const load = (name) =>
     pathToFileURL(
       name.startsWith('contracts/')
         ? path.join(root, 'packages', 'contracts', 'dist', name.slice('contracts/'.length))
-        : path.join(root, 'dist', name)
+        : distResolve(root, name)
     ).href
   );
 const [store, artifacts, revision, verdicts, engine, contracts, guards, tools] = await Promise.all([

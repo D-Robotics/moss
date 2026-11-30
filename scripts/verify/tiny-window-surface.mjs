@@ -21,12 +21,14 @@ const {
   tinyWindowToolDescription,
   tinyWindowToolSchema,
   tinyWindowToolSurfaceEnabled,
-} = await import(pathToFileURL(path.join(root, 'dist/core/tools/tiny-window-tools.js')).href);
+} = await import(
+  pathToFileURL(path.join(root, 'packages/core/dist/tools/tiny-window-tools.js')).href
+);
 const { buildProviderToolDeclarations, shouldLeanToolDescriptions } = await import(
-  pathToFileURL(path.join(root, 'dist/core/loop/agent-loop-context-prep.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/loop/agent-loop-context-prep.js')).href
 );
 const { resolveModelOutputBudget } = await import(
-  pathToFileURL(path.join(root, 'dist/core/loop/output-limit.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/loop/output-limit.js')).href
 );
 const { getEffectiveContextWindowTokens } = await import(
   pathToFileURL(path.join(root, 'packages/context/dist/window-economics.js')).href
@@ -109,10 +111,10 @@ assert.ok(
 // them. The run-level wiring (tiny window -> omitSubagentExperts) is proven by
 // the 4096-window end-to-end probe recorded in the backlog. ───────────────────
 const { MossAgent } = await import(
-  pathToFileURL(path.join(root, 'dist/core/agent/moss-agent.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/agent/moss-agent.js')).href
 );
 const { InMemorySessionStore } = await import(
-  pathToFileURL(path.join(root, 'dist/core/session/session.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/session/session.js')).href
 );
 const promptAgent = new MossAgent({
   llmProvider: {

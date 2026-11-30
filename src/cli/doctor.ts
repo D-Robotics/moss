@@ -28,12 +28,12 @@ import {
 import {
   tinyWindowToolSurfaceEnabled,
   TINY_WINDOW_TOOL_NAMES,
-} from '../core/tools/tiny-window-tools.js';
+} from '@rdk-moss/core/tools/tiny-window-tools.js';
 import { deriveMaxOutputTokens as deriveMaxOutputTokensForProfile } from './agent-runtime.js';
 import {
   LEAN_TOOL_AUTO_CONTEXT_TOKENS,
   shouldLeanToolDescriptions,
-} from '../core/loop/agent-loop-context-prep.js';
+} from '@rdk-moss/core/loop/agent-loop-context-prep.js';
 import { isZhLocale, setupCopy } from './cli-locale.js';
 import { glossConfigValue, localizeConfigSource } from './config-snapshot.js';
 import { detectEnvCredentials } from './env-credentials.js';

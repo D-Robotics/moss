@@ -4,10 +4,13 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { distResolve } from './lib/dist-resolve.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const dist = process.env.MOSS_VERIFY_DIST_ROOT ?? path.join(root, 'dist');
-const load = (file) => import(pathToFileURL(path.join(dist, file)).href);
+const repoRoot = process.env.MOSS_VERIFY_DIST_ROOT
+  ? path.resolve(process.env.MOSS_VERIFY_DIST_ROOT, '..')
+  : root;
+const load = (file) => import(pathToFileURL(distResolve(repoRoot, file)).href);
 const [
   { buildProviderToolDeclarations },
   { turnDecisionSchema, versionedTurnDecisionSchema, readOnlyTurnDecisionSchema },

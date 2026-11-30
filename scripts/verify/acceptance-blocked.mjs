@@ -17,10 +17,14 @@ import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const load = (relative) => import(pathToFileURL(path.join(root, relative)).href);
-const { runAcceptanceCommandInWorkspace } = await load('dist/core/task/acceptance-command.js');
-const { runTask, resumeTask } = await load('dist/core/task/task-engine.js');
-const { persistedAcceptanceCommand } = await load('dist/core/task/acceptance-authority.js');
-const { recordGoalRun } = await load('dist/core/task-runtime/goal-runs.js');
+const { runAcceptanceCommandInWorkspace } = await load(
+  'packages/core/dist/task/acceptance-command.js'
+);
+const { runTask, resumeTask } = await load('packages/core/dist/task/task-engine.js');
+const { persistedAcceptanceCommand } = await load(
+  'packages/core/dist/task/acceptance-authority.js'
+);
+const { recordGoalRun } = await load('packages/core/dist/task-runtime/goal-runs.js');
 const { formatGoalRunRows } = await load('dist/cli/task-list.js');
 
 let checks = 0;

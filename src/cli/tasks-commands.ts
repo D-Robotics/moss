@@ -11,9 +11,9 @@ import { listEvidenceRecords, summarizeEvidence } from '../tools/evidence-tools.
 import { listDeploymentRecords } from '@rdk-moss/device/deployment.js';
 import { formatDeviceTarget, resolveDefaultDeviceTarget } from '@rdk-moss/device/device-target.js';
 import { listDeviceConnections } from '@rdk-moss/device/device-registry.js';
-import { listAcceptanceVerdicts, readJsonlFile } from '../core/task-runtime/artifacts.js';
+import { listAcceptanceVerdicts, readJsonlFile } from '@rdk-moss/core/task-runtime/artifacts.js';
 import { formatSessionTimestamp } from './session-format.js';
-import { listTaskStateSnapshots } from '../core/task/task-store.js';
+import { listTaskStateSnapshots } from '@rdk-moss/core/task/task-store.js';
 import type { TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
 
 export function renderTasksUsage(zh: boolean = isZhLocale()): string {

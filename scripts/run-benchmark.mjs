@@ -25,6 +25,7 @@ import {
   isHarnessFlakeSample,
   scoredBenchmarkRows,
 } from './lib/bench-flake.mjs';
+import { distResolve } from './verify/lib/dist-resolve.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const benchRoot = path.join(repoRoot, 'bench');
@@ -378,7 +379,7 @@ function acquireBenchLock() {
  */
 function snapshotCliEntry() {
   if (EXPLICIT_CLI_ENTRY) return;
-  const source = path.join(repoRoot, 'dist');
+  const source = distResolve(repoRoot, '');
   if (!fs.existsSync(path.join(source, 'cli.js'))) return;
   const target = path.join(repoRoot, 'node_modules', `.bench-cli-${String(process.pid)}`);
   fs.rmSync(target, { recursive: true, force: true });

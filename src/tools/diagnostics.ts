@@ -18,7 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { runProcess, ProcessError } from '@rdk-moss/foundation/utils/run-process.js';
-import type { Tool, ToolContext } from '../core/tools/tool-types.js';
+import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 
 export interface DiagnosticsInput {
   /** Only keep findings at or under these files/directories (workspace-relative or absolute). */

@@ -1,4 +1,4 @@
-import type { Tool, ToolContext } from '../core/tools/tool-types.js';
+import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { spawnProcess, type ChildProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import { hostShellChildEnv, resolveHostShell } from '@rdk-moss/foundation/utils/host-shell.js';
 import { backgroundShellInvocation } from './windows-background-job.js';
@@ -34,7 +34,7 @@ import {
 import { isProtectedPathApproved } from '@rdk-moss/foundation/safety/protected-path-approvals.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { markBackgroundIdReported } from '../core/tools/background-completion-state.js';
+import { markBackgroundIdReported } from '@rdk-moss/core/tools/background-completion-state.js';
 import {
   appendOutput,
   replaceBackgroundOutput,
@@ -52,7 +52,7 @@ import {
   tailLines,
   type BackgroundProc,
   type BackgroundWaitMode,
-} from '../core/tools/background-process-registry.js';
+} from '@rdk-moss/core/tools/background-process-registry.js';
 import {
   EXEC_DEFAULT_TIMEOUT_MS,
   execCwdRefusal,

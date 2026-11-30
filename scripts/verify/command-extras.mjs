@@ -288,8 +288,8 @@ try {
   await new Promise((resolve) => stub.listen(0, '127.0.0.1', resolve));
   const { createCliProvider } = await load('dist/cli/providers.js');
   const { runOneShot } = await load('dist/cli/oneshot.js');
-  const { MossAgent } = await load('dist/core/agent/moss-agent.js');
-  const { InMemorySessionStore } = await load('dist/core/session/session.js');
+  const { MossAgent } = await load('packages/core/dist/agent/moss-agent.js');
+  const { InMemorySessionStore } = await load('packages/core/dist/session/session.js');
   const { registerBuiltinTools } = await load('dist/tools/builtin.js');
   const live = new MossAgent({
     llmProvider: createCliProvider({

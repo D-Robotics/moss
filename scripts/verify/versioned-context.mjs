@@ -5,11 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { captureProcess, runProcess } from './lib/proc.mjs';
+import { distResolve } from './lib/dist-resolve.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const root = path.join(path.dirname(script), '../..');
-const dist = process.env.MOSS_VERIFY_DIST_ROOT ?? path.join(root, 'dist');
-const load = (file) => import(pathToFileURL(path.join(dist, file)).href);
+const repoRoot = process.env.MOSS_VERIFY_DIST_ROOT
+  ? path.resolve(process.env.MOSS_VERIFY_DIST_ROOT, '..')
+  : root;
+const load = (file) => import(pathToFileURL(distResolve(repoRoot, file)).href);
 const [
   { MossAgent },
   { VersionedSessionStore, hashContextSources },
@@ -1811,7 +1814,7 @@ async function testCliCorrections(workspace) {
     try {
       child = await runProcess(
         process.execPath,
-        [path.join(dist, 'cli.js'), 'resume', session, '--mock'],
+        [distResolve(repoRoot, 'cli.js'), 'resume', session, '--mock'],
         {
           cwd: workspace,
           env: {

@@ -18,8 +18,8 @@ import {
   runTask,
   resumeTask,
   summarizeTaskRun,
-} from '../core/task/task-engine.js';
-import { createAgentTurnRunner } from '../core/task/agent-turn.js';
+} from '@rdk-moss/core/task/task-engine.js';
+import { createAgentTurnRunner } from '@rdk-moss/core/task/agent-turn.js';
 import { runUsageFromSlices } from './run-usage.js';
 import {
   getTaskStateSnapshot,
@@ -28,16 +28,16 @@ import {
   buildTaskTimeline,
   formatTaskTimeline,
   localizeTaskDetail,
-} from '../core/task/task-store.js';
+} from '@rdk-moss/core/task/task-store.js';
 import {
   recordGoalRun,
   listGoalRuns,
   projectGoalRunReviews,
-} from '../core/task-runtime/goal-runs.js';
-import type { GoalRunOutcome } from '../core/task-runtime/goal-runs.js';
-import { writeRunRecord } from '../core/run-ledger.js';
-import type { RunRecord, RunRecordStatus } from '../core/run-ledger.js';
-import { readReviewSummaries } from '../core/loop/review-ledger.js';
+} from '@rdk-moss/core/task-runtime/goal-runs.js';
+import type { GoalRunOutcome } from '@rdk-moss/core/task-runtime/goal-runs.js';
+import { writeRunRecord } from '@rdk-moss/core/run-ledger.js';
+import type { RunRecord, RunRecordStatus } from '@rdk-moss/core/run-ledger.js';
+import { readReviewSummaries } from '@rdk-moss/core/loop/review-ledger.js';
 import {
   formatGoalRunRows,
   projectFailureReasons,
@@ -45,7 +45,7 @@ import {
   readFailureRecords,
 } from './task-list.js';
 import type { GoalRunFailure } from './task-list.js';
-import { persistedAcceptanceCommand } from '../core/task/acceptance-authority.js';
+import { persistedAcceptanceCommand } from '@rdk-moss/core/task/acceptance-authority.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import { resolveDefaultDeviceTarget } from '@rdk-moss/device/device-target.js';
 import { isResumableTaskPhase, latestTaskFailureDetail } from '@rdk-moss/contracts/task-runtime.js';
@@ -59,8 +59,8 @@ import type {
 import { cliLocale, isZhLocale } from './cli-locale.js';
 import { formatTaskProgressLine } from './task-card.js';
 import { createSessionUsageAccumulator } from './session-usage.js';
-import type { MossAgentEvent } from '../core/agent/moss-agent-types.js';
-import type { MossAgent } from '../core/agent/moss-agent.js';
+import type { MossAgentEvent } from '@rdk-moss/core/agent/moss-agent-types.js';
+import type { MossAgent } from '@rdk-moss/core/agent/moss-agent.js';
 import { verifyTaskOnce } from './commands/task-verify.js';
 
 export interface TaskCommandContext {
@@ -500,9 +500,9 @@ export async function buildCapabilityLayerForGoal(
   // 'off' simply restores the pre-v0.16 behaviour.
   if (process.env.MOSS_CAPABILITY_LAYER === 'off') return '';
   try {
-    const { loadSkills } = await import('../core/skills/skill-registry.js');
+    const { loadSkills } = await import('@rdk-moss/core/skills/skill-registry.js');
     const { matchTaskCapabilities, buildCapabilityPromptLayer } =
-      await import('../core/task/capability.js');
+      await import('@rdk-moss/core/task/capability.js');
     // Same two sources the agent itself is given (skill-registry contract):
     // workspace skills plus user config skills. Loading only the workspace set
     // made every `<configDir>/skills` skill undiscoverable per task even though
@@ -619,7 +619,7 @@ export function parseLlmUsageStdout(text: string): LlmUsageStdout | null {
 function tapUsage(ctx: TaskCommandContext): {
   onAgentEvent: (event: MossAgentEvent) => void;
   line: () => string | null;
-  usage: () => import('../core/run-ledger.js').RunRecordUsage | undefined;
+  usage: () => import('@rdk-moss/core/run-ledger.js').RunRecordUsage | undefined;
 } {
   const usage = createSessionUsageAccumulator();
   return {
@@ -703,8 +703,8 @@ function runRecordForTask(
   acceptanceCommand: string | undefined,
   sessionKey: string,
   model: string | undefined,
-  usage?: import('../core/run-ledger.js').RunRecordUsage,
-  gates?: import('../core/run-ledger.js').RunGate[]
+  usage?: import('@rdk-moss/core/run-ledger.js').RunRecordUsage,
+  gates?: import('@rdk-moss/core/run-ledger.js').RunGate[]
 ): RunRecord {
   const endedAt = Date.now();
   const status: RunRecordStatus =
@@ -768,8 +768,8 @@ async function recordRun(
   goal: string,
   acceptanceCommand: string | undefined,
   output: (stream: 'stdout' | 'stderr', text: string) => void,
-  usage?: import('../core/run-ledger.js').RunRecordUsage,
-  gates?: import('../core/run-ledger.js').RunGate[]
+  usage?: import('@rdk-moss/core/run-ledger.js').RunRecordUsage,
+  gates?: import('@rdk-moss/core/run-ledger.js').RunGate[]
 ): Promise<void> {
   try {
     await recordGoalRun(ctx.workspace, {
@@ -840,7 +840,7 @@ export async function runTaskCommand(
     if (runningTaskId === input.taskId) return;
     runningTaskId = input.taskId;
     runningTaskWrite = (async () => {
-      const { writeRunningRecord } = await import('../core/run-ledger.js');
+      const { writeRunningRecord } = await import('@rdk-moss/core/run-ledger.js');
       await writeRunningRecord(ctx.workspace, {
         runId: input.taskId,
         kind: 'task',

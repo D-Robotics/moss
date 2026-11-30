@@ -17,7 +17,7 @@ const root = path.resolve(import.meta.dirname, '../..');
 const load = (relative) => import(pathToFileURL(path.join(root, relative)).href);
 const { followDiff, formatFollowEvent, parseFollowDuration } =
   await load('dist/cli/runs-follow.js');
-const { writeRunRecord } = await load('dist/core/run-ledger.js');
+const { writeRunRecord } = await load('packages/core/dist/run-ledger.js');
 
 let checks = 0;
 const ok = (name) => {

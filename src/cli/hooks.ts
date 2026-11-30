@@ -1,15 +1,18 @@
-import type { ToolApprovalRequest, ToolApprovalDecision } from '../core/agent/agent-hooks.js';
-import type { ToolCall, ToolResult } from '../core/tools/tool-types.js';
+import type {
+  ToolApprovalRequest,
+  ToolApprovalDecision,
+} from '@rdk-moss/core/agent/agent-hooks.js';
+import type { ToolCall, ToolResult } from '@rdk-moss/core/tools/tool-types.js';
 import type { HooksConfig, HookCommandConfig } from './config.js';
 import {
   activeSkillHookEntries,
   claimSkillHookEntry,
   noteSkillHookEntryResult,
   type SkillHookEvent,
-} from '../core/skills/skill-hooks.js';
+} from '@rdk-moss/core/skills/skill-hooks.js';
 import { claudeToolInput, claudeToolName, hookMatcherMatches } from './claude-compat.js';
 import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
-import { CompactHookRegistry } from '../core/loop/compact-hooks.js';
+import { CompactHookRegistry } from '@rdk-moss/core/loop/compact-hooks.js';
 import { safeChildEnv } from '@rdk-moss/foundation/utils/safe-child-env.js';
 import {
   extractRuleOperand,

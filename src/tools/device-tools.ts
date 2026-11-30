@@ -9,7 +9,7 @@ const execFile = promisify(execFileCb);
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import { classifyDeviceOperation } from '@rdk-moss/foundation/safety/device-risk.js';
 import { permitDeviceOperation } from '@rdk-moss/foundation/safety/device-trust.js';
-import type { Tool } from '../core/tools/tool-types.js';
+import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
 import { getDeviceConnection } from '@rdk-moss/device/device-registry.js';
 import {
   appendDeploymentRecord,
@@ -60,7 +60,7 @@ import {
 } from '@rdk-moss/device/observation.js';
 import { EXEC_DEFAULT_TIMEOUT_MS, looksBinary, safePath } from './tool-helpers.js';
 import { createDeviceExecutionAdapter, formatCommandResult } from './execution-adapter.js';
-import { findLatestLiveTaskSnapshot, tryAppendTaskEvent } from '../core/task/task-store.js';
+import { findLatestLiveTaskSnapshot, tryAppendTaskEvent } from '@rdk-moss/core/task/task-store.js';
 
 interface ResolvedDevice {
   conn: DeviceConnection;

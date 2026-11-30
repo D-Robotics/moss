@@ -4,8 +4,8 @@ import { randomUUID } from 'node:crypto';
 import type { CommandContext } from './command-dispatcher.js';
 import type { ResolvedCliConfig } from './config.js';
 import { superagentHelp } from './subcommand-help.js';
-import { createMossSuperagent } from '../core/superagent/runtime.js';
-import { NativeMossWorker } from '../core/superagent/worker.js';
+import { createMossSuperagent } from '@rdk-moss/core/superagent/runtime.js';
+import { NativeMossWorker } from '@rdk-moss/core/superagent/worker.js';
 import type { SuperagentConfig } from '@rdk-moss/contracts/superagent.js';
 import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 

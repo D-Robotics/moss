@@ -17,7 +17,7 @@ const mentions = await import(
   pathToFileURL(path.join(root, 'dist/cli/mcp-resource-mentions.js')).href
 );
 const { McpToolRegistry } = await import(
-  pathToFileURL(path.join(root, 'dist/core/mcp/registry.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/mcp/registry.js')).href
 );
 
 const { findMcpResourceMentions, expandMcpResourceMentions } = mentions;

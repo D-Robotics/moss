@@ -19,13 +19,13 @@ import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const registry = await import(
-  pathToFileURL(path.join(root, 'dist/core/skills/skill-registry.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/skills/skill-registry.js')).href
 );
 const catalogModule = await import(
-  pathToFileURL(path.join(root, 'dist/core/skills/skill-catalog.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/skills/skill-catalog.js')).href
 );
 const toolModule = await import(
-  pathToFileURL(path.join(root, 'dist/core/skills/skill-tool.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/skills/skill-tool.js')).href
 );
 const commands = await import(pathToFileURL(path.join(root, 'dist/cli/skill-commands.js')).href);
 const custom = await import(

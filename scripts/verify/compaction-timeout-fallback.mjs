@@ -16,7 +16,7 @@ const root = path.resolve(import.meta.dirname, '../..');
 process.env.MOSS_COMPACTION_PREPARE_TIMEOUT_MS = '120';
 
 const { runProactiveWindowCompaction } = await import(
-  pathToFileURL(path.join(root, 'dist/core/loop/agent-loop-compaction.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/loop/agent-loop-compaction.js')).href
 );
 const { buildDeterministicCompactionSummary } = await import(
   pathToFileURL(path.join(root, 'packages/context/dist/deterministic-summary.js')).href

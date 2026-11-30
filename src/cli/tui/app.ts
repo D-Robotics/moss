@@ -28,12 +28,12 @@ import {
   useStdout,
   useWindowSize,
 } from 'ink';
-import type { MossAgent } from '../../core/agent/moss-agent.js';
+import type { MossAgent } from '@rdk-moss/core/agent/moss-agent.js';
 import {
   TaskRuntime,
   formatDeploymentLine,
   isGoalResumeCandidate,
-} from '../../core/task-runtime/runtime.js';
+} from '@rdk-moss/core/task-runtime/runtime.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import {
   applyAgentEvent,
@@ -62,7 +62,7 @@ import {
   getBackgroundProcessOutputTail,
   listBackgroundProcessSnapshots,
   subscribeBackgroundLifecycle,
-} from '../../core/tools/background-process-registry.js';
+} from '@rdk-moss/core/tools/background-process-registry.js';
 import { formatBackgroundCompletionFlash } from '../background-completion-ui.js';
 import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import { installNonTtyOutputDimensions } from './output-dimensions.js';

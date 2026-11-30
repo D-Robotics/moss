@@ -78,7 +78,7 @@ import { resolveMossMaxAgentTurns } from '@rdk-moss/foundation/utils/max-agent-t
 import { buildCompactionCheckpointOutline } from '../loop/compact-hooks.js';
 import { runAgentLoop } from '../loop/agent-loop.js';
 import { summarizePromptLayers } from '../prompt/report.js';
-import { hashSystemPromptForTelemetry } from '../../prompts/system-prompt-telemetry.js';
+import { hashSystemPromptForTelemetry } from '../prompts/system-prompt-telemetry.js';
 import { PendingToolAbortStore } from '../loop/pending-tool-aborts.js';
 import { abortable, combineAbortSignals } from './abort.js';
 import type { AgentLoopLlmUsage, AgentLoopParams } from '../loop/agent-loop-types.js';

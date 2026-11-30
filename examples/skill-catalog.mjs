@@ -3,8 +3,8 @@
 // The host supplies a SkillCatalogPort; core renders the budgeted catalog into
 // the prompt and registers the `skill` tool. No API key needed (scripted mock):
 //   node examples/skill-catalog.mjs
-import { MossAgent } from '../dist/core/agent/moss-agent.js';
-import { InMemorySessionStore } from '../dist/core/session/session.js';
+import { MossAgent } from '../dist/index.js';
+import { InMemorySessionStore } from '../dist/index.js';
 
 const skill = {
   name: 'deploy-check',

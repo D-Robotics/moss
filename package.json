@@ -37,14 +37,14 @@
       "default": "./dist/index.js"
     },
     "./rsi-managed-package": {
-      "types": "./dist/core/rsi/managed-package.d.ts",
-      "import": "./dist/core/rsi/managed-package.js",
-      "default": "./dist/core/rsi/managed-package.js"
+      "types": "./dist/rsi-managed-package.d.ts",
+      "import": "./dist/rsi-managed-package.js",
+      "default": "./dist/rsi-managed-package.js"
     },
     "./rsi-shared": {
-      "types": "./dist/core/rsi/shared-package.d.ts",
-      "import": "./dist/core/rsi/shared-package.js",
-      "default": "./dist/core/rsi/shared-package.js"
+      "types": "./dist/rsi-shared.d.ts",
+      "import": "./dist/rsi-shared.js",
+      "default": "./dist/rsi-shared.js"
     }
   },
   "scripts": {
@@ -81,6 +81,7 @@
     "@rdk-moss/ai": "0.38.0",
     "@rdk-moss/context": "0.38.0",
     "@rdk-moss/contracts": "0.38.0",
+    "@rdk-moss/core": "0.38.0",
     "@rdk-moss/device": "0.38.0",
     "@rdk-moss/foundation": "0.38.0",
     "ink": "^7.1.1",
@@ -126,6 +127,7 @@
     "@rdk-moss/foundation",
     "@rdk-moss/ai",
     "@rdk-moss/device",
-    "@rdk-moss/context"
+    "@rdk-moss/context",
+    "@rdk-moss/core"
   ]
 }

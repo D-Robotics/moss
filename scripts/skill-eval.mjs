@@ -18,9 +18,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { distResolve } from './verify/lib/dist-resolve.mjs';
 
 const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const distModule = (...parts) => pathToFileURL(path.join(repoRoot, 'dist', ...parts)).href;
+const distModule = (...parts) => pathToFileURL(path.join(distResolve(repoRoot, ''), ...parts)).href;
 
 function parseArgs(argv) {
   const opts = {

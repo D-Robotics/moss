@@ -4,7 +4,7 @@
  * lives here (not inside the 1.7k-line loop command) so the mapping can be
  * probed without a model or a PTY.
  */
-import type { RunRecord, RunRecordStatus, RunRecordUsage } from '../core/run-ledger.js';
+import type { RunRecord, RunRecordStatus, RunRecordUsage } from '@rdk-moss/core/run-ledger.js';
 
 /** Same union the loop ledger writes into its `summary` line. */
 export type LoopFinishReason =

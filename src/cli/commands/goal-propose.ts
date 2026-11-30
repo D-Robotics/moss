@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { appendTaskEvent, findLatestLiveTaskSnapshot } from '../../core/task/task-store.js';
+import { appendTaskEvent, findLatestLiveTaskSnapshot } from '@rdk-moss/core/task/task-store.js';
 import {
   pythonBin,
   pythonTestLayout,

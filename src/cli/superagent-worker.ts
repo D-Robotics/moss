@@ -1,19 +1,19 @@
 import type { CommandContext } from './command-dispatcher.js';
-import type { MossAgent } from '../core/agent/moss-agent.js';
-import type { WorkerJob } from '../core/superagent/worker.js';
+import type { MossAgent } from '@rdk-moss/core/agent/moss-agent.js';
+import type { WorkerJob } from '@rdk-moss/core/superagent/worker.js';
 import type {
   SuperagentAssessment,
   SuperagentWorkerInput,
   SuperagentWorkerResult,
 } from '@rdk-moss/contracts/superagent.js';
-import { createAgentTurnRunner } from '../core/task/agent-turn.js';
-import { runTask, resumeTask } from '../core/task/task-engine.js';
+import { createAgentTurnRunner } from '@rdk-moss/core/task/agent-turn.js';
+import { runTask, resumeTask } from '@rdk-moss/core/task/task-engine.js';
 import {
   getTaskStateSnapshot,
   listTaskStateSnapshots,
   listTaskEvents,
-} from '../core/task/task-store.js';
-import { persistedAcceptanceCommand } from '../core/task/acceptance-authority.js';
+} from '@rdk-moss/core/task/task-store.js';
+import { persistedAcceptanceCommand } from '@rdk-moss/core/task/acceptance-authority.js';
 import { verifyTaskOnce } from './commands/task-verify.js';
 import { createSessionUsageAccumulator } from './session-usage.js';
 import { runUsageFromSlices } from './run-usage.js';

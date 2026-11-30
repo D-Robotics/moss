@@ -28,7 +28,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { McpServerConfig, McpTransportKind } from '../core/mcp/config.js';
+import type { McpServerConfig, McpTransportKind } from '@rdk-moss/core/mcp/config.js';
 import { isZhLocale } from './cli-locale.js';
 
 function mcpSkip(name: string, filePath: string, whyEn: string, whyZh: string): string {

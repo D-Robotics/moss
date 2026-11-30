@@ -130,7 +130,7 @@ ok('--every really waits between failed attempts');
   );
   assert.equal(once.status, 0, once.stderr);
   const { listRunRecords } = await import(
-    pathToFileURL(path.join(root, 'dist/core/run-ledger.js')).href
+    pathToFileURL(path.join(root, 'packages/core/dist/run-ledger.js')).href
   );
   const records = await listRunRecords(clean);
   assert.equal(

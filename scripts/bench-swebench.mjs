@@ -29,6 +29,7 @@ import {
   ensureImage,
   metricsFromStreamJson,
 } from './lib/swebench-adapter.mjs';
+import { distResolve } from './verify/lib/dist-resolve.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const BOARDS = path.join(repoRoot, 'bench', 'boards', 'swebench-instances.json');
@@ -146,7 +147,7 @@ async function main() {
     return;
   }
 
-  const distDir = args.dist ? path.resolve(args.dist) : path.join(repoRoot, 'dist');
+  const distDir = args.dist ? path.resolve(args.dist) : distResolve(repoRoot, '');
   if (!fs.existsSync(path.join(distDir, 'cli.js'))) {
     console.error(
       `[swe] ${path.join(distDir, 'cli.js')} missing — run npm run build first or pass --dist`

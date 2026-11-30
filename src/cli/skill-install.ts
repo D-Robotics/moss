@@ -24,7 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { runProcess } from '@rdk-moss/foundation/utils/run-process.js';
-import { readSkillManifest } from '../core/skills/skill-registry.js';
+import { readSkillManifest } from '@rdk-moss/core/skills/skill-registry.js';
 
 export interface SkillInstallContext {
   workspaceDir: string;

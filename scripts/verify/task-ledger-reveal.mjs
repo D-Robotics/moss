@@ -12,9 +12,10 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { distResolve } from './lib/dist-resolve.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const load = (relative) => import(pathToFileURL(path.join(root, 'dist', relative)).href);
+const load = (relative) => import(pathToFileURL(distResolve(root, relative)).href);
 const deferred = await load('core/tools/deferred-tool-offer.js');
 
 let checks = 0;

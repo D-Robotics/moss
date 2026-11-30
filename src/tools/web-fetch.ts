@@ -2,7 +2,7 @@ import dns from 'node:dns/promises';
 import type { LookupAddress } from 'node:dns';
 import type { LookupFunction } from 'node:net';
 import type TurndownService from 'turndown';
-import type { Tool, ToolContext } from '../core/tools/tool-types.js';
+import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { MossError, ErrorCode, errorMessage } from '@rdk-moss/foundation/errors.js';
 import { ensureKeepAliveDispatcherInstalled } from '@rdk-moss/ai/provider/keep-alive-dispatcher.js';

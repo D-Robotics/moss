@@ -12,7 +12,9 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const hooks = await import(pathToFileURL(path.join(root, 'dist/core/skills/skill-hooks.js')).href);
+const hooks = await import(
+  pathToFileURL(path.join(root, 'packages/core/dist/skills/skill-hooks.js')).href
+);
 const {
   parseSkillHooks,
   activateSkillHooks,

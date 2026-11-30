@@ -6,8 +6,8 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { McpClient } from '../core/mcp/pi-client.js';
-import type { McpServerConfig } from '../core/mcp/config.js';
+import { McpClient } from '@rdk-moss/core/mcp/pi-client.js';
+import type { McpServerConfig } from '@rdk-moss/core/mcp/config.js';
 import { isZhLocale } from './cli-locale.js';
 import { loadMcpConfigs } from './mcp-config.js';
 import {
@@ -19,7 +19,7 @@ import {
   resolveRdkDocsPackage,
   withBuiltinRdkDocs,
 } from './rdk-docs-mcp.js';
-import { RDK_DOCS_SERVER_NAME } from '../core/mcp/rdk-docs.js';
+import { RDK_DOCS_SERVER_NAME } from '@rdk-moss/core/mcp/rdk-docs.js';
 
 const SERVER_NAME_RE = /^[a-z0-9][a-z0-9._-]*$/i;
 

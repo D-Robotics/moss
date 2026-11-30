@@ -51,7 +51,7 @@ import {
 import { createCliPromptSetup } from './prompt-setup.js';
 import { setOutputStyle } from './output-style.js';
 import { collectSlashNamespace, formatSlashConflict } from './slash-namespace.js';
-import { promptLayersDebugEnabled } from '../core/prompt/index.js';
+import { promptLayersDebugEnabled } from '@rdk-moss/core/prompt/index.js';
 import {
   CliConfigFileError,
   CliConfigWriteError,
@@ -92,7 +92,7 @@ import {
 import { deliverDotenvSafetyEnvNotices } from './safety-env-notice.js';
 import { runWithApprovalRequest, setPermissionRequestRunner } from './permission-request.js';
 import { resolveSoulIdentity, resolveSoul } from './soul.js';
-import type { AgentHooks } from '../core/agent/agent-hooks.js';
+import type { AgentHooks } from '@rdk-moss/core/agent/agent-hooks.js';
 import { createCliProvider } from './providers.js';
 import type { CliProviderRuntimeConfig } from './providers.js';
 import {
@@ -107,7 +107,7 @@ import { armExitGuard } from './exit-guard.js';
 import {
   stopAllBackgroundProcesses,
   waitForBackgroundProcesses,
-} from '../core/tools/background-process-registry.js';
+} from '@rdk-moss/core/tools/background-process-registry.js';
 
 import { resolveCliSession } from './session.js';
 import {
@@ -118,10 +118,13 @@ import {
   printMissingConfigGuidance,
   renderOneShotOnboardingHint,
 } from './onboarding-hints.js';
-import { MossAgent } from '../core/agent/moss-agent.js';
-import { JsonlSessionStore } from '../core/session/jsonl-session-store.js';
-import { VersionedSessionStore } from '../core/session/versioned-session-store.js';
-import { resolveContextEngine, taskIntentRequested } from '../core/session/context-engine.js';
+import { MossAgent } from '@rdk-moss/core/agent/moss-agent.js';
+import { JsonlSessionStore } from '@rdk-moss/core/session/jsonl-session-store.js';
+import { VersionedSessionStore } from '@rdk-moss/core/session/versioned-session-store.js';
+import {
+  resolveContextEngine,
+  taskIntentRequested,
+} from '@rdk-moss/core/session/context-engine.js';
 import { registerFileBasedTools } from '../tools/file-based-tools.js';
 import { sanitizeSecrets } from '@rdk-moss/foundation/safety/secret-sanitizer.js';
 import {
@@ -131,8 +134,8 @@ import {
   readRdkDocsFlag,
   shouldEagerWarmRdkDocs,
 } from './rdk-docs-mcp.js';
-import { McpToolRegistry, buildMcpStableIndex } from '../core/mcp/registry.js';
-import { RDK_DOCS_SERVER_NAME, rdkDocsKnowledgeLayer } from '../core/mcp/rdk-docs.js';
+import { McpToolRegistry, buildMcpStableIndex } from '@rdk-moss/core/mcp/registry.js';
+import { RDK_DOCS_SERVER_NAME, rdkDocsKnowledgeLayer } from '@rdk-moss/core/mcp/rdk-docs.js';
 import { CONFIGURED_DEVICE_PROMPT } from '@rdk-moss/device/device-probe-prompt.js';
 import { createWebSearchTool } from '../tools/web-search.js';
 import { createWebFetchTool } from '../tools/web-fetch.js';
@@ -140,16 +143,19 @@ import {
   selectActiveSkills,
   skillSlashName,
   buildEmptySkillsHintLayer,
-} from '../core/skills/skill-registry.js';
-import { loadSkillSnapshot } from '../core/skills/skill-snapshot.js';
-import { renderModelCatalog, skillCatalogBudgetForWindow } from '../core/skills/skill-catalog.js';
-import { loadSkillUsage } from '../core/skills/skill-usage.js';
-import { includeBundledRdkDocsSkill } from '../core/skills/rdk-docs-skill.js';
+} from '@rdk-moss/core/skills/skill-registry.js';
+import { loadSkillSnapshot } from '@rdk-moss/core/skills/skill-snapshot.js';
+import {
+  renderModelCatalog,
+  skillCatalogBudgetForWindow,
+} from '@rdk-moss/core/skills/skill-catalog.js';
+import { loadSkillUsage } from '@rdk-moss/core/skills/skill-usage.js';
+import { includeBundledRdkDocsSkill } from '@rdk-moss/core/skills/rdk-docs-skill.js';
 import {
   adoptFileAgents,
   formatFileAgentReport,
   loadAgentFiles,
-} from '../core/subagent/agent-file-loader.js';
+} from '@rdk-moss/core/subagent/agent-file-loader.js';
 
 import type { CommandContext as RegistryCommandContext } from './commands/registry.js';
 
@@ -188,8 +194,8 @@ import {
 } from '@rdk-moss/device/device-target.js';
 import { buildRuntimeCapabilitiesPrompt } from '@rdk-moss/context/runtime-capabilities.js';
 import { getEffectiveContextWindowTokens } from '@rdk-moss/context/window-economics.js';
-import { resolveModelOutputBudget } from '../core/loop/output-limit.js';
-import { tinyWindowToolSurfaceEnabled } from '../core/tools/tiny-window-tools.js';
+import { resolveModelOutputBudget } from '@rdk-moss/core/loop/output-limit.js';
+import { tinyWindowToolSurfaceEnabled } from '@rdk-moss/core/tools/tiny-window-tools.js';
 import { buildSoftwareEngineeringPromptQuick } from '@rdk-moss/contracts/prompts/software-engineering-prompt.js';
 import type { CliRuntimeStatus } from './onboarding.js';
 import { resolveCliDetailMode } from './output.js';
@@ -1056,7 +1062,7 @@ export async function runCli(): Promise<void> {
   // run cannot silently measure the wrong surface.
   {
     const { hiddenToolNames, unknownHiddenToolNames } =
-      await import('../core/agent/session-tool-offer.js');
+      await import('@rdk-moss/core/agent/session-tool-offer.js');
     const hidden = hiddenToolNames();
     if (hidden.size > 0) {
       const zh = isZhLocale();

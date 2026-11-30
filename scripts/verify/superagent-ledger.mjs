@@ -21,10 +21,10 @@ import { captureProcess } from './lib/proc.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const load = (relative) => import(pathToFileURL(path.join(root, relative)).href);
-const { createMossSuperagent } = await load('dist/core/superagent/runtime.js');
-const { appendTaskEvent, createDraftTask } = await load('dist/core/task/task-store.js');
-const { listRunRecords, writeRunRecord } = await load('dist/core/run-ledger.js');
-const { usageFromTaskRun } = await load('dist/core/superagent/ledger-usage.js');
+const { createMossSuperagent } = await load('packages/core/dist/superagent/runtime.js');
+const { appendTaskEvent, createDraftTask } = await load('packages/core/dist/task/task-store.js');
+const { listRunRecords, writeRunRecord } = await load('packages/core/dist/run-ledger.js');
+const { usageFromTaskRun } = await load('packages/core/dist/superagent/ledger-usage.js');
 
 let checks = 0;
 const ok = (name) => {

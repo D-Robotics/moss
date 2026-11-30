@@ -14,8 +14,8 @@ import {
   planWaves,
   type WorkflowPlan,
   type WorkflowStep,
-} from '../core/workflow/workflow-plan.js';
-import type { RunRecordUsage } from '../core/run-ledger.js';
+} from '@rdk-moss/core/workflow/workflow-plan.js';
+import type { RunRecordUsage } from '@rdk-moss/core/run-ledger.js';
 import {
   createWorkflowState,
   describeWorkflowStep,
@@ -28,7 +28,7 @@ import {
   type WorkflowState,
   type WorkflowStepRunner,
   type WorkflowStepState,
-} from '../core/workflow/workflow-runner.js';
+} from '@rdk-moss/core/workflow/workflow-runner.js';
 import { ProcessError, runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import { isZhLocale } from './cli-locale.js';
 
@@ -318,7 +318,7 @@ async function runPlan(
   console.log(`workflow ${state.runId} (${plan.name}): ${String(plan.steps.length)} step(s)`);
   // B180: in-flight workflow runs are visible while their steps execute.
   try {
-    const { writeRunningRecord } = await import('../core/run-ledger.js');
+    const { writeRunningRecord } = await import('@rdk-moss/core/run-ledger.js');
     await writeRunningRecord(context.workspaceDir, {
       runId: state.runId,
       kind: 'workflow',
@@ -353,7 +353,7 @@ async function runPlan(
   // B129 follow-up: the workflow is an autonomous run; one unified ledger row.
   try {
     const [{ writeRunRecord }, { buildWorkflowRunRecord }] = await Promise.all([
-      import('../core/run-ledger.js'),
+      import('@rdk-moss/core/run-ledger.js'),
       import('./workflow-run-record.js'),
     ]);
     await writeRunRecord(

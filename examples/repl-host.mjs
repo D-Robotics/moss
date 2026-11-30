@@ -4,8 +4,8 @@
 // so follow-up questions resolve against earlier answers. Offline mock
 // provider: `node examples/repl-host.mjs`
 import readline from 'node:readline/promises';
-import { MossAgent } from '../dist/core/agent/moss-agent.js';
-import { InMemorySessionStore } from '../dist/core/session/session.js';
+import { MossAgent } from '../dist/index.js';
+import { InMemorySessionStore } from '../dist/index.js';
 
 const provider = {
   id: 'scripted',

@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadSkillSnapshot } from '../core/skills/skill-snapshot.js';
+import { loadSkillSnapshot } from '@rdk-moss/core/skills/skill-snapshot.js';
 import { countRememberedFacts } from './remember-command.js';
-import type { MossAgent } from '../core/index.js';
-import type { Tool } from '../core/tools/tool-types.js';
+import type { MossAgent } from '@rdk-moss/core';
+import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
 import {
   auditResolvedCliConfig,
   BASE_URL,
@@ -26,7 +26,7 @@ import {
   renderNodeDoctorLine,
 } from './doctor.js';
 import { isZhLocale } from './cli-locale.js';
-import { userTextWithoutTurnContext } from '../core/session/internal-transcript.js';
+import { userTextWithoutTurnContext } from '@rdk-moss/core/session/internal-transcript.js';
 import { currentOutputStyle } from './output-style.js';
 import { PermissionRuleRegistry, unmatchedRuleToolNames } from './permission-rules.js';
 import { workspaceWriteLimit } from './workspace-write-copy.js';
@@ -77,7 +77,7 @@ export interface CliRuntimeStatus {
    */
   mcpPrompts?:
     | {
-        catalog: () => Promise<import('../core/mcp/registry.js').McpPromptCatalog>;
+        catalog: () => Promise<import('@rdk-moss/core/mcp/registry.js').McpPromptCatalog>;
         expand: (
           server: string,
           name: string,

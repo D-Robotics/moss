@@ -14,7 +14,7 @@ import { captureProcess } from './lib/proc.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const load = (relative) => import(pathToFileURL(path.join(root, relative)).href);
-const { writeRunRecord } = await load('dist/core/run-ledger.js');
+const { writeRunRecord } = await load('packages/core/dist/run-ledger.js');
 
 let checks = 0;
 const ok = (name) => {

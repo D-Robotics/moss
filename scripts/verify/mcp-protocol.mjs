@@ -17,10 +17,10 @@ const root = path.resolve(import.meta.dirname, '../..');
 const fixture = path.join(root, 'scripts/verify/fixtures/mcp-mock-server.mjs');
 const cli = path.join(root, 'dist/cli.js');
 const { McpClient } = await import(
-  pathToFileURL(path.join(root, 'dist/core/mcp/pi-client.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/mcp/pi-client.js')).href
 );
 const { McpToolRegistry } = await import(
-  pathToFileURL(path.join(root, 'dist/core/mcp/registry.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/mcp/registry.js')).href
 );
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-proto-home-'));

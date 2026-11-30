@@ -13,7 +13,7 @@ import {
   type RunRecord,
   type RunRecordStatus,
   type RunKind,
-} from '../core/run-ledger.js';
+} from '@rdk-moss/core/run-ledger.js';
 import { isZhLocale, uiText } from './cli-locale.js';
 import { formatRunUsage } from './run-usage.js';
 import { followDiff, formatFollowEvent, parseFollowDuration } from './runs-follow.js';

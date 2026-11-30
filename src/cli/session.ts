@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import * as readline from 'node:readline';
-import type { SessionMeta, SessionStore } from '../core/session/session.js';
-import { forkSession } from '../core/session/fork-session.js';
+import type { SessionMeta, SessionStore } from '@rdk-moss/core/session/session.js';
+import { forkSession } from '@rdk-moss/core/session/fork-session.js';
 
 export interface CliSessionResolution {
   sessionKey: string;

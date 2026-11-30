@@ -20,18 +20,18 @@
  * {@link ./run-outcome.js} (`resolveRunOutcome` / `formatOutcomeLine`) rather
  * than calling these helpers directly.
  */
-import type { MossAgentEvent } from '../core/index.js';
-import { listBackgroundProcessSnapshots } from '../core/tools/background-process-registry.js';
+import type { MossAgentEvent } from '@rdk-moss/core';
+import { listBackgroundProcessSnapshots } from '@rdk-moss/core/tools/background-process-registry.js';
 import {
   isExecLikeTool,
   isFileMutationTool,
   isSurgicalEditTool,
-} from '../core/tools/tool-classes.js';
+} from '@rdk-moss/core/tools/tool-classes.js';
 import { parseProtectedPathModMarker } from '@rdk-moss/foundation/safety/protected-path-snapshot.js';
 import { ExitCode } from './exit-codes.js';
 import path from 'node:path';
 import { canonicalPath } from '@rdk-moss/foundation/safety/shell-write-detect.js';
-import { rawMutationPaths } from '../core/tools/tool-loop-guard.js';
+import { rawMutationPaths } from '@rdk-moss/core/tools/tool-loop-guard.js';
 import { stripNegatedActionClauses } from '@rdk-moss/foundation/utils/request-intent.js';
 
 export type VerificationCheck = 'format' | 'lint' | 'typecheck' | 'test' | 'check';

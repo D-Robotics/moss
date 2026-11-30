@@ -18,7 +18,7 @@ export const stage = {
   async run(context) {
     try {
       const { resolveContextEngine, taskIntentRequested } = await import(
-        pathToFileURL(path.join(context.root, 'dist/core/session/context-engine.js')).href
+        pathToFileURL(path.join(context.root, 'packages/core/dist/session/context-engine.js')).href
       );
       const cases = [
         [{}, false, 'versioned'],

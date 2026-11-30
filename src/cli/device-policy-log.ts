@@ -3,8 +3,8 @@
  * a live task exists, to its timeline as a `note` (info event; phase unchanged).
  */
 import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
-import { appendEvidenceRecord } from '../core/task-runtime/artifacts.js';
-import { findLatestLiveTaskSnapshot, tryAppendTaskEvent } from '../core/task/task-store.js';
+import { appendEvidenceRecord } from '@rdk-moss/core/task-runtime/artifacts.js';
+import { findLatestLiveTaskSnapshot, tryAppendTaskEvent } from '@rdk-moss/core/task/task-store.js';
 import type { DeviceRiskTier } from '@rdk-moss/foundation/safety/device-risk.js';
 import { sanitizeSecrets } from '@rdk-moss/foundation/safety/secret-sanitizer.js';
 

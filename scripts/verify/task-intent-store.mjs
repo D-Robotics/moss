@@ -3,22 +3,22 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { VersionedSessionStore } from '../../dist/core/session/versioned-session-store.js';
-import { TaskIntentCoordinator } from '../../dist/core/session/task-intent-coordinator.js';
+import { VersionedSessionStore } from '../../packages/core/dist/session/versioned-session-store.js';
+import { TaskIntentCoordinator } from '../../packages/core/dist/session/task-intent-coordinator.js';
 import {
   loadSessionInbox,
   updateSessionInbox,
-} from '../../dist/core/session/session-inbox-store.js';
+} from '../../packages/core/dist/session/session-inbox-store.js';
 import {
   createDraftTask,
   appendTaskEvent,
   getTaskStateSnapshot,
-} from '../../dist/core/task/task-store.js';
-import { runAcceptanceCommand } from '../../dist/core/task/acceptance-command.js';
+} from '../../packages/core/dist/task/task-store.js';
+import { runAcceptanceCommand } from '../../packages/core/dist/task/acceptance-command.js';
 import {
   withTaskExecutionGuard,
   TaskExecutionSupersededError,
-} from '../../dist/core/task/task-execution-guard.js';
+} from '../../packages/core/dist/task/task-execution-guard.js';
 
 const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'moss-intent-store-'));
 let failAfterJournal = false;

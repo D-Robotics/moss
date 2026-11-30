@@ -11,7 +11,7 @@
  *
  * Pure projections: no ink imports, so specs can drive them directly.
  */
-import { describeToolCall } from '../../core/task-runtime/runtime.js';
+import { describeToolCall } from '@rdk-moss/core/task-runtime/runtime.js';
 import {
   CLI_APPROVAL_FOOTER,
   CLI_APPROVAL_OPTIONS,

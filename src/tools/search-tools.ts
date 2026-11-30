@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import micromatch from 'micromatch';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
-import type { Tool } from '../core/tools/tool-types.js';
+import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
 import { runProcess, ProcessError } from '@rdk-moss/foundation/utils/run-process.js';
 import { toolError } from './tool-helpers.js';
 import { resolveReadPath } from '@rdk-moss/foundation/safety/read-scope.js';

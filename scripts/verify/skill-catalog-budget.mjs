@@ -15,13 +15,13 @@ import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const catalogModule = await import(
-  pathToFileURL(path.join(root, 'dist/core/skills/skill-catalog.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/skills/skill-catalog.js')).href
 );
 const agentModule = await import(
-  pathToFileURL(path.join(root, 'dist/core/agent/moss-agent.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/agent/moss-agent.js')).href
 );
 const sessionModule = await import(
-  pathToFileURL(path.join(root, 'dist/core/session/session.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/session/session.js')).href
 );
 const commands = await import(pathToFileURL(path.join(root, 'dist/cli/skill-commands.js')).href);
 

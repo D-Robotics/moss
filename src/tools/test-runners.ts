@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { ToolContext } from '../core/tools/tool-types.js';
+import type { ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import { ProcessError, runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import {

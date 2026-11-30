@@ -1,6 +1,6 @@
 /** CLI interaction modes shared by terminal and embedded hosts. */
 import type { CliSafetyModeConfig, ConfigApprovalPolicy } from './config.js';
-import type { ApprovalInteractionMode } from '../core/agent/approval-policy.js';
+import type { ApprovalInteractionMode } from '@rdk-moss/core/agent/approval-policy.js';
 
 /**
  * v0.26 four-state interaction mode (PRD 2026-10-08 W1):

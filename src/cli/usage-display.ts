@@ -1,4 +1,4 @@
-import type { MossAgentEvent } from '../core/index.js';
+import type { MossAgentEvent } from '@rdk-moss/core';
 import { totalPromptTokens } from '@rdk-moss/ai/llm/usage.js';
 
 export interface ContextUsageSnapshot {

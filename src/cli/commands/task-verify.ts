@@ -2,16 +2,16 @@
  * `/task verify` — one verdict from the existing provider, no model turn.
  * PASS is only the provider's `passed` flag, written through the lifecycle.
  */
-import { createTaskVerdictProvider, type VerdictProvider } from '../../core/task/verdict.js';
+import { createTaskVerdictProvider, type VerdictProvider } from '@rdk-moss/core/task/verdict.js';
 import {
   appendTaskEvent,
   emitAcceptanceLifecycle,
   getTaskStateSnapshot,
   listTaskEvents,
   listTaskStateSnapshots,
-} from '../../core/task/task-store.js';
-import { appendTaskRecord, listTaskRecords } from '../../core/task-runtime/artifacts.js';
-import { acceptanceCommandFromEvents } from '../../core/task/acceptance-authority.js';
+} from '@rdk-moss/core/task/task-store.js';
+import { appendTaskRecord, listTaskRecords } from '@rdk-moss/core/task-runtime/artifacts.js';
+import { acceptanceCommandFromEvents } from '@rdk-moss/core/task/acceptance-authority.js';
 
 export interface TaskVerifyResult {
   exitCode: number;

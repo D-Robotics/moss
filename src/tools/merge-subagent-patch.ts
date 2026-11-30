@@ -1,4 +1,4 @@
-import type { Tool } from '../core/tools/tool-types.js';
+import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
 
 interface MergeSubagentPatchInput {
   leaseId: string;

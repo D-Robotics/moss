@@ -7,7 +7,10 @@
  * calls rather than editing it. Headless runs that never ask are unchanged.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { ToolApprovalDecision, ToolApprovalRequest } from '../core/agent/agent-hooks.js';
+import type {
+  ToolApprovalDecision,
+  ToolApprovalRequest,
+} from '@rdk-moss/core/agent/agent-hooks.js';
 import type { AskUser } from './approval.js';
 import type { CliApprovalViewAsker } from './approval-view.js';
 import { isZhLocale } from './cli-locale.js';

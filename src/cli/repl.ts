@@ -6,7 +6,7 @@ import {
   promptHistorySources,
   savePromptHistory,
 } from './tui/prompt-history.js';
-import type { MossAgent, MossAgentEvent } from '../core/index.js';
+import type { MossAgent, MossAgentEvent } from '@rdk-moss/core';
 import { getCliInteractionMode, setCliApprovalAsker } from './approval.js';
 import { noteKnownSecret } from '@rdk-moss/foundation/safety/known-secrets.js';
 import { wrapApprovalAsker } from './permission-request.js';
@@ -49,7 +49,7 @@ import {
 import { isResumableTaskPhase } from '@rdk-moss/contracts/task-runtime.js';
 import { expandMcpResourceMentions, type McpResourceReader } from './mcp-resource-mentions.js';
 import { cliLocale, isZhLocale } from './cli-locale.js';
-import { listBackgroundProcessSnapshots } from '../core/tools/background-process-registry.js';
+import { listBackgroundProcessSnapshots } from '@rdk-moss/core/tools/background-process-registry.js';
 import { CliServices } from './cli-services.js';
 import { resolveRealModel } from './model-resolution.js';
 import {
@@ -970,7 +970,7 @@ export async function runInteractive(
       if (plan.kind === 'resume') {
         let taskId = plan.taskId;
         if (!taskId) {
-          const { listTaskStateSnapshots } = await import('../core/index.js');
+          const { listTaskStateSnapshots } = await import('@rdk-moss/core');
           const resumable = (await listTaskStateSnapshots(workspace))
             .filter((s) => isResumableTaskPhase(s.phase))
             .sort((a, b) => b.updatedAt - a.updatedAt)[0];
@@ -1123,14 +1123,14 @@ export async function runInteractive(
         process.stdin.off('data', onTaskStdin);
         // B125: hand the outcome to the next chat turn — the run wrote its own
         // session, so without this the conversation restarts blind.
-        const { listTaskStateSnapshots } = await import('../core/index.js');
+        const { listTaskStateSnapshots } = await import('@rdk-moss/core');
         const snapshots = await listTaskStateSnapshots(workspace);
         const latest = [...snapshots].sort((left, right) => right.updatedAt - left.updatedAt)[0];
         if (latest) {
           const [{ buildTaskStatusJson }, { listTaskEvents }, { formatRunContextNote }] =
             await Promise.all([
               import('./task-run.js'),
-              import('../core/task/task-store.js'),
+              import('@rdk-moss/core/task/task-store.js'),
               import('./run-context.js'),
             ]);
           const events = await listTaskEvents(workspace, latest.taskId);

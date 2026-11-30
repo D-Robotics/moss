@@ -15,14 +15,16 @@ import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const registry = await import(
-  pathToFileURL(path.join(root, 'dist/core/skills/skill-registry.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/skills/skill-registry.js')).href
 );
 const toolModule = await import(
-  pathToFileURL(path.join(root, 'dist/core/skills/skill-tool.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/skills/skill-tool.js')).href
 );
 const hooksModule = await import(pathToFileURL(path.join(root, 'dist/cli/hooks.js')).href);
 const hookAsk = await import(pathToFileURL(path.join(root, 'dist/cli/hook-ask.js')).href);
-const state = await import(pathToFileURL(path.join(root, 'dist/core/skills/skill-hooks.js')).href);
+const state = await import(
+  pathToFileURL(path.join(root, 'packages/core/dist/skills/skill-hooks.js')).href
+);
 
 const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'moss-skill-hooks-'));
 const skillsDir = path.join(workspace, '.moss', 'skills');

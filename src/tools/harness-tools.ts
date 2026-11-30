@@ -10,9 +10,9 @@
  *
  * @public
  */
-import type { Tool, ToolContext } from '../core/tools/tool-types.js';
+import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { runWorkspaceTests } from './test-runners.js';
-import { recordHarnessSuiteEvidence } from '../core/task/suite-evidence.js';
+import { recordHarnessSuiteEvidence } from '@rdk-moss/core/task/suite-evidence.js';
 
 const DEFAULT_TEST_TIMEOUT_MS = 120_000;
 

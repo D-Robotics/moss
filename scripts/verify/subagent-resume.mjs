@@ -14,6 +14,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { distResolve } from './lib/dist-resolve.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const load = (relative) =>
@@ -21,7 +22,7 @@ const load = (relative) =>
     pathToFileURL(
       relative.startsWith('contracts/')
         ? path.join(root, 'packages', 'contracts', 'dist', relative.slice('contracts/'.length))
-        : path.join(root, 'dist', relative)
+        : distResolve(root, relative)
     ).href
   );
 

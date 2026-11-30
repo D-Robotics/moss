@@ -12,6 +12,7 @@ import {
   parseFrozenPatterns,
   select,
 } from './lib/rule.mjs';
+import { distResolve } from './verify/lib/dist-resolve.mjs';
 
 function usage() {
   return 'Usage: npm run rsi:gate -- --round N --baseline BASE_PATH --noise-band BASE_PATH --prediction FILE [--base REF] [--model ID] [--base-url URL] [--holdout-scores FILE] [--tasks N] [--seed TEXT]';
@@ -119,7 +120,7 @@ function defaultVerify(repo) {
 }
 
 function assertCandidateDist(repo) {
-  const root = path.join(repo, 'dist');
+  const root = distResolve(repo, '');
   const cli = path.join(root, 'cli.js');
   if (!fs.statSync(cli, { throwIfNoEntry: false })?.isFile()) {
     throw new Error('npm run verify did not produce dist/cli.js');
@@ -138,7 +139,7 @@ function assertCandidateDist(repo) {
 function evaluateFromBase(repo, baseSha, jobs) {
   assertCandidateDist(repo);
   return withBaseWorktree(repo, baseSha, (baseDir) => {
-    const dist = path.join(repo, 'dist');
+    const dist = distResolve(repo, '');
     const dest = path.join(baseDir, 'dist');
     fs.rmSync(dest, { recursive: true, force: true });
     fs.cpSync(dist, dest, { recursive: true });

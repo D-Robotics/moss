@@ -10,7 +10,7 @@ import path from 'node:path';
 import {
   evaluateVerificationCompletionGate,
   createVerificationCompletionGate,
-} from '../../dist/core/loop/verification-completion-gate.js';
+} from '../../packages/core/dist/loop/verification-completion-gate.js';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const { resolveCliConfig } = await import(
@@ -388,10 +388,10 @@ console.log('[verification-gate] no-change directive ok');
 // them instead of showing them as a fake user turn after `--continue`.
 {
   const { buildCorrectionMessage } = await import(
-    pathToFileURL(path.join(root, 'dist/core/loop/agent-loop.js')).href
+    pathToFileURL(path.join(root, 'packages/core/dist/loop/agent-loop.js')).href
   );
   const { resumeUserText } = await import(
-    pathToFileURL(path.join(root, 'dist/core/session/internal-transcript.js')).href
+    pathToFileURL(path.join(root, 'packages/core/dist/session/internal-transcript.js')).href
   );
   const bare = buildCorrectionMessage('You changed files but never checked the result.');
   const bareText = bare.content[0].text;

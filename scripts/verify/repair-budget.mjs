@@ -20,9 +20,11 @@ import { pathToFileURL } from 'node:url';
 const root = path.resolve(import.meta.dirname, '../..');
 const load = (relative) => import(pathToFileURL(path.join(root, relative)).href);
 const { runTask, summarizeTaskRun, DEFAULT_MAX_REPAIR_ATTEMPTS, DEFAULT_MAX_TURNS } = await load(
-  'dist/core/task/task-engine.js'
+  'packages/core/dist/task/task-engine.js'
 );
-const { emitAcceptanceLifecycle, localizeTaskDetail } = await load('dist/core/task/task-store.js');
+const { emitAcceptanceLifecycle, localizeTaskDetail } = await load(
+  'packages/core/dist/task/task-store.js'
+);
 const { renderTaskCliUsage } = await load('dist/cli/task-run.js');
 
 let checks = 0;
@@ -74,7 +76,7 @@ async function runFailing({ maxRepairAttempts, selfVerify = false, goal, maxTurn
     },
     goal
   );
-  const events = await load('dist/core/task/task-store.js').then((m) =>
+  const events = await load('packages/core/dist/task/task-store.js').then((m) =>
     m.listTaskEvents(ws, result.snapshot.taskId)
   );
   const failure = events.findLast((event) => event.type === 'task_failed');

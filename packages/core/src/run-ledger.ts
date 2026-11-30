@@ -15,7 +15,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { RunOutcomeStatus } from '../cli/run-outcome.js';
+import type { RunOutcomeStatus } from '@rdk-moss/contracts/run-outcome.js';
 
 /** Which engine produced the run. New engines add a kind here, not a ledger. */
 export type RunKind = 'task' | 'loop' | 'workflow' | 'superagent' | 'chat';

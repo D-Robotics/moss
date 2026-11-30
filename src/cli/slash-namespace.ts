@@ -19,7 +19,7 @@ import {
   slashEntryLabel,
   type SlashConflict,
   type SlashEntry,
-} from '../core/capabilities/slash.js';
+} from '@rdk-moss/core/capabilities/slash.js';
 import type { CommandSpec } from './commands/registry.js';
 import type { SkillCommandRef } from './commands/custom-commands.js';
 

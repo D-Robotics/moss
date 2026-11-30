@@ -14,9 +14,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { captureProcess } from './lib/proc.mjs';
+import { distResolve } from './lib/dist-resolve.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const load = async (relative) => import(pathToFileURL(path.join(root, 'dist', relative)).href);
+const load = async (relative) => import(pathToFileURL(distResolve(root, relative)).href);
 const { builtinTools } = await load('tools/builtin.js');
 const { buildProviderToolDeclarations, toolDescriptionForModel } = await load(
   'core/loop/agent-loop-context-prep.js'

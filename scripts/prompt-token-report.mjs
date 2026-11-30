@@ -16,16 +16,16 @@ import {
   buildFreshSessionContextReport,
 } from '../dist/cli/context-report.js';
 import { oneShotToolFilterForMessage } from '../dist/cli/oneshot.js';
-import { MossAgent } from '../dist/core/agent/moss-agent.js';
-import { toolVisibleForRun } from '../dist/core/agent/session-tool-offer.js';
-import { isDeferredToolName } from '../dist/core/tools/deferred-tool-offer.js';
-import { InMemorySessionStore } from '../dist/core/session/session.js';
-import { buildProviderToolDeclarations } from '../dist/core/loop/agent-loop-context-prep.js';
-import { mcpSearchToolDeclaration } from '../dist/core/mcp/registry.js';
-import { RDK_DOCS_SERVER_NAME } from '../dist/core/mcp/rdk-docs.js';
-import { bundledRdkDocsSkill } from '../dist/core/skills/rdk-docs-skill.js';
+import { MossAgent } from '../packages/core/dist/agent/moss-agent.js';
+import { toolVisibleForRun } from '../packages/core/dist/agent/session-tool-offer.js';
+import { isDeferredToolName } from '../packages/core/dist/tools/deferred-tool-offer.js';
+import { InMemorySessionStore } from '../packages/core/dist/session/session.js';
+import { buildProviderToolDeclarations } from '../packages/core/dist/loop/agent-loop-context-prep.js';
+import { mcpSearchToolDeclaration } from '../packages/core/dist/mcp/registry.js';
+import { RDK_DOCS_SERVER_NAME } from '../packages/core/dist/mcp/rdk-docs.js';
+import { bundledRdkDocsSkill } from '../packages/core/dist/skills/rdk-docs-skill.js';
 import { registerBuiltinTools } from '../dist/tools/builtin.js';
-import { createSkillTool } from '../dist/core/skills/skill-tool.js';
+import { createSkillTool } from '../packages/core/dist/skills/skill-tool.js';
 import { createModelInfoTool } from '../dist/cli/model-info-tool.js';
 
 const enc = getEncoding('cl100k_base');

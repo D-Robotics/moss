@@ -16,7 +16,9 @@ import { pathToFileURL } from 'node:url';
 const root = path.resolve(import.meta.dirname, '../..');
 const load = (relative) => import(pathToFileURL(path.join(root, relative)).href);
 const { buildLoopRunRecord } = await load('dist/cli/loop-run-record.js');
-const { writeRunRecord, listRunRecords, readRunRecord } = await load('dist/core/run-ledger.js');
+const { writeRunRecord, listRunRecords, readRunRecord } = await load(
+  'packages/core/dist/run-ledger.js'
+);
 
 let checks = 0;
 const ok = (name) => {

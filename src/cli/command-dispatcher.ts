@@ -2,12 +2,15 @@
 // Replaces 22 if-else branches in main() with a declarative routing table.
 
 import { isZhLocale, uiText } from './cli-locale.js';
-import { resumeUserText, userTextWithoutTurnContext } from '../core/session/internal-transcript.js';
+import {
+  resumeUserText,
+  userTextWithoutTurnContext,
+} from '@rdk-moss/core/session/internal-transcript.js';
 import { resolveExportOutPath } from './export-path.js';
 import { formatSessionTimestamp } from './session-format.js';
 import type { LLMMessage } from '@rdk-moss/ai/llm/llm-provider.js';
-import type { SessionStore, SessionMeta } from '../core/session/session.js';
-import type { MossAgent } from '../core/agent/moss-agent.js';
+import type { SessionStore, SessionMeta } from '@rdk-moss/core/session/session.js';
+import type { MossAgent } from '@rdk-moss/core/agent/moss-agent.js';
 import type { TaskCommandContext } from './task-run.js';
 
 /** A single `sessions search` match: enough to locate and resume the session. */
@@ -478,7 +481,7 @@ export const COMMANDS: Record<string, CommandConfig> = {
       let target = shaped.id;
       if (!target && workspace) {
         // No id: the newest resumable task, same rule `/goal resume` uses.
-        const { listTaskStateSnapshots } = await import('../core/index.js');
+        const { listTaskStateSnapshots } = await import('@rdk-moss/core');
         const { isResumableTaskPhase } = await import('@rdk-moss/contracts/task-runtime.js');
         const latest = (await listTaskStateSnapshots(workspace))
           .filter((snapshot) => isResumableTaskPhase(snapshot.phase))
@@ -941,7 +944,7 @@ export const COMMANDS: Record<string, CommandConfig> = {
     phase: CliPhase.WorkspaceReady,
     description: 'Saved sessions: list/delete/search/export',
     handler: async (ctx) => {
-      const { JsonlSessionStore } = await import('../core/index.js');
+      const { JsonlSessionStore } = await import('@rdk-moss/core');
       const { ExitCode } = await import('./exit-codes.js');
       const { errorMessage } = await import('@rdk-moss/foundation/errors.js');
 

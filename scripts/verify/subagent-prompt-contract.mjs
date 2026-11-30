@@ -15,7 +15,7 @@ import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const spawn = await import(
-  pathToFileURL(path.join(root, 'dist/core/subagent/spawn-profile.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/subagent/spawn-profile.js')).href
 );
 
 let checks = 0;

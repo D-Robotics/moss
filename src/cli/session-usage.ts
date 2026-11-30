@@ -5,7 +5,7 @@
  * usage lives in memory for the lifetime of the interactive session: the REPL
  * taps agent stream events and accumulates per-call token reports.
  */
-import type { MossAgentEvent } from '../core/index.js';
+import type { MossAgentEvent } from '@rdk-moss/core';
 import { contextUsageFromAgentEvent, type ContextUsageSnapshot } from './usage-display.js';
 import type { UsageSlice } from './model-pricing.js';
 

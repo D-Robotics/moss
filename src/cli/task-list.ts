@@ -19,14 +19,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { FailureRecord } from '@rdk-moss/contracts/task-runtime.js';
-import { REVIEW_WINDOW_SLACK_MS } from '../core/task-runtime/goal-runs.js';
+import { REVIEW_WINDOW_SLACK_MS } from '@rdk-moss/core/task-runtime/goal-runs.js';
 import type {
   GoalRunOutcome,
   GoalRunRecord,
   GoalRunReview,
   GoalRunReviewVerdict,
   GoalRunRow,
-} from '../core/task-runtime/goal-runs.js';
+} from '@rdk-moss/core/task-runtime/goal-runs.js';
 
 const OUTCOME_ZH: Record<string, string> = {
   pass: '通过',

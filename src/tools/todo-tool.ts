@@ -1,4 +1,4 @@
-import type { Tool } from '../core/tools/tool-types.js';
+import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
 
 /**
  * todo_write — long-task progress "external brain".
@@ -63,7 +63,7 @@ async function applyTodoToLiveTask(
   if (!workspaceDir || todos.length === 0) return null;
   try {
     const { findLatestLiveTaskSnapshot, tryAppendTaskEvent } =
-      await import('../core/task/task-store.js');
+      await import('@rdk-moss/core/task/task-store.js');
     const snapshot = await findLatestLiveTaskSnapshot(workspaceDir);
     if (!snapshot) return null;
     const statusMap: Record<TodoStatus, 'pending' | 'in_progress' | 'done'> = {

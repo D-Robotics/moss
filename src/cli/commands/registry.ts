@@ -15,9 +15,9 @@ import { estimateTokensForText } from '@rdk-moss/context/tokens.js';
 import {
   buildProviderToolDeclarations,
   shouldLeanToolDescriptions,
-} from '../../core/loop/agent-loop-context-prep.js';
-import { hiddenToolNames } from '../../core/agent/session-tool-offer.js';
-import type { MossAgent } from '../../core/index.js';
+} from '@rdk-moss/core/loop/agent-loop-context-prep.js';
+import { hiddenToolNames } from '@rdk-moss/core/agent/session-tool-offer.js';
+import type { MossAgent } from '@rdk-moss/core';
 import type { CompactionRecord, SessionUsageSummary } from '../session-usage.js';
 import {
   renderCliPermissions,
@@ -49,7 +49,7 @@ import {
 } from '../approval.js';
 import { parsePermissionRuleSpec } from '../permission-rules.js';
 import { appendUserPermissionRule } from '../config-commands.js';
-import { stopAllBackgroundProcesses } from '../../core/tools/background-process-registry.js';
+import { stopAllBackgroundProcesses } from '@rdk-moss/core/tools/background-process-registry.js';
 import { probeDoctorModelPing } from '../doctor-model-ping.js';
 import { reportedModelMatchesConfigured } from '../model-resolution.js';
 import { envBeforeDotenv, loadCliConfigFile, resolveConfigDir } from '../config.js';
@@ -72,7 +72,7 @@ import {
   unknownPriceMessage,
 } from '../model-pricing.js';
 import type { UsageSlice } from '../model-pricing.js';
-import { formatFileAgentReport } from '../../core/subagent/agent-file-loader.js';
+import { formatFileAgentReport } from '@rdk-moss/core/subagent/agent-file-loader.js';
 
 export interface CommandInputOptions {
   label: string;

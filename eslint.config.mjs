@@ -205,39 +205,21 @@ export default tseslint.config(
       ],
     },
   },
-  // core 的 tools 边界按文件深度拆两个块：`../` 段数与文件深度相同时才指向 src/tools
-  // （core 内部管线 src/core/tools/ 用 `./tools/` 或 `../tools/` 到达，必须放行）。
   {
-    name: 'moss/boundary-core-depth1',
-    files: ['src/core/*.ts'],
+    name: 'moss/boundary-core-package',
+    // Core owns the agent loop, sessions, tools pipeline, task engine and the
+    // domain subsystems. It may reach every inner package; UI layers are out.
+    files: ['packages/core/src/**/*.ts'],
     rules: {
       'no-restricted-imports': [
         'error',
         {
           patterns: [
             {
-              regex: '\\.\\./tools/',
-              message: 'core 只依赖 contracts/provider/context；src/tools 具体工具实现禁止',
+              regex: '^@rdk-moss/(?!contracts|foundation|ai|context|device)',
+              message: 'core 包只依赖 contracts/foundation/ai/context/device',
             },
-          ],
-        },
-      ],
-    },
-  },
-  {
-    name: 'moss/boundary-core',
-    files: ['src/core/*/*.ts'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            {
-              // 后台完成的 tracker/注册表已归位到 core/tools（core 自有的工具管线），
-              // core 对 src/tools（外层具体实现）的引用为硬边界。
-              regex: '\\.\\./\\.\\./tools/',
-              message: 'core 只依赖 contracts/provider/context；src/tools 具体工具实现禁止',
-            },
+            { regex: '^@rdk-moss/agent', message: 'core 包不得依赖根组装包' },
           ],
         },
       ],
@@ -267,7 +249,7 @@ export default tseslint.config(
     // v0.16 MCP 客户端端口（src/core/mcp）：只许依赖内层
     // (contracts/errors/logger/utils/safety/provider/context) 与 core 内部共享类型；
     // 禁止依赖 src/tools 具体工具实现、UI 层与 core 其他子系统。
-    files: ['src/core/mcp/**/*.ts'],
+    files: ['packages/core/src/mcp/**/*.ts'],
     rules: {
       'no-restricted-imports': [
         'error',

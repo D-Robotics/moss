@@ -11,6 +11,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { distResolve } from './lib/dist-resolve.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const load = (file) =>
@@ -18,7 +19,7 @@ const load = (file) =>
     pathToFileURL(
       file.startsWith('contracts/')
         ? path.join(root, 'packages', 'contracts', 'dist', file.slice('contracts/'.length))
-        : path.join(root, 'dist', file)
+        : distResolve(root, file)
     ).href
   );
 const { MossAgent } = await load('core/agent/moss-agent.js');

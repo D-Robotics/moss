@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import { TextDecoder } from 'node:util';
-import type { Tool } from '../core/tools/tool-types.js';
+import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
 import {
   applyUpdateHunk,
   extractAddContent,

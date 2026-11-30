@@ -4,8 +4,8 @@
  * The mapping lives here (pure) so it can be probed without spawning child
  * sessions; the workflow state file stays the source of truth for step details.
  */
-import type { RunRecord, RunRecordStatus, RunRecordUsage } from '../core/run-ledger.js';
-import type { WorkflowState } from '../core/workflow/workflow-runner.js';
+import type { RunRecord, RunRecordStatus, RunRecordUsage } from '@rdk-moss/core/run-ledger.js';
+import type { WorkflowState } from '@rdk-moss/core/workflow/workflow-runner.js';
 
 export interface WorkflowRunRecordInput {
   state: WorkflowState;

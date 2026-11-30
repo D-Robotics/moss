@@ -16,7 +16,7 @@ import { createSessionUsageAccumulator } from './session-usage.js';
 import { runUsageFromSlices } from './run-usage.js';
 import { runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import { isZhLocale } from './cli-locale.js';
-import type { MossAgent } from '../core/agent/moss-agent.js';
+import type { MossAgent } from '@rdk-moss/core/agent/moss-agent.js';
 
 export interface LoopCommandContext {
   agent: MossAgent;
@@ -758,7 +758,7 @@ export async function runLoopCommand(
   });
   // B180: a loop is visible as `running` for its whole duration, not only at the end.
   try {
-    const { writeRunningRecord } = await import('../core/run-ledger.js');
+    const { writeRunningRecord } = await import('@rdk-moss/core/run-ledger.js');
     await writeRunningRecord(ctx.workspaceDir, {
       runId: runIdBase,
       kind: 'loop',
@@ -807,7 +807,7 @@ export async function runLoopCommand(
     // row for it (never fatal — the ledger above is the source of truth).
     try {
       const [{ writeRunRecord }, { buildLoopRunRecord }] = await Promise.all([
-        import('../core/run-ledger.js'),
+        import('@rdk-moss/core/run-ledger.js'),
         import('./loop-run-record.js'),
       ]);
       await writeRunRecord(

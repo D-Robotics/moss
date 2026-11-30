@@ -63,12 +63,9 @@ export function requestMentionsVerification(request: string | undefined): boolea
   );
 }
 
-export type RunOutcomeStatus =
-  | 'completed'
-  | 'incomplete'
-  | 'verify_failed'
-  | 'blocked'
-  | 'unverified';
+import type { RunOutcomeStatus } from '@rdk-moss/contracts/run-outcome.js';
+
+export type { RunOutcomeStatus };
 export type OutcomeLang = 'zh' | 'en';
 
 export interface RunOutcome {

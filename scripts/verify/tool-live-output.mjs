@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { executeOneToolCall } from '../../dist/core/tools/execute-tool-call.js';
-import { createMossAgentLoopEventAdapter } from '../../dist/core/agent/moss-agent-loop-adapter.js';
+import { executeOneToolCall } from '../../packages/core/dist/tools/execute-tool-call.js';
+import { createMossAgentLoopEventAdapter } from '../../packages/core/dist/agent/moss-agent-loop-adapter.js';
 import { execTool } from '../../dist/tools/builtin.js';
 import { noteKnownSecret } from '../../packages/foundation/dist/safety/known-secrets.js';
-import { suspendToolCall } from '../../dist/core/tools/tool-suspension.js';
+import { suspendToolCall } from '../../packages/core/dist/tools/tool-suspension.js';
 import { resolveHostShell } from '../../packages/foundation/dist/utils/host-shell.js';
 
 const workspace = await mkdtemp(join(tmpdir(), 'moss-tool-live-'));

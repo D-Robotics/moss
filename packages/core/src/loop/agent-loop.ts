@@ -33,7 +33,7 @@ import {
   assessPromptCacheEligibility,
   isPromptPrefixDebugEnabled,
 } from '@rdk-moss/ai/llm/prompt-prefix-cache.js';
-import { hashSystemPromptForTelemetry } from '../../prompts/system-prompt-telemetry.js';
+import { hashSystemPromptForTelemetry } from '../prompts/system-prompt-telemetry.js';
 import { createToolLoopGuardState } from '../tools/tool-loop-guard.js';
 import type { AgentLoopHardCaps, AgentLoopParams } from './agent-loop-types.js';
 import { createInitialLoopState, resetIterationState } from './agent-loop-state.js';

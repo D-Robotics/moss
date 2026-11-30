@@ -26,7 +26,7 @@ import { pathToFileURL } from 'node:url';
 const root = path.resolve(import.meta.dirname, '../..');
 const fixture = path.join(root, 'scripts/verify/fixtures/mcp-mock-server.mjs');
 const { McpToolRegistry } = await import(
-  pathToFileURL(path.join(root, 'dist/core/mcp/registry.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/mcp/registry.js')).href
 );
 const { runRegistryCommand, findRegistryCommand } = await import(
   pathToFileURL(path.join(root, 'dist/cli/commands/registry.js')).href

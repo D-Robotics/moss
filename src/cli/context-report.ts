@@ -11,28 +11,31 @@ import { buildAgentBehaviorPromptQuick } from '@rdk-moss/contracts/prompts/agent
 import { estimateTokensForText } from '@rdk-moss/context/tokens.js';
 import { buildEnvironmentContextLayer } from '@rdk-moss/context/environment.js';
 import { buildRuntimeCapabilitiesPrompt } from '@rdk-moss/context/runtime-capabilities.js';
-import { MossAgent, TOOL_RESULT_HANDLING_SECTION } from '../core/agent/moss-agent.js';
-import { resolveSoulIdentity } from '../core/agent/soul.js';
-import { toolVisibleForRun } from '../core/agent/session-tool-offer.js';
-import { InMemorySessionStore } from '../core/session/session.js';
-import { buildProviderToolDeclarations } from '../core/loop/agent-loop-context-prep.js';
-import { buildMcpStableIndex, mcpSearchToolDeclaration } from '../core/mcp/registry.js';
+import { MossAgent, TOOL_RESULT_HANDLING_SECTION } from '@rdk-moss/core/agent/moss-agent.js';
+import { resolveSoulIdentity } from '@rdk-moss/core/agent/soul.js';
+import { toolVisibleForRun } from '@rdk-moss/core/agent/session-tool-offer.js';
+import { InMemorySessionStore } from '@rdk-moss/core/session/session.js';
+import { buildProviderToolDeclarations } from '@rdk-moss/core/loop/agent-loop-context-prep.js';
+import { buildMcpStableIndex, mcpSearchToolDeclaration } from '@rdk-moss/core/mcp/registry.js';
 import {
   isDeferredToolName,
   normalizeDeferredToolGroups,
-} from '../core/tools/deferred-tool-offer.js';
-import { RDK_DOCS_SERVER_NAME, rdkDocsKnowledgeLayer } from '../core/mcp/rdk-docs.js';
-import { buildEmptySkillsHintLayer } from '../core/skills/skill-registry.js';
-import { renderModelCatalog } from '../core/skills/skill-catalog.js';
-import { loadSkillSnapshot } from '../core/skills/skill-snapshot.js';
-import { bundledRdkDocsSkill, includeBundledRdkDocsSkill } from '../core/skills/rdk-docs-skill.js';
-import { createSkillTool } from '../core/skills/skill-tool.js';
+} from '@rdk-moss/core/tools/deferred-tool-offer.js';
+import { RDK_DOCS_SERVER_NAME, rdkDocsKnowledgeLayer } from '@rdk-moss/core/mcp/rdk-docs.js';
+import { buildEmptySkillsHintLayer } from '@rdk-moss/core/skills/skill-registry.js';
+import { renderModelCatalog } from '@rdk-moss/core/skills/skill-catalog.js';
+import { loadSkillSnapshot } from '@rdk-moss/core/skills/skill-snapshot.js';
+import {
+  bundledRdkDocsSkill,
+  includeBundledRdkDocsSkill,
+} from '@rdk-moss/core/skills/rdk-docs-skill.js';
+import { createSkillTool } from '@rdk-moss/core/skills/skill-tool.js';
 import { registerBuiltinTools } from '../tools/builtin.js';
 import { createModelInfoTool } from './model-info-tool.js';
 import { buildAgentsMdLayer } from './project-instructions.js';
 import { buildAnswerLanguageLayer } from './cli-locale.js';
 import { CONSERVATIVE_DEFAULT_UNPROBED, resolveConfigDir } from './config.js';
-import type { Tool } from '../core/tools/tool-types.js';
+import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
 
 export const FRESH_SESSION_USER_MESSAGE =
   'Fix the off-by-one in src/parse.js. Expected behavior is in src/parse.test.js.';

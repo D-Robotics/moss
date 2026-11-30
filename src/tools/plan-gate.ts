@@ -12,7 +12,7 @@
  * that exists must have its exit action.
  */
 import crypto from 'node:crypto';
-import type { Tool } from '../core/tools/tool-types.js';
+import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
 
 interface ExitPlanInput {
   summary?: string;

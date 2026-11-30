@@ -2,8 +2,8 @@
 // Embedding example 1/3: headless run with JSONL-style event stream.
 // No API key needed — the LLM provider is a scripted mock, so this runs
 // offline: `node examples/headless-run.mjs`
-import { MossAgent } from '../dist/core/agent/moss-agent.js';
-import { InMemorySessionStore } from '../dist/core/session/session.js';
+import { MossAgent } from '../dist/index.js';
+import { InMemorySessionStore } from '../dist/index.js';
 
 const provider = {
   id: 'scripted',

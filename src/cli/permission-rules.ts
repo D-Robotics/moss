@@ -3,4 +3,4 @@
  * the core layer so hosts and the approval policy can share it without
  * importing CLI modules. CLI callers keep this import path.
  */
-export * from '../core/agent/permission-rules.js';
+export * from '@rdk-moss/core/agent/permission-rules.js';

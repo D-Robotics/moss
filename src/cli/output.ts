@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { MossAgentEvent } from '../core/index.js';
+import type { MossAgentEvent } from '@rdk-moss/core';
 import { redactSensitiveData } from '@rdk-moss/foundation/safety/redact.js';
 import { sanitizeSecrets } from '@rdk-moss/foundation/safety/secret-sanitizer.js';
 import { createStreamingTextRedactor } from '@rdk-moss/foundation/safety/tool-output-redact.js';
@@ -7,12 +7,12 @@ import { ui } from './ui.js';
 import { diffLinesForApproval } from './approval-detail.js';
 import { DIFF_PREVIEW_LINES } from './diff-preview.js';
 import { summarizeVerificationResult } from '../tools/harness-tools.js';
-import { isExecLikeTool, isFileMutationTool } from '../core/tools/tool-classes.js';
+import { isExecLikeTool, isFileMutationTool } from '@rdk-moss/core/tools/tool-classes.js';
 import {
   extractCommandFailurePreview,
   extractCommandOutputPreview,
 } from '../tools/tool-helpers.js';
-import { subscribeBackgroundLifecycle } from '../core/tools/background-process-registry.js';
+import { subscribeBackgroundLifecycle } from '@rdk-moss/core/tools/background-process-registry.js';
 import {
   formatBackgroundCompletionNotice,
   formatBackgroundCompletionFlash,

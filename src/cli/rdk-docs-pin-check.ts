@@ -8,7 +8,7 @@ import {
   DEFAULT_RDK_DOCS_MCP_PACKAGE,
   rdkDocsPinDrift,
   rdkDocsPinnedNpmVersion,
-} from '../core/mcp/rdk-docs.js';
+} from '@rdk-moss/core/mcp/rdk-docs.js';
 
 const PACKAGE_NAME = 'rdk-docs-mcp';
 

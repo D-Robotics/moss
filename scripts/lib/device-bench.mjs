@@ -27,6 +27,7 @@ import {
   seedBoardFixture,
   startSimSsh,
 } from './device-bench-target.mjs';
+import { distResolve } from '../verify/lib/dist-resolve.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const DEVICE_TASK_DIR = path.join(repoRoot, 'bench', 'device-tasks');
@@ -343,13 +344,9 @@ export async function resolveBenchProvider(options = {}) {
 }
 
 async function loadEngine() {
-  const engineUrl = pathToFileURL(
-    path.join(repoRoot, 'dist', 'core', 'task', 'task-engine.js')
-  ).href;
-  const storeUrl = pathToFileURL(path.join(repoRoot, 'dist', 'core', 'task', 'task-store.js')).href;
-  const artifactsUrl = pathToFileURL(
-    path.join(repoRoot, 'dist', 'core', 'task-runtime', 'artifacts.js')
-  ).href;
+  const engineUrl = pathToFileURL(distResolve(repoRoot, 'core/task/task-engine.js')).href;
+  const storeUrl = pathToFileURL(distResolve(repoRoot, 'core/task/task-store.js')).href;
+  const artifactsUrl = pathToFileURL(distResolve(repoRoot, 'core/task-runtime/artifacts.js')).href;
   const engine = await import(engineUrl);
   const store = await import(storeUrl);
   const artifacts = await import(artifactsUrl);

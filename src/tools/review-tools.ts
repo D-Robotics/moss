@@ -20,9 +20,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
-import type { Tool, ToolContext } from '../core/tools/tool-types.js';
+import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { ensureMossRuntimeGitignore } from '@rdk-moss/foundation/utils/workspace-paths.js';
-import { listTaskRecords } from '../core/task-runtime/artifacts.js';
+import { listTaskRecords } from '@rdk-moss/core/task-runtime/artifacts.js';
 import type { TaskContract } from '@rdk-moss/contracts/task.js';
 import { runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import { runGit } from '@rdk-moss/foundation/utils/git-spawn.js';

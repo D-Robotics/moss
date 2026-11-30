@@ -17,7 +17,7 @@ import { pathToFileURL } from 'node:url';
 const root = path.resolve(import.meta.dirname, '../..');
 const builtin = await import(pathToFileURL(path.join(root, 'dist/tools/builtin.js')).href);
 const convert = await import(
-  pathToFileURL(path.join(root, 'dist/core/tools/message-convert.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/tools/message-convert.js')).href
 );
 const imageToolModule = await import(
   pathToFileURL(path.join(root, 'dist/tools/read-image-tool.js')).href

@@ -14,7 +14,7 @@ import {
   listFailures,
   listTaskEvents,
   listTaskStateSnapshots,
-} from '../core/task/task-store.js';
+} from '@rdk-moss/core/task/task-store.js';
 import { runTasksCommand } from './tasks-commands.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
 

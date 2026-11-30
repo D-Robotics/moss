@@ -6,7 +6,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadSkillSnapshot } from '../core/skills/skill-snapshot.js';
+import { loadSkillSnapshot } from '@rdk-moss/core/skills/skill-snapshot.js';
 import { isZhLocale } from './cli-locale.js';
 
 const SKILL_NAME_RE = /^[a-z0-9][a-z0-9._-]*$/i;
@@ -146,8 +146,8 @@ export async function loadSkillListData(
     renderSkillCatalog,
     skillCatalogBudgetForWindow,
     SKILL_CATALOG_DEFAULT_BUDGET_CHARS,
-  } = await import('../core/skills/skill-catalog.js');
-  const { loadSkillUsage } = await import('../core/skills/skill-usage.js');
+  } = await import('@rdk-moss/core/skills/skill-catalog.js');
+  const { loadSkillUsage } = await import('@rdk-moss/core/skills/skill-usage.js');
   const skills = loadSkillSnapshot({ workspaceDir, configDir }).skills;
   if (skills.length === 0) return null;
   const usage = loadSkillUsage(workspaceDir);
@@ -311,7 +311,7 @@ export async function runSkillCommand(argv: string[], ctx: SkillCommandContext):
       else err(renderSkillUsage(zh));
       return 2;
     }
-    const { readSkillManifest } = await import('../core/skills/skill-registry.js');
+    const { readSkillManifest } = await import('@rdk-moss/core/skills/skill-registry.js');
     const resolved = path.resolve(ctx.workspaceDir, target);
     let file =
       fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()
@@ -382,7 +382,7 @@ export async function runSkillCommand(argv: string[], ctx: SkillCommandContext):
       return 1;
     }
     if (validateJson) {
-      const { loadSkillEvals } = await import('../core/skills/skill-evals.js');
+      const { loadSkillEvals } = await import('@rdk-moss/core/skills/skill-evals.js');
       const evals = loadSkillEvals(skill.dir);
       emitValidateJson({
         ok: true,
@@ -424,7 +424,7 @@ export async function runSkillCommand(argv: string[], ctx: SkillCommandContext):
     );
     if (skill.allowedTools.length > 0)
       out(`${zh ? '声明工具' : 'declared tools'}: ${skill.allowedTools.join(' ')}`);
-    const { loadSkillEvals } = await import('../core/skills/skill-evals.js');
+    const { loadSkillEvals } = await import('@rdk-moss/core/skills/skill-evals.js');
     const evals = loadSkillEvals(skill.dir);
     if (evals.cases.length > 0) {
       const assertable = evals.cases.filter((entry) => entry.expectContains.length > 0).length;

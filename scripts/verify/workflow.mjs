@@ -14,9 +14,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { captureProcess } from './lib/proc.mjs';
+import { distResolve } from './lib/dist-resolve.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const dist = (relative) => pathToFileURL(path.join(root, 'dist', relative)).href;
+const dist = (relative) => pathToFileURL(distResolve(root, relative)).href;
 const planModule = await import(dist('core/workflow/workflow-plan.js'));
 const runnerModule = await import(dist('core/workflow/workflow-runner.js'));
 const cli = path.join(root, 'dist/cli.js');

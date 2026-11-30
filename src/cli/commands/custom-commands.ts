@@ -12,7 +12,7 @@ import {
   skillSkipReason,
   skillSlashName,
   type SkillSkipReason,
-} from '../../core/skills/skill-registry.js';
+} from '@rdk-moss/core/skills/skill-registry.js';
 import type { CommandSpec } from './registry.js';
 
 export function reservedBuiltinNames(): ReadonlySet<string> {

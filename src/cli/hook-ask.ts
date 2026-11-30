@@ -6,7 +6,10 @@
  * terminal cannot confirm, so it is treated as deny. Merge order across
  * hooks: deny > ask > allow.
  */
-import type { ToolApprovalDecision, ToolApprovalRequest } from '../core/agent/agent-hooks.js';
+import type {
+  ToolApprovalDecision,
+  ToolApprovalRequest,
+} from '@rdk-moss/core/agent/agent-hooks.js';
 import { isZhLocale } from './cli-locale.js';
 import { hookEventZhName } from './hook-event-names.js';
 
