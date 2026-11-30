@@ -677,6 +677,7 @@ export async function runCli(): Promise<void> {
     sessionKey: parsedArgs.sessionKey,
     useLast: parsedArgs.sessionLast || continueLatest,
     forkSource: parsedArgs.forkSource,
+    workspaceDir: workspace,
   });
   if (session.error) {
     console.error(`[session] ${session.error}`);

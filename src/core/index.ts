@@ -112,7 +112,15 @@ export type {
 export { lastMessageNeedsToolFollowUp, hasToolResultAfterLastAssistant } from './loop/index.js';
 
 export { InMemorySessionStore } from './session/index.js';
-export type { SessionStore, SessionMeta, SessionDeliverySnapshot } from './session/index.js';
+export type {
+  SessionStore,
+  SessionMeta,
+  SessionDeliverySnapshot,
+  SessionMessage,
+  SessionReplaceOptions,
+} from './session/index.js';
+export { forkSession, listSessionMessages } from './session/index.js';
+export type { ForkSessionInput } from './session/index.js';
 export { JsonlSessionStore } from './session/index.js';
 export type { JsonlSessionStoreConfig } from './session/index.js';
 export {

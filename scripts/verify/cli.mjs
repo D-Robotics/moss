@@ -89,6 +89,7 @@ import { stage as cliToolRulesStage } from './stages/cli-tool-rules.mjs';
 import { stage as addDirStage } from './stages/add-dir.mjs';
 import { stage as checkpointPersistStage } from './stages/checkpoint-persist.mjs';
 import { stage as rewindConversationStage } from './stages/rewind-conversation.mjs';
+import { stage as sessionForkStage } from './stages/session-fork.mjs';
 import { stage as loopLedgerStage } from './stages/loop-ledger.mjs';
 import { stage as goalPauseStage } from './stages/goal-pause.mjs';
 import { stage as goalRunsStage } from './stages/goal-runs.mjs';
@@ -210,6 +211,7 @@ const STAGES = new Map(
     addDirStage,
     checkpointPersistStage,
     rewindConversationStage,
+    sessionForkStage,
     loopLedgerStage,
     goalPauseStage,
     goalRunsStage,
@@ -334,6 +336,7 @@ const FAST_GATE = [
   'skill-catalog-usage',
   'tool-output-spill',
   'loop-command',
+  'session-fork',
   'loop-ledger',
   'mcp-protocol',
   'remember',

@@ -1,5 +1,13 @@
 export { InMemorySessionStore } from './session.js';
-export type { SessionStore, SessionMeta, SessionDeliverySnapshot } from './session.js';
+export type {
+  SessionStore,
+  SessionMeta,
+  SessionDeliverySnapshot,
+  SessionMessage,
+  SessionReplaceOptions,
+} from './session.js';
+export { forkSession, listSessionMessages } from './fork-session.js';
+export type { ForkSessionInput } from './fork-session.js';
 export { JsonlSessionStore } from './jsonl-session-store.js';
 export type { JsonlSessionStoreConfig } from './jsonl-session-store.js';
 export {

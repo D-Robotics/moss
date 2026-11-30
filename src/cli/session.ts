@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import * as readline from 'node:readline';
 import type { SessionMeta, SessionStore } from '../core/session/session.js';
+import { forkSession } from '../core/session/fork-session.js';
 
 export interface CliSessionResolution {
   sessionKey: string;
@@ -157,6 +158,7 @@ export async function resolveCliSession(options: {
   sessionKey?: string;
   useLast?: boolean;
   forkSource?: string;
+  workspaceDir?: string;
 }): Promise<CliSessionResolution> {
   if (options.command === 'chat') {
     return { sessionKey: options.sessionKey || createCliSessionKey(), forked: false };
@@ -202,10 +204,13 @@ export async function resolveCliSession(options: {
       notice: `No saved sessions found; starting empty fork: ${fallback}`,
     };
   }
-  const messages = await options.store.loadMessages(source.key);
-
   const forkKey = `cli-fork-${formatCliSessionTimestamp()}-${randomUUID().slice(0, 8)}`;
-  await options.store.replaceMessages(forkKey, messages);
+  await forkSession({
+    sessionStore: options.store,
+    sessionKey: source.key,
+    newSessionKey: forkKey,
+    ...(options.workspaceDir ? { workspaceDir: options.workspaceDir } : {}),
+  });
   return {
     sessionKey: forkKey,
     sourceSessionKey: source.key,

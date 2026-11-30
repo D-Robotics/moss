@@ -2,7 +2,12 @@ import { COMPACTION_SUMMARY_PREFIX } from '../../contracts/messages.js';
 import path from 'node:path';
 import os from 'node:os';
 import type { LLMMessage } from '../llm/llm-provider.js';
-import type { SessionStore } from '../session/session.js';
+import type { SessionMessage, SessionStore } from '../session/session.js';
+import {
+  forkSession as forkStoredSession,
+  listSessionMessages as listStoredSessionMessages,
+  type ForkSessionInput,
+} from '../session/fork-session.js';
 import type { Tool, ToolContext, ToolResult } from '../tools/tool-types.js';
 import { getRootLogger } from '../../logger.js';
 import { buildExperienceBlock, experienceEnabled } from '../experience/experience-library.js';
@@ -1439,6 +1444,27 @@ ${result.stderr ?? ''}`.trim();
       runVerify,
     });
     return { fixed: result.fixed, message: describeBestOfNOutcome(result) };
+  }
+
+  listSessionMessages(sessionKey: string): Promise<SessionMessage[]> {
+    return listStoredSessionMessages(this.config.sessionStore, sessionKey);
+  }
+
+  async forkSession(
+    input: Omit<ForkSessionInput, 'sessionStore' | 'workspaceDir'>
+  ): Promise<{ sessionKey: string }> {
+    this.assertOpen();
+    if (this.activeRunIds.get(input.sessionKey)?.size || this.resumingTools.has(input.sessionKey)) {
+      throw new MossError({
+        code: ErrorCode.EXECUTION_STATE_INVALID,
+        message: 'Stop the source run before forking',
+      });
+    }
+    return forkStoredSession({
+      ...input,
+      sessionStore: this.config.sessionStore,
+      ...(this.config.workspaceDir ? { workspaceDir: this.config.workspaceDir } : {}),
+    });
   }
 
   /** Stored LLM message count, used as the rollback point of a checkpoint. */

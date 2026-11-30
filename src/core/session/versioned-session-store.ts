@@ -17,7 +17,14 @@ import type {
 import { ErrorCode, MossError } from '../../errors.js';
 import type { LLMMessage } from '../llm/llm-provider.js';
 import { redactJsonLine } from './redact-json-line.js';
-import type { SessionMeta, SessionStore } from './session.js';
+import type {
+  SessionDeliverySnapshot,
+  SessionMeta,
+  SessionMessage,
+  SessionReplaceOptions,
+  SessionStore,
+} from './session.js';
+import { sessionMessageIdsForReplacement } from './session.js';
 import { SessionInbox, type SessionInboxEntry } from './session-inbox.js';
 import { loadSessionInbox } from './session-inbox-store.js';
 import {
@@ -104,6 +111,51 @@ function parse<T>(value: unknown): T {
 
 export function hashContextSources(messages: readonly ContextSourceMessage[]): string {
   return createHash('sha256').update(JSON.stringify(messages)).digest('hex');
+}
+
+function legacyOverlayMessageId(
+  key: string,
+  covered: number,
+  index: number,
+  message: LLMMessage
+): string {
+  const digest = createHash('sha256')
+    .update(JSON.stringify([key, covered, index, message]))
+    .digest('hex')
+    .slice(0, 16);
+  return `legacy-overlay-${index + 1}-${digest}`;
+}
+
+function readOverlay(
+  key: string,
+  covered: number,
+  body: unknown
+): { messages: LLMMessage[]; messageIds: string[] } {
+  const value = parse<unknown>(body);
+  const messages = Array.isArray(value)
+    ? (value as LLMMessage[])
+    : value &&
+        typeof value === 'object' &&
+        Array.isArray((value as { messages?: unknown }).messages)
+      ? (value as { messages: LLMMessage[] }).messages
+      : [];
+  const supplied =
+    !Array.isArray(value) && value && typeof value === 'object'
+      ? (value as { messageIds?: unknown }).messageIds
+      : undefined;
+  const valid =
+    Array.isArray(supplied) &&
+    supplied.length === messages.length &&
+    supplied.every((id) => typeof id === 'string' && id.trim()) &&
+    new Set(supplied).size === supplied.length;
+  return {
+    messages,
+    messageIds: messages.map((message, index) =>
+      valid && typeof supplied[index] === 'string'
+        ? supplied[index]
+        : legacyOverlayMessageId(key, covered, index, message)
+    ),
+  };
 }
 
 export class VersionedSessionStore implements SessionStore {
@@ -213,7 +265,9 @@ export class VersionedSessionStore implements SessionStore {
         return;
       this.create(key);
       this.db.prepare('UPDATE sessions SET imported=1 WHERE key=?').run(key);
-      for (const message of snapshot.messages) this.append(key, message, 'legacy');
+      snapshot.messages.forEach((message, index) =>
+        this.append(key, message, 'legacy', snapshot.messageIds?.[index])
+      );
       for (const id of snapshot.deliveryIds)
         this.db.prepare('INSERT INTO receipts VALUES(?,?)').run(key, id);
     });
@@ -384,27 +438,35 @@ export class VersionedSessionStore implements SessionStore {
     return (await this.loadDeliverySnapshot(key)).messages;
   }
 
-  async loadDeliverySnapshot(
-    key: string
-  ): Promise<{ messages: LLMMessage[]; deliveryIds: string[] }> {
+  async loadDeliverySnapshot(key: string): Promise<SessionDeliverySnapshot> {
     await this.adopt(key);
     return this.transaction(() => {
-      const overlay = this.db.prepare('SELECT covered,body FROM overlays WHERE session=?').get(key);
+      const row = this.db.prepare('SELECT covered,body FROM overlays WHERE session=?').get(key);
+      const overlay = row ? readOverlay(key, Number(row.covered), row.body) : undefined;
       const source = this.sourceRows(key);
+      const suffix = overlay
+        ? source.filter((sourceRow) => sourceRow.ordinal > Number(row!.covered))
+        : source;
       const messages = overlay
-        ? [
-            ...parse<LLMMessage[]>(overlay.body),
-            ...source
-              .filter((row) => row.ordinal > Number(overlay.covered))
-              .map((row) => row.message),
-          ]
-        : source.map((row) => row.message);
+        ? [...overlay.messages, ...suffix.map((sourceRow) => sourceRow.message)]
+        : source.map((sourceRow) => sourceRow.message);
+      const messageIds = overlay
+        ? [...overlay.messageIds, ...suffix.map((sourceRow) => sourceRow.id)]
+        : source.map((sourceRow) => sourceRow.id);
       const deliveryIds = this.db
         .prepare('SELECT id FROM receipts WHERE session=?')
         .all(key)
-        .map((row) => String(row.id));
-      return { messages, deliveryIds };
+        .map((receipt) => String(receipt.id));
+      return { messages, messageIds, deliveryIds };
     }, false);
+  }
+
+  async loadMessageEntries(key: string): Promise<SessionMessage[]> {
+    const snapshot = await this.loadDeliverySnapshot(key);
+    return snapshot.messages.map((message, index) => ({
+      id: snapshot.messageIds?.[index] ?? `message-${index + 1}`,
+      message,
+    }));
   }
 
   async appendMessage(
@@ -427,7 +489,7 @@ export class VersionedSessionStore implements SessionStore {
       this.create(key);
       if (!this.db.prepare('INSERT OR IGNORE INTO receipts VALUES(?,?)').run(key, id).changes)
         return false;
-      this.append(key, message, id.startsWith('tool-continuation:') ? 'tool' : 'user');
+      this.append(key, message, id.startsWith('tool-continuation:') ? 'tool' : 'user', id);
       return true;
     });
   }
@@ -513,17 +575,20 @@ export class VersionedSessionStore implements SessionStore {
   async replaceMessages(
     key: string,
     messages: LLMMessage[],
-    options?: { deliveryIds?: readonly string[] }
+    options?: SessionReplaceOptions
   ): Promise<void> {
+    const messageIds = sessionMessageIdsForReplacement(messages, options?.messageIds);
     await this.adopt(key);
     this.transaction(() => {
       this.create(key);
       if (this.lastOrdinal(key) === 0) {
-        for (const message of messages) this.append(key, message, 'legacy');
+        messages.forEach((message, index) =>
+          this.append(key, message, 'legacy', messageIds[index])
+        );
       }
       this.db
         .prepare('INSERT OR REPLACE INTO overlays VALUES(?,?,?)')
-        .run(key, this.lastOrdinal(key), redactJsonLine(messages));
+        .run(key, this.lastOrdinal(key), redactJsonLine({ messages, messageIds }));
       for (const id of options?.deliveryIds ?? [])
         this.db.prepare('INSERT OR IGNORE INTO receipts VALUES(?,?)').run(key, id);
     });

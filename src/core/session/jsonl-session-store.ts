@@ -2,7 +2,14 @@ import crypto from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import type { LLMMessage } from '../llm/llm-provider.js';
-import type { SessionStore, SessionMeta, SessionDeliverySnapshot } from './session.js';
+import type {
+  SessionStore,
+  SessionMeta,
+  SessionDeliverySnapshot,
+  SessionMessage,
+  SessionReplaceOptions,
+} from './session.js';
+import { sessionMessageIdsForReplacement } from './session.js';
 import { WriteChain } from '../../utils/write-chain.js';
 import { ensureMossRuntimeGitignore } from '../../utils/workspace-paths.js';
 import { ErrorCode, MossError } from '../../errors.js';
@@ -17,8 +24,20 @@ export interface JsonlSessionStoreConfig {
 }
 
 type JsonlSessionEntry =
-  | { type: 'message'; message: LLMMessage; deliveryId?: string; ts?: number }
-  | { type: 'state_replace'; messages: LLMMessage[]; deliveryIds?: string[]; ts?: number };
+  | {
+      type: 'message';
+      message: LLMMessage;
+      messageId?: string;
+      deliveryId?: string;
+      ts?: number;
+    }
+  | {
+      type: 'state_replace';
+      messages: LLMMessage[];
+      messageIds?: string[];
+      deliveryIds?: string[];
+      ts?: number;
+    };
 
 type DurableFileHandle = {
   writeFile: (data: string, encoding: BufferEncoding) => Promise<void>;
@@ -226,6 +245,30 @@ export async function rewriteJsonlFileDurably(
 // enqueue lives here; the store itself is instance-scoped.
 const sessionWriteChains = new WriteChain();
 
+function legacyMessageId(message: LLMMessage, index: number): string {
+  const digest = crypto
+    .createHash('sha256')
+    .update(JSON.stringify(message))
+    .digest('hex')
+    .slice(0, 16);
+  return `legacy-message-${index + 1}-${digest}`;
+}
+
+function validReplacementIds(
+  messages: LLMMessage[],
+  supplied: string[] | undefined
+): string[] | undefined {
+  if (
+    !supplied ||
+    supplied.length !== messages.length ||
+    supplied.some((id) => typeof id !== 'string' || !id.trim()) ||
+    new Set(supplied).size !== supplied.length
+  ) {
+    return undefined;
+  }
+  return [...supplied];
+}
+
 export class JsonlSessionStore implements SessionStore {
   private readonly dir: string;
   private readonly maxSessions: number;
@@ -348,11 +391,13 @@ export class JsonlSessionStore implements SessionStore {
 
   private replayMessagesFromContent(raw: string): {
     messages: LLMMessage[];
+    messageIds: string[];
     deliveryIds: Set<string>;
     malformedCount: number;
   } {
     const lines = raw.split('\n').filter((l) => l.trim());
     const messages: LLMMessage[] = [];
+    let messageIds: string[] = [];
     const deliveryIds = new Set<string>();
     let malformedCount = 0;
     for (const line of lines) {
@@ -360,8 +405,21 @@ export class JsonlSessionStore implements SessionStore {
         const entry = JSON.parse(line) as JsonlSessionEntry;
         if (entry.type === 'message' && entry.message) {
           messages.push(entry.message);
+          const proposed =
+            typeof entry.messageId === 'string' && entry.messageId.trim()
+              ? entry.messageId
+              : legacyMessageId(entry.message, messageIds.length);
+          messageIds.push(
+            messageIds.includes(proposed)
+              ? legacyMessageId(entry.message, messageIds.length)
+              : proposed
+          );
           if (typeof entry.deliveryId === 'string') deliveryIds.add(entry.deliveryId);
         } else if (entry.type === 'state_replace' && Array.isArray(entry.messages)) {
+          const replacementIds = validReplacementIds(entry.messages, entry.messageIds);
+          messageIds = entry.messages.map(
+            (message, index) => replacementIds?.[index] ?? legacyMessageId(message, index)
+          );
           messages.splice(0, messages.length, ...entry.messages);
           for (const id of entry.deliveryIds ?? []) {
             if (typeof id === 'string') deliveryIds.add(id);
@@ -371,7 +429,7 @@ export class JsonlSessionStore implements SessionStore {
         malformedCount++;
       }
     }
-    return { messages, deliveryIds, malformedCount };
+    return { messages, messageIds, deliveryIds, malformedCount };
   }
 
   async loadMessages(sessionKey: string): Promise<LLMMessage[]> {
@@ -380,14 +438,15 @@ export class JsonlSessionStore implements SessionStore {
 
   async loadDeliverySnapshot(sessionKey: string): Promise<SessionDeliverySnapshot> {
     const filePath = this.sessionPath(sessionKey);
-    let result: SessionDeliverySnapshot = { messages: [], deliveryIds: [] };
+    let result: SessionDeliverySnapshot = { messages: [], messageIds: [], deliveryIds: [] };
     await this.enqueueWrite(filePath, async () => {
       result = await this.withFileLock(filePath, async () => {
         const raw = await this.readRaw(filePath);
         this.observedContentVersions.set(filePath, this.contentVersion(raw));
         this.replacementConflicts.delete(filePath);
-        if (!raw) return { messages: [], deliveryIds: [] };
-        const { messages, deliveryIds, malformedCount } = this.replayMessagesFromContent(raw);
+        if (!raw) return { messages: [], messageIds: [], deliveryIds: [] };
+        const { messages, messageIds, deliveryIds, malformedCount } =
+          this.replayMessagesFromContent(raw);
         if (malformedCount > 0) {
           const pct =
             messages.length > 0
@@ -400,10 +459,18 @@ export class JsonlSessionStore implements SessionStore {
               `If the damage is severe, start a fresh session with \`moss\`.`
           );
         }
-        return { messages, deliveryIds: [...deliveryIds] };
+        return { messages, messageIds, deliveryIds: [...deliveryIds] };
       });
     });
     return result;
+  }
+
+  async loadMessageEntries(sessionKey: string): Promise<SessionMessage[]> {
+    const snapshot = await this.loadDeliverySnapshot(sessionKey);
+    return snapshot.messages.map((message, index) => ({
+      id: snapshot.messageIds?.[index] ?? legacyMessageId(message, index),
+      message,
+    }));
   }
 
   async appendMessage(sessionKey: string, message: LLMMessage): Promise<void> {
@@ -428,6 +495,7 @@ export class JsonlSessionStore implements SessionStore {
     const entry = JSON.stringify({
       type: 'message',
       message: JSON.parse(redactJsonLine(message)) as LLMMessage,
+      messageId: deliveryId ?? `message-${crypto.randomUUID()}`,
       deliveryId,
       ts: Date.now(),
     });
@@ -488,11 +556,12 @@ export class JsonlSessionStore implements SessionStore {
   async replaceMessages(
     sessionKey: string,
     messages: LLMMessage[],
-    options?: { deliveryIds?: readonly string[] }
+    options?: SessionReplaceOptions
   ): Promise<void> {
     if (options?.deliveryIds?.some((id) => typeof id !== 'string' || !id)) {
       throw new Error('Delivery snapshot contains an invalid deliveryId');
     }
+    const messageIds = sessionMessageIdsForReplacement(messages, options?.messageIds);
     const filePath = this.sessionPath(sessionKey);
     const mutate = async () => {
       let isNewSession = false;
@@ -530,6 +599,7 @@ export class JsonlSessionStore implements SessionStore {
             JSON.stringify({
               type: 'state_replace',
               messages: JSON.parse(redactJsonLine(messages)) as LLMMessage[],
+              messageIds,
               deliveryIds,
               ts: Date.now(),
             }) + '\n';
