@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 /**
- * Structural metrics for the source tree, plus a ratchet budget.
+ * Structural metrics for the first-party source tree, plus a ratchet budget.
  *
  * This is the measurement lever for the architecture cleanup: every cleanup
  * commit lowers a budget number, and any plain feature commit that worsens one
  * fails the `structure` verify stage. It reports only facts the source tree
- * proves: physical lines, file sizes, import reachability from the two entry
+ * proves: physical lines, file sizes, import reachability from the entry
  * points, how many distinct layers the core loop reaches into, and how many
  * compatibility shims remain.
+ *
+ * The tree is the root `src/` plus the `src/` of every workspace package. A split that only
+ * moves lines from one to the other changes no budget number, which is the
+ * point: the ratchet measures code, not where it lives.
  *
  *   node scripts/structure-metrics.mjs            # human summary + budget check
  *   node scripts/structure-metrics.mjs --json     # machine-readable report
@@ -18,7 +22,6 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 
 const root = path.resolve(import.meta.dirname, '..');
-const srcRoot = path.join(root, 'src');
 const budgetPath = path.join(root, 'scripts', 'structure-budget.json');
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
@@ -27,7 +30,28 @@ const args = new Set(process.argv.slice(2));
 const asJson = args.has('--json');
 const update = args.has('--update');
 
+const srcRoot = path.join(root, 'src');
 const ENTRIES = ['src/index.ts', 'src/cli.ts', 'src/cli-main.ts'];
+
+/** Every first-party TypeScript root: the package itself and its workspace packages. */
+function sourceRoots() {
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const roots = new Map([[manifest.name, srcRoot]]);
+  const packagesDir = path.join(root, 'packages');
+  if (fs.existsSync(packagesDir)) {
+    for (const entry of fs.readdirSync(packagesDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const manifestPath = path.join(packagesDir, entry.name, 'package.json');
+      if (!fs.existsSync(manifestPath)) continue;
+      roots.set(
+        JSON.parse(fs.readFileSync(manifestPath, 'utf8')).name,
+        path.join(packagesDir, entry.name, 'src')
+      );
+    }
+  }
+  return roots;
+}
+const packageSources = sourceRoots();
 /** Shims are re-export-only files; they are allowed but counted. */
 const SHIM_MAX_BODY_LINES = 6;
 /** Files larger than this are reported one by one. */
@@ -104,18 +128,32 @@ function bodyLineCount(file) {
   }).length;
 }
 
-function resolveSpecifier(fromFile, specifier) {
-  if (!specifier.startsWith('.')) return undefined;
-  const base = path.resolve(path.dirname(fromFile), specifier);
+function sourceFile(base) {
   const candidates = [];
   if (/\.(js|ts|tsx)$/.test(base)) {
     candidates.push(base.replace(/\.(js|tsx)$/, '.ts'), base.replace(/\.js$/, '.tsx'));
   }
   candidates.push(`${base}.ts`, `${base}.tsx`, path.join(base, 'index.ts'));
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+  return candidates.find(
+    (candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile()
+  );
+}
+
+/**
+ * The source file a specifier names, for the two forms first-party code uses:
+ * a relative path, or a workspace package by name (`@rdk-moss/core/agent/x.js`).
+ * Bare package names (`@rdk-moss/core`) resolve to the package's index.
+ */
+function resolveSpecifier(fromFile, specifier) {
+  if (specifier.startsWith('.')) {
+    return sourceFile(path.resolve(path.dirname(fromFile), specifier));
   }
-  return undefined;
+  const [scope, name, ...rest] = specifier.split('/');
+  const packageRoot = packageSources.get(`${scope}/${name}`);
+  if (!packageRoot) return undefined;
+  const base =
+    rest.length === 0 ? path.join(packageRoot, 'index') : path.join(packageRoot, ...rest);
+  return sourceFile(base);
 }
 
 function importedSpecifiers(file) {
@@ -136,22 +174,20 @@ function importedSpecifiers(file) {
   return [...specifiers];
 }
 
-const files = walk(srcRoot);
-const coreRoot = path.join(root, 'packages/core/src');
-const coreFiles = fs.existsSync(coreRoot) ? walk(coreRoot) : [];
-const analysisFiles = [...files, ...coreFiles];
-const fileSet = new Set(analysisFiles);
+const files = [...packageSources.values()].filter((dir) => fs.existsSync(dir)).flatMap(walk);
+const fileSet = new Set(files);
 const edges = new Map();
 const packageDeps = new Map();
 const importEdges = [];
-for (const file of analysisFiles) {
+for (const file of files) {
   const resolved = [];
   const external = new Set();
   for (const specifier of importedSpecifiers(file)) {
     if (specifier.startsWith('@rdk-moss/')) {
       external.add(specifier.split('/').slice(0, 2).join('/'));
-      continue;
     }
+    // A package import is an edge like any other, so reachability crosses
+    // package boundaries and a package file nothing reaches is dead code.
     const target = resolveSpecifier(file, specifier);
     if (!target || !fileSet.has(target)) continue;
     resolved.push(target);
@@ -161,7 +197,7 @@ for (const file of analysisFiles) {
   packageDeps.set(file, external);
 }
 
-// Reachability from the package-root SDK and the CLI entry.
+// Reachability from the package-root SDK and the CLI entry, across packages.
 const reached = new Set();
 const queue = [];
 for (const entry of ENTRIES) {
@@ -200,7 +236,7 @@ const shimFiles = files
   .filter((rel) => !ENTRY_MODULES.has(rel))
   .sort();
 
-// Coupling: distinct top-level src areas imported by the core loop.
+// Coupling: distinct areas and packages the core loop reaches into.
 const loopDir = path.join(root, 'packages/core/src/loop');
 const loopFiles = fs.existsSync(loopDir)
   ? walk(loopDir).filter((file) => file.endsWith('.ts'))
@@ -218,8 +254,7 @@ for (const file of loopFiles) {
       }
       continue;
     }
-    if (segments[1] !== 'core') loopTargets.add(segments[1]);
-    else if (segments.length > 2) loopTargets.add(`core/${segments[2]}`);
+    if (segments[0] === 'src' && segments.length > 1) loopTargets.add(segments[1]);
   }
   for (const pkg of packageDeps.get(file) ?? []) loopTargets.add(pkg);
 }
@@ -245,7 +280,7 @@ const report = {
 
 function budgetFrom(report) {
   return {
-    note: 'Ratchet only. Lower a number in the same commit that earns it; never raise one to pass a change.',
+    note: 'Ratchet over src/ and every packages/*/src. Lower a number in the same commit that earns it; never raise one to pass a change. Moving code between roots changes nothing.',
     srcFiles: report.srcFiles,
     totalLines: report.totalLines,
     importEdges: report.importEdges,
@@ -296,7 +331,9 @@ if (fs.existsSync(budgetPath)) {
 if (asJson) {
   console.log(JSON.stringify({ report, failures }, null, 2));
 } else {
-  console.log(`[structure] src files ${report.srcFiles}, lines ${report.totalLines}`);
+  console.log(
+    `[structure] sources ${report.srcFiles} files, ${report.totalLines} lines (src/ + packages/)`
+  );
   console.log(
     `[structure] largest file ${report.largestFile.path} (${report.largestFile.lines} lines); ${report.filesOverLarge.length} file(s) over ${LARGE_FILE_LINES} lines`
   );
