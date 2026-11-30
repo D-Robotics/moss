@@ -9,7 +9,7 @@ import type {
   ResolvedCliConfig,
   ResolvedGuardrailsConfig,
   ResolvedTextGuardrailConfig,
-} from './config.js';
+} from './config-types.js';
 import { errorMessage, throwMoss, ErrorCode } from '@rdk-moss/foundation/errors.js';
 
 interface CompiledPattern {

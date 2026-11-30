@@ -30,7 +30,7 @@ import {
   type HeadlessJsonWriter,
 } from './print.js';
 import { createCliSessionKey } from './session.js';
-import { loadCliConfigFile } from './config.js';
+import { loadCliConfigFile } from './config-file.js';
 import { hookEventZhName } from './hook-event-names.js';
 import { configuredBaseUrl, pricingOverridesFromConfig } from './model-pricing.js';
 import { sessionReasoningOption } from './thinking-level.js';

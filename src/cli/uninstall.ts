@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setupCopy } from './cli-locale.js';
-import { resolveConfigDir } from './config.js';
+import { resolveConfigDir } from './config-env.js';
 import { getPackageJsonPath } from './package-info.js';
 import { preferredLocale } from '@rdk-moss/foundation/utils/locale-preference.js';
 

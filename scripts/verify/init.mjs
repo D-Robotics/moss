@@ -136,7 +136,7 @@ try {
     assert.match(zh.stdout, /\/init\s+# 本命令的模型草稿版/);
 
     const registry = await import(
-      pathToFileURL(path.join(root, 'dist/cli/commands/registry.js')).href
+      pathToFileURL(path.join(root, 'dist/cli/commands/init-command.js')).href
     );
     const freshNode = await fixture('agents-fresh-node', {
       'package.json': JSON.stringify({ scripts: { test: 'vitest run', build: 'tsc' } }),

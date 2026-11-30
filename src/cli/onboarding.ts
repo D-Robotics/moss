@@ -4,15 +4,10 @@ import { loadSkillSnapshot } from '@rdk-moss/core/skills/skill-snapshot.js';
 import { countRememberedFacts } from './remember-command.js';
 import type { MossAgent } from '@rdk-moss/core';
 import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
-import {
-  auditResolvedCliConfig,
-  BASE_URL,
-  resolveCliConfig,
-  resolveConfigDir,
-  resolveConfigPath,
-  WORKSPACE,
-  type ResolvedCliConfig,
-} from './config.js';
+import { auditResolvedCliConfig } from './config-audit.js';
+import { BASE_URL, resolveCliConfig, WORKSPACE } from './config.js';
+import { resolveConfigDir, resolveConfigPath } from './config-env.js';
+import type { ResolvedCliConfig } from './config-types.js';
 import { formatInteractiveCommandSections } from './interactive-commands.js';
 import { hookEntryWarnings } from './hooks-view.js';
 import { resolveCliDetailMode, type CliDetailMode } from './output.js';

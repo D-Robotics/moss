@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { LLMProvider } from '@rdk-moss/ai/llm/llm-provider.js';
-import { resolveConfigDir } from './config.js';
+import { resolveConfigDir } from './config-env.js';
 
 export interface RealModelConfigView {
   baseUrl?: string;

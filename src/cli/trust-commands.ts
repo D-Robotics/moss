@@ -3,7 +3,8 @@
  * CliPhase.None: no project config load and no trust prompt.
  */
 import { isZhLocale } from './cli-locale.js';
-import { resolveConfigDir, safeProcessCwd } from './config.js';
+import { resolveConfigDir } from './config-env.js';
+import { safeProcessCwd } from './config.js';
 import { ExitCode } from './exit-codes.js';
 import { forgetFolderTrust, isFilesystemRoot, listTrustedFolders } from './folder-trust-store.js';
 import { chrome } from './tui/copy.js';

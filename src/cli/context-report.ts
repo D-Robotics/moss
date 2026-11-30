@@ -34,7 +34,8 @@ import { registerBuiltinTools } from '@rdk-moss/tools/builtin.js';
 import { createModelInfoTool } from './model-info-tool.js';
 import { buildAgentsMdLayer } from './project-instructions.js';
 import { buildAnswerLanguageLayer } from './cli-locale.js';
-import { CONSERVATIVE_DEFAULT_UNPROBED, resolveConfigDir } from './config.js';
+import { CONSERVATIVE_DEFAULT_UNPROBED } from './config-types.js';
+import { resolveConfigDir } from './config-env.js';
 import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
 
 export const FRESH_SESSION_USER_MESSAGE =

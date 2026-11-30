@@ -12,16 +12,16 @@ import { ModelCatalog } from './model-catalog-manager.js';
 import {
   runConfigShow,
   runConfigValidate,
-  runConfigInit,
   runConfigSet,
   runConfigUnset,
 } from './config-commands.js';
+import { runConfigInit } from './config-init.js';
 import { runSetupWizard } from './setup-wizard.js';
 import {
   offerSetupForInteractiveMissingConfig,
   printMissingConfigGuidance,
 } from './onboarding-hints.js';
-import type { ResolvedCliConfig, CliConfigOverrides } from './config.js';
+import type { ResolvedCliConfig, CliConfigOverrides } from './config-types.js';
 import { resolveCliSafetyMode, type CliSafetyMode } from './approval.js';
 
 export class CliServices {

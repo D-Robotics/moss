@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveConfigDir } from './config.js';
+import { resolveConfigDir } from './config-env.js';
 import { setupCopy } from './cli-locale.js';
 import {
   detectEnvCredentials,

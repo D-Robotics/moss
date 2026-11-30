@@ -24,7 +24,8 @@ import {
   type ModelChoiceList,
   type CustomModelConfigParseResult,
 } from './model-catalog.js';
-import type { CliProviderPreset, ResolvedCliConfig } from './config.js';
+import type { CliProviderPreset } from './config.js';
+import type { ResolvedCliConfig } from './config-types.js';
 
 export class ModelCatalog {
   // ── Model choices ────────────────────────────────────────────────────

@@ -13,37 +13,47 @@ import {
   resolveConfigDir,
   resolveConfigPath,
   resolveProjectConfigPath,
+  loadEnvFile,
+  loadEnvFromAncestors,
+} from './config-env.js';
+import {
   loadConfigFile,
   loadCliConfigFile,
   mergeConfigFiles,
   saveConfigFile,
   saveConfigFileAtPath,
+} from './config-file.js';
+import {
   resolveCliConfig,
   parseProviderPreset,
   normalizeProvider,
+  maybeEncryptApiKeyInConfig,
+  maybeDecryptApiKeyInConfig,
+  type CliProviderPreset,
+} from './config.js';
+import {
   normalizeConfigProfile,
   normalizeSafetyModeConfig,
   normalizeApprovalPolicyConfig,
   normalizeGuardrailsConfig,
   parseTrustedTools,
+} from './config-values.js';
+import {
   auditResolvedCliConfig,
   hasTrustedToolWildcard,
   isBroadTrustedToolPattern,
-  maybeEncryptApiKeyInConfig,
-  maybeDecryptApiKeyInConfig,
-  loadEnvFile,
-  loadEnvFromAncestors,
-  type ConfigFile,
-  type LoadedCliConfigFile,
-  type CliConfigOverrides,
-  type ResolvedCliConfig,
-  type CliProviderPreset,
-  type CliConfigProfile,
-  type CliSafetyModeConfig,
-  type ConfigApprovalPolicy,
-  type ResolvedGuardrailsConfig,
-  type CliConfigAuditWarning,
-} from './config.js';
+} from './config-audit.js';
+import type {
+  ConfigFile,
+  LoadedCliConfigFile,
+  CliConfigOverrides,
+  ResolvedCliConfig,
+  CliConfigProfile,
+  CliSafetyModeConfig,
+  ConfigApprovalPolicy,
+  ResolvedGuardrailsConfig,
+  CliConfigAuditWarning,
+} from './config-types.js';
 
 export class ConfigManager {
   private readonly env: NodeJS.ProcessEnv;

@@ -1,4 +1,4 @@
-import { resolveConfigPath } from './config.js';
+import { resolveConfigPath } from './config-env.js';
 import { REPL_COMMAND_SECTIONS } from './interactive-commands.js';
 import { formatVersionLine, getPackageVersion, readBuildStamp } from './package-info.js';
 import { isZhLocale } from './cli-locale.js';

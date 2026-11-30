@@ -11,13 +11,9 @@ import { getCliInteractionMode, setCliApprovalAsker } from './approval.js';
 import { noteKnownSecret } from '@rdk-moss/foundation/safety/known-secrets.js';
 import { wrapApprovalAsker } from './permission-request.js';
 import { handleCompactCommand } from './compact-command.js';
-import {
-  formatDiffRunFailure,
-  formatNotGitRepository,
-  runRegistryCommand,
-  unknownSlashCommandLines,
-  type ChecklistItem,
-} from './commands/registry.js';
+import { formatDiffRunFailure, formatNotGitRepository } from './commands/review-command.js';
+import { runRegistryCommand, unknownSlashCommandLines } from './commands/registry.js';
+import type { ChecklistItem } from './commands/command-types.js';
 import {
   isSlashCommandInput,
   slashHead,
@@ -771,7 +767,7 @@ export async function runInteractive(
 
     if (msg === '/rules' || msg.startsWith('/rules ')) {
       const { collectRuleRows, renderRulesUsage } = await import('./rules-commands.js');
-      const { resolveConfigDir } = await import('./config.js');
+      const { resolveConfigDir } = await import('./config-env.js');
       const rows = collectRuleRows({ workspaceDir: workspace, userDir: resolveConfigDir() });
       if (rows.length === 0) {
         console.error(renderRulesUsage(cliLocale() === 'zh'));

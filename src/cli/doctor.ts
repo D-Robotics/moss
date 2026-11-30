@@ -1,16 +1,12 @@
+import { envBeforeDotenv } from '@rdk-moss/foundation/utils/startup-env.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isRgAvailable } from '@rdk-moss/tools/search-tools.js';
-import {
-  auditResolvedCliConfig,
-  HOOK_EVENT_KEYS,
-  loadConfigFile,
-  resolveConfigDir,
-  envBeforeDotenv,
-  hasTrustedToolWildcard,
-  CONSERVATIVE_DEFAULT_UNPROBED,
-} from './config.js';
-import type { ResolvedCliConfig } from './config.js';
+import { auditResolvedCliConfig, hasTrustedToolWildcard } from './config-audit.js';
+import { HOOK_EVENT_KEYS, CONSERVATIVE_DEFAULT_UNPROBED } from './config-types.js';
+import { loadConfigFile } from './config-file.js';
+import { resolveConfigDir } from './config-env.js';
+import type { ResolvedCliConfig } from './config-types.js';
 import { deriveMaxOutputTokens } from './agent-runtime.js';
 import { humanTokens } from './session-format.js';
 import { MIN_NODE_MAJOR, MIN_NODE_MINOR, nodeVersionProblem } from './node-version-check.js';

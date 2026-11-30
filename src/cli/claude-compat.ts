@@ -7,7 +7,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOOK_EVENT_KEYS, type HookCommandConfig, type HooksConfig } from './config.js';
+import { HOOK_EVENT_KEYS, type HookCommandConfig, type HooksConfig } from './config-types.js';
 import { describeMcpFile, type McpFileBrief } from './mcp-config.js';
 
 const CLAUDE_TO_MOSS: Readonly<Record<string, readonly string[]>> = {

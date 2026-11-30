@@ -1,22 +1,14 @@
+import { envBeforeDotenv } from '@rdk-moss/foundation/utils/startup-env.js';
 import fs from 'node:fs';
 import * as readline from 'node:readline';
 import { stdin as input, stderr as output } from 'node:process';
 import { cleanGatewayUrl } from '@rdk-moss/ai/provider/api-v1-url.js';
 import { isZhLocale, setupCopy } from './cli-locale.js';
 import { WORKSPACE_WRITE_LIMIT_EN } from './workspace-write-copy.js';
-import {
-  envBeforeDotenv,
-  loadCliConfigFile,
-  loadConfigFile,
-  PROVIDER_PRESETS,
-  resolveCliConfig,
-  resolveConfigPath,
-  saveConfigFile,
-  type CliConfigOverrides,
-  type CliProviderPreset,
-  type ConfigFile,
-  type ResolvedCliConfig,
-} from './config.js';
+import { PROVIDER_PRESETS, resolveCliConfig, type CliProviderPreset } from './config.js';
+import { loadCliConfigFile, loadConfigFile, saveConfigFile } from './config-file.js';
+import { resolveConfigPath } from './config-env.js';
+import type { CliConfigOverrides, ConfigFile, ResolvedCliConfig } from './config-types.js';
 import { configSnapshotLines } from './config-snapshot.js';
 import {
   ENGLISH_UI_OFFER,

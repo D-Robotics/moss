@@ -13,7 +13,7 @@ import {
   skillSlashName,
   type SkillSkipReason,
 } from '@rdk-moss/core/skills/skill-registry.js';
-import type { CommandSpec } from './registry.js';
+import type { CommandSpec } from './command-types.js';
 
 export function reservedBuiltinNames(): ReadonlySet<string> {
   // The registry module pulls the whole slash-command implementation graph; the

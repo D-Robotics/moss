@@ -529,7 +529,7 @@ export const COMMANDS: Record<string, CommandConfig> = {
     handler: async (ctx) => {
       const { runSkillCommand } = await import('./skill-commands.js');
       const { ExitCode } = await import('./exit-codes.js');
-      const { resolveConfigDir } = await import('./config.js');
+      const { resolveConfigDir } = await import('./config-env.js');
       const workspace = ctx.workspace;
       if (!workspace) {
         console.error('[moss] skill could not resolve the workspace.');
@@ -652,7 +652,7 @@ export const COMMANDS: Record<string, CommandConfig> = {
     phase: CliPhase.WorkspaceReady,
     handler: async (ctx) => {
       const { runRulesCommand } = await import('./rules-commands.js');
-      const { resolveConfigDir } = await import('./config.js');
+      const { resolveConfigDir } = await import('./config-env.js');
       const { ExitCode } = await import('./exit-codes.js');
       const workspace = ctx.workspace;
       if (!workspace) {
@@ -725,7 +725,7 @@ export const COMMANDS: Record<string, CommandConfig> = {
     handler: async (ctx) => {
       const { runMcpCommand } = await import('./mcp-commands.js');
       const { ExitCode } = await import('./exit-codes.js');
-      const { resolveConfigDir } = await import('./config.js');
+      const { resolveConfigDir } = await import('./config-env.js');
       const workspace = ctx.workspace;
       if (!workspace) {
         console.error('[moss] mcp could not resolve the workspace.');
@@ -811,7 +811,7 @@ export const COMMANDS: Record<string, CommandConfig> = {
 
       if (subCmd === 'status') {
         if (ctx.argv.includes('--json')) {
-          const { renderAuthStatusJson } = await import('./config-commands.js');
+          const { renderAuthStatusJson } = await import('./config-serialize.js');
           console.log(renderAuthStatusJson(process.env, ctx.fallbackStartDir).trimEnd());
         } else {
           console.log(renderAuthStatus(undefined, process.env, ctx.fallbackStartDir));
@@ -842,15 +842,10 @@ export const COMMANDS: Record<string, CommandConfig> = {
     phase: CliPhase.ConfigOnly,
     description: 'Consult or edit moss config keys (see `moss config --help`)',
     handler: async (ctx) => {
-      const {
-        runConfigShow,
-        runConfigInit,
-        runConfigSet,
-        runConfigUnset,
-        runConfigValidate,
-        runConfigEnv,
-        renderConfigUsage,
-      } = await import('./config-commands.js');
+      const { runConfigShow, runConfigSet, runConfigUnset, runConfigValidate, runConfigEnv } =
+        await import('./config-commands.js');
+      const { runConfigInit } = await import('./config-init.js');
+      const { renderConfigUsage } = await import('./config-help.js');
       const { ExitCode } = await import('./exit-codes.js');
 
       const isConfigShow = (args: string[]) =>
@@ -915,7 +910,9 @@ export const COMMANDS: Record<string, CommandConfig> = {
       const { resolveCliDetailMode } = await import('./output.js');
       const { getPackageVersion } = await import('./package-info.js');
       const path = await import('node:path');
-      const config = ctx.resolvedConfig as import('./config.js').ResolvedCliConfig | undefined;
+      const config = ctx.resolvedConfig as
+        | import('./config-types.js').ResolvedCliConfig
+        | undefined;
       if (!config) {
         console.error('[moss] doctor could not resolve config.');
         return;

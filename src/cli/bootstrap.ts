@@ -8,15 +8,12 @@
  * `cli/runtime.ts` imports this module and receives parsed values, so a bad flag
  * still fails before any workspace or network work.
  */
+import { envBeforeDotenv } from '@rdk-moss/foundation/utils/startup-env.js';
 import { ErrorCode, errorMessage, MossError } from '@rdk-moss/foundation/errors.js';
 import { ExitCode } from './exit-codes.js';
-import {
-  commitProjectRoutingEnv,
-  envBeforeDotenv,
-  loadCliConfigFile,
-  resolveConfigDir,
-  type LoadedCliConfigFile,
-} from './config.js';
+import { commitProjectRoutingEnv, resolveConfigDir } from './config-env.js';
+import { loadCliConfigFile } from './config-file.js';
+import type { LoadedCliConfigFile } from './config-types.js';
 import { parseCliArgs } from './args.js';
 import { displayHelp, displayVersion } from './help.js';
 import { renderSubcommandHelp } from './subcommand-help.js';

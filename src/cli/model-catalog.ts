@@ -8,13 +8,8 @@ import { closestModelName } from './first-run.js';
 import { isZhLocale } from './cli-locale.js';
 import { readCachedRealModel } from './model-resolution.js';
 import { readPreferredModel } from './preferred-model-store.js';
-import {
-  normalizeProvider,
-  PROVIDER_PRESETS,
-  CONSERVATIVE_DEFAULT_UNPROBED,
-  type CliProviderPreset,
-  type ResolvedCliConfig,
-} from './config.js';
+import { normalizeProvider, PROVIDER_PRESETS, type CliProviderPreset } from './config.js';
+import { type ResolvedCliConfig, CONSERVATIVE_DEFAULT_UNPROBED } from './config-types.js';
 import { uiText } from './cli-locale.js';
 
 export interface ModelChoice {

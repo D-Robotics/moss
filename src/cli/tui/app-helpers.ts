@@ -22,7 +22,8 @@ import {
   CLI_APPROVAL_OPTIONS,
   type CliApprovalView,
 } from '../approval-view.js';
-import { resolveCliConfig, type ResolvedCliConfig } from '../config.js';
+import { resolveCliConfig } from '../config.js';
+import type { ResolvedCliConfig } from '../config-types.js';
 import type { CliInteractionMode } from '../interaction-mode.js';
 import { slashAliasHelpLines } from '../interactive-commands.js';
 import type { FirstRunSaved } from '../first-run.js';

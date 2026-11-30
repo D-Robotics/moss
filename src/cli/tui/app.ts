@@ -12,6 +12,7 @@
  * entry point must dynamically import it so headless/SDK paths never load UI
  * dependencies. Non-TTY or `--no-tty` sessions fall back to the readline REPL.
  */
+import { envBeforeDotenv } from '@rdk-moss/foundation/utils/startup-env.js';
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -94,14 +95,9 @@ import { resolveDefaultDeviceTarget } from '@rdk-moss/device/device-target.js';
 import { setCliApprovalAsker } from '../approval.js';
 import { formatPreviousSessionHint, renderWelcomeContextLines } from '../onboarding.js';
 import { wrapApprovalAsker, wrapApprovalViewAsker } from '../permission-request.js';
-import {
-  formatDiffRunFailure,
-  formatNotGitRepository,
-  runRegistryCommand,
-  unknownSlashCommandLines,
-  type CommandContext,
-  type CommandSurface,
-} from '../commands/registry.js';
+import { formatDiffRunFailure, formatNotGitRepository } from '../commands/review-command.js';
+import { runRegistryCommand, unknownSlashCommandLines } from '../commands/registry.js';
+import type { CommandContext, CommandSurface } from '../commands/command-types.js';
 import {
   isSlashCommandInput,
   loadCustomCommands,
@@ -196,7 +192,7 @@ import {
   detectComposerProjectKind,
   type ComposerProjectKind,
 } from '../composer-placeholder.js';
-import { envBeforeDotenv, loadCliConfigFile } from '../config.js';
+import { loadCliConfigFile } from '../config-file.js';
 import {
   configuredBaseUrl,
   formatCostEstimate,

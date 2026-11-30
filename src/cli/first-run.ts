@@ -2,14 +2,10 @@
  * Inline first-run setup. The view never carries a key. The host keeps the
  * secret and only sends it to the probe and to `saveUserModelConfig`.
  */
-import {
-  envBeforeDotenv,
-  loadConfigFile,
-  resolveConfigDir,
-  resolveConfigPath,
-  saveConfigFile,
-  type ConfigFile,
-} from './config.js';
+import { envBeforeDotenv } from '@rdk-moss/foundation/utils/startup-env.js';
+import { loadConfigFile, saveConfigFile } from './config-file.js';
+import { resolveConfigDir, resolveConfigPath } from './config-env.js';
+import type { ConfigFile } from './config-types.js';
 import { isZhLocale, setupCopy as copy } from './cli-locale.js';
 import {
   credentialById,

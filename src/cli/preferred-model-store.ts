@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveConfigDir } from './config.js';
+import { resolveConfigDir } from './config-env.js';
 
 const STORE_FILE = 'preferred-model.json';
 

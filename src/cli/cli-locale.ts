@@ -1,9 +1,6 @@
-import {
-  envBeforeDotenv,
-  loadConfigFile,
-  resolveConfigPath,
-  saveConfigFileAtPath,
-} from './config.js';
+import { envBeforeDotenv } from '@rdk-moss/foundation/utils/startup-env.js';
+import { loadConfigFile, saveConfigFileAtPath } from './config-file.js';
+import { resolveConfigPath } from './config-env.js';
 import {
   clearUiLanguage,
   effectiveUiLanguage,

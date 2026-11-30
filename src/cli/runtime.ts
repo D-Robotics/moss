@@ -25,6 +25,7 @@ const STARTUP_CONTEXT_PROBE_TIMEOUT_MS = 1_500;
  */
 // Moss Agent CLI main — see --help for usage, config, and environment variables.
 
+import { envBeforeDotenv } from '@rdk-moss/foundation/utils/startup-env.js';
 import {
   ensureKeepAliveDispatcherInstalled,
   hasProxyConfigured,
@@ -55,15 +56,12 @@ import { promptLayersDebugEnabled } from '@rdk-moss/core/prompt/index.js';
 import {
   CliConfigFileError,
   CliConfigWriteError,
-  envBeforeDotenv,
-  loadCliConfigFile,
-  loadEnvFromAncestors,
   resolveCliConfig,
-  resolveConfigDir,
   safeProcessCwd,
-  shouldShowFullDefaultNotice,
-  shouldShowUntrustedFolderNotice,
 } from './config.js';
+import { loadCliConfigFile } from './config-file.js';
+import { loadEnvFromAncestors, resolveConfigDir } from './config-env.js';
+import { shouldShowFullDefaultNotice, shouldShowUntrustedFolderNotice } from './config-notices.js';
 import { shouldOpenResumePicker } from './args.js';
 import { resolveAdditionalDirectories } from './add-dir.js';
 import {
@@ -157,7 +155,7 @@ import {
   loadAgentFiles,
 } from '@rdk-moss/core/subagent/agent-file-loader.js';
 
-import type { CommandContext as RegistryCommandContext } from './commands/registry.js';
+import type { CommandContext as RegistryCommandContext } from './commands/command-types.js';
 
 /** The slash-command graph is interactive-only; `-p` runs must not pay for it. */
 async function registryCommandModule() {

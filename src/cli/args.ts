@@ -5,9 +5,9 @@ import {
   normalizeSafetyModeConfig,
   parseConfigBoolean,
   parseTrustedTools,
-  safeProcessCwd,
-  type CliConfigOverrides,
-} from './config.js';
+} from './config-values.js';
+import { safeProcessCwd } from './config.js';
+import type { CliConfigOverrides } from './config-types.js';
 import type { CliInteractionMode, CliSafetyMode } from './approval.js';
 import { uiText } from './cli-locale.js';
 

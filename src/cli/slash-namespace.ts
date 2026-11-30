@@ -20,7 +20,7 @@ import {
   type SlashConflict,
   type SlashEntry,
 } from '@rdk-moss/core/capabilities/slash.js';
-import type { CommandSpec } from './commands/registry.js';
+import type { CommandSpec } from './commands/command-types.js';
 import type { SkillCommandRef } from './commands/custom-commands.js';
 
 export interface SlashNamespaceInput {

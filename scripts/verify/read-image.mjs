@@ -180,6 +180,9 @@ try {
   const configModule = await import(
     pathToFileURL(path.join(root, 'dist/cli/config-commands.js')).href
   );
+  const configSerialize = await import(
+    pathToFileURL(path.join(root, 'dist/cli/config-serialize.js')).href
+  );
   const cfgDir = await fs.mkdtemp(path.join(os.tmpdir(), 'moss-read-image-cfg-'));
   const cfgWorkspace = await fs.mkdtemp(path.join(os.tmpdir(), 'moss-read-image-ws-'));
   const savedEnv = process.env.MOSS_CONFIG_DIR;
@@ -191,7 +194,9 @@ try {
     configModule.runConfigSet(['agent.supportsImages', 'false'], cfgWorkspace);
     const written = JSON.parse(await fs.readFile(path.join(cfgDir, 'config.json'), 'utf8'));
     assert.equal(written.agent?.supportsImages, false, 'config set must persist the declaration');
-    const shown = JSON.parse(configModule.renderConfigJson(undefined, process.env, cfgWorkspace));
+    const shown = JSON.parse(
+      configSerialize.renderConfigJson(undefined, process.env, cfgWorkspace)
+    );
     assert.equal(shown.supportsImages, false);
     assert.equal(shown.supportsImagesSource, 'user');
     ok('`config set agent.supportsImages false` persists and shows up resolved');
@@ -209,7 +214,7 @@ try {
     const afterUnset = JSON.parse(await fs.readFile(path.join(cfgDir, 'config.json'), 'utf8'));
     assert.equal(afterUnset.agent?.supportsImages, undefined);
     const defaults = JSON.parse(
-      configModule.renderConfigJson(undefined, process.env, cfgWorkspace)
+      configSerialize.renderConfigJson(undefined, process.env, cfgWorkspace)
     );
     assert.equal(defaults.supportsImages, true);
     assert.equal(defaults.supportsImagesSource, 'default');

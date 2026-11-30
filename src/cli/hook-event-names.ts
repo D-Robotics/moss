@@ -1,4 +1,4 @@
-import type { HooksConfig } from './config.js';
+import type { HooksConfig } from './config-types.js';
 
 /**
  * O91: user-visible Chinese display names for Moss-format hook events.

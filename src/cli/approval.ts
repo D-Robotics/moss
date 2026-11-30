@@ -38,13 +38,10 @@ import { noteProtectedPathApproved } from '@rdk-moss/foundation/safety/protected
 import { recordDevicePolicyDecision } from './device-policy-log.js';
 import { deviceDestructivePrompt } from './device-safety-prompt.js';
 import { formatHeadlessBlockNotice, formatHeadlessBlockReason, isZhLocale } from './cli-locale.js';
-import {
-  normalizeSafetyModeConfig,
-  loadConfigFile,
-  saveConfigFile,
-  resolveConfigDir,
-  type ConfigApprovalPolicy,
-} from './config.js';
+import { normalizeSafetyModeConfig } from './config-values.js';
+import { loadConfigFile, saveConfigFile } from './config-file.js';
+import { resolveConfigDir } from './config-env.js';
+import type { ConfigApprovalPolicy } from './config-types.js';
 import { deriveEngineQuantas, type CliInteractionMode } from './interaction-mode.js';
 import {
   parsePermissionRuleSpec,

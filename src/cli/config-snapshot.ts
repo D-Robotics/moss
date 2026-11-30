@@ -3,7 +3,9 @@
  * /status --verbose, /permissions --verbose, `moss auth status` — prints its
  * fields from here, so values and sources cannot drift between views.
  */
-import { auditResolvedCliConfig, BASE_URL, type ResolvedCliConfig } from './config.js';
+import { auditResolvedCliConfig } from './config-audit.js';
+import { BASE_URL } from './config.js';
+import type { ResolvedCliConfig } from './config-types.js';
 import { buildApiV1Url } from '@rdk-moss/ai/provider/api-v1-url.js';
 import { isZhLocale, uiText } from './cli-locale.js';
 import { label } from './ui.js';

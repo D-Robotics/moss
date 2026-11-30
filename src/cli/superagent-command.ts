@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { CommandContext } from './command-dispatcher.js';
-import type { ResolvedCliConfig } from './config.js';
+import type { ResolvedCliConfig } from './config-types.js';
 import { superagentHelp } from './subcommand-help.js';
 import { createMossSuperagent } from '@rdk-moss/core/superagent/runtime.js';
 import { NativeMossWorker } from '@rdk-moss/core/superagent/worker.js';

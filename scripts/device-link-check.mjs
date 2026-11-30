@@ -14,7 +14,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadEnvFile } from '../dist/cli/config.js';
+import { loadEnvFile } from '../dist/cli/config-env.js';
 import {
   formatDeviceTarget,
   resolveDefaultDeviceTarget,

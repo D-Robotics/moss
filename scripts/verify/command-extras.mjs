@@ -39,9 +39,8 @@ const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'moss-command-extras-'))
 process.env.MOSS_CONFIG_DIR = configDir;
 
 const load = (file) => import(pathToFileURL(path.join(root, file)).href);
-const { runRegistryCommand, findRegistryCommand, changelogExcerpt } = await load(
-  'dist/cli/commands/registry.js'
-);
+const { runRegistryCommand, findRegistryCommand } = await load('dist/cli/commands/registry.js');
+const { changelogExcerpt } = await load('dist/cli/commands/diagnostic-commands.js');
 const { createSessionUsageAccumulator } = await load('dist/cli/session-usage.js');
 const {
   THINKING_CYCLE,

@@ -24,8 +24,8 @@ const procModule = await import(
 );
 const builtin = await import(pathToFileURL(path.join(root, 'packages/tools/dist/builtin.js')).href);
 const configModule = await import(pathToFileURL(path.join(root, 'dist/cli/config.js')).href);
-const configCommands = await import(
-  pathToFileURL(path.join(root, 'dist/cli/config-commands.js')).href
+const configSerialize = await import(
+  pathToFileURL(path.join(root, 'dist/cli/config-serialize.js')).href
 );
 
 const checks = [];
@@ -70,7 +70,7 @@ await check('config show surfaces the opt-in boundary (human + json)', async () 
   const human = renderAuthStatus(settings, {}, root, {}, '[config]');
   assert.match(human, /[Oo][Ss] [Ss]andbox|OS 沙箱/);
   assert.match(human, /full-access|完全访问/);
-  const json = JSON.parse(configCommands.renderConfigJson(settings, {}, root, {}));
+  const json = JSON.parse(configSerialize.renderConfigJson(settings, {}, root, {}));
   assert.equal(json.permissions.osSandbox, true);
   assert.equal(json.permissions.osSandboxSource, 'config');
 });

@@ -425,7 +425,7 @@ export async function renderSubcommandHelp(
     case 'auth':
       return authHelp(zh);
     case 'config': {
-      const { renderConfigHelp } = await import('./config-commands.js');
+      const { renderConfigHelp } = await import('./config-help.js');
       return renderConfigHelp(zh);
     }
     case 'doctor':

@@ -1,5 +1,5 @@
 /** CLI interaction modes shared by terminal and embedded hosts. */
-import type { CliSafetyModeConfig, ConfigApprovalPolicy } from './config.js';
+import type { CliSafetyModeConfig, ConfigApprovalPolicy } from './config-types.js';
 import type { ApprovalInteractionMode } from '@rdk-moss/core/agent/approval-policy.js';
 
 /**

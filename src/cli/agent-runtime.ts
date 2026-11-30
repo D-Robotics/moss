@@ -1,6 +1,6 @@
 import type { MossAgentConfig } from '@rdk-moss/core';
 import { resolveModelOutputBudget } from '@rdk-moss/core/loop/output-limit.js';
-import type { ResolvedCliConfig } from './config.js';
+import type { ResolvedCliConfig } from './config-types.js';
 
 /**
  * Default per-turn output cap for a model Moss does not have in the known

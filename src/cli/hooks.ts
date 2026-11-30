@@ -3,7 +3,7 @@ import type {
   ToolApprovalDecision,
 } from '@rdk-moss/core/agent/agent-hooks.js';
 import type { ToolCall, ToolResult } from '@rdk-moss/core/tools/tool-types.js';
-import type { HooksConfig, HookCommandConfig } from './config.js';
+import type { HooksConfig, HookCommandConfig } from './config-types.js';
 import {
   activeSkillHookEntries,
   claimSkillHookEntry,

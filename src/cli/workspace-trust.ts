@@ -13,6 +13,7 @@
  * trusted before. Other non-interactive commands still load project config so
  * automation that is not `-p` keeps working.
  */
+import { envBeforeDotenv } from '@rdk-moss/foundation/utils/startup-env.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isZhLocale } from './cli-locale.js';
@@ -33,16 +34,9 @@ import {
   describeClaudeMcp,
   readClaudeProjectHooks,
 } from './claude-compat.js';
-import {
-  HOOK_EVENT_KEYS,
-  envBeforeDotenv,
-  loadConfigFile,
-  mergeHooksConfig,
-  resolveProjectConfigPath,
-  startupHomeDir,
-  type HookCommandConfig,
-  type HooksConfig,
-} from './config.js';
+import { HOOK_EVENT_KEYS, type HookCommandConfig, type HooksConfig } from './config-types.js';
+import { loadConfigFile, mergeHooksConfig } from './config-file.js';
+import { resolveProjectConfigPath, startupHomeDir } from './config-env.js';
 import {
   loadAgentFiles,
   projectAgentDeclaresWriteTools,
