@@ -69,6 +69,8 @@ import { stage as toolPromptContributionsStage } from './stages/tool-prompt-cont
 import { stage as executionAdapterContractStage } from './stages/execution-adapter-contract.mjs';
 import { stage as approvalPolicyContractStage } from './stages/approval-policy-contract.mjs';
 import { stage as sessionTreeStage } from './stages/session-tree.mjs';
+import { stage as providerGatewayFallbacksStage } from './stages/provider-gateway-fallbacks.mjs';
+import { stage as providerErrorIdentityStage } from './stages/provider-error-identity.mjs';
 import { stage as imageBudgetStage } from './stages/image-budget.mjs';
 import { stage as taskLedgerRevealStage } from './stages/task-ledger-reveal.mjs';
 import { stage as hostDeferredToolsStage } from './stages/host-deferred-tools.mjs';
@@ -200,6 +202,8 @@ const STAGES = new Map(
     executionAdapterContractStage,
     approvalPolicyContractStage,
     sessionTreeStage,
+    providerGatewayFallbacksStage,
+    providerErrorIdentityStage,
     imageBudgetStage,
     taskLedgerRevealStage,
     hostDeferredToolsStage,
@@ -338,6 +342,8 @@ const FAST_GATE = [
   'execution-adapter-contract',
   'approval-policy-contract',
   'session-tree',
+  'provider-gateway-fallbacks',
+  'provider-error-identity',
   'image-budget',
   'task-ledger-reveal',
   'host-deferred-tools',

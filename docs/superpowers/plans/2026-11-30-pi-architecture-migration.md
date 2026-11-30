@@ -248,7 +248,7 @@ Keep the Moss skills implementation for this migration.
 
 ## M8: Final verification and audit
 
-- [x] Run every new behavior probe against `dist/`, then `npm run verify` on the complete head.
+- [x] Run every new behavior probe against `dist/`, then `npm run verify` on the complete head. The runnable matrix is `docs/superpowers/plans/2026-11-30-pi-migration-matrix.md`.
 - [x] Run `git diff --check`, `git grep` for every deleted module and symbol, and package-root import checks.
 - [x] Measure tracked source lines and production package size using the same commands as the baseline.
 - [x] Record verified, not verified, and inconclusive results separately. Do not turn an inconclusive result into a pass.
