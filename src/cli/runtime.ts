@@ -117,7 +117,7 @@ import {
   renderOneShotOnboardingHint,
 } from './onboarding-hints.js';
 import { MossAgent } from '@rdk-moss/core/agent/moss-agent.js';
-import { JsonlSessionStore } from '@rdk-moss/core/session/jsonl-session-store.js';
+import { createWorkspaceSessionStore } from './session-store.js';
 import { VersionedSessionStore } from '@rdk-moss/core/session/versioned-session-store.js';
 import {
   resolveContextEngine,
@@ -572,12 +572,12 @@ export async function runCli(): Promise<void> {
     env: process.env,
     versionedStoreExists: fs.existsSync(versionedContextPath),
   });
-  const createSessionStore = () => {
-    const legacy = new JsonlSessionStore({ dir: workspacePathMigration.paths.sessionsDir });
-    return contextEngine === 'versioned'
-      ? new VersionedSessionStore(versionedContextPath, legacy)
-      : legacy;
-  };
+  const createSessionStore = () =>
+    createWorkspaceSessionStore({
+      runtimeDir,
+      sessionsDir: workspacePathMigration.paths.sessionsDir,
+      engine: contextEngine,
+    });
   let earlySessionStore: ReturnType<typeof createSessionStore> | undefined;
   if (parsedArgs.command === 'resume' || parsedArgs.command === 'fork') {
     earlySessionStore = createSessionStore();

@@ -1,6 +1,7 @@
 // Command dispatcher with explicit initialization phases.
 // Replaces 22 if-else branches in main() with a declarative routing table.
 
+import type { WorkspacePathMigrationResult } from '@rdk-moss/foundation/utils/workspace-paths.js';
 import { isZhLocale, uiText } from './cli-locale.js';
 import {
   resumeUserText,
@@ -941,12 +942,19 @@ export const COMMANDS: Record<string, CommandConfig> = {
     phase: CliPhase.WorkspaceReady,
     description: 'Saved sessions: list/delete/search/export',
     handler: async (ctx) => {
-      const { JsonlSessionStore } = await import('@rdk-moss/core');
+      const { createWorkspaceSessionStore } = await import('./session-store.js');
       const { ExitCode } = await import('./exit-codes.js');
       const { errorMessage } = await import('@rdk-moss/foundation/errors.js');
 
-      const store = new JsonlSessionStore({
-        dir: (ctx.workspacePathMigration as any).paths.sessionsDir,
+      const paths = (ctx.workspacePathMigration as WorkspacePathMigrationResult | undefined)?.paths;
+      if (!paths) {
+        console.error('[sessions] No workspace to read sessions from.');
+        process.exitCode = ExitCode.USAGE;
+        return;
+      }
+      const store = createWorkspaceSessionStore({
+        runtimeDir: paths.runtimeDir,
+        sessionsDir: paths.sessionsDir,
       });
       const subCommand = ctx.commandArgs[0];
       // B277: the arg parser strips the global `--json`; read it from argv.

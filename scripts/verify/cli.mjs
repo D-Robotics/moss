@@ -28,6 +28,7 @@ import { formatDuration, isGithubActions, annotateError } from './lib/proc.mjs';
 import { stage as staticStage } from './stages/static.mjs';
 import { stage as structureStage } from './stages/structure.mjs';
 import { stage as loadOrderStage } from './stages/load-order.mjs';
+import { stage as sessionsEngineStage } from './stages/sessions-engine.mjs';
 import { stage as publishContractStage } from './stages/publish-contract.mjs';
 import { stage as buildStage } from './stages/build.mjs';
 import { stage as smokeStage } from './stages/smoke.mjs';
@@ -165,6 +166,7 @@ const STAGES = new Map(
   [
     structureStage,
     loadOrderStage,
+    sessionsEngineStage,
     publishContractStage,
     staticStage,
     buildStage,
@@ -309,6 +311,7 @@ const FAST_GATE = [
   'command-extras',
   'structure',
   'load-order',
+  'sessions-engine',
   'publish-contract',
   'static',
   'smoke',
