@@ -1,5 +1,6 @@
 /** CLI interaction modes shared by terminal and embedded hosts. */
 import type { CliSafetyModeConfig, ConfigApprovalPolicy } from './config.js';
+import type { ApprovalInteractionMode } from '../core/agent/approval-policy.js';
 
 /**
  * v0.26 four-state interaction mode (PRD 2026-10-08 W1):
@@ -7,7 +8,8 @@ import type { CliSafetyModeConfig, ConfigApprovalPolicy } from './config.js';
  * The mode is the FIRST axis of the permission engine — deriveEngineQuantas
  * derives safetyMode / approvalPolicy / deviceMutationPolicy from it.
  */
-export type CliInteractionMode = 'manual' | 'acceptEdits' | 'plan' | 'full';
+/** Canonical interaction mode axis lives in the core approval policy. */
+export type CliInteractionMode = ApprovalInteractionMode;
 
 /** Engine quantas derived from a mode (design §1.2 derivation table). */
 export interface EngineQuantas {

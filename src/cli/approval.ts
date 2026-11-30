@@ -1,11 +1,18 @@
-import * as path from 'node:path';
 import * as readline from 'node:readline';
-import micromatch from 'micromatch';
 import type { ToolApprovalDecision, ToolApprovalRequest } from '../core/agent/agent-hooks.js';
-import type { Tool, ToolSideEffectClass } from '../core/tools/tool-types.js';
-import { isCommandDangerous } from '../safety/channel-safety.js';
-import { shellCommandHasOpaqueWrite } from '../safety/shell-write-sandbox.js';
-import { classifyDeviceOperation, type DeviceRiskClassification } from '../safety/device-risk.js';
+import {
+  classifyApprovalDeviceCall,
+  decideToolApproval,
+  describeToolApproval,
+  hasAutoApproval,
+  inferRequestSideEffectClass,
+  isWorkspaceFileMutation,
+  isWorkspaceTrustEligible,
+  workspaceFileMutationTools,
+  workspaceTrustRoot,
+  type ApprovalSafetyMode,
+  type ToolApprovalPreview,
+} from '../core/agent/approval-policy.js';
 import {
   deviceIdsMatchTrustList,
   grantDeviceOperation,
@@ -15,7 +22,6 @@ import {
 import { assertSandboxPath } from '../safety/sandbox-paths.js';
 import { sanitizeSecrets } from '../safety/secret-sanitizer.js';
 import { findProtectedPathHits } from '../safety/protected-paths.js';
-import { commandHasExecCapableRead } from '../safety/exec-capable-read.js';
 import {
   mossConfigDirs,
   protectedGrantKey,
@@ -38,9 +44,7 @@ import {
 } from './config.js';
 import { deriveEngineQuantas, type CliInteractionMode } from './interaction-mode.js';
 import {
-  extractRuleOperand,
   parsePermissionRuleSpec,
-  resolvePermissionDecision,
   type PermissionRule,
   type PermissionRuleRegistry,
   type ResolvedPermissionRules,
@@ -62,7 +66,11 @@ export {
   type CliInteractionMode,
 } from './interaction-mode.js';
 
-export type CliSafetyMode = 'read-only' | 'workspace-write' | 'full-access';
+/** Canonical safety ceiling lives in the core approval policy. */
+export type CliSafetyMode = ApprovalSafetyMode;
+
+export { isAllowedDuringPlanMode } from '../core/agent/approval-policy.js';
+export { isReadonlyExecCommand } from '../safety/readonly-command.js';
 
 /**
  * Structured approval payload, so a UI does not have to re-parse the flattened
@@ -195,27 +203,8 @@ export type CliToolApprovalHook = ((
   setInteractionModeResolver(resolve: (() => CliInteractionMode) | null): () => void;
 };
 
-export interface CliToolApprovalPreview {
-  toolName: string;
-  sideEffect: ToolSideEffectClass;
-  safetyMode: CliSafetyMode;
-  inputPreview: string;
-  decisionContext: string;
-  requiresApproval: boolean;
-  trusted: boolean;
-  trustedPattern?: string;
-  denied: boolean;
-  deniedPattern?: string;
-  autoApproved: boolean;
-
-  boardAutoApproved: boolean;
-  /** True only for sandbox-enforced workspace file mutation tools. */
-  workspaceFileMutation: boolean;
-  /** True only when accept-edits may approve this exact operation class. */
-  acceptEditsEligible: boolean;
-  /** Hard block reason that no trust or auto-approval mode may bypass. */
-  hardBlockReason?: string;
-}
+/** Structured approval payload the prompts and host UIs render. */
+export type CliToolApprovalPreview = ToolApprovalPreview;
 
 export function setCliApprovalAsker(asker: AskUser | null): void {
   interactiveAsker = asker;
@@ -265,343 +254,6 @@ function isApprovalPrintMode(options: CliToolApprovalOptions): boolean {
   return options.printMode === true || argvRequestsPrintMode();
 }
 
-function inferSideEffectClass(tool: Tool): ToolSideEffectClass {
-  const explicit = tool.metadata?.sideEffectClass;
-  if (explicit) return explicit;
-  // A name is not a safety declaration. Even apparently read-only verbs can
-  // hide mutations (for example `get_and_delete` or `search_and_send`).
-  return 'local_write';
-}
-
-function tokenizeReadonlyShellCommand(command: string): string[] | undefined {
-  const trimmed = command.trim();
-  if (!trimmed) return undefined;
-
-  const tokens: string[] = [];
-  let token = '';
-  let quote: '"' | "'" | null = null;
-  let escaping = false;
-
-  for (const char of trimmed) {
-    if (escaping) {
-      token += char;
-      escaping = false;
-      continue;
-    }
-
-    if (char === '\\') {
-      escaping = true;
-      continue;
-    }
-
-    if (char === '$') return undefined;
-
-    if (quote) {
-      if (char === quote) {
-        quote = null;
-      } else {
-        token += char;
-      }
-      continue;
-    }
-
-    if (char === '"' || char === "'") {
-      quote = char;
-      continue;
-    }
-
-    if (
-      char === ';' ||
-      char === '&' ||
-      char === '|' ||
-      char === '<' ||
-      char === '>' ||
-      char === '`'
-    ) {
-      return undefined;
-    }
-
-    if (/\s/.test(char)) {
-      if (token) {
-        tokens.push(token);
-        token = '';
-      }
-      continue;
-    }
-
-    token += char;
-  }
-
-  if (escaping || quote) return undefined;
-  if (token) tokens.push(token);
-  return tokens.length > 0 ? tokens : undefined;
-}
-
-function hasUnsafePathArgument(tokens: readonly string[]): boolean {
-  return tokens.some((token) => {
-    if (!token || token === '--') return false;
-    const normalized = token.replace(/\\/g, '/');
-    if (/^[A-Za-z]:\//.test(normalized)) return true;
-    if (normalized.startsWith('/') || normalized.startsWith('~')) return true;
-    if (normalized === '..' || normalized.startsWith('../') || normalized.includes('/../'))
-      return true;
-    if (token.startsWith('-')) {
-      return /=(?:\/|~|[A-Za-z]:[\\/])/.test(token) || token.includes('../');
-    }
-    return false;
-  });
-}
-
-function isReadonlyTail(tokens: readonly string[]): boolean {
-  return !tokens.some(
-    (token) => token === '-f' || token === '--follow' || token.startsWith('--follow=')
-  );
-}
-
-function isReadonlySed(tokens: readonly string[]): boolean {
-  if (
-    tokens.some(
-      (token) =>
-        token === '-i' ||
-        token.startsWith('-i') ||
-        token === '--in-place' ||
-        token.startsWith('--in-place=')
-    )
-  )
-    return false;
-
-  return true;
-}
-
-function isReadonlyFind(tokens: readonly string[]): boolean {
-  const mutatingPredicates = new Set(['-delete', '-exec', '-execdir', '-ok', '-okdir']);
-  return tokens.every((token) => !mutatingPredicates.has(token));
-}
-
-function isReadonlyGit(tokens: readonly string[]): boolean {
-  const subcommand = tokens[1];
-  if (!subcommand) return false;
-  if (subcommand === 'branch') {
-    const mutatingOptions = new Set([
-      '-d',
-      '-D',
-      '-m',
-      '-M',
-      '-c',
-      '-C',
-      '--delete',
-      '--move',
-      '--copy',
-      '--set-upstream-to',
-      '--unset-upstream',
-    ]);
-    return tokens.slice(2).every((token) => token.startsWith('-') && !mutatingOptions.has(token));
-  }
-  if (subcommand === 'remote') {
-    return tokens.length === 2 || (tokens.length === 3 && tokens[2] === '-v');
-  }
-  return new Set([
-    'status',
-    'diff',
-    'log',
-    'show',
-    'rev-parse',
-    'ls-files',
-    'grep',
-    'blame',
-    'describe',
-  ]).has(subcommand);
-}
-
-/**
- * Split `a && b`, `a || b`, `a; b`, `a | b` outside quotes. Returns undefined
- * for anything the readonly fast path must not reason about: absolutes,
- * redirects, substitutions, backslashes, background `&`, newlines.
- */
-function splitReadonlyCompound(command: string): string[] | undefined {
-  const parts: string[] = [];
-  let current = '';
-  let quote: '"' | "'" | null = null;
-  let index = 0;
-  while (index < command.length) {
-    const char = command[index]!;
-    if (quote) {
-      current += char;
-      if (char === quote) quote = null;
-      index += 1;
-      continue;
-    }
-    if (char === '"' || char === "'") {
-      quote = char;
-      current += char;
-      index += 1;
-      continue;
-    }
-    if (char === '$' || char === '`' || char === '<' || char === '>' || char === '\\') {
-      return undefined;
-    }
-    if (char === '&') {
-      if (command[index + 1] === '&') {
-        parts.push(current);
-        current = '';
-        index += 2;
-        continue;
-      }
-      return undefined;
-    }
-    if (char === '|') {
-      parts.push(current);
-      current = '';
-      index += command[index + 1] === '|' ? 2 : 1;
-      continue;
-    }
-    if (char === ';' || char === '\n') {
-      if (char === '\n') return undefined;
-      parts.push(current);
-      current = '';
-      index += 1;
-      continue;
-    }
-    current += char;
-    index += 1;
-  }
-  if (quote) return undefined;
-  parts.push(current);
-  const trimmed = parts.map((part) => part.trim()).filter(Boolean);
-  return trimmed.length > 1 ? trimmed : undefined;
-}
-
-export function isReadonlyExecCommand(command: unknown): boolean {
-  if (typeof command !== 'string') return false;
-  if (isCommandDangerous(command).blocked) return false;
-  // iex / -EncodedCommand / nested pwsh -c hide their writes. Same as python -c:
-  // not a readonly command, so the approval layer has to confirm them.
-  if (shellCommandHasOpaqueWrite(command)) return false;
-  // O152: `rg --pre`, `git -c`, `GIT_EXTERNAL_DIFF=… git diff`, find -exec, …
-  // run a program the model chose. Never treat them as readonly (that would
-  // skip the protected-path gate entirely).
-  if (commandHasExecCapableRead(command)) return false;
-  // `ls -l x && cat x` / `git status | head` are read-only as a whole. Manual
-  // mode used to prompt for the whole compound line because the tokenizer
-  // rejects operators; parse the pipeline/chain and require every segment.
-  const compound = splitReadonlyCompound(command);
-  if (compound) return compound.every((part) => isReadonlyExecCommand(part));
-  const tokens = tokenizeReadonlyShellCommand(command);
-  if (!tokens) return false;
-  const commandName = tokens[0];
-  if (!commandName || commandName.includes('/') || commandName.includes('\\')) return false;
-  if (hasUnsafePathArgument(tokens.slice(1))) return false;
-
-  if (commandName === 'git') return isReadonlyGit(tokens);
-  if (commandName === 'tail') return isReadonlyTail(tokens);
-  if (commandName === 'sed') return isReadonlySed(tokens);
-  if (commandName === 'find') return isReadonlyFind(tokens);
-
-  return new Set([
-    'pwd',
-    'ls',
-    'tree',
-    'cat',
-    'head',
-    'wc',
-    'stat',
-    'file',
-    'du',
-    'rg',
-    'grep',
-  ]).has(commandName);
-}
-
-function inferRequestSideEffectClass(request: ToolApprovalRequest): ToolSideEffectClass {
-  const sideEffect = inferSideEffectClass(request.tool);
-  if (
-    request.tool.name === 'exec' &&
-    sideEffect === 'local_write' &&
-    isReadonlyExecCommand(request.input.command)
-  ) {
-    return 'readonly';
-  }
-  return sideEffect;
-}
-
-function isBoardScopedSideEffect(sideEffect: ToolSideEffectClass): boolean {
-  return sideEffect === 'device_mutation' || sideEffect === 'local_write';
-}
-
-/**
- * Plan mode always permits reads, always denies device mutation, and requires
- * metadata.planMode === 'allow' for other planning helpers. This class-level
- * deny keeps accidental device_mutation + allow metadata fail-closed.
- */
-export function isAllowedDuringPlanMode(tool: Tool, sideEffect: ToolSideEffectClass): boolean {
-  if (sideEffect === 'device_mutation') return false;
-  if (sideEffect === 'readonly') return true;
-  return tool.metadata?.planMode === 'allow';
-}
-
-function isAllowedInMode(
-  mode: CliSafetyMode,
-  sideEffect: ToolSideEffectClass,
-  boardMode = false
-): boolean {
-  if (sideEffect === 'readonly') return true;
-  if (mode === 'read-only') return false;
-
-  if (boardMode && isBoardScopedSideEffect(sideEffect)) return true;
-  if (mode === 'workspace-write') {
-    return (
-      sideEffect === 'local_write' ||
-      sideEffect === 'memory_write' ||
-      sideEffect === 'runtime_state' ||
-      sideEffect === 'subagent' ||
-      sideEffect === 'external_message' ||
-      sideEffect === 'device_mutation'
-    );
-  }
-  return true;
-}
-
-/**
- * Determine if a tool requires user approval before execution.
- *
- * Special case: the 'exec' tool is approved without confirmation if its inferred
- * side effect is 'readonly' (e.g., 'exec ls', 'exec cat file.txt'). Commands with
- * side effects (e.g., 'exec rm') will require approval if side effect is not readonly.
- * See inferRequestSideEffectClass() for side effect detection logic.
- *
- * Exception: if tool metadata explicitly sets requiresApproval, that takes precedence.
- */
-function needsApproval(request: ToolApprovalRequest, sideEffect: ToolSideEffectClass): boolean {
-  if (request.tool.metadata?.requiresApproval !== undefined)
-    return request.tool.metadata.requiresApproval;
-  // Special case: 'exec' with detected readonly side effect doesn't need approval
-  if (request.tool.name === 'exec' && sideEffect === 'readonly') return false;
-  // Task OS M5: runtime_state is moss's own bookkeeping (.moss/ jsonl, task
-  // contracts, evidence, todos) — an implementation detail, never a
-  // user-visible mutation. Gating it on approval (which headless runs cannot
-  // grant) breaks the task journey at step one; dangerous classes below
-  // (local_write, device_mutation, external_message) still require approval.
-  if (sideEffect === 'runtime_state') return false;
-  return (
-    sideEffect !== 'readonly' || request.tool.metadata?.planMode === 'requires_user_confirmation'
-  );
-}
-
-function workspaceTrustRoot(workspaceDir: string | undefined): string {
-  return path.resolve(workspaceDir || process.cwd());
-}
-
-const WORKSPACE_FILE_MUTATION_TOOLS = new Set([
-  'write_file',
-  'edit_file',
-  'apply_patch',
-  'move_file',
-]);
-
-function isWorkspaceFileMutation(toolName: string, sideEffect: ToolSideEffectClass): boolean {
-  return sideEffect === 'local_write' && WORKSPACE_FILE_MUTATION_TOOLS.has(toolName);
-}
-
 function workspaceMutationPaths(toolName: string, input: Record<string, unknown>): string[] {
   if (toolName === 'move_file') {
     return [input.source, input.destination].filter(
@@ -617,18 +269,19 @@ function workspaceMutationPaths(toolName: string, input: Record<string, unknown>
 }
 
 async function workspaceMutationBlockReason(
-  preview: CliToolApprovalPreview,
+  toolName: string,
+  workspaceFileMutation: boolean,
   input: Record<string, unknown>,
   workspaceDir: string | undefined,
   additionalDirectories?: readonly string[]
 ): Promise<string | undefined> {
-  if (!preview.workspaceFileMutation) return undefined;
+  if (!workspaceFileMutation) return undefined;
   const root = workspaceDir || process.cwd();
   const extraRoots =
     additionalDirectories && additionalDirectories.length > 0
       ? [...additionalDirectories]
       : undefined;
-  for (const filePath of workspaceMutationPaths(preview.toolName, input)) {
+  for (const filePath of workspaceMutationPaths(toolName, input)) {
     try {
       await assertSandboxPath({ filePath, cwd: root, root, ...(extraRoots ? { extraRoots } : {}) });
     } catch (err) {
@@ -636,17 +289,6 @@ async function workspaceMutationBlockReason(
     }
   }
   return undefined;
-}
-
-function isWorkspaceTrustEligible(
-  preview: Pick<CliToolApprovalPreview, 'workspaceFileMutation'>
-): boolean {
-  return preview.workspaceFileMutation;
-}
-
-function previewInput(input: Record<string, unknown>): string {
-  const raw = sanitizeSecrets(JSON.stringify(input, null, 2));
-  return raw.length > 1200 ? `${raw.slice(0, 1200)}\n... [truncated ${raw.length} chars]` : raw;
 }
 
 function stripPromptControlChars(value: string): string {
@@ -1004,101 +646,19 @@ export function describeApprovalDialog(
   };
 }
 
-function hasAutoApproval(env: NodeJS.ProcessEnv, options: CliToolApprovalOptions): boolean {
-  return (
-    options.approvalPolicy === 'never' ||
-    env.MOSS_CLI_AUTO_APPROVE === '1' ||
-    env.MOSS_AUTO_APPROVE === '1'
-  );
-}
-
-function findConfiguredToolPattern(
-  toolName: string,
-  patterns: readonly string[]
-): string | undefined {
-  return patterns.find(
-    (pattern) =>
-      pattern === toolName ||
-      micromatch.isMatch(toolName, pattern, {
-        contains: false,
-        dot: true,
-        nocase: false,
-        noextglob: true,
-        nonegate: true,
-      })
-  );
-}
-
+/** Pure decision preview; the policy module owns the table. */
 export function describeCliToolApproval(
   request: ToolApprovalRequest,
   mode: CliSafetyMode,
   env: NodeJS.ProcessEnv = process.env,
   options: CliToolApprovalOptions = {}
 ): CliToolApprovalPreview {
-  const sideEffect = inferRequestSideEffectClass(request);
-  const deniedPattern = findConfiguredToolPattern(request.tool.name, options.deniedTools ?? []);
-  const trustedPattern = findConfiguredToolPattern(request.tool.name, options.trustedTools ?? []);
-  const denied = deniedPattern !== undefined;
-  const trusted = trustedPattern !== undefined;
-  const autoApprovalConfigured = hasAutoApproval(env, options);
-  const boardMode = options.boardMode?.() === true;
-  const allowedBySafety = isAllowedInMode(mode, sideEffect, boardMode);
-  const requiresApproval = needsApproval(request, sideEffect);
-  const workspaceFileMutation = isWorkspaceFileMutation(request.tool.name, sideEffect);
-  const acceptEditsEligible = workspaceFileMutation;
-  const command =
-    request.tool.name === 'exec' && typeof request.input.command === 'string'
-      ? request.input.command
-      : undefined;
-  const dangerousCommand = command ? isCommandDangerous(command) : undefined;
-  const hardBlockReason = dangerousCommand?.blocked
-    ? `Blocked dangerous command: ${sanitizeSecrets(dangerousCommand.reason || 'command violates the destructive-command safety policy')}`
-    : undefined;
-  const autoApproved =
-    !hardBlockReason && !denied && allowedBySafety && requiresApproval && autoApprovalConfigured;
-
-  const boardAutoApproved =
-    !hardBlockReason &&
-    boardMode &&
-    !denied &&
-    allowedBySafety &&
-    requiresApproval &&
-    isBoardScopedSideEffect(sideEffect);
-  let decisionContext = 'readonly tool; approval is not required';
-
-  if (denied) {
-    decisionContext = `Blocked by configured deniedTools (${deniedPattern}) — remove that entry from permissions.deniedTools (or its deny rule) to allow this tool; /permissions lists the active rules.`;
-  } else if (hardBlockReason) {
-    decisionContext = hardBlockReason;
-  } else if (!allowedBySafety) {
-    decisionContext = `Blocked by ${mode} safety mode. Relaunch with --full-access to allow this tool.`;
-  } else if (requiresApproval && trusted) {
-    decisionContext = `Trusted by configured trustedTools (${trustedPattern}). Auto-approving.`;
-  } else if (requiresApproval && boardAutoApproved) {
-    decisionContext = 'Auto-approved by board mode (/connect) after safety checks.';
-  } else if (requiresApproval && autoApproved) {
-    decisionContext = 'Auto-approved by approval policy after safety checks.';
-  } else if (requiresApproval) {
-    decisionContext = `Approval required by ${mode} safety mode. This tool has ${sideEffect} side effects.`;
-  }
-
-  return {
-    toolName: request.tool.name,
-    sideEffect,
-    safetyMode: mode,
-    inputPreview: previewInput(request.input),
-    decisionContext,
-    requiresApproval,
-    trusted,
-    trustedPattern,
-    denied,
-    deniedPattern,
-    autoApproved,
-    boardAutoApproved,
-    workspaceFileMutation,
-    acceptEditsEligible,
-    ...(hardBlockReason ? { hardBlockReason } : {}),
-  };
+  return describeToolApproval(request, mode, env, {
+    ...(options.approvalPolicy ? { approvalPolicy: options.approvalPolicy } : {}),
+    ...(options.trustedTools ? { trustedTools: options.trustedTools } : {}),
+    ...(options.deniedTools ? { deniedTools: options.deniedTools } : {}),
+    boardMode: options.boardMode?.() === true,
+  });
 }
 
 async function defaultAskUser(question: string, abortSignal?: AbortSignal): Promise<string> {
@@ -1134,7 +694,7 @@ async function defaultAskUser(question: string, abortSignal?: AbortSignal): Prom
 function persistAllowRule(preview: CliToolApprovalPreview, toolName: string): void {
   try {
     const granted = isWorkspaceTrustEligible(preview)
-      ? [...WORKSPACE_FILE_MUTATION_TOOLS]
+      ? [...workspaceFileMutationTools()]
       : [toolName];
     const current = loadConfigFile();
     const permissions = current.permissions ?? {};
@@ -1145,14 +705,6 @@ function persistAllowRule(preview: CliToolApprovalPreview, toolName: string): vo
   } catch {
     /* a failed save only costs re-asking next session */
   }
-}
-
-function stringField(input: Record<string, unknown>, ...keys: string[]): string | undefined {
-  for (const key of keys) {
-    const value = input[key];
-    if (typeof value === 'string') return value;
-  }
-  return undefined;
 }
 
 function deviceTrustKeys(
@@ -1166,24 +718,6 @@ function deviceTrustKeys(
         .filter((value) => value.length > 0)
     ),
   ];
-}
-
-function classifyHookDeviceCall(
-  toolName: string,
-  sideEffect: string,
-  input: Record<string, unknown>,
-  remoteUser?: string
-): DeviceRiskClassification | null {
-  return classifyDeviceOperation({
-    toolName,
-    sideEffect,
-    command: stringField(input, 'command'),
-    path: stringField(input, 'path'),
-    remotePath: stringField(input, 'remote_path', 'remotePath'),
-    startCommand: stringField(input, 'start_command'),
-    healthCommand: stringField(input, 'health_command'),
-    ...(remoteUser ? { remoteUser } : {}),
-  });
 }
 
 export function createCliToolApprovalHook(
@@ -1217,8 +751,8 @@ export function createCliToolApprovalHook(
     const hookAsks =
       context?.hookAsks && context.hookAsks.length > 0 ? context.hookAsks : undefined;
 
-    // ── live assembly (the hook ONLY assembles; ordering lives in
-    // permission-rules.resolvePermissionDecision, design §7-4) ──
+    // ── live assembly (the hook ONLY assembles; the ordered decision lives in
+    // core/agent/approval-policy, design §7-4) ──
     const liveInteraction = instanceInteractionMode?.() ?? options.interactionMode?.();
     const interaction: CliInteractionMode = liveInteraction ?? getCliInteractionMode();
     // Hosts with a live mode resolver already fold startup flags and config
@@ -1228,7 +762,9 @@ export function createCliToolApprovalHook(
     const effectiveMode: CliInteractionMode =
       liveInteraction !== undefined
         ? interaction
-        : interaction === 'full' || hasAutoApproval(env, options) || mode === 'full-access'
+        : interaction === 'full' ||
+            hasAutoApproval(options.approvalPolicy, env) ||
+            mode === 'full-access'
           ? 'full'
           : interaction;
     const quantas = deriveEngineQuantas(effectiveMode);
@@ -1265,44 +801,27 @@ export function createCliToolApprovalHook(
     };
 
     const sideEffect = inferRequestSideEffectClass(request);
-    const requiresApproval = needsApproval(request, sideEffect);
     const workspaceFileMutation = isWorkspaceFileMutation(tool.name, sideEffect);
-    const operand = extractRuleOperand(tool.name, request.input);
     // G4: the hook must classify with the session's real SSH user — boards
     // default to root, where `~` is the protected /root tree.
     const deviceRemoteUser = options.device?.user?.trim() || env.MOSS_DEVICE_USER?.trim() || 'root';
-    const classification = classifyHookDeviceCall(
-      tool.name,
-      sideEffect,
-      request.input,
-      deviceRemoteUser
-    );
     const deviceKeys = deviceTrustKeys(options.device, env);
     const deviceFullTrust =
       options.deviceTrust === 'full' ||
       isDeviceTrustEnv(env) ||
       deviceIdsMatchTrustList(deviceKeys, options.trustedDevices ?? []) ||
       deviceIdsMatchTrustList(deviceKeys, parseDeviceTrustList(env.MOSS_DEVICE_TRUST_DEVICES));
-    const scopeId = classification?.trust?.id;
     const scopeDevices = deviceKeys.length > 0 ? deviceKeys : ['*'];
+    const classification = classifyApprovalDeviceCall(
+      tool.name,
+      sideEffect,
+      request.input,
+      deviceRemoteUser
+    );
+    const scopeId = classification?.trust?.id;
     const deviceScopeTrusted = Boolean(
       scopeId && scopeDevices.some((key) => sessionTrustedScopes.has(`${key}\0${scopeId}`))
     );
-
-    const decisionInput = {
-      toolName: tool.name,
-      sideEffect,
-      operand,
-      requiresApproval,
-      mode: effectiveMode,
-      readOnlyCeiling: options.readOnlyCeiling === true,
-      boardMode: options.boardMode?.() === true,
-      acceptEditsEligible: workspaceFileMutation,
-      planModeAllowed: tool.metadata?.planMode === 'allow',
-      ...(classification ? { deviceRiskTier: classification.tier } : {}),
-      ...(deviceFullTrust ? { deviceFullTrust: true } : {}),
-      ...(deviceScopeTrusted ? { deviceScopeTrusted: true } : {}),
-    };
 
     const settle = async (decision: ToolApprovalDecision): Promise<ToolApprovalDecision> => {
       if (
@@ -1332,68 +851,96 @@ export function createCliToolApprovalHook(
       liveInteraction === undefined
         ? env
         : { ...env, MOSS_CLI_AUTO_APPROVE: undefined, MOSS_AUTO_APPROVE: undefined };
-    let preview = describeCliToolApproval(request, liveMode, previewEnv, {
-      ...options,
-      ...(liveInteraction !== undefined ? { approvalPolicy: quantas.approvalPolicy } : {}),
-      trustedTools: [...(options.trustedTools ?? []), ...sessionAllowRules],
-    });
-    const trustedWorkspace =
-      isWorkspaceTrustEligible(preview) && sessionTrustedWorkspaces.has(workspaceRoot);
+    const previewApprovalPolicy =
+      liveInteraction !== undefined ? quantas.approvalPolicy : options.approvalPolicy;
 
-    // ── hard safety checks (any mode, before any policy) ──
+    // ── hard safety checks and facts the pure policy consumes ──
     const workspaceBlockReason = await workspaceMutationBlockReason(
-      preview,
+      tool.name,
+      workspaceFileMutation,
       request.input,
       options.workspaceDir,
       options.additionalDirectories
     );
-    if (workspaceBlockReason) {
-      return settle({ approved: false, reason: workspaceBlockReason, denialClass: 'policy' });
-    }
-    if (preview.hardBlockReason) {
-      return settle({ approved: false, reason: preview.hardBlockReason, denialClass: 'policy' });
-    }
+    // O94: protected paths (.git/, ~/.ssh, shell rc, .env*, Moss config) need
+    // one confirmation in EVERY mode, full included; -p denies.
+    const protectedHits = findProtectedPathHits(
+      tool.name,
+      request.input,
+      {
+        cwd: options.workspaceDir || workspaceRoot,
+        workspaceRoot,
+        configDirs: mossConfigDirs(resolveConfigDir(env), env),
+        env,
+      },
+      sideEffect === 'readonly'
+    ).filter((hit) => !sessionProtectedGrants.has(protectedGrantKey(hit)));
 
-    // ── the permission decision order (single implementation) ──
-    const outcome = resolvePermissionDecision(decisionInput, resolvedRules);
-    if (outcome.decision === 'ask-rule' || hookAsks) {
-      preview = {
-        ...preview,
-        autoApproved: false,
-        boardAutoApproved: false,
-        decisionContext:
-          outcome.decision === 'ask-rule'
-            ? 'Approval required by an ask rule.'
-            : 'Approval required by a tool hook.',
-      };
-    }
+    const asker = instanceAsker ?? interactiveAsker;
+    const viewAsker = getCliApprovalViewAsker();
+    const printMode = isApprovalPrintMode(options);
+    // Which prompts this surface can actually answer. Read here, so the pure
+    // policy never has to look at the terminal.
+    const surface = {
+      approval: (printMode || !process.stdin.isTTY) && asker === null,
+      protectedPath: printMode || (!process.stdin.isTTY && asker === null && !viewAsker),
+      hookAsk: printMode || (!process.stdin.isTTY && asker === null && !viewAsker),
+    };
 
-    // ── O94: protected paths (.git/, ~/.ssh, shell rc, .env*, Moss config)
-    // need one confirmation in EVERY mode, full included; -p denies. Deny
-    // rules and the plan/read-only blocks above still win.
-    if (outcome.decision !== 'deny' && outcome.decision !== 'block') {
-      const protectedHits = findProtectedPathHits(
-        tool.name,
-        request.input,
-        {
-          cwd: options.workspaceDir || workspaceRoot,
-          workspaceRoot,
-          configDirs: mossConfigDirs(resolveConfigDir(env), env),
-          env,
-        },
-        sideEffect === 'readonly'
-      ).filter((hit) => !sessionProtectedGrants.has(protectedGrantKey(hit)));
-      const firstHit = protectedHits[0];
-      if (firstHit) {
-        const zh = isZhLocale();
-        const protectedAsker = instanceAsker ?? interactiveAsker;
-        const protectedViewAsker = getCliApprovalViewAsker();
-        // O94: `-p`/`--print` must deny even when stdin is a TTY (QA BLOCK on
-        // #93). Non-TTY with no asker stays the non-interactive deny path.
-        if (
-          isApprovalPrintMode(options) ||
-          (!process.stdin.isTTY && protectedAsker === null && !protectedViewAsker)
-        ) {
+    const outcome = decideToolApproval({
+      request,
+      interactionMode: effectiveMode,
+      safetyMode: liveMode,
+      boardMode: options.boardMode?.() === true,
+      readOnlyCeiling: options.readOnlyCeiling === true,
+      env: previewEnv,
+      trustedTools: [...(options.trustedTools ?? []), ...sessionAllowRules],
+      ...(options.deniedTools ? { deniedTools: options.deniedTools } : {}),
+      ...(previewApprovalPolicy ? { approvalPolicy: previewApprovalPolicy } : {}),
+      rules: resolvedRules,
+      workspaceTrusted: workspaceFileMutation && sessionTrustedWorkspaces.has(workspaceRoot),
+      protectedHits,
+      hookAsks: Boolean(hookAsks),
+      device: {
+        configured: Boolean(options.device),
+        remoteUser: deviceRemoteUser,
+        fullTrust: deviceFullTrust,
+        scopeTrusted: deviceScopeTrusted,
+      },
+      surface,
+      ...(workspaceBlockReason ? { workspaceBlockReason } : {}),
+    });
+
+    if (outcome.action === 'allow') return settle({ approved: true });
+
+    if (outcome.action === 'deny') {
+      switch (outcome.kind) {
+        case 'workspace-block':
+        case 'hard-block':
+        case 'deny-rule':
+          return settle({
+            approved: false,
+            reason: outcome.reason ?? `Tool "${tool.name}" denied.`,
+            denialClass: outcome.denialClass,
+          });
+        case 'mode-block': {
+          const modeCopy =
+            effectiveMode === 'plan'
+              ? // Shift+Tab only exists in the TUI; a -p run or a pipe has no such
+                // key, so name the surfaces that actually exist there.
+                printMode || process.stdin.isTTY !== true
+                ? 'Plan mode is an exploration ceiling: relaunch with --workspace-write or --full-access, or run interactively and switch modes with /mode or Shift+Tab, to execute changes. '
+                : 'Switch to "manual", "accept-edits", or "full" mode (Shift+Tab in the TUI, /mode in the REPL) to execute changes. '
+              : 'The read-only ceiling only lifts with --workspace-write/--full-access. ';
+          return settle({
+            approved: false,
+            denialClass: 'mode',
+            reason: `Tool "${tool.name}" is blocked (${outcome.blockReason}). ${modeCopy}Then run "${tool.name}" again.`,
+          });
+        }
+        case 'protected-headless': {
+          const zh = isZhLocale();
+          const firstHit = protectedHits[0]!;
           console.error(protectedPathHeadlessNotice(firstHit, zh));
           return settle({
             approved: false,
@@ -1401,143 +948,100 @@ export function createCliToolApprovalHook(
             denialClass: 'headless',
           });
         }
-        const view = protectedPathView(tool.name, protectedHits, zh, request.input);
-        let protectedAnswer: string;
-        if (protectedViewAsker) {
-          protectedAnswer = await protectedViewAsker(view, request.abortSignal);
-        } else {
-          protectedAnswer = (
-            await (protectedAsker ?? defaultAskUser)(
-              protectedPathStringPrompt(view, zh),
-              request.abortSignal
-            )
-          )
-            .trim()
-            .toLowerCase();
+        case 'hook-headless': {
+          const reason = hookAskHeadlessReason(hookAsks!, printMode ? 'print' : 'headless');
+          if (options.detailMode !== 'quiet') console.error(`[hooks] ${reason}`);
+          return settle({ approved: false, reason, denialClass: 'headless' });
         }
-        if (protectedAnswer === 'a' || protectedAnswer === 'always') {
-          for (const hit of protectedHits) {
-            sessionProtectedGrants.add(protectedGrantKey(hit));
-            // O152 F3: do not L3-restore a path the user approved.
-            noteProtectedPathApproved(hit.resolved);
+        case 'approval-headless': {
+          const deviceGatedAsk = outcome.deviceGatedAsk === true;
+          const destructiveCopy =
+            deviceGatedAsk && classification
+              ? deviceDestructivePrompt({
+                  toolName: tool.name,
+                  tier: classification.tier === 'sensitive' ? 'sensitive' : 'destructive',
+                  operand: classification.operand,
+                  reason: classification.reason,
+                  allowTrust: outcome.allowTrust === true,
+                  ...(deviceRemoteUser ? { remoteUser: deviceRemoteUser } : {}),
+                  ...(classification.trust
+                    ? { trustEn: classification.trust.en, trustZh: classification.trust.zh }
+                    : {}),
+                  ...(deviceKeys[0] ? { deviceLabel: deviceKeys[0] } : {}),
+                })
+              : undefined;
+          if (options.detailMode !== 'quiet' && !headlessNoticeShown) {
+            console.error(
+              deviceGatedAsk && isZhLocale()
+                ? `[moss] 需要确认，但当前没有交互终端：${tool.name}`
+                : deviceGatedAsk
+                  ? `[moss] Approval required but no interactive terminal is available: ${tool.name}`
+                  : formatHeadlessBlockNotice(tool.name, effectiveMode)
+            );
+            headlessNoticeShown = true;
           }
-          // O157: the hook's own confirmation is still asked below.
-          if (!hookAsks) return settle({ approved: true });
-        } else if (protectedAnswer === 'y' || protectedAnswer === 'yes') {
-          // O152 F3: same no-restore marking as 'a'.
-          for (const hit of protectedHits) noteProtectedPathApproved(hit.resolved);
-          if (!hookAsks) return settle({ approved: true });
-        } else {
           return settle({
             approved: false,
-            reason: protectedPathDeniedReason(firstHit, zh),
-            denialClass: 'policy',
+            denialClass: 'headless',
+            reason: destructiveCopy
+              ? destructiveCopy.headlessReason
+              : formatHeadlessBlockReason(tool.name, effectiveMode),
           });
         }
       }
     }
 
-    switch (outcome.decision) {
-      case 'deny':
+    // ── asking ──
+    const preview = outcome.preview;
+    let allowTrust = outcome.allowTrust;
+    if (outcome.kind === 'protected') {
+      const zh = isZhLocale();
+      const firstHit = protectedHits[0]!;
+      const view = protectedPathView(tool.name, protectedHits, zh, request.input);
+      let protectedAnswer: string;
+      if (viewAsker) {
+        protectedAnswer = await viewAsker(view, request.abortSignal);
+      } else {
+        protectedAnswer = (
+          await (asker ?? defaultAskUser)(protectedPathStringPrompt(view, zh), request.abortSignal)
+        )
+          .trim()
+          .toLowerCase();
+      }
+      if (protectedAnswer === 'a' || protectedAnswer === 'always') {
+        for (const hit of protectedHits) {
+          sessionProtectedGrants.add(protectedGrantKey(hit));
+          // O152 F3: do not L3-restore a path the user approved.
+          noteProtectedPathApproved(hit.resolved);
+        }
+        // O157: the hook's own confirmation is still asked below.
+        if (!hookAsks) return settle({ approved: true });
+      } else if (protectedAnswer === 'y' || protectedAnswer === 'yes') {
+        // O152 F3: same no-restore marking as 'a'.
+        for (const hit of protectedHits) noteProtectedPathApproved(hit.resolved);
+        if (!hookAsks) return settle({ approved: true });
+      } else {
         return settle({
           approved: false,
-          reason: `Tool "${tool.name}" ${outcome.reason}.`,
+          reason: protectedPathDeniedReason(firstHit, zh),
           denialClass: 'policy',
         });
-      case 'block':
-        return settle({
-          approved: false,
-          denialClass: 'mode',
-          reason: `Tool "${tool.name}" is blocked (${outcome.reason}). ${
-            effectiveMode === 'plan'
-              ? // Shift+Tab only exists in the TUI; a -p run or a pipe has no such
-                // key, so name the surfaces that actually exist there.
-                isApprovalPrintMode(options) || process.stdin.isTTY !== true
-                ? 'Plan mode is an exploration ceiling: relaunch with --workspace-write or --full-access, or run interactively and switch modes with /mode or Shift+Tab, to execute changes. '
-                : 'Switch to "manual", "accept-edits", or "full" mode (Shift+Tab in the TUI, /mode in the REPL) to execute changes. '
-              : 'The read-only ceiling only lifts with --workspace-write/--full-access. '
-          }Then run "${tool.name}" again.`,
-        });
-      case 'allow':
-        // O157: a hook asked; policy allowing is not the user confirming.
-        if (hookAsks) break;
-        // Workspace file trust (the 'a' family grant) rides on top of the
-        // ordered allow — same outcome, kept for the sandboxed edit family.
-        if (outcome.reason === 'no-approval-needed') return settle({ approved: true });
-        return settle({ approved: true });
-      case 'ask-rule':
-      case 'ask':
-        break;
-    }
-
-    if (trustedWorkspace && outcome.decision === 'ask' && !hookAsks) {
-      return settle({ approved: true });
-    }
-
-    // read-only tools with planMode: 'allow' (planning helpers) run without a
-    // second confirmation (plan ceiling already let them through above).
-    if (!hookAsks && effectiveMode === 'plan' && tool.metadata?.planMode === 'allow') {
-      return settle({ approved: true });
-    }
-
-    const allowTrust = outcome.decision !== 'ask-rule' && !hookAsks;
-    const deviceGatedAsk =
-      (outcome.decision === 'ask' || outcome.decision === 'ask-rule') &&
-      (classification?.tier === 'destructive' || classification?.tier === 'sensitive');
-    const destructiveCopy =
-      deviceGatedAsk && classification
-        ? deviceDestructivePrompt({
-            toolName: tool.name,
-            tier: classification.tier === 'sensitive' ? 'sensitive' : 'destructive',
-            operand: classification.operand,
-            reason: classification.reason,
-            allowTrust,
-            ...(deviceRemoteUser ? { remoteUser: deviceRemoteUser } : {}),
-            ...(classification.trust
-              ? { trustEn: classification.trust.en, trustZh: classification.trust.zh }
-              : {}),
-            ...(deviceKeys[0] ? { deviceLabel: deviceKeys[0] } : {}),
-          })
-        : undefined;
-
-    const asker = instanceAsker ?? interactiveAsker;
-    // O157: -p never confirms a hook ask (even on a TTY or with an asker);
-    // a run with no terminal and no asker cannot either.
-    if (hookAsks) {
-      const printMode = isApprovalPrintMode(options);
-      if (printMode || (!process.stdin.isTTY && asker === null && !getCliApprovalViewAsker())) {
-        const reason = hookAskHeadlessReason(hookAsks, printMode ? 'print' : 'headless');
-        if (options.detailMode !== 'quiet') console.error(`[hooks] ${reason}`);
-        return settle({ approved: false, reason, denialClass: 'headless' });
       }
+      // The protected confirmation never grants trust for the hook ask below.
+      allowTrust = false;
     }
-    // Same `-p` rule as O94: print mode cannot prompt even on a TTY.
-    if ((isApprovalPrintMode(options) || !process.stdin.isTTY) && asker === null) {
-      if (options.detailMode !== 'quiet' && !headlessNoticeShown) {
-        console.error(
-          deviceGatedAsk && isZhLocale()
-            ? `[moss] 需要确认，但当前没有交互终端：${tool.name}`
-            : deviceGatedAsk
-              ? `[moss] Approval required but no interactive terminal is available: ${tool.name}`
-              : formatHeadlessBlockNotice(tool.name, effectiveMode)
-        );
-        headlessNoticeShown = true;
-      }
-      return settle({
-        approved: false,
-        denialClass: 'headless',
-        reason: destructiveCopy
-          ? destructiveCopy.headlessReason
-          : formatHeadlessBlockReason(tool.name, effectiveMode),
-      });
-    }
+
+    const deviceGatedAsk = outcome.deviceGatedAsk;
+    // O157: name the hook and its reason first; `a` approves this call only
+    // (the hook asks again next time).
+    const hookLines = hookAsks ? hookAskPromptLines(hookAsks) : [];
+    if (hookAsks) allowTrust = false;
 
     const judge = request.observeApproval;
     if (
       judge &&
       !observed &&
-      outcome.decision === 'ask' &&
-      !outcome.reason &&
+      outcome.plainAsk &&
       !hookAsks &&
       !tool.metadata?.requiresApproval &&
       sideEffect !== 'credential' &&
@@ -1555,6 +1059,22 @@ export function createCliToolApprovalHook(
         return hook(request, context, true);
       });
     }
+
+    const destructiveCopy =
+      deviceGatedAsk && classification
+        ? deviceDestructivePrompt({
+            toolName: tool.name,
+            tier: classification.tier === 'sensitive' ? 'sensitive' : 'destructive',
+            operand: classification.operand,
+            reason: classification.reason,
+            allowTrust,
+            ...(deviceRemoteUser ? { remoteUser: deviceRemoteUser } : {}),
+            ...(classification.trust
+              ? { trustEn: classification.trust.en, trustZh: classification.trust.zh }
+              : {}),
+            ...(deviceKeys[0] ? { deviceLabel: deviceKeys[0] } : {}),
+          })
+        : undefined;
 
     // Task OS §11: attach the live task context so approvals read as task
     // decisions (what/why/impact), not raw tool prompts.
@@ -1589,7 +1109,6 @@ export function createCliToolApprovalHook(
         taskCtx,
         { persistTrust: options.persistTrust, allowTrust }
       );
-    const hookLines = hookAsks ? hookAskPromptLines(hookAsks) : [];
     const prompt = hookLines.length > 0 ? `${hookLines.join('\n')}\n${basePrompt}` : basePrompt;
     const baseDialog = describeApprovalDialog(preview, request.input, {
       workspaceDir: options.workspaceDir,
@@ -1606,12 +1125,9 @@ export function createCliToolApprovalHook(
           trustOptionAvailable: true,
         }
       : baseDialog;
-    // O157: name the hook and its reason first; `a` approves this call only
-    // (the hook asks again next time).
-    const ruleDialog =
-      outcome.decision === 'ask-rule'
-        ? { ...policyDialog, trustOptionAvailable: false }
-        : policyDialog;
+    const ruleDialog = outcome.askRule
+      ? { ...policyDialog, trustOptionAvailable: false }
+      : policyDialog;
     const dialog: ApprovalDialog = hookAsks
       ? {
           ...ruleDialog,
@@ -1624,7 +1140,6 @@ export function createCliToolApprovalHook(
       : ruleDialog;
     // Precedence: a structured UI (which renders the dialog itself) wins over
     // the flattened-prompt asker; headless/tests keep using the string path.
-    const viewAsker = getCliApprovalViewAsker();
     let answer: string;
     if (viewAsker) {
       const view = buildCliApprovalView(dialog);
@@ -1668,7 +1183,7 @@ export function createCliToolApprovalHook(
         return settle({ approved: true });
       } else if (options.sessionPermissionRules) {
         const granted = isWorkspaceTrustEligible(preview)
-          ? [...WORKSPACE_FILE_MUTATION_TOOLS]
+          ? workspaceFileMutationTools()
           : [tool.name];
         for (const name of granted) {
           const exists = options.sessionPermissionRules

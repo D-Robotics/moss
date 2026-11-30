@@ -1,0 +1,342 @@
+#!/usr/bin/env node
+/**
+ * Approval policy contract probe.
+ *
+ * Pins the decision table that used to live inside the CLI approval hook:
+ * which tools are blocked, which are auto-approved, and which prompt, across
+ * interaction modes, rule levels, protected paths, host hook asks, and the
+ * device risk tiers. The hooks below are the same seams the REPL, TUI,
+ * headless runs, and host agents use, so this matrix is behavior, not internals.
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const root = path.resolve(import.meta.dirname, '../..');
+const load = (rel) => import(pathToFileURL(path.join(root, rel)).href);
+
+const { createCliToolApprovalHook, describeCliToolApproval, isReadonlyExecCommand } =
+  await load('dist/cli/approval.js');
+const { parsePermissionRuleSpec } = await load('dist/cli/permission-rules.js');
+const { writeFileTool } = await load('dist/tools/file-tools.js');
+const { execTool } = await load('dist/tools/builtin.js');
+const { deviceExecTool, deviceFileWriteTool } = await load('dist/tools/device-tools.js');
+const { todoWriteTool } = await load('dist/tools/todo-tool.js');
+
+let checks = 0;
+function ok(name) {
+  checks += 1;
+  console.log(`[approval-policy-contract] ok ${name}`);
+}
+
+const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'moss-approval-policy-'));
+const localEnv = { HOME: workspace };
+const deviceEnv = { HOME: workspace, MOSS_DEVICE_HOST: 'board.local', MOSS_DEVICE_USER: 'root' };
+const deviceOptions = { workspaceDir: workspace, device: { host: 'board.local', user: 'root' } };
+let callSeq = 0;
+const request = (tool, input) => ({
+  tool,
+  input,
+  sessionKey: 'policy-probe',
+  runId: 'policy-run',
+  toolCallId: `call-${++callSeq}`,
+  abortSignal: new AbortController().signal,
+});
+
+/** Run one hook decision; `answer` installs an asker that counts prompts. */
+async function decide({
+  tool,
+  input,
+  mode = 'workspace-write',
+  env = localEnv,
+  options = {},
+  answer,
+  context,
+}) {
+  const hook = createCliToolApprovalHook(mode, env, { detailMode: 'quiet', ...options });
+  let prompts = 0;
+  if (answer !== undefined) {
+    hook.setAsker(async () => {
+      prompts += 1;
+      return answer;
+    });
+  }
+  const decision = await hook(request(tool, input), context);
+  return { hook, decision, prompts: () => prompts };
+}
+
+function expectDenied(name, result, denialClass) {
+  assert.equal(result.decision.approved, false, `${name} must be denied`);
+  assert.equal(result.decision.denialClass, denialClass, `${name} denial class`);
+  assert.ok(result.decision.reason, `${name} carries a reason`);
+}
+
+try {
+  // ── the readonly fast path still decides exec without a prompt ──
+  for (const command of ['ls -la', 'cat a.txt | head -5', 'git status && ls -la']) {
+    assert.equal(isReadonlyExecCommand(command), true, `${command} is readonly`);
+  }
+  for (const command of ['rm -f note.txt', 'git branch -d old', 'echo $HOME', 'npm test']) {
+    assert.equal(isReadonlyExecCommand(command), false, `${command} must prompt`);
+  }
+  ok('readonly exec classification is unchanged');
+
+  const readonlyExec = await decide({ tool: execTool, input: { command: 'ls -la' } });
+  assert.equal(readonlyExec.decision.approved, true);
+  assert.equal(readonlyExec.prompts(), 0, 'readonly exec runs without a prompt');
+
+  const writeExecHeadless = await decide({ tool: execTool, input: { command: 'rm -f note.txt' } });
+  expectDenied('exec write headless', writeExecHeadless, 'headless');
+
+  const writeExecYes = await decide({
+    tool: execTool,
+    input: { command: 'rm -f note.txt' },
+    answer: 'y',
+  });
+  assert.equal(writeExecYes.decision.approved, true);
+  assert.equal(writeExecYes.prompts(), 1);
+  const writeExecNo = await decide({
+    tool: execTool,
+    input: { command: 'rm -f note.txt' },
+    answer: 'n',
+  });
+  expectDenied('exec write declined', writeExecNo, 'user');
+  ok('exec approval asks once, honors yes/no, and denies without a terminal');
+
+  // ── workspace file edits: mode ceilings, trust grants, and headless ──
+  const writeHeadless = await decide({
+    tool: writeFileTool,
+    input: { path: 'a.txt', content: 'x' },
+  });
+  expectDenied('write_file headless', writeHeadless, 'headless');
+
+  const planWrite = await decide({
+    tool: writeFileTool,
+    input: { path: 'a.txt', content: 'x' },
+    mode: 'full-access',
+    options: { workspaceDir: workspace, interactionMode: () => 'plan' },
+  });
+  expectDenied('plan mode write', planWrite, 'mode');
+  assert.match(planWrite.decision.reason, /Plan mode is an exploration ceiling/);
+
+  const fullWrite = await decide({
+    tool: writeFileTool,
+    input: { path: 'a.txt', content: 'x' },
+    options: { workspaceDir: workspace, interactionMode: () => 'full' },
+  });
+  assert.equal(fullWrite.decision.approved, true);
+  assert.equal(fullWrite.prompts(), 0);
+
+  const ceilingWrite = await decide({
+    tool: writeFileTool,
+    input: { path: 'a.txt', content: 'x' },
+    options: { workspaceDir: workspace, interactionMode: () => 'full', readOnlyCeiling: true },
+  });
+  expectDenied('read-only ceiling write', ceilingWrite, 'mode');
+  assert.match(ceilingWrite.decision.reason, /read-only ceiling/);
+
+  const trustedWrite = await decide({
+    tool: writeFileTool,
+    input: { path: 'a.txt', content: 'x' },
+    options: { workspaceDir: workspace, trustedTools: ['write_file'] },
+  });
+  assert.equal(trustedWrite.decision.approved, true);
+  assert.equal(trustedWrite.prompts(), 0);
+
+  const deniedWrite = await decide({
+    tool: writeFileTool,
+    input: { path: 'a.txt', content: 'x' },
+    options: { workspaceDir: workspace, deniedTools: ['write_file'] },
+    answer: 'y',
+  });
+  expectDenied('deniedTools write', deniedWrite, 'policy');
+  assert.equal(deniedWrite.prompts(), 0, 'a deny never prompts');
+
+  const autoWrite = await decide({
+    tool: writeFileTool,
+    input: { path: 'a.txt', content: 'x' },
+    options: { workspaceDir: workspace, approvalPolicy: 'never' },
+  });
+  assert.equal(autoWrite.decision.approved, true);
+  assert.equal(autoWrite.prompts(), 0);
+
+  const runtimeWrite = await decide({
+    tool: todoWriteTool,
+    input: { todos: [] },
+  });
+  assert.equal(runtimeWrite.decision.approved, true);
+  assert.equal(runtimeWrite.prompts(), 0);
+  ok('mode ceilings, trust, deny, and runtime-state decisions are unchanged');
+
+  // ── rule levels: deny wins in full, ask rules are skipped in full ──
+  const rulesOf = (level) => ({
+    workspaceDir: workspace,
+    interactionMode: () => 'full',
+    permissionRules: () => ({
+      rules: [parsePermissionRuleSpec('write_file', 'session', level)],
+      sources: {},
+    }),
+  });
+  const denyRule = await decide({
+    tool: writeFileTool,
+    input: { path: 'a.txt', content: 'x' },
+    options: rulesOf('deny'),
+    answer: 'y',
+  });
+  expectDenied('deny rule in full', denyRule, 'policy');
+  assert.equal(denyRule.prompts(), 0);
+  const askRuleFull = await decide({
+    tool: writeFileTool,
+    input: { path: 'a.txt', content: 'x' },
+    options: rulesOf('ask'),
+    answer: 'n',
+  });
+  assert.equal(askRuleFull.decision.approved, true);
+  assert.equal(askRuleFull.prompts(), 0, 'full mode skips user ask rules');
+  const allowRule = await decide({
+    tool: writeFileTool,
+    input: { path: 'a.txt', content: 'x' },
+    options: { ...rulesOf('allow'), interactionMode: () => 'manual' },
+  });
+  assert.equal(allowRule.decision.approved, true);
+  assert.equal(allowRule.prompts(), 0);
+  ok('rule ordering is unchanged');
+
+  // ── protected paths confirm once in every mode, session grant is sticky ──
+  const protectedYes = await decide({
+    tool: writeFileTool,
+    input: { path: '.env', content: 'SECRET=1' },
+    answer: 'y',
+  });
+  assert.equal(protectedYes.decision.approved, true);
+  assert.equal(protectedYes.prompts(), 1);
+  const protectedSecond = await protectedYes.hook(
+    request(writeFileTool, { path: '.env', content: 'SECRET=2' })
+  );
+  assert.equal(protectedSecond.approved, true, 'approving once is not a session grant');
+  const protectedAlways = await decide({
+    tool: writeFileTool,
+    input: { path: '.env', content: 'SECRET=1' },
+    answer: 'a',
+  });
+  assert.equal(protectedAlways.decision.approved, true);
+  const protectedAfterAlways = await protectedAlways.hook(
+    request(writeFileTool, { path: '.env', content: 'SECRET=2' })
+  );
+  assert.equal(protectedAfterAlways.approved, true, 'session protected grant is sticky');
+  const protectedNo = await decide({
+    tool: writeFileTool,
+    input: { path: '.env', content: 'SECRET=1' },
+    answer: 'n',
+  });
+  expectDenied('protected path declined', protectedNo, 'policy');
+  const protectedHeadless = await decide({
+    tool: writeFileTool,
+    input: { path: '.env', content: 'SECRET=1' },
+  });
+  expectDenied('protected path headless', protectedHeadless, 'headless');
+  ok('protected paths ask once per mode and keep the session grant');
+
+  // ── host hook asks force a confirmation in every mode ──
+  const hookAskContext = { hookAsks: [{ hook: 'probe-hook', reason: 'needs a human' }] };
+  const hookAskHeadless = await decide({
+    tool: execTool,
+    input: { command: 'ls -la' },
+    context: hookAskContext,
+  });
+  expectDenied('hook ask headless', hookAskHeadless, 'headless');
+  const hookAskYes = await decide({
+    tool: execTool,
+    input: { command: 'ls -la' },
+    context: hookAskContext,
+    answer: 'y',
+  });
+  assert.equal(hookAskYes.decision.approved, true);
+  assert.equal(hookAskYes.prompts(), 1);
+  ok('host hook asks are honored in every mode');
+
+  // ── device risk tiers: destructive asks even in full, reversible does not ──
+  const deviceDestructive = await decide({
+    tool: deviceExecTool,
+    input: { command: 'reboot' },
+    env: deviceEnv,
+    options: { ...deviceOptions, interactionMode: () => 'full' },
+  });
+  expectDenied('destructive device headless', deviceDestructive, 'headless');
+  assert.match(deviceDestructive.decision.reason, /destructive device operation/);
+
+  const deviceReversible = await decide({
+    tool: deviceFileWriteTool,
+    input: { path: '/tmp/x.txt', remote_path: '/tmp/x.txt', content: 'x' },
+    env: deviceEnv,
+    options: { ...deviceOptions, interactionMode: () => 'full' },
+  });
+  assert.equal(deviceReversible.decision.approved, true);
+  assert.equal(deviceReversible.prompts(), 0);
+
+  const deviceTrusted = await decide({
+    tool: deviceExecTool,
+    input: { command: 'reboot' },
+    env: deviceEnv,
+    options: { ...deviceOptions, interactionMode: () => 'full', deviceTrust: 'full' },
+  });
+  assert.equal(deviceTrusted.decision.approved, true);
+  assert.equal(deviceTrusted.prompts(), 0);
+
+  const deviceManualYes = await decide({
+    tool: deviceExecTool,
+    input: { command: 'reboot' },
+    env: deviceEnv,
+    options: deviceOptions,
+    answer: 'y',
+  });
+  assert.equal(deviceManualYes.decision.approved, true);
+  assert.equal(deviceManualYes.prompts(), 1);
+  const deviceSecondCall = await decide({
+    tool: deviceExecTool,
+    input: { command: 'reboot' },
+    env: deviceEnv,
+    options: deviceOptions,
+  });
+  expectDenied('device destructive after one call', deviceSecondCall, 'headless');
+  ok('device risk tiers gate destructive work and trust opt-ins');
+
+  // ── the structured preview keeps its public fields ──
+  const previewOf = (tool, input, mode = 'workspace-write', options = {}) =>
+    describeCliToolApproval(request(tool, input), mode, localEnv, options);
+  const execReadonly = previewOf(execTool, { command: 'ls -la' });
+  assert.equal(execReadonly.sideEffect, 'readonly');
+  assert.equal(execReadonly.requiresApproval, false);
+  assert.match(execReadonly.decisionContext, /readonly tool/);
+  const execWrite = previewOf(execTool, { command: 'rm -f note.txt' });
+  assert.equal(execWrite.sideEffect, 'local_write');
+  assert.equal(execWrite.requiresApproval, true);
+  const hardBlock = previewOf(execTool, { command: 'rm -rf /' }, 'full-access');
+  assert.match(hardBlock.hardBlockReason ?? '', /^Blocked dangerous command:/);
+  const trusted = previewOf(writeFileTool, { path: 'a.txt', content: 'x' }, 'workspace-write', {
+    trustedTools: ['write_file'],
+  });
+  assert.equal(trusted.trusted, true);
+  assert.equal(trusted.trustedPattern, 'write_file');
+  assert.equal(trusted.workspaceFileMutation, true);
+  const denied = previewOf(writeFileTool, { path: 'a.txt', content: 'x' }, 'workspace-write', {
+    deniedTools: ['write_*'],
+  });
+  assert.equal(denied.denied, true);
+  assert.equal(denied.deniedPattern, 'write_*');
+  const auto = previewOf(writeFileTool, { path: 'a.txt', content: 'x' }, 'workspace-write', {
+    approvalPolicy: 'never',
+  });
+  assert.equal(auto.autoApproved, true);
+  const board = previewOf(deviceExecTool, { command: 'ls' }, 'workspace-write', {
+    boardMode: () => true,
+  });
+  assert.equal(board.boardAutoApproved, true);
+  ok('the approval preview keeps its decision fields');
+} finally {
+  await fs.rm(workspace, { recursive: true, force: true });
+}
+
+console.log(`[approval-policy-contract] PASS (${checks} checks)`);

@@ -133,9 +133,12 @@ interface CommandExecutionAdapter {
 
 **Files:**
 
-- Create: `src/core/agent/approval-policy.ts`
-- Modify: `src/cli/approval.ts`, `src/cli/tui/`, `src/core/agent/agent-hooks.ts`
+- Create: `src/core/agent/approval-policy.ts` (pure decision table), `src/safety/readonly-command.ts` (read-only shell classification)
+- Move: `src/cli/permission-rules.ts` → `src/core/agent/permission-rules.ts` (pure rule engine; the CLI path stays a re-export shim)
+- Modify: `src/cli/approval.ts`, `src/cli/interaction-mode.ts`, `src/cli/permission-rules.ts`
 - Create: `scripts/verify/approval-policy-contract.mjs` and its verify stage
+
+The canonical `ApprovalSafetyMode` / `ApprovalInteractionMode` unions now live in the policy module; `CliSafetyMode` and `CliInteractionMode` stay as CLI aliases so the CLI surface does not change.
 
 Target shape:
 
@@ -157,10 +160,10 @@ interface ApprovalPolicyDecision {
 }
 ```
 
-- [ ] Move the current decision table into pure policy code with no readline, ink, terminal, or process-global UI reads.
-- [ ] Leave prompts, rendering, key handling, and persistence in the CLI adapter.
-- [ ] Reuse the policy result for REPL, TUI, headless, and host approval hooks.
-- [ ] Run existing approval, device-risk, protected-path, hook-precedence, and headless probes.
+- [x] Move the current decision table into pure policy code with no readline, ink, terminal, or process-global UI reads.
+- [x] Leave prompts, rendering, key handling, and persistence in the CLI adapter.
+- [x] Reuse the policy result for REPL, TUI, headless, and host approval hooks.
+- [x] Run existing approval, device-risk, protected-path, hook-precedence, and headless probes.
 - [ ] Delete the duplicated policy branches rather than adding a second decision engine.
 
 ## M5: Session tree index
