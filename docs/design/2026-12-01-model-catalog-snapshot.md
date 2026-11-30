@@ -46,8 +46,16 @@ because the one Moss had went stale (`deepseek-v4-flash` listed at 64k while
 the API said 1M). That still holds for a hand-kept table. What is allowed in
 its place differs in three ways: it is generated, not written; it is dated
 and says so (source `catalog`, "model catalog snapshot 2026-11-30"); and a
-live probe still overrides it, including the background re-probe the runtime
-runs for a catalog value. Unknown models keep the honest `unprobed` path.
+live probe still overrides it, including the re-probe the runtime runs for a
+catalog value. Unknown models keep the honest `unprobed` path.
+
+Headless runs used to wait for that probe before the first turn, because an
+assumed window is a bad thing to start a turn with. A catalog value is not an
+assumption, so headless no longer waits when the source is `catalog`; the
+probe runs in the background and corrects the window if it lands. Measured
+with gpt-4o against an endpoint that never answers, `MOSS_STARTUP_TIMING=1`:
+startup to the first turn 1,666 ms before, 178 ms after. A process whose run
+ends while that probe is still pending lingers up to its 1.5 s timeout.
 
 `src/cli/model-metadata.ts` is the lookup: provider-scoped, exact id first,
 then a dated release to its base (`gpt-4o-2024-05-13` to `gpt-4o`), and

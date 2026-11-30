@@ -1546,12 +1546,12 @@ export async function runCli(): Promise<void> {
         startupTiming.mark('probe');
       }
     };
-    // The probe talks to the provider API with a 4s timeout. Headless needs the
-    // window before the first turn, so it waits; the TUI must paint first and
-    // pick the corrected window up when the probe lands (Cursor/Claude render the
-    // composer before optional remote data).
+    // The probe talks to the provider API with a short timeout. Headless waits for
+    // it before the first turn unless the window is already a dated catalog value;
+    // then it is a refinement and runs in the background, as in the TUI, which
+    // paints first and picks the correction up when the probe lands.
     const contextProbe = probeContextWindow();
-    if (!useTui) {
+    if (!useTui && resolvedConfig.contextTokensSource !== 'catalog') {
       await contextProbe;
     } else {
       // The TUI paints first; when the probe corrects the window, refresh the
