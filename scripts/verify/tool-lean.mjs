@@ -9,6 +9,7 @@
  * reports unknown names. One real mock-mode CLI run checks the startup notice.
  */
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -114,21 +115,27 @@ await check('unknown hidden names are reported instead of silently ignored', asy
 });
 
 await check('a real mock session announces the experiment on stderr', async () => {
-  const home = path.join(os.tmpdir(), `moss-tool-lean-home-${String(Date.now())}`);
-  const result = await captureProcess(process.execPath, [cli, '-p', 'say ok', '--mock'], {
-    cwd: os.tmpdir(),
-    env: {
-      ...process.env,
-      HOME: home,
-      MOSS_NO_RDK_DOCS: '1',
-      MOSS_NO_TUI: '1',
-      MOSS_HIDE_TOOLS: 'todo_write,not_a_tool',
-    },
-    timeoutMs: 120_000,
-  });
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stderr, /hides 1 tool\(s\) \(todo_write\)/);
-  assert.match(result.stderr, /not registered tools and were ignored: not_a_tool/);
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'moss-tool-lean-home-'));
+  const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'moss-tool-lean-workspace-'));
+  try {
+    const result = await captureProcess(process.execPath, [cli, '-p', 'say ok', '--mock'], {
+      cwd: workspace,
+      env: {
+        ...process.env,
+        HOME: home,
+        MOSS_NO_RDK_DOCS: '1',
+        MOSS_NO_TUI: '1',
+        MOSS_HIDE_TOOLS: 'todo_write,not_a_tool',
+      },
+      timeoutMs: 120_000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /hides 1 tool\(s\) \(todo_write\)/);
+    assert.match(result.stderr, /not registered tools and were ignored: not_a_tool/);
+  } finally {
+    await fs.rm(home, { recursive: true, force: true });
+    await fs.rm(workspace, { recursive: true, force: true });
+  }
 });
 
 for (const line of checks) console.log(`[tool-lean] ${line}`);
