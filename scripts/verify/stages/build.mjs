@@ -9,13 +9,13 @@
  * so a cache there would let one worktree's file signatures make another
  * worktree's incremental build skip emitting its own `dist/` (observed: a
  * merged `task list` change silently kept the old build and failed a probe).
- * `.cache/` is gitignored and swept by `--clean`.
+ * `.cache/` is gitignored. `--clean` removes it and every `dist/`; each
+ * package keeps its own build info inside its `dist/`, so it goes with it.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { formatDuration, runProcess } from '../lib/proc.mjs';
 import { resolveNodeModulesTool } from '../lib/resolve-tool.mjs';
-import { distResolve } from '../lib/dist-resolve.mjs';
 
 const SRC_EXTENSIONS = ['.ts', '.tsx'];
 
@@ -29,15 +29,62 @@ function hasSource(srcDir, rel) {
   return SRC_EXTENSIONS.some((ext) => fs.existsSync(path.join(srcDir, `${base}${ext}`)));
 }
 
-/** Directories the clean step must drop before a rebuild. */
-function packageDistDirs(root) {
+/**
+ * One compile target: the sources a project compiles and the directory its
+ * tsconfig emits to. The root project comes first, then every workspace package.
+ * `outDir` and `rootDir` are read from the tsconfig so nothing here assumes a
+ * directory is called `dist`.
+ */
+function compileTargets(root) {
+  const target = (dir, configName) => {
+    const config = JSON.parse(fs.readFileSync(path.join(dir, configName), 'utf8'));
+    const { outDir, rootDir } = config.compilerOptions ?? {};
+    if (typeof outDir !== 'string' || typeof rootDir !== 'string') {
+      throw new Error(`${configName} in ${dir} must set compilerOptions.outDir and rootDir`);
+    }
+    return { srcDir: path.resolve(dir, rootDir), distDir: path.resolve(dir, outDir) };
+  };
+  const targets = [target(root, 'tsconfig.build.json')];
   const packagesDir = path.join(root, 'packages');
-  if (!fs.existsSync(packagesDir)) return [];
-  return fs
-    .readdirSync(packagesDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => path.join(packagesDir, entry.name, 'dist'))
-    .filter((dir) => fs.existsSync(path.join(path.dirname(dir), 'tsconfig.json')));
+  if (fs.existsSync(packagesDir)) {
+    for (const entry of fs.readdirSync(packagesDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const dir = path.join(packagesDir, entry.name);
+      if (fs.existsSync(path.join(dir, 'tsconfig.json')))
+        targets.push(target(dir, 'tsconfig.json'));
+    }
+  }
+  return targets;
+}
+
+/**
+ * Output files a target must have produced: one `.js` and one `.d.ts` for
+ * every `.ts`/`.tsx` source. `__tests__` mirrors the exclude in
+ * tsconfig.build.json: those sources are never compiled, so they expect no
+ * output.
+ */
+function missingOutputs(target, root) {
+  const missing = [];
+  if (!fs.existsSync(target.srcDir)) return missing;
+  const stack = [target.srcDir];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      const file = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== '__tests__') stack.push(file);
+        continue;
+      }
+      if (!/\.tsx?$/.test(entry.name) || entry.name.endsWith('.d.ts')) continue;
+      const base = path
+        .join(target.distDir, path.relative(target.srcDir, file))
+        .replace(/\.tsx?$/, '');
+      for (const output of [`${base}.js`, `${base}.d.ts`]) {
+        if (!fs.existsSync(output)) missing.push(path.relative(root, output));
+      }
+    }
+  }
+  return missing;
 }
 
 function sweepStaleOutputs(distDir, srcDir) {
@@ -63,10 +110,9 @@ export const stage = {
   description: 'compile the workspace projects into dist/ (incremental by default)',
   async run(context) {
     const root = context.root;
-    const distDir = distResolve(root, '');
-    const srcDir = path.join(root, 'src');
-    const buildInfoDir = path.join(root, '.cache');
-    const buildInfo = path.join(buildInfoDir, 'moss.tsbuildinfo');
+    const targets = compileTargets(root);
+    const { srcDir, distDir } = targets[0];
+    const buildInfo = path.join(root, '.cache', 'moss.tsbuildinfo');
     // Walk up from the checkout: an npm workspace consumer hoists typescript to
     // its repo root, so `<root>/node_modules/typescript` may not exist.
     const tsc = resolveNodeModulesTool(root, 'typescript', 'lib', 'tsc.js');
@@ -74,56 +120,49 @@ export const stage = {
       return { ok: false, detail: 'typescript is not installed (run npm ci)' };
     }
 
-    const packageDists = packageDistDirs(root);
-
     if (context.clean) {
       // A clean build must also drop the incremental state: otherwise tsc
       // believes the deleted outputs are up to date and emits nothing.
-      fs.rmSync(distDir, { recursive: true, force: true });
       fs.rmSync(buildInfo, { force: true });
-      for (const packageDist of packageDists) {
-        fs.rmSync(packageDist, { recursive: true, force: true });
+      for (const target of targets) {
+        fs.rmSync(target.distDir, { recursive: true, force: true });
       }
     }
     fs.rmSync(path.join(distDir, '.tsbuildinfo'), { force: true });
 
     const startedAt = Date.now();
-    // One project build: `tsc -b` compiles workspace packages in reference order
+    // One project build: `tsc -b` compiles workspace projects in reference order
     // and no-ops entirely when every project is up to date. Warm runs are a
     // fraction of a second, which keeps the CI gate budget about the probes.
-    const build = (force) =>
-      runProcess(
-        process.execPath,
-        [tsc, '-b', 'tsconfig.build.json', '--pretty', 'false', ...(force ? ['--force'] : [])],
-        { cwd: root, stdio: 'inherit' }
+    //
+    // `tsc -b` trusts its build info over the presence of output files, so a
+    // deleted output next to intact build info reads as up to date and stays
+    // missing (observed with a composite package). Check every output a source
+    // must have produced before trusting an incremental result.
+    const missingBefore = targets.flatMap((target) => missingOutputs(target, root));
+    const force = context.clean || missingBefore.length > 0;
+    if (force && !context.clean) {
+      console.warn(
+        `[build] ${missingBefore.length} output file(s) missing, e.g. ${missingBefore.slice(0, 3).join(', ')}; rebuilding all projects`
       );
-    let compiled = await build(false);
+    }
+    const compiled = await runProcess(
+      process.execPath,
+      [tsc, '-b', 'tsconfig.build.json', '--pretty', 'false', ...(force ? ['--force'] : [])],
+      { cwd: root, stdio: 'inherit' }
+    );
     if (compiled.error) {
       return { ok: false, detail: `tsc failed to start: ${compiled.error.message}` };
     }
     if (compiled.status !== 0) {
       return { ok: false, detail: `tsc exited ${compiled.status ?? compiled.signal}` };
     }
-
-    // An interrupted build can leave build info that claims outputs exist.
-    // Detect the missing entry point and fall back to one clean rebuild.
-    if (!fs.existsSync(path.join(distDir, 'cli.js')) && !context.clean) {
-      console.warn('[build] dist/cli.js missing after incremental build; rebuilding clean');
-      fs.rmSync(distDir, { recursive: true, force: true });
-      fs.rmSync(buildInfo, { force: true });
-      for (const packageDist of packageDists) {
-        fs.rmSync(packageDist, { recursive: true, force: true });
-      }
-      compiled = await build(true);
-      if (compiled.error) {
-        return { ok: false, detail: `clean rebuild failed to start: ${compiled.error.message}` };
-      }
-      if (compiled.status !== 0) {
-        return { ok: false, detail: `clean rebuild exited ${compiled.status ?? compiled.signal}` };
-      }
-    }
-    if (!fs.existsSync(path.join(distDir, 'cli.js'))) {
-      return { ok: false, detail: 'dist/cli.js was not produced by the build' };
+    const missingAfter = targets.flatMap((target) => missingOutputs(target, root));
+    if (missingAfter.length > 0) {
+      return {
+        ok: false,
+        detail: `the build did not produce ${missingAfter.length} expected file(s), e.g. ${missingAfter.slice(0, 3).join(', ')}`,
+      };
     }
 
     sweepStaleOutputs(distDir, srcDir);
@@ -155,7 +194,7 @@ export const stage = {
     fs.chmodSync(path.join(distDir, 'cli.js'), 0o755);
 
     console.log(
-      `[build] ${context.clean ? 'clean' : 'incremental'} build ok in ${formatDuration(Date.now() - startedAt)}`
+      `[build] ${context.clean ? 'clean' : force ? 'forced' : 'incremental'} build ok in ${formatDuration(Date.now() - startedAt)}`
     );
     return { ok: true };
   },

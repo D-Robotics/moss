@@ -59,6 +59,17 @@ function distExclusions(rootManifest) {
   const matchers = [];
   for (const entry of rootManifest.files ?? []) {
     if (typeof entry !== 'string' || !entry.startsWith('!dist/')) continue;
+    const segments = entry.slice('!dist/'.length).split('/');
+    const unsupported = segments.some(
+      (segment, index) =>
+        (segment === '**' && index === segments.length - 1) ||
+        (segment !== '**' && (segment.includes('**') || !/^[A-Za-z0-9._*-]+$/.test(segment)))
+    );
+    if (unsupported) {
+      throw new Error(
+        `unsupported files exclusion ${entry}: the assembler understands '**/' and '*' only`
+      );
+    }
     const body = entry
       .slice('!dist/'.length)
       .split('**/')
