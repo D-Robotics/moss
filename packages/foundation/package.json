@@ -15,6 +15,8 @@
     "@rdk-moss/contracts": "0.38.0"
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/**/*.map",
+    "!dist/.tsbuildinfo"
   ]
 }

@@ -49,7 +49,7 @@
   },
   "scripts": {
     "preinstall": "node scripts/check-node-version.cjs",
-    "prepare": "node scripts/check-node-version.cjs && npm run build",
+    "prepare": "node scripts/prepare.mjs",
     "prepublishOnly": "npm run build && npm run verify",
     "clean": "node -e \"const fs=require('fs');fs.rmSync('dist',{recursive:true,force:true})\"",
     "build": "node scripts/verify/cli.mjs --stage build --clean",

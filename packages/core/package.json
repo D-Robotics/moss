@@ -20,11 +20,11 @@
     "@rdk-moss/context": "0.38.0",
     "@rdk-moss/contracts": "0.38.0",
     "@rdk-moss/device": "0.38.0",
-    "@rdk-moss/foundation": "0.38.0",
-    "@earendil-works/pi-mcp": "^1.7.0",
-    "micromatch": "^4.0.8"
+    "@rdk-moss/foundation": "0.38.0"
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/**/*.map",
+    "!dist/.tsbuildinfo"
   ]
 }

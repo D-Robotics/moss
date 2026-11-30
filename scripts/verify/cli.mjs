@@ -554,8 +554,9 @@ const EXCLUSIVE_STAGES = new Set([
   // Mutates process.env.HOME for its temp discovery roots; running it inside
   // the parallel pool made unrelated stages (npm cache, user config) race it.
   'skill-surface-parity',
-  // Swaps the workspace linker targets in node_modules to pack bundled internal
-  // packages; every other stage that imports them must not run in that window.
+  // Packs the tree for its file list. It is read-only today; it stays out of
+  // the pool because an npm that runs `prepare` despite --ignore-scripts would
+  // rebuild dist/ while other stages are reading it.
   'publish-contract',
 ]);
 

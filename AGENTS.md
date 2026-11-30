@@ -45,6 +45,9 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 - 非流式 LLM provider 必须声明 `capabilities: { streaming: false }`。
 - 面向用户的成功消息必须来自真实结果（probe / exit code / post-condition），不得是固定字符串。
 - 凭据只从 `.env` 或环境变量读；不硬编码、不写日志、不传给外部服务。
+- 内部包（`packages/*`）的清单只声明兄弟包 `@rdk-moss/*`，第三方运行时依赖只在根 `package.json` 声明一次。
+  npm 会把 bundled 包清单里的依赖连同其依赖一起打进主包；在内部包里写 `ssh2` 曾让 tarball 多出 1,587 个文件。
+  各包 `files` 自带 `!dist/**/*.map` 与 `!dist/.tsbuildinfo`，根的排除规则管不到 bundled 包。
 
 ## 常用命令
 
@@ -209,7 +212,8 @@ Linux CI 不是 macOS。改 shell 片段、临时目录或 git 路径时按这�
 - 动态 ESM import 一律 `pathToFileURL(...).href`（Windows 兼容）。
 - `tui-interaction` 阶段在 gate 里只跑纯函数半；PTY 半（队列、搜索、`/copy` 的真实按键）要
   `VERIFY_TUI_PTY=1` 才跑（deep 的 Linux/macOS leg 已设）。改这些交互后本地带上这个变量跑一次。
-- `npm pack` 探针必须 `--ignore-scripts`，避免 `prepare` 的构建与共享 `dist/` 竞态。
+- `npm pack` 探针必须 `--ignore-scripts`，并设置 `MOSS_SKIP_PREPARE=1`。npm 10 在 `--ignore-scripts` 下
+  仍会执行 `prepare`（一次 clean build），会与共享 `dist/` 竞态；`prepare` 脚本靠这个变量跳过构建。
 - 真实终端检查：`smoke` 覆盖 Unix PTY 启动（Windows 跳过）；tmux / screen / Terminal.app 的体感
   基准走 `npm run bench:tui-feel`（opt-in）。
 

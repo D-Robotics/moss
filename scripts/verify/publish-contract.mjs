@@ -2,11 +2,12 @@
 /**
  * Publish contract: what a consumer actually receives.
  *
- * Internal workspace packages are private and bundled into the root tarball by
- * `scripts/assemble-publish.mjs`. This probe packages the repo the way the
- * release step does and inspects the real `npm pack` file list, so a broken
- * assembler, a missing `bundleDependencies` entry, or a package imported at
- * runtime but not shipped fails here instead of after publish.
+ * Internal workspace packages are private and reach the tarball through the
+ * root `bundleDependencies`: npm follows the workspace links and packs each
+ * package by its own manifest. This probe runs the same `npm pack` a release
+ * runs, against the tree as it stands, and inspects the file list. It must not
+ * pack a prepared copy: an earlier version did, and the copy was clean while
+ * the real tarball shipped 1,587 third-party files.
  *
  * Offline and cross-platform: it reads `npm pack --dry-run --json` (which lists
  * bundled dependency files) instead of extracting or installing the tarball.
@@ -20,7 +21,6 @@ import { captureProcess, formatDuration } from './lib/proc.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const packagesDir = path.join(root, 'packages');
-const assembleScript = path.join(root, 'scripts', 'assemble-publish.mjs');
 const require = createRequire(import.meta.url);
 
 let checks = 0;
@@ -81,19 +81,6 @@ function internalPackages() {
   return packages;
 }
 
-async function runAssembler(flag) {
-  const result = await captureProcess(process.execPath, [assembleScript, flag], {
-    cwd: root,
-    timeoutMs: 60_000,
-  });
-  if (result.status !== 0) {
-    throw new Error(
-      `assemble-publish ${flag} exited ${result.status ?? result.signal}: ${result.stderr}`
-    );
-  }
-  return result.stdout;
-}
-
 async function packDryRun(npmCli) {
   const result = await captureProcess(
     process.execPath,
@@ -105,10 +92,18 @@ async function packDryRun(npmCli) {
       `npm pack --dry-run exited ${result.status ?? result.signal}: ${result.stderr}`
     );
   }
-  const start = result.stdout.indexOf('[');
-  if (start < 0)
+  assert.ok(
+    !/^\[verify\] gate:/m.test(result.stdout),
+    'prepare ran during the dry-run pack; it would rebuild the tree inside the gate (set MOSS_SKIP_PREPARE=1)'
+  );
+  // The array opens on a line of its own, so anything npm printed before it
+  // is skipped without guessing at offsets.
+  const lines = result.stdout.split('\n');
+  const start = lines.findIndex((line) => line === '[');
+  if (start < 0) {
     throw new Error(`npm pack --dry-run printed no JSON: ${result.stdout.slice(0, 300)}`);
-  const parsed = JSON.parse(result.stdout.slice(start));
+  }
+  const parsed = JSON.parse(lines.slice(start).join('\n'));
   const entry = Array.isArray(parsed) ? parsed[0] : parsed;
   if (!entry || !Array.isArray(entry.files)) {
     throw new Error('npm pack --dry-run JSON has no files list');
@@ -120,13 +115,15 @@ const startedAt = Date.now();
 // npm writes cache and config under the user home. Other verify stages run
 // concurrently in this same process and one of them temporarily swaps HOME, so
 // give npm a private home: the pack must not depend on, or write into, the
-// machine's npm state.
+// machine's npm state. MOSS_SKIP_PREPARE keeps npm 10 from running `prepare`
+// (and a clean build) when it packs despite --ignore-scripts.
 const isolatedHome = fs.mkdtempSync(path.join(os.tmpdir(), 'moss-publish-home-'));
 const npmEnv = {
   ...process.env,
   HOME: isolatedHome,
   USERPROFILE: isolatedHome,
   npm_config_cache: path.join(isolatedHome, 'npm-cache'),
+  MOSS_SKIP_PREPARE: '1',
 };
 const rootManifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const packages = internalPackages();
@@ -134,10 +131,6 @@ const npmCli = resolveNpmCli();
 assert.ok(npmCli, 'npm cli not found; run this probe through `npm run verify`');
 
 try {
-  // Undo a previous interrupted run before preparing, so the state is known.
-  await runAssembler('--restore');
-  await runAssembler('--prepare');
-
   const pack = await packDryRun(npmCli);
   const files = new Set(pack.files.map((file) => file.path));
   assert.equal(
@@ -181,7 +174,7 @@ try {
       );
       assert.ok(
         files.has(`node_modules/${pkg.name}/package.json`),
-        `tarball does not bundle ${pkg.name}; npm pack does not follow workspace links, so the assembler must copy it`
+        `tarball does not bundle ${pkg.name}; check root bundleDependencies and the workspace link`
       );
       const dist = [...files].some(
         (file) => file.startsWith(`node_modules/${pkg.name}/dist/`) && file.endsWith('.js')
@@ -193,8 +186,9 @@ try {
 
   // ── the tarball carries the product and nothing else ──
   // The root `files` exclusions do not reach bundled dependencies, and npm
-  // bundles whatever a bundled package's manifest lists. Both bypass the root
-  // policy silently, so they are asserted on the real pack list.
+  // bundles whatever a bundled package's manifest lists. Each internal package
+  // therefore keeps its own exclusions and lists only its sibling packages;
+  // these assertions hold that line on the real pack list.
   const buildState = [...files].filter((file) => file.endsWith('.tsbuildinfo'));
   assert.equal(buildState.length, 0, `tarball ships build state: ${buildState[0]}`);
   const thirdParty = [...files].filter(
@@ -207,13 +201,12 @@ try {
   assert.equal(bundledMaps.length, 0, `bundled package ships source maps: ${bundledMaps[0]}`);
   ok('no build state, third-party dependencies, or source maps ride along');
 
-  // ── the workspace links come back after packing ──
-  await runAssembler('--restore');
+  // ── packing is read-only ──
   for (const pkg of packages) {
     const link = path.join(root, 'node_modules', ...pkg.name.split('/'));
     assert.ok(
       fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink(),
-      `node_modules/${pkg.name} was not restored to a workspace symlink`
+      `node_modules/${pkg.name} is no longer a workspace link; packing must not modify node_modules`
     );
   }
   console.log(
@@ -221,8 +214,4 @@ try {
   );
 } finally {
   fs.rmSync(isolatedHome, { recursive: true, force: true });
-  await runAssembler('--restore').catch((error) => {
-    console.error(`[publish-contract] restore failed: ${error.message}`);
-    process.exitCode = 1;
-  });
 }

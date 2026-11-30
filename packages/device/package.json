@@ -13,10 +13,11 @@
   },
   "dependencies": {
     "@rdk-moss/contracts": "0.38.0",
-    "@rdk-moss/foundation": "0.38.0",
-    "ssh2": "^1.17.0"
+    "@rdk-moss/foundation": "0.38.0"
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/**/*.map",
+    "!dist/.tsbuildinfo"
   ]
 }

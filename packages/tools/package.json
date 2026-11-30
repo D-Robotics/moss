@@ -21,11 +21,11 @@
     "@rdk-moss/contracts": "0.38.0",
     "@rdk-moss/core": "0.38.0",
     "@rdk-moss/device": "0.38.0",
-    "@rdk-moss/foundation": "0.38.0",
-    "micromatch": "^4.0.8",
-    "turndown": "^7.2.0"
+    "@rdk-moss/foundation": "0.38.0"
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/**/*.map",
+    "!dist/.tsbuildinfo"
   ]
 }
