@@ -33,13 +33,23 @@ export function createToolSearchTool(
 ): Tool {
   const names = deferredToolGroupNames(groups);
   const usage = groupUsage(groups);
+  const customLean = `Load deferred tool schemas. Groups: ${usage}. Not for tools already declared.`;
+  const namedGroupsLean = `Load deferred tool schemas. Groups: ${names.join(', ')}. Not for tools already declared.`;
+  const leanDescription =
+    groups === DEFAULT_DEFERRED_TOOL_GROUPS
+      ? 'Load deferred tool schemas; group=subagent for 3+ subtasks. Not for tools already declared.'
+      : customLean.length <= 120
+        ? customLean
+        : namedGroupsLean.length <= 120
+          ? namedGroupsLean
+          : 'Load deferred tool schemas by configured group. Not for tools already declared.';
   return {
     name: TOOL_SEARCH_NAME,
     description:
       `Load deferred tool schemas. Groups: ${usage}. ` +
       'Loaded tools are callable on the next model call. Do not use this for tools already declared.',
     metadata: {
-      leanDescription: `Load deferred tool schemas. Groups: ${usage}. Not for tools already declared.`,
+      leanDescription,
       sideEffectClass: 'readonly',
       planMode: 'allow',
     },
