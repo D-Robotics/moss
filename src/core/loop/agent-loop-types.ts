@@ -83,7 +83,7 @@ export interface AgentLoopToolInput {
     approved: boolean;
     decision: string;
     reason?: string;
-    denialClass?: import('../../contracts/tool-denial.js').DenialClass;
+    denialClass?: import('@rdk-moss/contracts/tool-denial.js').DenialClass;
     /** PreToolUse hook rewrite: replaces the whole tool input before execution. */
     updatedInput?: Record<string, unknown>;
   } | null>;
@@ -165,7 +165,7 @@ export interface AgentLoopExtensions {
   compactHooks?: CompactHookRegistry;
   completionGate?: (request: {
     /** Immutable intent of this response, never the latest state at callback wakeup. */
-    taskIntentBinding?: import('../../contracts/task-intent.js').TaskIntentSnapshot;
+    taskIntentBinding?: import('@rdk-moss/contracts/task-intent.js').TaskIntentSnapshot;
     sessionKey: string;
     runId: string;
     turn: number;

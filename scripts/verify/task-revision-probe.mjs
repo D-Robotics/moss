@@ -5,7 +5,14 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const load = (name) => import(pathToFileURL(path.join(root, 'dist', name)).href);
+const load = (name) =>
+  import(
+    pathToFileURL(
+      name.startsWith('contracts/')
+        ? path.join(root, 'packages', 'contracts', 'dist', name.slice('contracts/'.length))
+        : path.join(root, 'dist', name)
+    ).href
+  );
 const [store, artifacts, revision, verdicts, engine, contracts, guards, tools] = await Promise.all([
   load('core/task/task-store.js'),
   load('core/task-runtime/artifacts.js'),

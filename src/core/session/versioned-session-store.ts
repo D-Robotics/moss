@@ -13,7 +13,7 @@ import type {
   ContextMessageOrigin,
   ContextSourceMessage,
   VersionedContextSnapshot,
-} from '../../contracts/versioned-context.js';
+} from '@rdk-moss/contracts/versioned-context.js';
 import { ErrorCode, MossError } from '../../errors.js';
 import type { LLMMessage } from '../llm/llm-provider.js';
 import { redactJsonLine } from './redact-json-line.js';

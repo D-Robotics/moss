@@ -13,7 +13,14 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const load = (file) => import(pathToFileURL(path.join(root, 'dist', file)).href);
+const load = (file) =>
+  import(
+    pathToFileURL(
+      file.startsWith('contracts/')
+        ? path.join(root, 'packages', 'contracts', 'dist', file.slice('contracts/'.length))
+        : path.join(root, 'dist', file)
+    ).href
+  );
 const { MossAgent } = await load('core/agent/moss-agent.js');
 const { InMemorySessionStore } = await load('core/session/session.js');
 const { registerBuiltinTools } = await load('tools/builtin.js');

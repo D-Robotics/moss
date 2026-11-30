@@ -10,7 +10,13 @@
     "noUnusedParameters": true,
     "verbatimModuleSyntax": true,
     "jsx": "react-jsx",
-    "noEmit": true
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "@rdk-moss/contracts": ["packages/contracts/src/index.ts"],
+      "@rdk-moss/contracts/*.js": ["packages/contracts/src/*.ts"],
+      "@rdk-moss/contracts/*": ["packages/contracts/src/*"]
+    }
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx"]
+  "include": ["src/**/*.ts", "src/**/*.tsx", "packages/*/src/**/*.ts"]
 }

@@ -14,7 +14,7 @@ import { listDeviceConnections } from '../device/device-registry.js';
 import { listAcceptanceVerdicts, readJsonlFile } from '../core/task-runtime/artifacts.js';
 import { formatSessionTimestamp } from './session-format.js';
 import { listTaskStateSnapshots } from '../core/task/task-store.js';
-import type { TaskStateSnapshot } from '../contracts/task-runtime.js';
+import type { TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
 
 export function renderTasksUsage(zh: boolean = isZhLocale()): string {
   if (zh) {

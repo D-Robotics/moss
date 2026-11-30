@@ -1,4 +1,4 @@
-import type { Message, ContentBlock } from '../contracts/messages.js';
+import type { Message, ContentBlock } from '@rdk-moss/contracts/messages.js';
 import { estimateTokensForText } from './tokens.js';
 
 export interface TailToolSnipConfig {

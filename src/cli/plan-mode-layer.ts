@@ -6,7 +6,7 @@
  * replaces one declaration and never grows the suffix, and the stable prefix is
  * untouched (a `/mode` switch must not invalidate the cached prefix).
  */
-import { PLAN_MODE_PROMPT } from '../contracts/prompts/plan-mode-prompt.js';
+import { PLAN_MODE_PROMPT } from '@rdk-moss/contracts/prompts/plan-mode-prompt.js';
 import type { CliInteractionMode } from './interaction-mode.js';
 
 /** The prompt text for a mode: the plan contract, or nothing outside plan mode. */

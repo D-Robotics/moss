@@ -1,4 +1,4 @@
-import type { DeviceConnection } from '../contracts/device.js';
+import type { DeviceConnection } from '@rdk-moss/contracts/device.js';
 import { presentToolOutput } from '../safety/tool-output-redact.js';
 import { runProcess } from '../utils/run-process.js';
 import { looksBinary } from './tool-helpers.js';
@@ -7,13 +7,13 @@ import type {
   CommandExecutionAdapter,
   CommandExecutionResult,
   LocalCommandInvocation,
-} from '../contracts/execution.js';
+} from '@rdk-moss/contracts/execution.js';
 
 export type {
   CommandExecutionAdapter,
   CommandExecutionResult,
   LocalCommandInvocation,
-} from '../contracts/execution.js';
+} from '@rdk-moss/contracts/execution.js';
 
 export function createLocalExecutionAdapter(options: {
   invocation(command: string): LocalCommandInvocation;

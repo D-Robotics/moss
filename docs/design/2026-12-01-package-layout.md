@@ -1,6 +1,6 @@
 # Package layout: splitting `src/` into workspace packages
 
-Status: accepted, not started. Decision date 2026-12-01. Goal: make the module
+Status: in progress. Decision date 2026-12-01. Units 1 and 2 landed; next is foundation. Goal: make the module
 boundaries real (structural, not only ESLint rules) without changing what users
 install.
 
@@ -16,7 +16,7 @@ build, and shrinks the reader's map.
 
 ```
 packages/
-  contracts/     src/contracts                       (0 deps)
+  contracts/     @rdk-moss/contracts (done)           (0 deps)
   foundation/    src/errors.ts, logger.ts, utils/, safety/   (contracts)
   ai/            src/provider/, src/core/llm/         (contracts, foundation)
   context/       src/context/                         (contracts, foundation)
@@ -87,6 +87,14 @@ paths are checked by running the full gate, not by eyeballing.
 Each unit ratchets `scripts/structure-budget.json` down where the move changes a
 number (file count, area deps) and updates the probe-path map. A unit is done
 when `npm run check` and `npm run verify` pass on the real tree.
+
+## Progress
+
+| Unit         | State | Evidence                                                                                                                                                                                |
+| ------------ | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 scaffold   | done  | publish-contract stage; probe packs the real tree                                                                                                                                       |
+| 2 contracts  | done  | `packages/contracts` (24 files, no external imports); src 588/169055 -> 564/166439 lines; tarball 1238 files / 7.1 MB with bundled package; shards 48.0s and 55.2s under the 60s budget |
+| 3 foundation | next  | errors/logger/utils/safety                                                                                                                                                              |
 
 ## Risks
 

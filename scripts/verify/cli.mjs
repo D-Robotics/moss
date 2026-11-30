@@ -554,6 +554,9 @@ const EXCLUSIVE_STAGES = new Set([
   // Mutates process.env.HOME for its temp discovery roots; running it inside
   // the parallel pool made unrelated stages (npm cache, user config) race it.
   'skill-surface-parity',
+  // Swaps the workspace linker targets in node_modules to pack bundled internal
+  // packages; every other stage that imports them must not run in that window.
+  'publish-contract',
 ]);
 
 async function main() {

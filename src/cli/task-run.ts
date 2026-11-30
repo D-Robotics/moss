@@ -48,14 +48,14 @@ import type { GoalRunFailure } from './task-list.js';
 import { persistedAcceptanceCommand } from '../core/task/acceptance-authority.js';
 import { errorMessage } from '../errors.js';
 import { resolveDefaultDeviceTarget } from '../device/device-target.js';
-import { isResumableTaskPhase, latestTaskFailureDetail } from '../contracts/task-runtime.js';
+import { isResumableTaskPhase, latestTaskFailureDetail } from '@rdk-moss/contracts/task-runtime.js';
 import type {
   TaskEvent,
   TaskPhase,
   TaskPlanStep,
   TaskStateSnapshot,
   TaskStatusView,
-} from '../contracts/task-runtime.js';
+} from '@rdk-moss/contracts/task-runtime.js';
 import { cliLocale, isZhLocale } from './cli-locale.js';
 import { formatTaskProgressLine } from './task-card.js';
 import { createSessionUsageAccumulator } from './session-usage.js';

@@ -1,4 +1,4 @@
-import type { ContextClaimDraft } from '../../contracts/versioned-context.js';
+import type { ContextClaimDraft } from '@rdk-moss/contracts/versioned-context.js';
 
 export const CONTEXT_CLAIMS_TOOL = 'context_claims';
 

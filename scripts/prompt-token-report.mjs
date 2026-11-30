@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { getEncoding } from 'js-tiktoken';
 
-import { buildAgentBehaviorPromptQuick } from '../dist/contracts/prompts/agent-behavior-prompt.js';
+import { buildAgentBehaviorPromptQuick } from '../packages/contracts/dist/prompts/agent-behavior-prompt.js';
 import {
   FRESH_SESSION_USER_MESSAGE,
   buildFreshSessionContextReport,

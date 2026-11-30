@@ -11,13 +11,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { captureProcess } from './lib/proc.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const dist = (rel) => pathToFileURL(path.join(root, 'dist', rel)).href;
-const { MossAgent } = await import(dist('core/agent/moss-agent.js'));
-const { InMemorySessionStore } = await import(dist('core/session/session.js'));
+const distModule = (name) =>
+  name.startsWith('contracts/')
+    ? path.join(root, 'packages', 'contracts', 'dist', name.slice('contracts/'.length))
+    : path.join(root, 'dist', name);
+
+const { MossAgent } = await import(distModule('core/agent/moss-agent.js'));
+const { InMemorySessionStore } = await import(distModule('core/session/session.js'));
 
 const provider = {
   id: 'scripted',
@@ -78,7 +81,7 @@ try {
 
   // The checkpoint records the rollback point and hands it back on rewind.
   const runtimeDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'moss-rewind-cp-')));
-  const { FileCheckpointStore } = await import(dist('cli/file-checkpoint.js'));
+  const { FileCheckpointStore } = await import(distModule('cli/file-checkpoint.js'));
   const ws = path.join(runtimeDir, 'ws');
   fs.mkdirSync(ws, { recursive: true });
   const target = path.join(ws, 'x.txt');
@@ -100,7 +103,7 @@ try {
 
 // 5. B203: a stored harness correction never replays as a user turn.
 {
-  const { buildResumeReplay } = await import(dist('cli/resume-replay.js'));
+  const { buildResumeReplay } = await import(distModule('cli/resume-replay.js'));
   const replay = buildResumeReplay([
     { role: 'user', content: [{ type: 'text', text: 'add subtract() to sum.js' }] },
     {
@@ -230,7 +233,7 @@ try {
 
 // 7. B206: resume never picks an all-empty session as "the latest".
 {
-  const { resolveCliSession } = await import(dist('cli/session.js'));
+  const { resolveCliSession } = await import(distModule('cli/session.js'));
   const meta = (key, messageCount, updatedAt) => ({ sessionKey: key, messageCount, updatedAt });
   const stub = (sessions) => ({
     listSessions: async () => sessions,
@@ -262,13 +265,13 @@ try {
 
 // 8. B208: session export/search never show the injected turn context.
 {
-  const { InMemorySessionStore } = await import(dist('core/session/session.js'));
+  const { InMemorySessionStore } = await import(distModule('core/session/session.js'));
   const {
     buildSessionExportJson,
     countExportableSessionMessages,
     renderSessionMarkdown,
     searchSessions,
-  } = await import(dist('cli/command-dispatcher.js'));
+  } = await import(distModule('cli/command-dispatcher.js'));
   const preamble =
     'power export <turn-context>\n## Environment\n- Working directory: /tmp/x\n</turn-context>';
   const store = new InMemorySessionStore();
@@ -349,7 +352,7 @@ try {
 
 // 9. B209: `--out` (sessions/runs) is confined to the workspace.
 {
-  const { resolveExportOutPath } = await import(dist('cli/export-path.js'));
+  const { resolveExportOutPath } = await import(distModule('cli/export-path.js'));
   assert.deepEqual(resolveExportOutPath('/tmp/ws', 'out/session.md'), {
     absolute: '/tmp/ws/out/session.md',
   });
@@ -361,7 +364,7 @@ try {
   ok('--out is confined to the workspace for session/run exports');
 
   // 10. B210: the in-session `/export <path>` uses the same confinement.
-  const { findRegistryCommand } = await import(dist('cli/commands/registry.js'));
+  const { findRegistryCommand } = await import(distModule('cli/commands/registry.js'));
   const exportSpec = findRegistryCommand('/export')?.spec;
   assert.ok(exportSpec, '/export must be registered');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'moss-export-'));
@@ -387,7 +390,7 @@ try {
 
 // 11. B218: `sessions export --last` picks the newest non-empty session.
 {
-  const { JsonlSessionStore } = await import(dist('core/session/jsonl-session-store.js'));
+  const { JsonlSessionStore } = await import(distModule('core/session/jsonl-session-store.js'));
   const { root: _root } = { root };
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'moss-sessions-last-'));
   const store = new JsonlSessionStore({ dir: path.join(tmp, '.moss', 'sessions') });
@@ -420,7 +423,7 @@ try {
 
 // 12. B277: `sessions list/search --json` forwards the global flag.
 {
-  const { JsonlSessionStore } = await import(dist('core/session/jsonl-session-store.js'));
+  const { JsonlSessionStore } = await import(distModule('core/session/jsonl-session-store.js'));
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'moss-sessions-json-'));
   const store = new JsonlSessionStore({ dir: path.join(tmp, '.moss', 'sessions') });
   await store.appendMessage('alpha', {
@@ -464,9 +467,9 @@ try {
 // 13. B318: auto-compaction summaries are harness context, not user turns.
 {
   const { isInternalUserText, sessionTitleFromTexts } = await import(
-    dist('core/session/internal-transcript.js')
+    distModule('core/session/internal-transcript.js')
   );
-  const { createCompactionSummaryMessage } = await import(dist('contracts/messages.js'));
+  const { createCompactionSummaryMessage } = await import(distModule('contracts/messages.js'));
   const summary = createCompactionSummaryMessage('old turns summarized');
   assert.equal(isInternalUserText(summary.content), true);
   assert.equal(sessionTitleFromTexts([summary.content, 'write the essay']), 'write the essay');

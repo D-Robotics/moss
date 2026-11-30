@@ -15,7 +15,7 @@
  * that is the gate (the strict end of the 9–11.5 band). Between folds the
  * transcript is append-only. This is not limited to context-window compaction.
  */
-import type { ContentBlock, Message } from '../contracts/messages.js';
+import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import { estimateMessagesTokens, estimateTokensForText } from './tokens.js';
 import { isElidedToolResult } from './tool-result-elision.js';
 

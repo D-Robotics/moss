@@ -1,6 +1,10 @@
-import type { AcceptanceCriterion, TaskContract, TaskContractStatus } from '../contracts/task.js';
-import type { TaskPlanStep } from '../contracts/task-runtime.js';
-import { isTerminalTaskPhase } from '../contracts/task-runtime.js';
+import type {
+  AcceptanceCriterion,
+  TaskContract,
+  TaskContractStatus,
+} from '@rdk-moss/contracts/task.js';
+import type { TaskPlanStep } from '@rdk-moss/contracts/task-runtime.js';
+import { isTerminalTaskPhase } from '@rdk-moss/contracts/task-runtime.js';
 import type { Tool } from '../core/tools/tool-types.js';
 import { appendTaskRecord, listTaskRecords } from '../core/task-runtime/artifacts.js';
 import {

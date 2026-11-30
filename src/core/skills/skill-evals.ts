@@ -21,7 +21,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { SkillIssue } from '../../contracts/skill.js';
+import type { SkillIssue } from '@rdk-moss/contracts/skill.js';
 
 export interface SkillEvalCase {
   id: string;

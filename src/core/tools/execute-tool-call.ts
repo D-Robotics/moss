@@ -15,7 +15,7 @@ import { getRootLogger } from '../../logger.js';
 import { runPreToolHookChain, validateToolInputObject } from './tool-pipeline.js';
 import { MossError, ErrorCode, errorMessage, isMossError, wrapAsMoss } from '../../errors.js';
 import { isEffectiveUiZh } from '../../utils/ui-language.js';
-import type { DenialClass } from '../../contracts/tool-denial.js';
+import type { DenialClass } from '@rdk-moss/contracts/tool-denial.js';
 import { createStreamingTextRedactor } from '../../safety/redact-stream.js';
 import { ToolSuspension, type SuspendedToolCall } from './tool-suspension.js';
 import {

@@ -12,7 +12,7 @@
  * data in `core/capabilities/slash.ts`), reports every shadowed name once, and
  * produces registry descriptors for the capability report.
  */
-import type { CapabilityDescriptor } from '../contracts/capability.js';
+import type { CapabilityDescriptor } from '@rdk-moss/contracts/capability.js';
 import {
   SLASH_PRECEDENCE_DOC,
   findSlashConflicts,

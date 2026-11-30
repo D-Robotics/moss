@@ -1,4 +1,4 @@
-import { COMPACTION_SUMMARY_PREFIX } from '../../contracts/messages.js';
+import { COMPACTION_SUMMARY_PREFIX } from '@rdk-moss/contracts/messages.js';
 import path from 'node:path';
 import os from 'node:os';
 import type { LLMMessage } from '../llm/llm-provider.js';
@@ -43,7 +43,7 @@ import { snapshotHarnessAdapter } from './harness-adapter.js';
 import { getUserQuestionAsker } from '../tools/user-question-asker.js';
 import { mergeLeasePatch } from '../subagent/worktree-isolation.js';
 import type { AgentLoopRun } from './agent-loop-run-state.js';
-import type { SkillCatalogPort } from '../../contracts/skill.js';
+import type { SkillCatalogPort } from '@rdk-moss/contracts/skill.js';
 import { renderModelCatalog, type SkillCatalogStats } from '../skills/skill-catalog.js';
 import { loadSkillUsage } from '../skills/skill-usage.js';
 import { createSkillTool } from '../skills/skill-tool.js';
@@ -58,7 +58,7 @@ import {
   DEFAULT_MODEL,
   type MossAsyncTaskRegistry,
   createInMemoryMossAsyncTaskRegistry,
-} from '../../contracts/index.js';
+} from '@rdk-moss/contracts';
 import { compactHistoryIfNeeded, type SummarizeFn } from '../../context/compaction.js';
 import { buildTurnWatchNotice, turnWatchEnabled } from '../../context/turn-watch.js';
 import { createAcceptanceCompletionGate } from '../loop/acceptance-completion-gate.js';
@@ -124,9 +124,9 @@ import { TaskIntentCoordinator } from '../session/task-intent-coordinator.js';
 import { VersionedSessionStore } from '../session/versioned-session-store.js';
 import { VersionedContextPipeline } from '../session/versioned-context.js';
 import { TaskExecutionSupersededError } from '../task/task-execution-guard.js';
-import type { ContextCorrection } from '../../contracts/versioned-context.js';
+import type { ContextCorrection } from '@rdk-moss/contracts/versioned-context.js';
 import { TaskIntentTurn } from '../session/task-intent-turn.js';
-import type { TaskIntentInput, TaskIntentSnapshot } from '../../contracts/task-intent.js';
+import type { TaskIntentInput, TaskIntentSnapshot } from '@rdk-moss/contracts/task-intent.js';
 import { loadSessionInbox, updateSessionInbox } from '../session/session-inbox-store.js';
 import { getMossWorkspacePaths } from '../../utils/workspace-paths.js';
 import { SessionEventLog, type SessionEvent } from '../session/session-event.js';
@@ -262,7 +262,7 @@ export class MossAgent {
     return pendingToolInMessages(
       (await this.config.sessionStore.loadMessages(
         sessionKey
-      )) as unknown as import('../../contracts/messages.js').Message[]
+      )) as unknown as import('@rdk-moss/contracts/messages.js').Message[]
     );
   }
 
@@ -283,7 +283,7 @@ export class MossAgent {
       const store = this.config.sessionStore;
       const history = (await store.loadMessages(
         sessionKey
-      )) as unknown as import('../../contracts/messages.js').Message[];
+      )) as unknown as import('@rdk-moss/contracts/messages.js').Message[];
       const callIndex = history.findIndex(
         (m) =>
           Array.isArray(m.content) &&

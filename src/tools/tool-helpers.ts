@@ -74,7 +74,7 @@ export function resolveForegroundTimeoutMs(raw: unknown): { timeoutMs: number; c
 export {
   FILE_UNCHANGED_STUB,
   FILE_UNCHANGED_TRUNCATED_STUB,
-} from '../contracts/file-read-observation.js';
+} from '@rdk-moss/contracts/file-read-observation.js';
 
 /** Same cap read_file applies to a full-file body. */
 export const PARTIAL_READ_RECOVERY_MAX_CHARS = 100_000;

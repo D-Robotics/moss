@@ -1,6 +1,6 @@
-import type { TaskContract } from '../../contracts/task.js';
+import type { TaskContract } from '@rdk-moss/contracts/task.js';
 import { isDeepStrictEqual } from 'node:util';
-import type { TaskStateSnapshot } from '../../contracts/task-runtime.js';
+import type { TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
 import { ErrorCode, MossError } from '../../errors.js';
 import { listTaskRecords } from '../task-runtime/artifacts.js';
 import { isTaskAcceptanceSettling } from './acceptance-commit-scope.js';

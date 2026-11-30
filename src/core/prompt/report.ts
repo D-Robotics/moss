@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { PromptLayerSpec, PromptLayersPort } from '../../contracts/prompt-layer.js';
+import type { PromptLayerSpec, PromptLayersPort } from '@rdk-moss/contracts/prompt-layer.js';
 
 /** Short hash of one layer's text; 12 hex chars matches the prompt telemetry style. */
 export function hashPromptLayerText(text: string): string {

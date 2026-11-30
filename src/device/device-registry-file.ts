@@ -7,7 +7,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { DeviceTarget } from '../contracts/device.js';
+import type { DeviceTarget } from '@rdk-moss/contracts/device.js';
 
 function registryFilePath(workspaceDir: string): string {
   return path.join(workspaceDir, '.moss', 'devices.json');

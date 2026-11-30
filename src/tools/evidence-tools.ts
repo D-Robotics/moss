@@ -2,8 +2,8 @@ import type {
   EvidenceRecord,
   EvidenceResult,
   EvidenceStoreSummary,
-} from '../contracts/evidence.js';
-import { evaluateExpectation } from '../contracts/evidence.js';
+} from '@rdk-moss/contracts/evidence.js';
+import { evaluateExpectation } from '@rdk-moss/contracts/evidence.js';
 import type { Tool } from '../core/tools/tool-types.js';
 import {
   appendEvidenceRecord,

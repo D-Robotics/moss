@@ -16,7 +16,14 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const load = (relative) => import(pathToFileURL(path.join(root, 'dist', relative)).href);
+const load = (relative) =>
+  import(
+    pathToFileURL(
+      relative.startsWith('contracts/')
+        ? path.join(root, 'packages', 'contracts', 'dist', relative.slice('contracts/'.length))
+        : path.join(root, 'dist', relative)
+    ).href
+  );
 
 const store = await load('core/subagent/subagent-transcript.js');
 const { subagentResumeTool, fanOutSubagentsTool } = await load('tools/create-subagent.js');

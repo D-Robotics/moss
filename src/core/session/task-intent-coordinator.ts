@@ -2,14 +2,14 @@ import type {
   ContextClaimDraft,
   ContextClaim,
   ContextCorrection,
-} from '../../contracts/versioned-context.js';
+} from '@rdk-moss/contracts/versioned-context.js';
 import crypto from 'node:crypto';
 import type {
   TaskIntentInput,
   TaskIntentReceipt,
   TaskIntentSnapshot,
   TurnDecision,
-} from '../../contracts/task-intent.js';
+} from '@rdk-moss/contracts/task-intent.js';
 import { ErrorCode, MossError } from '../../errors.js';
 import {
   TaskExecutionSupersededError,

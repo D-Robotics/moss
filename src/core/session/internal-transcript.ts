@@ -4,7 +4,7 @@
  * session or replay a transcript skip these so internal mechanics stay off
  * the screen.
  */
-import { COMPACTION_SUMMARY_PREFIX } from '../../contracts/messages.js';
+import { COMPACTION_SUMMARY_PREFIX } from '@rdk-moss/contracts/messages.js';
 
 const PHASE_MARK = '[task-phase:';
 

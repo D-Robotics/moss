@@ -5,9 +5,9 @@
  * the tools the model is actually offered). Token counts use the harness
  * estimator (`estimateTokensForText`): CJK characters / 1.5, everything else / 4.
  */
-import { buildSoftwareEngineeringPromptQuick } from '../contracts/prompts/software-engineering-prompt.js';
-import { buildLanguagePolicyPromptQuick } from '../contracts/prompts/language-policy-prompt.js';
-import { buildAgentBehaviorPromptQuick } from '../contracts/prompts/agent-behavior-prompt.js';
+import { buildSoftwareEngineeringPromptQuick } from '@rdk-moss/contracts/prompts/software-engineering-prompt.js';
+import { buildLanguagePolicyPromptQuick } from '@rdk-moss/contracts/prompts/language-policy-prompt.js';
+import { buildAgentBehaviorPromptQuick } from '@rdk-moss/contracts/prompts/agent-behavior-prompt.js';
 import { estimateTokensForText } from '../context/tokens.js';
 import { buildEnvironmentContextLayer } from '../context/environment.js';
 import { buildRuntimeCapabilitiesPrompt } from '../context/runtime-capabilities.js';

@@ -7,7 +7,7 @@ import type {
   ToolCall as PiToolCall,
 } from '../../provider/pi-ai-types.js';
 import { shouldRoundTripAssistantThinking } from '../../provider/reasoning-policy.js';
-import type { ToolContentBlock } from '../../contracts/messages.js';
+import type { ToolContentBlock } from '@rdk-moss/contracts/messages.js';
 import { pruneHistoricalImages } from '../../context/image-budget.js';
 
 // Moved verbatim to provider/reasoning-policy.ts (T3.2); re-exported to keep

@@ -1,5 +1,5 @@
 export { createJevIntentRuntime } from './cli/jev-intent.js';
-export * from './contracts/index.js';
+export * from '@rdk-moss/contracts';
 export * from './core/index.js';
 
 export {
@@ -238,7 +238,7 @@ export type {
   SuperagentWorkerInput,
   SuperagentWorkerResult,
   SuperagentAssessment,
-} from './contracts/superagent.js';
+} from '@rdk-moss/contracts/superagent.js';
 export { suspendToolCall } from './core/tools/tool-suspension.js';
 export type { SuspendedToolCall } from './core/tools/tool-suspension.js';
 export { readTaskObservation } from './core/tools/task-observation.js';

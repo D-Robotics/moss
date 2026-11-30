@@ -6,8 +6,8 @@
  * Command verdicts outrank contract verdicts when both are configured, so a
  * failing external check always vetoes a criteria-only pass.
  */
-import type { AcceptanceVerdict, TaskContract } from '../../contracts/task.js';
-import { evaluateAcceptance, formatAcceptanceVerdict } from '../../contracts/task.js';
+import type { AcceptanceVerdict, TaskContract } from '@rdk-moss/contracts/task.js';
+import { evaluateAcceptance, formatAcceptanceVerdict } from '@rdk-moss/contracts/task.js';
 import { runAcceptanceCommandInWorkspace } from './acceptance-command.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from './acceptance-command.js';
 import { recordHarnessSuiteEvidence } from './suite-evidence.js';

@@ -13,7 +13,7 @@ import { readEnv } from '../../utils/env-compat.js';
 import { windowsMissingCommand } from '../../utils/windows-missing-command.js';
 import path from 'node:path';
 import { canonicalPath, findProtectedWrite } from '../../safety/shell-write-detect.js';
-import { FILE_UNCHANGED_TRUNCATED_STUB } from '../../contracts/file-read-observation.js';
+import { FILE_UNCHANGED_TRUNCATED_STUB } from '@rdk-moss/contracts/file-read-observation.js';
 
 // No limit in this file has a default. Each one is the harness deciding that
 // the model has repeated, failed, re-read or searched enough, and the call it

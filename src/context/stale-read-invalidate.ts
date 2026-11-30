@@ -1,4 +1,4 @@
-import type { Message } from '../contracts/messages.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
 import { parsePatch } from '../utils/apply-patch-core.js';
 import { estimateTokensForText } from './tokens.js';
 import { isFoldedToolResult } from './tool-result-fold.js';

@@ -18,7 +18,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { FailureRecord } from '../contracts/task-runtime.js';
+import type { FailureRecord } from '@rdk-moss/contracts/task-runtime.js';
 import { REVIEW_WINDOW_SLACK_MS } from '../core/task-runtime/goal-runs.js';
 import type {
   GoalRunOutcome,

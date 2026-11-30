@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import { promisify } from 'node:util';
 import path from 'node:path';
-import type { DeviceConnection, DeviceTarget } from '../contracts/device.js';
+import type { DeviceConnection, DeviceTarget } from '@rdk-moss/contracts/device.js';
 
 const execFile = promisify(execFileCb);
 import { errorMessage } from '../errors.js';

@@ -6,7 +6,7 @@ import {
   loadSubagentTranscript,
   saveSubagentTranscript,
 } from '../core/subagent/subagent-transcript.js';
-import type { MossAsyncTaskSnapshot, MossAsyncTaskStartRequest } from '../contracts/index.js';
+import type { MossAsyncTaskSnapshot, MossAsyncTaskStartRequest } from '@rdk-moss/contracts';
 import type {
   ProtectedPathChangeReport,
   SubagentRunProgress,

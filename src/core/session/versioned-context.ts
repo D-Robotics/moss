@@ -1,13 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { Message } from '../../contracts/messages.js';
-import type { LLMContentBlock } from '../../contracts/llm-messages.js';
-import { createCompactionSummaryMessage } from '../../contracts/messages.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
+import type { LLMContentBlock } from '@rdk-moss/contracts/llm-messages.js';
+import { createCompactionSummaryMessage } from '@rdk-moss/contracts/messages.js';
 import type {
   ContextCheckpoint,
   ContextSourceMessage,
   ContextSummaryEntry,
   VersionedContextSnapshot,
-} from '../../contracts/versioned-context.js';
+} from '@rdk-moss/contracts/versioned-context.js';
 import { ErrorCode, MossError } from '../../errors.js';
 import { hashContextSources, type VersionedSessionStore } from './versioned-session-store.js';
 import { abortable } from '../agent/abort.js';

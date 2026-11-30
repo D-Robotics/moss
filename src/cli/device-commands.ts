@@ -5,7 +5,7 @@
  * secret values.
  */
 import { isZhLocale } from './cli-locale.js';
-import type { DeviceAuthConfig, DeviceTarget } from '../contracts/device.js';
+import type { DeviceAuthConfig, DeviceTarget } from '@rdk-moss/contracts/device.js';
 import {
   loadDeviceRegistry,
   saveDeviceRegistry,
@@ -91,7 +91,7 @@ interface FleetCliProbe {
   /** True when the probe needs a remote path argument. */
   needsPath: boolean;
   run: (
-    conn: import('../contracts/device.js').DeviceConnection,
+    conn: import('@rdk-moss/contracts/device.js').DeviceConnection,
     target: DeviceTarget,
     signal: AbortSignal | undefined,
     pathArg: string | undefined
@@ -253,7 +253,7 @@ function normalizeProbeName(raw: string): string {
 /** Render the per-device + aggregate report for a fleet run. */
 function formatFleetReport(
   probeLabel: string,
-  result: import('../contracts/device.js').FleetResult<string>,
+  result: import('@rdk-moss/contracts/device.js').FleetResult<string>,
   zh: boolean
 ): string {
   const lines: string[] = [

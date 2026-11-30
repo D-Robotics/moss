@@ -6,7 +6,7 @@
  * Ordinary chat writes nothing. A task id, or a goal/task engine turn,
  * is required so run_tests cannot close an unfinished goal.
  */
-import type { EvidenceRecord } from '../../contracts/evidence.js';
+import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
 import { appendEvidenceRecordWithSignal } from '../task-runtime/artifacts.js';
 import { findLatestLiveTaskSnapshot } from './task-store.js';
 import { isTaskExecutionSupersededError } from './task-execution-guard.js';

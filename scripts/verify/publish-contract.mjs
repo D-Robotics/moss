@@ -140,6 +140,11 @@ try {
 
   const pack = await packDryRun(npmCli);
   const files = new Set(pack.files.map((file) => file.path));
+  assert.equal(
+    [...files].filter((file) => file.startsWith('dist/contracts/')).length,
+    0,
+    'root dist still ships files of a package that moved out'
+  );
 
   // ── the entry points a consumer needs ──
   for (const required of ['package.json', 'dist/cli.js', 'dist/index.js', 'bin/moss.cjs']) {
@@ -187,6 +192,7 @@ try {
   }
 
   // ── the workspace links come back after packing ──
+  await runAssembler('--restore');
   for (const pkg of packages) {
     const link = path.join(root, 'node_modules', ...pkg.name.split('/'));
     assert.ok(

@@ -1,7 +1,7 @@
 import type {
   ContextSourceMessage,
   ContextSummaryEntry,
-} from '../../contracts/versioned-context.js';
+} from '@rdk-moss/contracts/versioned-context.js';
 import { estimateTokensForText } from '../../context/tokens.js';
 import { ErrorCode, MossError } from '../../errors.js';
 

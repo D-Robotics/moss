@@ -9,10 +9,14 @@
  * The runtime never renders; projections are plain data so specs can drive
  * them without ink. UI layers turn these into panels.
  */
-import type { DeploymentRecord } from '../../contracts/deployment.js';
-import type { EvidenceRecord } from '../../contracts/evidence.js';
-import type { AcceptanceVerdict, CriterionVerdict, TaskContract } from '../../contracts/task.js';
-import { evaluateAcceptance, latestAcceptanceVerdict } from '../../contracts/task.js';
+import type { DeploymentRecord } from '@rdk-moss/contracts/deployment.js';
+import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
+import type {
+  AcceptanceVerdict,
+  CriterionVerdict,
+  TaskContract,
+} from '@rdk-moss/contracts/task.js';
+import { evaluateAcceptance, latestAcceptanceVerdict } from '@rdk-moss/contracts/task.js';
 import type { MossAgentEvent } from '../agent/moss-agent-types.js';
 import {
   loadTaskArtifacts,
@@ -20,7 +24,7 @@ import {
   type TaskArtifacts,
 } from './artifacts.js';
 import { listTaskStateSnapshots } from '../task/task-store.js';
-import type { TaskStateSnapshot } from '../../contracts/task-runtime.js';
+import type { TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
 import { isEffectiveUiZh, uiText } from '../../utils/ui-language.js';
 
 export type MissionState = 'IDLE' | 'PLANNING' | 'EXECUTING' | 'BLOCKED' | 'COMPLETED';

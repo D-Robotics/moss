@@ -14,7 +14,7 @@ import type {
   CapabilityDescriptor,
   CapabilityKind,
   CapabilityScope,
-} from '../../contracts/capability.js';
+} from '@rdk-moss/contracts/capability.js';
 
 export class CapabilityRegistry {
   private readonly entries = new Map<string, CapabilityDescriptor>();

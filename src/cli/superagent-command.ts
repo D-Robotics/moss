@@ -6,7 +6,7 @@ import type { ResolvedCliConfig } from './config.js';
 import { superagentHelp } from './subcommand-help.js';
 import { createMossSuperagent } from '../core/superagent/runtime.js';
 import { NativeMossWorker } from '../core/superagent/worker.js';
-import type { SuperagentConfig } from '../contracts/superagent.js';
+import type { SuperagentConfig } from '@rdk-moss/contracts/superagent.js';
 import { ErrorCode, MossError } from '../errors.js';
 
 function usage(message: string): never {

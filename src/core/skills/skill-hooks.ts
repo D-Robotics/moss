@@ -19,9 +19,9 @@
  * skill hook that names another event is reported and dropped, so a skill can
  * never veto `Stop` or compactions behind the user's back.
  */
-import type { SkillHookEvent } from '../../contracts/skill.js';
+import type { SkillHookEvent } from '@rdk-moss/contracts/skill.js';
 
-export type { SkillHookEvent } from '../../contracts/skill.js';
+export type { SkillHookEvent } from '@rdk-moss/contracts/skill.js';
 
 /** Events a skill-declared hook may attach to. */
 export const SKILL_HOOK_EVENTS: readonly SkillHookEvent[] = [

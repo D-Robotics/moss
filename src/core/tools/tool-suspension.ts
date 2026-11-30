@@ -1,4 +1,4 @@
-import type { Message } from '../../contracts/messages.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
 
 export interface SuspendedToolCall {
   continuationId: string;

@@ -19,7 +19,7 @@ import type {
   DeviceTarget,
   FleetDeviceResult,
   FleetResult,
-} from '../contracts/device.js';
+} from '@rdk-moss/contracts/device.js';
 import { formatDeviceTarget } from './device-target.js';
 import { getDeviceConnection } from './device-registry.js';
 

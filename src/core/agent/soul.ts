@@ -1,6 +1,6 @@
 /**
  * `soul.md` — file-based persona abstraction (moss's analogue of hermes's
- * soul.md). See the `MossSoul` contract in `src/contracts/soul.ts`.
+ * soul.md). See the `MossSoul` contract in `packages/contracts/src/soul.ts`.
  *
  * `resolveSoulIdentity` discovers a soul file (workspace `.moss/soul.md`, then
  * global `<configDir>/soul.md`), uses its body as the persona text, and appends
@@ -13,7 +13,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { MossSoul } from '../../contracts/index.js';
+import type { MossSoul } from '@rdk-moss/contracts';
 import { buildMossCliIdentity, buildModelHonestyFooter } from './identity.js';
 
 export interface ResolveSoulOptions {

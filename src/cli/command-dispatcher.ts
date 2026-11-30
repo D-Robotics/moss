@@ -479,7 +479,7 @@ export const COMMANDS: Record<string, CommandConfig> = {
       if (!target && workspace) {
         // No id: the newest resumable task, same rule `/goal resume` uses.
         const { listTaskStateSnapshots } = await import('../core/index.js');
-        const { isResumableTaskPhase } = await import('../contracts/task-runtime.js');
+        const { isResumableTaskPhase } = await import('@rdk-moss/contracts/task-runtime.js');
         const latest = (await listTaskStateSnapshots(workspace))
           .filter((snapshot) => isResumableTaskPhase(snapshot.phase))
           .sort((left, right) => right.updatedAt - left.updatedAt)[0];

@@ -1,5 +1,5 @@
-import type { LLMMessage, LLMContentBlock } from '../../contracts/llm-messages.js';
-export type { LLMMessage, LLMContentBlock } from '../../contracts/llm-messages.js';
+import type { LLMMessage, LLMContentBlock } from '@rdk-moss/contracts/llm-messages.js';
+export type { LLMMessage, LLMContentBlock } from '@rdk-moss/contracts/llm-messages.js';
 
 export interface LLMToolDeclaration {
   name: string;

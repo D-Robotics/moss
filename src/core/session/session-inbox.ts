@@ -1,4 +1,4 @@
-import type { TaskIntentEntryState } from '../../contracts/task-intent.js';
+import type { TaskIntentEntryState } from '@rdk-moss/contracts/task-intent.js';
 
 export type SessionInboxDelivery = 'steer' | 'queue';
 

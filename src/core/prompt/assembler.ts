@@ -17,7 +17,7 @@ import type {
   PromptLayerSpec,
   PromptLayerStability,
   PromptLayersPort,
-} from '../../contracts/prompt-layer.js';
+} from '@rdk-moss/contracts/prompt-layer.js';
 
 export class PromptAssembler implements PromptLayersPort {
   /** Stable-prefix texts, in declaration order. */

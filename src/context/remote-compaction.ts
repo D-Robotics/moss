@@ -1,4 +1,4 @@
-import type { Message } from '../contracts/messages.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
 import { MossError, ErrorCode } from '../errors.js';
 import { sanitizeSecrets } from '../safety/secret-sanitizer.js';
 

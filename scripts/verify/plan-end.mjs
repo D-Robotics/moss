@@ -16,7 +16,7 @@ const gate = await import(
   pathToFileURL(path.join(root, 'dist/core/loop/plan-completion-gate.js')).href
 );
 const prompt = await import(
-  pathToFileURL(path.join(root, 'dist/contracts/prompts/plan-mode-prompt.js')).href
+  pathToFileURL(path.join(root, 'packages/contracts/dist/prompts/plan-mode-prompt.js')).href
 );
 
 let checks = 0;

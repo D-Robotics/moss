@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { SuperagentConfig } from '../../contracts/superagent.js';
+import type { SuperagentConfig } from '@rdk-moss/contracts/superagent.js';
 import type { Policy } from './upstream/index.js';
 import { ErrorCode, MossError } from '../../errors.js';
 

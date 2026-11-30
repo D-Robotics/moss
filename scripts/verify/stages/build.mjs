@@ -62,16 +62,42 @@ export const stage = {
       return { ok: false, detail: 'typescript is not installed (run npm ci)' };
     }
 
+    const packagesDir = path.join(root, 'packages');
+    const packageProjects = fs.existsSync(packagesDir)
+      ? fs
+          .readdirSync(packagesDir, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => path.join('packages', entry.name, 'tsconfig.json'))
+          .filter((project) => fs.existsSync(path.join(root, project)))
+      : [];
+
     if (context.clean) {
       // A clean build must also drop the incremental state: otherwise tsc
       // believes the deleted outputs are up to date and emits nothing.
       fs.rmSync(distDir, { recursive: true, force: true });
       fs.rmSync(buildInfo, { force: true });
+      for (const project of packageProjects) {
+        fs.rmSync(path.join(root, path.dirname(project), 'dist'), { recursive: true, force: true });
+      }
     }
     fs.mkdirSync(buildInfoDir, { recursive: true });
     fs.rmSync(path.join(distDir, '.tsbuildinfo'), { force: true });
 
     const startedAt = Date.now();
+    // Internal workspace packages build first; the root program resolves them
+    // through their package.json exports (dist declarations).
+    for (const project of packageProjects) {
+      const result = await runProcess(process.execPath, [tsc, '-p', project, '--pretty', 'false'], {
+        cwd: root,
+        stdio: 'inherit',
+      });
+      if (result.error) {
+        return { ok: false, detail: `tsc failed to start for ${project}: ${result.error.message}` };
+      }
+      if (result.status !== 0) {
+        return { ok: false, detail: `tsc exited ${result.status ?? result.signal} for ${project}` };
+      }
+    }
     const compile = () =>
       runProcess(
         process.execPath,

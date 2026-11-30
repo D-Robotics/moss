@@ -46,7 +46,7 @@ import {
   SLASH_MENU_ROWS,
   slashAliasHelpLines,
 } from './interactive-commands.js';
-import { isResumableTaskPhase } from '../contracts/task-runtime.js';
+import { isResumableTaskPhase } from '@rdk-moss/contracts/task-runtime.js';
 import { expandMcpResourceMentions, type McpResourceReader } from './mcp-resource-mentions.js';
 import { cliLocale, isZhLocale } from './cli-locale.js';
 import { listBackgroundProcessSnapshots } from '../core/tools/background-process-registry.js';

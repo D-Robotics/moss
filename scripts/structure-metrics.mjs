@@ -108,16 +108,23 @@ function importedSpecifiers(file) {
 const files = walk(srcRoot);
 const fileSet = new Set(files);
 const edges = new Map();
+const packageDeps = new Map();
 const importEdges = [];
 for (const file of files) {
   const resolved = [];
+  const external = new Set();
   for (const specifier of importedSpecifiers(file)) {
+    if (specifier.startsWith('@rdk-moss/')) {
+      external.add(specifier.split('/').slice(0, 2).join('/'));
+      continue;
+    }
     const target = resolveSpecifier(file, specifier);
     if (!target || !fileSet.has(target)) continue;
     resolved.push(target);
     importEdges.push({ from: toRel(file), to: toRel(target) });
   }
   edges.set(file, resolved);
+  packageDeps.set(file, external);
 }
 
 // Reachability from the package-root SDK and the CLI entry.
@@ -168,6 +175,7 @@ for (const file of loopFiles) {
     if (segments[1] !== 'core') loopTargets.add(segments[1]);
     else if (segments.length > 2) loopTargets.add(`core/${segments[2]}`);
   }
+  for (const pkg of packageDeps.get(file) ?? []) loopTargets.add(pkg);
 }
 const loopAreaDeps = [...loopTargets].sort();
 const loopForbidden = loopAreaDeps.filter((target) => LOOP_FORBIDDEN_TARGETS.has(target));

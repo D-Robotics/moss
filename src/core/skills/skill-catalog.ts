@@ -27,7 +27,7 @@
  * Changing this format changes prompt bytes for every run, so it needs its own
  * change and a prompt-cache/bench check.
  */
-import type { SkillManifest, SkillScope } from '../../contracts/skill.js';
+import type { SkillManifest, SkillScope } from '@rdk-moss/contracts/skill.js';
 import type { SkillUsage } from './skill-usage.js';
 
 /** Total characters the catalog may take in one prompt. Env-overridable by the host. */

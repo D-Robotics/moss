@@ -8,9 +8,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import type { DeploymentRecord } from '../../contracts/deployment.js';
-import type { EvidenceRecord } from '../../contracts/evidence.js';
-import type { AcceptanceVerdict, TaskContract } from '../../contracts/task.js';
+import type { DeploymentRecord } from '@rdk-moss/contracts/deployment.js';
+import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
+import type { AcceptanceVerdict, TaskContract } from '@rdk-moss/contracts/task.js';
 import { listDeploymentRecords } from '../../device/deployment.js';
 import { getRootLogger } from '../../logger.js';
 import { redactEgress } from '../../safety/tool-output-redact.js';

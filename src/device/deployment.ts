@@ -5,8 +5,8 @@ import type {
   DeploymentPlan,
   DeploymentRecord,
   DeploymentStepLog,
-} from '../contracts/deployment.js';
-import type { DeviceConnection } from '../contracts/device.js';
+} from '@rdk-moss/contracts/deployment.js';
+import type { DeviceConnection } from '@rdk-moss/contracts/device.js';
 import { isCommandDangerous } from '../safety/channel-safety.js';
 import { ensureMossRuntimeGitignore } from '../utils/workspace-paths.js';
 

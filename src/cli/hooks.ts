@@ -643,7 +643,7 @@ export type PreToolUseDecision =
       approved: false;
       reason: string;
       hookAsks: PreToolUseHookAsk[];
-      denialClass?: import('../contracts/tool-denial.js').DenialClass;
+      denialClass?: import('@rdk-moss/contracts/tool-denial.js').DenialClass;
     };
 
 export interface ConfiguredHookCallbacks {

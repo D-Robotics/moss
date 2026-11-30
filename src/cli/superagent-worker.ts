@@ -5,7 +5,7 @@ import type {
   SuperagentAssessment,
   SuperagentWorkerInput,
   SuperagentWorkerResult,
-} from '../contracts/superagent.js';
+} from '@rdk-moss/contracts/superagent.js';
 import { createAgentTurnRunner } from '../core/task/agent-turn.js';
 import { runTask, resumeTask } from '../core/task/task-engine.js';
 import {

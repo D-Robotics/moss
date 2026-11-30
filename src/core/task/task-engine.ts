@@ -10,7 +10,7 @@ import {
   isTerminalTaskPhase,
   latestTaskFailureDetail,
   type TaskStateSnapshot,
-} from '../../contracts/task-runtime.js';
+} from '@rdk-moss/contracts/task-runtime.js';
 import { ErrorCode, MossError } from '../../errors.js';
 import {
   appendTaskEvent,

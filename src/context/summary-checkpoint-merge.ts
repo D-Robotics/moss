@@ -2,7 +2,7 @@ import {
   COMPACTION_SUMMARY_PREFIX,
   COMPACTION_SUMMARY_SUFFIX,
   type Message,
-} from '../contracts/messages.js';
+} from '@rdk-moss/contracts/messages.js';
 
 const MERGED_PRIOR_SUMMARY_MAX_CHARS = 20_000;
 

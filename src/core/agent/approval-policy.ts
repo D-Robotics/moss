@@ -10,7 +10,7 @@
  */
 import * as path from 'node:path';
 import micromatch from 'micromatch';
-import type { DenialClass } from '../../contracts/tool-denial.js';
+import type { DenialClass } from '@rdk-moss/contracts/tool-denial.js';
 import { isCommandDangerous } from '../../safety/channel-safety.js';
 import {
   classifyDeviceOperation,

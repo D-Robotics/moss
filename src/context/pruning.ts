@@ -1,4 +1,4 @@
-import type { ContentBlock, Message } from '../contracts/messages.js';
+import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import { CHARS_PER_TOKEN_ESTIMATE, estimateMessageChars, estimateMessagesChars } from './tokens.js';
 import { isCompactionSummaryMessage } from './summary-checkpoint-merge.js';
 

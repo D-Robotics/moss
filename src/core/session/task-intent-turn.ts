@@ -3,7 +3,7 @@ import {
   CONTEXT_CLAIMS_TOOL,
   parseClaimDrafts,
 } from './context-claim-declaration.js';
-import type { TaskIntentSnapshot, TurnDecision } from '../../contracts/task-intent.js';
+import type { TaskIntentSnapshot, TurnDecision } from '@rdk-moss/contracts/task-intent.js';
 import type { Tool } from '../tools/tool-types.js';
 import { isTaskExecutionSupersededError } from '../task/task-execution-guard.js';
 import type { ContentBlock } from './session-jsonl.js';

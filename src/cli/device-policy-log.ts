@@ -2,7 +2,7 @@
  * Persist every device-policy decision to the task evidence file and, when
  * a live task exists, to its timeline as a `note` (info event; phase unchanged).
  */
-import type { EvidenceRecord } from '../contracts/evidence.js';
+import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
 import { appendEvidenceRecord } from '../core/task-runtime/artifacts.js';
 import { findLatestLiveTaskSnapshot, tryAppendTaskEvent } from '../core/task/task-store.js';
 import type { DeviceRiskTier } from '../safety/device-risk.js';

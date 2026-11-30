@@ -3,8 +3,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { estimateTokensForText } from '../../context/tokens.js';
-import type { AcceptanceVerdict } from '../../contracts/task.js';
-import type { TaskEvent } from '../../contracts/task-runtime.js';
+import type { AcceptanceVerdict } from '@rdk-moss/contracts/task.js';
+import type { TaskEvent } from '@rdk-moss/contracts/task-runtime.js';
 import { listAcceptanceVerdicts, listTaskRecords } from '../task-runtime/artifacts.js';
 
 export const EXPERIENCE_TOKEN_CAP = 400;

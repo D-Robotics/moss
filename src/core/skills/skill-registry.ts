@@ -25,7 +25,7 @@ import {
   type SkillManifest,
   type SkillResources,
   type SkillScope,
-} from '../../contracts/skill.js';
+} from '@rdk-moss/contracts/skill.js';
 import { renderSkillCatalog } from './skill-catalog.js';
 import { asString, asStringList, parseFrontmatter } from './skill-parse.js';
 import { loadSkillEvals } from './skill-evals.js';
@@ -35,7 +35,7 @@ export type {
   SkillIssue,
   SkillScope,
   SkillResources,
-} from '../../contracts/skill.js';
+} from '@rdk-moss/contracts/skill.js';
 
 export interface ParsedSkillFile {
   frontmatter: Record<string, string>;

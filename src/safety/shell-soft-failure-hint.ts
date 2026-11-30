@@ -1,4 +1,4 @@
-import type { ToolResultOutcome } from '../contracts/messages.js';
+import type { ToolResultOutcome } from '@rdk-moss/contracts/messages.js';
 
 const MARKER = '[命令执行结果]';
 

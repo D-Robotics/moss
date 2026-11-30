@@ -2,7 +2,7 @@ import type {
   DeviceConnection,
   DeviceConnectionSnapshot,
   DeviceTarget,
-} from '../contracts/device.js';
+} from '@rdk-moss/contracts/device.js';
 import { isFinalDeviceConnectError } from './device-connect-error.js';
 import { SshDeviceConnection, type SshConnectOptions } from './ssh-device-connection.js';
 import { deviceTargetKey } from './device-target.js';

@@ -23,7 +23,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Tool, ToolContext } from '../core/tools/tool-types.js';
 import { ensureMossRuntimeGitignore } from '../utils/workspace-paths.js';
 import { listTaskRecords } from '../core/task-runtime/artifacts.js';
-import type { TaskContract } from '../contracts/task.js';
+import type { TaskContract } from '@rdk-moss/contracts/task.js';
 import { runProcess } from '../utils/run-process.js';
 import { runGit } from '../utils/git-spawn.js';
 

@@ -9,7 +9,7 @@ import type {
   SuperagentWorkerInput,
   SuperagentWorkerResult,
   SuperagentRule,
-} from '../../contracts/superagent.js';
+} from '@rdk-moss/contracts/superagent.js';
 
 export interface SuperagentWorker {
   run(

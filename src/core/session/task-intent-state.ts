@@ -3,7 +3,7 @@ import type {
   TaskIntentSnapshot,
   TaskIntentState,
   TurnDecision,
-} from '../../contracts/task-intent.js';
+} from '@rdk-moss/contracts/task-intent.js';
 import type { SessionInboxEntry } from './session-inbox.js';
 
 export const TURN_DECISION_TOOL = 'turn_decision';

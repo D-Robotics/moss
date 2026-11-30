@@ -3,7 +3,7 @@ export {
   COMPACTION_SUMMARY_PREFIX,
   COMPACTION_SUMMARY_SUFFIX,
   createCompactionSummaryMessage,
-} from '../../contracts/messages.js';
+} from '@rdk-moss/contracts/messages.js';
 export type {
   Message,
   ContentBlock,
@@ -13,4 +13,4 @@ export type {
   CompactionEntry,
   SessionEntry,
   SessionFileEntry,
-} from '../../contracts/messages.js';
+} from '@rdk-moss/contracts/messages.js';

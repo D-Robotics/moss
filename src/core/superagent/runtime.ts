@@ -10,7 +10,7 @@ import type {
   SuperagentWorkerInput,
   SuperagentWorkRequest,
   SuperagentAssessment,
-} from '../../contracts/superagent.js';
+} from '@rdk-moss/contracts/superagent.js';
 import {
   Engine,
   ticketStage,

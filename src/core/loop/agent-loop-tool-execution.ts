@@ -46,7 +46,7 @@ import {
 import {
   FILE_UNCHANGED_STUB,
   FILE_UNCHANGED_TRUNCATED_STUB,
-} from '../../contracts/file-read-observation.js';
+} from '@rdk-moss/contracts/file-read-observation.js';
 
 /** Ceiling for attached image payload (base64 chars) in one tool result. */
 const MAX_STRUCTURED_IMAGE_CHARS = 16_000_000;

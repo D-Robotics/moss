@@ -23,7 +23,7 @@ const { loadSkillCatalog } = await import(
   pathToFileURL(path.join(root, 'dist/core/skills/skill-registry.js')).href
 );
 const { createInMemoryMossAsyncTaskRegistry } = await import(
-  pathToFileURL(path.join(root, 'dist/contracts/async-task.js')).href
+  pathToFileURL(path.join(root, 'packages/contracts/dist/async-task.js')).href
 );
 
 const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-background-'));

@@ -2,7 +2,7 @@ import js from '@eslint/js';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
-const tsRuntimeFiles = ['src/**/*.ts'];
+const tsRuntimeFiles = ['src/**/*.ts', 'packages/*/src/**/*.ts'];
 const repositoryScriptFiles = ['*.mjs', 'scripts/**/*.mjs'];
 const configurationFiles = ['eslint.config.mjs', '*.config.{js,mjs,cjs}'];
 
@@ -117,7 +117,7 @@ export default tseslint.config(
   },
   {
     name: 'moss/boundary-contracts',
-    files: ['src/contracts/**/*.ts'],
+    files: ['packages/contracts/src/**/*.ts'],
     rules: {
       'no-restricted-imports': [
         'error',

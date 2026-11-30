@@ -14,8 +14,8 @@ import path from 'node:path';
 import { MossError, ErrorCode } from '../../errors.js';
 import { getRootLogger } from '../../logger.js';
 import { isEffectiveUiZh, uiText } from '../../utils/ui-language.js';
-import type { AcceptanceVerdict, TaskContract } from '../../contracts/task.js';
-import { latestAcceptanceVerdict } from '../../contracts/task.js';
+import type { AcceptanceVerdict, TaskContract } from '@rdk-moss/contracts/task.js';
+import { latestAcceptanceVerdict } from '@rdk-moss/contracts/task.js';
 import {
   nextTaskPhase,
   taskStatusView,
@@ -23,7 +23,7 @@ import {
   latestTaskFailureDetail,
   isTerminalTaskPhase,
   ACCEPTANCE_COMMAND_NOTE_KIND,
-} from '../../contracts/task-runtime.js';
+} from '@rdk-moss/contracts/task-runtime.js';
 import type {
   FailureRecord,
   RepairRecord,
@@ -32,7 +32,7 @@ import type {
   TaskPhase,
   TaskPlanStep,
   TaskStateSnapshot,
-} from '../../contracts/task-runtime.js';
+} from '@rdk-moss/contracts/task-runtime.js';
 import { experienceEnabled, recordAcceptedExperience } from '../experience/experience-library.js';
 import {
   appendJsonlFile,

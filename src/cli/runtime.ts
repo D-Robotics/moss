@@ -190,7 +190,7 @@ import { buildRuntimeCapabilitiesPrompt } from '../context/runtime-capabilities.
 import { getEffectiveContextWindowTokens } from '../context/window-economics.js';
 import { resolveModelOutputBudget } from '../core/loop/output-limit.js';
 import { tinyWindowToolSurfaceEnabled } from '../core/tools/tiny-window-tools.js';
-import { buildSoftwareEngineeringPromptQuick } from '../contracts/prompts/software-engineering-prompt.js';
+import { buildSoftwareEngineeringPromptQuick } from '@rdk-moss/contracts/prompts/software-engineering-prompt.js';
 import type { CliRuntimeStatus } from './onboarding.js';
 import { resolveCliDetailMode } from './output.js';
 import {

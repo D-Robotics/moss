@@ -1,4 +1,4 @@
-import { ACCEPTANCE_COMMAND_NOTE_KIND } from '../../contracts/task-runtime.js';
+import { ACCEPTANCE_COMMAND_NOTE_KIND } from '@rdk-moss/contracts/task-runtime.js';
 import { appendTaskEvent, listTaskEvents } from './task-store.js';
 
 /**

@@ -6,8 +6,8 @@ import type {
   LLMContentBlock,
   LLMStreamEvent,
 } from '../llm/llm-provider.js';
-import type { PromptLayersPort } from '../../contracts/prompt-layer.js';
-import type { TurnDecision } from '../../contracts/task-intent.js';
+import type { PromptLayersPort } from '@rdk-moss/contracts/prompt-layer.js';
+import type { TurnDecision } from '@rdk-moss/contracts/task-intent.js';
 import type { Message, ContentBlock } from '../session/session-jsonl.js';
 import type { SessionStore } from '../session/session.js';
 import type {
@@ -20,7 +20,7 @@ import type {
 import type { ToolFilter } from '../tools/tool-filter.js';
 import type { DeferredToolGroups } from '../tools/deferred-tool-offer.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from '../task/acceptance-command.js';
-import type { CommandExecutionAdapter } from '../../contracts/execution.js';
+import type { CommandExecutionAdapter } from '@rdk-moss/contracts/execution.js';
 import type { ContextPruningSettings } from '../../context/pruning.js';
 import type { CompactionSettings } from '../../context/compaction.js';
 import type { CompactHookRegistry } from '../loop/compact-hooks.js';
@@ -252,7 +252,7 @@ export interface MossAgentConfig
   /** Inject a custom async task registry (for background subagents, etc.).
    * Defaults to an in-memory implementation. Hosts that want persistent or
    * UI-visible task tracking should inject their own. */
-  asyncTaskRegistry?: import('../../contracts/index.js').MossAsyncTaskRegistry;
+  asyncTaskRegistry?: import('@rdk-moss/contracts').MossAsyncTaskRegistry;
 
   /** Inject a per-model context-window resolver for sub-agent model overrides.
    * When a sub-agent is spawned with a `model` override, the runner needs the
@@ -283,7 +283,7 @@ export interface MossAgentConfig
    * (for hosts that do not own a `promptLayers` table) renders the budgeted L1
    * catalog into the dynamic prompt suffix. The port is read every turn.
    */
-  skills?: import('../../contracts/skill.js').SkillCatalogPort;
+  skills?: import('@rdk-moss/contracts/skill.js').SkillCatalogPort;
 
   /** Instance-local declarative experts available to sub-agent tools. @beta */
   subagentExperts?: readonly import('../subagent/expert-registry.js').SubagentExpertDefinition[];

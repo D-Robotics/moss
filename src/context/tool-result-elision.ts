@@ -6,7 +6,7 @@
  * Small results stay intact so multi-file recall is not wiped. Once a result
  * is stubbed, later passes leave the stub alone, so the prefix stops changing.
  */
-import type { ContentBlock, Message } from '../contracts/messages.js';
+import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import { estimateTokensForText } from './tokens.js';
 import { notifyReadContextDropped } from './read-context-events.js';
 

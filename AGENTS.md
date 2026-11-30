@@ -4,15 +4,16 @@
 
 ## 仓库身份
 
-Moss 是一个精简的跨平台 coding agent harness：TypeScript / ESM 单包仓库（根 `package.json`，
-包名 `@rdk-moss/agent`，bin 为 `dist/cli.js`），Node ≥ 22.19.0，运行于 Linux / macOS / Windows。
+Moss 是一个精简的跨平台 coding agent harness：TypeScript / ESM npm workspace（根 `package.json`
+发布单包 `@rdk-moss/agent`，bin 为 `dist/cli.js`；内部包在 `packages/`，私有并随主包打包），
+Node ≥ 22.19.0，运行于 Linux / macOS / Windows。
 
 核心能力（也是唯一应当存在的范围）：agent loop、工具框架（`src/tools/`）、上下文管理
 （`src/context/`）、provider（`src/provider/`）、安全（`src/safety/`）、会话
 （`src/core/session/`）、子代理（`src/core/subagent/`）与 CLI（`src/cli/`、`src/cli-main.ts`）、
-设备抽象（`src/device/` + `src/contracts/device.ts` + `src/tools/device-tools.ts`，SSH 连 RDK /
+设备抽象（`src/device/` + `packages/contracts/src/device.ts` + `src/tools/device-tools.ts`，SSH 连 RDK /
 Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→Physical Acceptance）。
-共享契约在 `src/contracts/`。
+共享契约在 `packages/contracts/src/`（npm workspace 包 `@rdk-moss/contracts`，私有，随主包打包发布）。
 
 范围变更（2026-09-30 v0.14–v0.20 路线图冻结决策，见
 `docs/superpowers/plans/2026-09-30-moss-v014-v020-roadmap.md`；同日机器人闭环总指令为
@@ -94,7 +95,7 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 | MossAgent / 配置 / 事件                                  | `src/core/agent/`                                                                                                    |
 | 工具注册与执行管线                                       | `src/tools/builtin.ts`、`src/core/tools/`                                                                            |
 | 内置工具实现                                             | `src/tools/*.ts`（`read_pdf` 在 `src/tools/read-pdf.ts`，仅 Node 内置；`diagnostics` 在 `src/tools/diagnostics.ts`） |
-| 设备契约 / SSH 连接 / 观测解析                           | `src/contracts/device.ts`、`src/device/`、`src/tools/device-tools.ts`                                                |
+| 设备契约 / SSH 连接 / 观测解析                           | `packages/contracts/src/device.ts`、`src/device/`、`src/tools/device-tools.ts`                                       |
 | 上下文 / 压缩 / token                                    | `src/context/`                                                                                                       |
 | LLM provider                                             | `src/provider/`                                                                                                      |
 | CLI / REPL / 命令                                        | `src/cli/`、`src/cli-main.ts`                                                                                        |
@@ -108,10 +109,10 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 | 设备任务基准                                             | `bench/device-tasks/`、`scripts/bench-device.mjs`、`scripts/lib/device-bench*.mjs`                                   |
 | 审批纯策略（allow/ask/deny，无 TTY/UI 依赖）             | `src/core/agent/approval-policy.ts`、`src/core/agent/permission-rules.ts`、`src/safety/readonly-command.ts`          |
 | 会话树读模型（消息父子、pathTo、descendantsOf）          | `src/core/session/session-tree.ts`                                                                                   |
-| 统一 Task Runtime 协议（状态机/事件/快照）               | `src/contracts/task-runtime.ts`                                                                                      |
+| 统一 Task Runtime 协议（状态机/事件/快照）               | `packages/contracts/src/task-runtime.ts`                                                                             |
 | 统一 Task Runtime 引擎/存储/裁决/能力发现                | `src/core/task/`（engine、store、verdict、capability、agent-turn）                                                   |
 | TUI 任务投影层（CLI 壳的读路径）                         | `src/core/task-runtime/`（artifacts + runtime 视图模型）                                                             |
-| 契约（prompt、soul、async-task）                         | `src/contracts/`                                                                                                     |
+| 契约（prompt、soul、async-task）                         | `packages/contracts/src/`（`@rdk-moss/contracts`）                                                                   |
 | 错误 / 日志                                              | `src/errors.ts`、`src/logger.ts`                                                                                     |
 
 **分层规则**：依赖只能指向内层（contracts → errors/logger/utils/safety → provider/context/device → core → tools → cli）。ESLint `moss/boundary-*` 规则（`eslint.config.mjs`）强制执行——新增 import 前先看边界规则，不要申请豁免除非是新的合法端口。

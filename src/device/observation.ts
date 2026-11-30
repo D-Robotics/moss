@@ -7,7 +7,7 @@ import type {
   DeviceDiskUsage,
   DeviceTemperatureSnapshot,
   DeviceThermalZone,
-} from '../contracts/device.js';
+} from '@rdk-moss/contracts/device.js';
 
 /**
  * Device runtime observation: POSIX-sh probes + parsers. Builders and parsers

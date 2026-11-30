@@ -11,7 +11,7 @@ import type {
   DeviceReadFileOptions,
   DeviceTarget,
   DeviceWriteFileOptions,
-} from '../contracts/device.js';
+} from '@rdk-moss/contracts/device.js';
 import { ErrorCode, MossError } from '../errors.js';
 import { uiText } from '../utils/ui-language.js';
 import { classifyDeviceConnectError, formatDeviceConnectError } from './device-connect-error.js';

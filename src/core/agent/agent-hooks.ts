@@ -25,7 +25,7 @@ export type ToolApprovalDecision =
       approved: false;
       reason: string;
       /** Which denial this is; selects the model-facing next-action guidance. */
-      denialClass?: import('../../contracts/tool-denial.js').DenialClass;
+      denialClass?: import('@rdk-moss/contracts/tool-denial.js').DenialClass;
     };
 
 export interface InputGuardrailRequest {

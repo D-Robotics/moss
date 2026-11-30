@@ -1,4 +1,4 @@
-import type { DeviceAuthConfig, DeviceKind, DeviceTarget } from '../contracts/device.js';
+import type { DeviceAuthConfig, DeviceKind, DeviceTarget } from '@rdk-moss/contracts/device.js';
 import { loadDeviceRegistry } from './device-registry-file.js';
 import { dotenvOriginOf } from '../utils/startup-env.js';
 

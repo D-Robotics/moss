@@ -4,7 +4,7 @@
  * guide from the 2026-10-09 audit, updated for rdk-docs-mcp 0.3.0's compact
  * search hits and section reads — not the npm package's forum/post skill.
  */
-import { emptySkillResources, type SkillManifest } from '../../contracts/skill.js';
+import { emptySkillResources, type SkillManifest } from '@rdk-moss/contracts/skill.js';
 
 export const RDK_DOCS_SKILL_NAME = 'rdk-docs';
 

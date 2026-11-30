@@ -9,7 +9,7 @@ export type {
   ContextCorrection,
   ContextSourceMessage,
   CommittedContextCorrection,
-} from '../contracts/versioned-context.js';
+} from '@rdk-moss/contracts/versioned-context.js';
 export { combineAbortSignals, wrapToolWithAbortSignal, abortable } from './agent/index.js';
 export type {
   AgentHooks,
