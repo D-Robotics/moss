@@ -250,12 +250,14 @@ export default tseslint.config(
   },
   {
     name: 'moss/boundary-loop-engine',
-    // core/loop is the turn engine. core/loop-hooks is the product layer that
-    // supplies its completion gates through AgentLoopExtensions.completionGate.
-    // The engine takes hooks as parameters and never imports one, and it reaches
-    // the product only through LoopPorts: type imports are allowed, runtime
-    // imports of session, subagent, task, agent, skills, prompts, the tool
-    // executor and the process registry are not.
+    // core/loop is the turn engine. core/loop-hooks and the rest of core are
+    // the product. The engine takes the product as parameters (LoopPorts,
+    // AgentLoopExtensions, AgentHooks) and never imports it at runtime.
+    //
+    // This is a positive list: any relative import that leaves the engine is
+    // rejected unless it names one of the pure tool protocol helpers below.
+    // Type imports are allowed, because Tool, ToolContext and the task types
+    // are still defined in the product modules.
     files: ['packages/core/src/loop/**/!(*.d).ts'],
     rules: {
       'no-restricted-imports': [
@@ -263,21 +265,11 @@ export default tseslint.config(
         {
           patterns: [
             {
-              regex: '^\\.\\./loop-hooks/',
-              message: 'loop 引擎不得依赖产品钩子层；钩子经 AgentLoopExtensions / AgentHooks 注入',
-            },
-            {
               regex:
-                '^\\.\\./(session|subagent|task|agent|skills|prompts|mcp|task-runtime|rsi|capabilities|experience)/',
+                '^(\\.\\./)+(?!tools/(?:message-convert|open-url-web-fetch-guard|tool-idempotent-replay|tool-loop-guard|tool-pipeline|tool-result-roundtrip-guard|tiny-window-tools)\\.js$)',
               allowTypeImports: true,
               message:
-                'loop 引擎在运行时只经 LoopPorts 调用产品实现（run-agent-loop.ts 绑定）；这里只允许类型导入',
-            },
-            {
-              regex: '^\\.\\./tools/(execute-tool-call|background-process-registry)\\.js$',
-              allowTypeImports: true,
-              message:
-                'loop 引擎不直接加载工具执行器或后台进程注册表；它们经 LoopPorts（executeToolCall / backgroundJobs）注入',
+                'loop 引擎在运行时只能依赖自身的文件和点名的纯工具协议助手；产品实现经 LoopPorts 注入，钩子经 AgentLoopExtensions / AgentHooks 注入。这里只允许类型导入',
             },
           ],
         },

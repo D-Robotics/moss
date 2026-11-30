@@ -63,15 +63,37 @@ const LARGE_FILE_LINES = 800;
 const TOOLING_MODULES = new Set(['src/cli/context-report.ts']);
 /** Public entry files the root package exposes through its exports map. */
 const ENTRY_MODULES = new Set(['src/rsi-managed-package.ts', 'src/rsi-shared.ts']);
-/** Layers the turn engine may load at runtime besides itself and core/tools. */
-const LOOP_RUNTIME_ALLOWED = new Set([
+/** Packages the turn engine may load at runtime, besides its own files. */
+const LOOP_RUNTIME_PACKAGES = new Set([
   '@rdk-moss/contracts',
   '@rdk-moss/foundation',
   '@rdk-moss/ai',
   '@rdk-moss/context',
-  'core/tools',
-  'core/loop',
 ]);
+/** The pure tool protocol helpers under core/tools the engine may load. Keep in step with `moss/boundary-loop-engine`. */
+const LOOP_RUNTIME_TOOL_MODULES = new Set([
+  'message-convert',
+  'open-url-web-fetch-guard',
+  'tool-idempotent-replay',
+  'tool-loop-guard',
+  'tool-pipeline',
+  'tool-result-roundtrip-guard',
+  'tiny-window-tools',
+]);
+
+/** Whether a first-party file is something the engine may load at runtime. */
+function engineMayLoad(target) {
+  const segments = toRel(target).split('/');
+  if (segments[0] === 'packages' && segments[1] === 'core') {
+    if (segments[3] === 'loop') return true;
+    return (
+      segments[3] === 'tools' && LOOP_RUNTIME_TOOL_MODULES.has(segments[4].replace(/\.tsx?$/, ''))
+    );
+  }
+  return segments[0] === 'packages'
+    ? LOOP_RUNTIME_PACKAGES.has(`@rdk-moss/${segments[1]}`)
+    : LOOP_RUNTIME_PACKAGES.has('@rdk-moss/agent');
+}
 
 function walk(dir) {
   const out = [];
@@ -172,7 +194,7 @@ function runtimeSpecifiers(file) {
   const text = fs.readFileSync(file, 'utf8');
   const specifiers = new Set();
   for (const match of text.matchAll(
-    /import\s+(type\s+)?([\w$]+|\{[^}]*\})\s+from\s+['"]([^'"]+)['"]/g
+    /import\s+(type\s+)?([\w$]+|\*\s+as\s+[\w$]+|\{[^}]*\})(?:\s*,\s*\{[^}]*\})?\s+from\s+['"]([^'"]+)['"]/g
   )) {
     if (match[1]) continue;
     const bindings = match[2];
@@ -187,13 +209,10 @@ function runtimeSpecifiers(file) {
     if (!allTypes) specifiers.add(match[3]);
   }
   // `import('x').T` and `import('x')<T>` are type positions and load nothing.
-  const typePosition = /\)\s*(?:\.|<)/;
+  // `import('x').then(...)` is a real load.
   for (const match of text.matchAll(/\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) {
-    if (
-      typePosition.test(
-        text.slice(match.index + match[0].length - 1, match.index + match[0].length + 1)
-      )
-    ) {
+    const after = text.slice(match.index + match[0].length);
+    if (/^\s*\.\s*(?!then\b|catch\b|finally\b)[A-Za-z_$]/.test(after) || /^\s*</.test(after)) {
       continue;
     }
     specifiers.add(match[1]);
@@ -308,12 +327,9 @@ const loopForbiddenLabels = new Set();
 for (const file of loopFiles) {
   for (const specifier of runtimeSpecifiers(file)) {
     const target = resolveSpecifier(file, specifier);
-    const label = target
-      ? areaOf(target)
-      : specifier.startsWith('@rdk-moss/')
-        ? specifier.split('/').slice(0, 2).join('/')
-        : null;
-    if (label && !LOOP_RUNTIME_ALLOWED.has(label)) loopForbiddenLabels.add(label);
+    if (target ? !engineMayLoad(target) : specifier.startsWith('@rdk-moss/')) {
+      loopForbiddenLabels.add(target ? toRel(target).replace(/\.tsx?$/, '.js') : specifier);
+    }
   }
 }
 const loopForbidden = [...loopForbiddenLabels].sort();

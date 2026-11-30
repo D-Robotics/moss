@@ -6,7 +6,6 @@
  * the writer.
  */
 import { runProcessSync, type ChildProcess } from '@rdk-moss/foundation/utils/run-process.js';
-import { clearBackgroundCompletionState } from '../loop/background-completion-state.js';
 
 export const IS_WIN = process.platform === 'win32';
 
@@ -100,21 +99,6 @@ export function nextBackgroundId(): string {
 }
 
 const lifecycleListeners = new Set<BackgroundLifecycleListener>();
-
-export function clearBackgroundRegistryForTests(): void {
-  for (const proc of backgroundProcesses.values()) {
-    if (proc.progressInterval) clearInterval(proc.progressInterval);
-    if (proc.killTimer) clearTimeout(proc.killTimer);
-    if (proc.status === 'running') killProc(proc);
-    proc.outputListeners.clear();
-  }
-  backgroundProcesses.clear();
-  lifecycleListeners.clear();
-  counter = 0;
-  // Wiping listeners also drops the completion-reminder subscription; reset
-  // tracker state so the next ensureBackgroundCompletionTracker() re-binds.
-  clearBackgroundCompletionState();
-}
 
 export function toSnapshot(proc: BackgroundProc): BackgroundProcSnapshot {
   return {

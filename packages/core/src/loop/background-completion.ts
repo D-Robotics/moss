@@ -13,9 +13,7 @@ import { isNudgeDisabled } from './nudges/disable.js';
 import {
   backgroundCompletionPending,
   backgroundCompletionReportedIds,
-  backgroundCompletionTrackerInstalled,
   enqueueBackgroundCompletion,
-  setBackgroundCompletionTrackerInstalled,
 } from './background-completion-state.js';
 
 /**
@@ -33,14 +31,15 @@ const MAX_TAIL_LINES = 40;
 const MAX_REMINDER_CHARS = 4_000;
 
 let unsubscribeLifecycle: (() => void) | null = null;
+/** The jobs the active subscription belongs to; a host may run with its own. */
+let subscribedJobs: BackgroundJobs | null = null;
 
 /**
  * Install the process-level lifecycle subscriber (idempotent).
  * Call once per agent-loop run (or once per process — safe either way).
- * Re-installs after clearBackgroundRegistryForTests / clearBackgroundCompletionState.
  */
 export function ensureBackgroundCompletionTracker(jobs: BackgroundJobs): void {
-  if (backgroundCompletionTrackerInstalled && unsubscribeLifecycle) return;
+  if (unsubscribeLifecycle && subscribedJobs === jobs) return;
   if (unsubscribeLifecycle) {
     try {
       unsubscribeLifecycle();
@@ -49,7 +48,7 @@ export function ensureBackgroundCompletionTracker(jobs: BackgroundJobs): void {
     }
     unsubscribeLifecycle = null;
   }
-  setBackgroundCompletionTrackerInstalled(true);
+  subscribedJobs = jobs;
   unsubscribeLifecycle = jobs.subscribe((snap) => {
     enqueueBackgroundCompletion(snap);
   });

@@ -1,27 +1,5 @@
 import type { Tool } from './tool-types.js';
 
-export type PreToolHookContext = {
-  toolName: string;
-  input: Record<string, unknown>;
-  sessionKey: string;
-};
-
-export type PreToolHookResult =
-  | { ok: true; input: Record<string, unknown> }
-  | { ok: false; message: string };
-
-export type PreToolHook = (ctx: PreToolHookContext) => Promise<PreToolHookResult>;
-
-const preToolHooks: PreToolHook[] = [];
-
-export function registerPreToolHook(hook: PreToolHook): () => void {
-  preToolHooks.push(hook);
-  return () => {
-    const i = preToolHooks.indexOf(hook);
-    if (i !== -1) preToolHooks.splice(i, 1);
-  };
-}
-
 type JsonSchemaProperty = {
   type?: string;
   enum?: unknown[];
@@ -137,18 +115,4 @@ export function validateToolInputObject(
     }
   }
   return { ok: true, value };
-}
-
-export async function runPreToolHookChain(
-  toolName: string,
-  input: Record<string, unknown>,
-  sessionKey: string
-): Promise<PreToolHookResult> {
-  let current: Record<string, unknown> = { ...input };
-  for (const hook of preToolHooks) {
-    const r = await hook({ toolName, input: current, sessionKey });
-    if (!r.ok) return r;
-    current = { ...r.input };
-  }
-  return { ok: true, input: current };
 }

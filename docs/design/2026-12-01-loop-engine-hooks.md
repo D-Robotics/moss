@@ -109,3 +109,31 @@ reduction that did not hurt clarity; the commit before it deleted 497
 lines, so the pair is net negative. And four SDK readers changed from
 function declarations to arrow constants with the same names, arity and
 return types.
+
+## Review follow-ups
+
+A second-opinion review of the ports step found four gaps; all are closed.
+
+- The boundary rule was a block list anchored to one `../`, so a file in
+  `loop/nudges/` could import the executor with `../../tools/` and pass both
+  the rule and the budget. It is now a positive list: any relative import that
+  leaves the engine is rejected unless it names one of seven pure tool protocol
+  helpers, at any depth. The budget applies the same list to the resolved file
+  and also counts `import * as`, default imports and `import('x').then(...)`.
+- `tool-pipeline.ts` held the host's pre-tool hook registry next to the pure
+  validator the engine uses. The registry moved to `tool-hooks.ts`, so the
+  engine's import loads no host state.
+- The background completion tracker remembered its subscription in module
+  state only, so a host running `runTurnEngine` with its own `backgroundJobs`
+  in the same process would never have been subscribed. It now also compares
+  the jobs instance.
+- `clearBackgroundRegistryForTests` had no caller left. With it gone, the
+  queue reset and the installed flag that existed to re-subscribe after it are
+  gone too, and the process registry no longer imports anything from the engine.
+
+One deliberate exception stays on the list: `open-url-web-fetch-guard.ts`
+keeps two host-tunable constants behind the SDK's `setOpenUrlMarkers`. They are
+policy values, not state a run mutates.
+
+The unused-export scan has a blind spot: a name quoted in a comment counts as a
+reference. That is how the dead test hook survived it.

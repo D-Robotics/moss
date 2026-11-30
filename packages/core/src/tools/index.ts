@@ -26,24 +26,24 @@ export { filterToolsForRun } from './tool-filter.js';
 export type { ToolFilter } from './tool-filter.js';
 export { ToolRegistry } from './tool-registry.js';
 export { convertMessagesToPi } from './message-convert.js';
-export {
-  validateToolInputObject,
-  runPreToolHookChain,
-  registerPreToolHook,
-} from './tool-pipeline.js';
-export type { PreToolHookContext, PreToolHookResult, PreToolHook } from './tool-pipeline.js';
+export { validateToolInputObject } from './tool-pipeline.js';
 export {
   ToolHookRegistry,
   createSecretSanitizerHook,
   createTimingHook,
   createReadOnlyHook,
   createExecLikeFailureHintHook,
+  runPreToolHookChain,
+  registerPreToolHook,
 } from './tool-hooks.js';
 export type {
   PreToolUseDecision,
   PreToolUseHook,
   PostToolUseHook,
   PostToolUseFailureHook,
+  PreToolHookContext,
+  PreToolHookResult,
+  PreToolHook,
 } from './tool-hooks.js';
 export {
   isToolAssumedMutating,

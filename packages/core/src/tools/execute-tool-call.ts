@@ -8,12 +8,12 @@ import type {
   ToolContext,
   ToolContentBlock,
 } from './tool-types.js';
-import type { ToolHookRegistry } from './tool-hooks.js';
 import type { MiniAgentEvent } from '../loop/agent-events.js';
 import { abortable, combineAbortSignals } from '@rdk-moss/foundation/utils/abort-signals.js';
 import { describeError, isTimeoutError, isTransientError } from '@rdk-moss/ai/provider/errors.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
-import { runPreToolHookChain, validateToolInputObject } from './tool-pipeline.js';
+import { validateToolInputObject } from './tool-pipeline.js';
+import { runPreToolHookChain, type ToolHookRegistry } from './tool-hooks.js';
 import {
   MossError,
   ErrorCode,

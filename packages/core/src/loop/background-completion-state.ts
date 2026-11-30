@@ -8,21 +8,6 @@ import type { BackgroundProcSnapshot } from '../tools/background-process-registr
 export const backgroundCompletionReportedIds = new Set<string>();
 export const backgroundCompletionPending: BackgroundProcSnapshot[] = [];
 
-/** Whether ensureBackgroundCompletionTracker has an active lifecycle subscription. */
-export let backgroundCompletionTrackerInstalled = false;
-
-export function setBackgroundCompletionTrackerInstalled(value: boolean): void {
-  backgroundCompletionTrackerInstalled = value;
-}
-
-export function clearBackgroundCompletionState(): void {
-  backgroundCompletionReportedIds.clear();
-  backgroundCompletionPending.length = 0;
-  // clearBackgroundRegistryForTests also wipes lifecycleListeners — force
-  // re-subscribe on the next ensure() so later completions are not lost.
-  backgroundCompletionTrackerInstalled = false;
-}
-
 export function markBackgroundIdReported(id: string): void {
   if (!id) return;
   backgroundCompletionReportedIds.add(id);
