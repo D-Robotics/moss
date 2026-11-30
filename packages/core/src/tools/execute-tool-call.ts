@@ -1,14 +1,15 @@
+// The outcome protocol is pure and lives with the other message converters, so
+// the turn engine can use it without loading this executor.
+import type { ExecuteToolCallOutcome } from './message-convert.js';
 import type { RuntimeJudgeRun } from '../agent/runtime-judge.js';
 import type {
   ProtectedPathChangeReport,
   Tool,
   ToolContext,
   ToolContentBlock,
-  ToolResult,
-  ToolResultOutcome,
 } from './tool-types.js';
 import type { ToolHookRegistry } from './tool-hooks.js';
-import type { MiniAgentEvent } from '../subagent/agent-events.js';
+import type { MiniAgentEvent } from '../loop/agent-events.js';
 import { abortable, combineAbortSignals } from '@rdk-moss/foundation/utils/abort-signals.js';
 import { describeError, isTimeoutError, isTransientError } from '@rdk-moss/ai/provider/errors.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
@@ -23,7 +24,7 @@ import {
 import { isEffectiveUiZh } from '@rdk-moss/foundation/utils/ui-language.js';
 import type { DenialClass } from '@rdk-moss/contracts/tool-denial.js';
 import { createStreamingTextRedactor } from '@rdk-moss/foundation/safety/redact-stream.js';
-import { ToolSuspension, type SuspendedToolCall } from './tool-suspension.js';
+import { ToolSuspension } from './tool-suspension.js';
 import {
   assertTaskExecutionCurrent,
   isTaskExecutionSupersededError,
@@ -406,42 +407,6 @@ export interface ExecuteToolCallDeps {
 
   maxMissedHeartbeats?: number;
 }
-
-export type ExecuteToolCallOutcome =
-  | {
-      kind: 'completed';
-      suspendedTool?: SuspendedToolCall;
-      waitTimeout?: ToolWaitTimeout;
-      text: string;
-      isError: boolean;
-      durationMs: number;
-      outcome?: ToolResultOutcome;
-      aborted?: { by: 'user' | 'timeout' };
-      structuredContent?: ToolContentBlock[];
-      error?: ToolResult['error'];
-      /** O152 F9b: L3 post-run changes, independent of `text` truncation. */
-      protectedPathChanges?: ProtectedPathChangeReport[];
-    }
-  | {
-      kind: 'unknown-tool';
-      text: string;
-      error?: ToolResult['error'];
-    }
-  | {
-      kind: 'pre-blocked';
-      text: string;
-      error?: ToolResult['error'];
-    }
-  | {
-      kind: 'hook-blocked';
-      text: string;
-      error?: ToolResult['error'];
-    }
-  | {
-      kind: 'denied';
-      text: string;
-      error?: ToolResult['error'];
-    };
 
 export async function executeOneToolCall(
   call: { id: string; name: string; input: Record<string, unknown> },
@@ -1140,35 +1105,5 @@ async function executeOneToolCallInner(
       text,
       error: wrapAsMoss(err, ErrorCode.TOOL_EXECUTION_FAILED, { message: describeError(err) }),
     };
-  }
-}
-
-export function outcomeToResult(outcome: ExecuteToolCallOutcome): {
-  text: string;
-  isError: boolean;
-  structuredContent?: ToolContentBlock[];
-  error?: ToolResult['error'];
-  protectedPathChanges?: ProtectedPathChangeReport[];
-} {
-  switch (outcome.kind) {
-    case 'completed':
-      return {
-        text: outcome.text,
-        isError: outcome.isError,
-        ...(outcome.structuredContent ? { structuredContent: outcome.structuredContent } : {}),
-        ...(outcome.error ? { error: outcome.error } : {}),
-        ...(outcome.protectedPathChanges
-          ? { protectedPathChanges: outcome.protectedPathChanges }
-          : {}),
-      };
-    case 'unknown-tool':
-    case 'pre-blocked':
-    case 'hook-blocked':
-    case 'denied':
-      return {
-        text: outcome.text,
-        isError: true,
-        ...(outcome.error ? { error: outcome.error } : {}),
-      };
   }
 }

@@ -1,6 +1,6 @@
 # Loop: turn engine and product hooks
 
-Status: in progress. Decision date 2026-12-01. Steps 1 and 2a landed; step 2b is next.
+Status: done. Decision date 2026-12-01. Steps 1, 2a and 2b landed.
 Goal: `packages/core/src/loop/` is a turn engine that takes everything
 product-specific as parameters, and the product behaviors that hook it live
 outside it.
@@ -64,24 +64,48 @@ Enforced by `moss/boundary-loop-engine` and `moss/boundary-loop-hooks` in
 Remove the remaining runtime imports of product modules from the engine, one
 area at a time, then forbid them:
 
-| Area            | Engine use today                                                                    | Treatment                                                                                                                                             |
-| --------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `core/task`     | `assertTaskExecutionCurrent`, `isTaskExecutionSupersededError`, `inAcceptanceScope` | inject as a task guard                                                                                                                                |
-| `core/session`  | `TURN_DECISION_TOOL`                                                                | done: the reserved name is in `@rdk-moss/contracts/task-intent`                                                                                       |
-| `core/subagent` | `createMiniAgentStream`                                                             | inject as a subagent runner                                                                                                                           |
-| `core/skills`   | `getSkillRunPolicy`                                                                 | inject                                                                                                                                                |
-| `core/prompts`  | `hashSystemPromptForTelemetry`                                                      | done: the engine only needed a short hash of the prompt; `shortHash` is in foundation                                                                 |
-| `core/agent`    | `abortable`, `combineAbortSignals`                                                  | done: both in `foundation/utils/abort-signals.ts`; `core/agent/abort.ts` is deleted and `wrapToolWithAbortSignal` lives in `core/tools/tool-hooks.ts` |
-| `core/tools`    | `executeOneToolCall`, background process registry                                   | inject; pure protocol helpers may stay                                                                                                                |
+| Area            | Engine use today                                                                    | Treatment                                                                                                                                                                                                       |
+| --------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `core/task`     | `assertTaskExecutionCurrent`, `isTaskExecutionSupersededError`, `inAcceptanceScope` | done: `LoopPorts.taskGuard`                                                                                                                                                                                     |
+| `core/session`  | `TURN_DECISION_TOOL`                                                                | done: the reserved name is in `@rdk-moss/contracts/task-intent`                                                                                                                                                 |
+| `core/subagent` | `createMiniAgentStream` and the event types                                         | done: the event protocol is the engine's own, `loop/agent-events.ts`                                                                                                                                            |
+| `core/skills`   | `getSkillRunPolicy`                                                                 | done: `LoopPorts.getSkillRunPolicy`                                                                                                                                                                             |
+| `core/prompts`  | `hashSystemPromptForTelemetry`                                                      | done: the engine only needed a short hash of the prompt; `shortHash` is in foundation                                                                                                                           |
+| `core/agent`    | `abortable`, `combineAbortSignals`                                                  | done: both in `foundation/utils/abort-signals.ts`; `core/agent/abort.ts` is deleted and `wrapToolWithAbortSignal` lives in `core/tools/tool-hooks.ts`                                                           |
+| `core/tools`    | `executeOneToolCall`, background process registry                                   | done: `LoopPorts.executeToolCall` and `LoopPorts.backgroundJobs`; the outcome protocol moved to the pure `tools/message-convert.ts`; the engine's 9 runtime imports from `core/tools` are pure protocol helpers |
 
-Type-only imports of `Tool` and `ToolContext` are allowed in the engine
-until their definitions move down.
+Type-only imports of `Tool`, `ToolContext` and the task types are allowed in
+the engine. They are the remaining coupling: 10 areas on paper, 0 at runtime.
 
-`runAgentLoop` is an SDK export and its only in-repo callers are
-`core/agent/moss-agent.ts` and `core/subagent/subagent-runner.ts`. The plan is
-an engine entry, `runTurnEngine`, whose ports are required, and a host-side
-`runAgentLoop` that fills them from the product modules, so the SDK signature
-and behavior stay as they are.
+## Step 2b, done
 
-After step 2a the engine has 17 runtime import statements from product areas
-(down from 20) and reaches 11 areas (down from 12).
+- `LoopPorts` (`loop/agent-loop-types.ts`) is everything the engine calls at
+  runtime that belongs to the product: `executeToolCall`, `taskGuard`,
+  `getSkillRunPolicy`, `backgroundJobs`. The engine takes it through
+  `TurnEngineParams` and keeps it on the run state.
+- `runTurnEngine(params)` is the engine entry. `runAgentLoop(params)` keeps
+  its SDK signature and behavior and lives in
+  `core/loop-hooks/run-agent-loop.ts`, the binding that builds the ports from
+  the built-in tools, task context, skills and process registry.
+- The engine owns its queue of background completions
+  (`loop/background-completion-state.ts`) and reads processes only through
+  `backgroundJobs`. The SDK's zero-argument readers are bound in the same
+  file.
+- `moss/boundary-loop-engine` forbids runtime imports of session, subagent,
+  task, agent, skills, prompts, the tool executor and the process registry,
+  and allows type imports. `loopForbiddenDeps` in the structure budget
+  counts the same thing and is 0.
+
+Measured: runtime import statements from product areas in the engine went
+from 20 to 9, and the 9 are pure protocol helpers in `core/tools`. Areas
+reached at runtime: 0. The engine measures 27 files and 6,366 logic lines,
+up from 25 and 6,180, because its event protocol (193 lines) and its queue
+(42 lines) moved in; those two budget keys were re-baselined for that
+reason and for no other.
+
+Two things to know when reading the budget. `totalLines` was raised by 60
+for this step, the cost of the ports type and the binding after every
+reduction that did not hurt clarity; the commit before it deleted 497
+lines, so the pair is net negative. And four SDK readers changed from
+function declarations to arrow constants with the same names, arity and
+return types.

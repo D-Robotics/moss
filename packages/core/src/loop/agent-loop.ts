@@ -26,7 +26,7 @@ import {
   createMiniAgentStream,
   type MiniAgentEvent,
   type MiniAgentResult,
-} from '../subagent/agent-events.js';
+} from './agent-events.js';
 import { bumpAgentLoopRunEpoch, guardMiniAgentStreamPush } from './agent-loop-push-guard.js';
 import { PendingToolAbortStore } from './pending-tool-aborts.js';
 import { getEffectiveContextWindowTokens } from '@rdk-moss/context/window-economics.js';
@@ -35,7 +35,7 @@ import {
   isPromptPrefixDebugEnabled,
 } from '@rdk-moss/ai/llm/prompt-prefix-cache.js';
 import { createToolLoopGuardState } from '../tools/tool-loop-guard.js';
-import type { AgentLoopHardCaps, AgentLoopParams } from './agent-loop-types.js';
+import type { AgentLoopHardCaps, TurnEngineParams } from './agent-loop-types.js';
 import { createInitialLoopState, resetIterationState } from './agent-loop-state.js';
 import {
   prepareProjectionWire,
@@ -64,6 +64,8 @@ export type {
   AgentLoopPromptInput,
   AgentLoopProviderInput,
   AgentLoopToolInput,
+  LoopPorts,
+  TurnEngineParams,
 } from './agent-loop-types.js';
 
 const DEFAULT_TOOL_TIMEOUT_MS = 5 * 60 * 1000;
@@ -148,8 +150,8 @@ export function correctionTextForTurnError(err: unknown): string {
   return '[System] An internal error occurred processing the last response. Please re-state your last action concisely.';
 }
 
-export function runAgentLoop(
-  params: AgentLoopParams
+export function runTurnEngine(
+  params: TurnEngineParams
 ): EventStream<MiniAgentEvent, MiniAgentResult> {
   const stream = createMiniAgentStream();
   const pendingToolAborts = params.pendingToolAborts ?? defaultPendingToolAborts;
@@ -213,7 +215,7 @@ export function runAgentLoop(
 
     const effectiveCaps = resolveEffectiveCaps(hardCaps);
 
-    const state = createInitialLoopState();
+    const state = createInitialLoopState(params.ports);
     state.compactionSummary = params.compactionSummary;
     const outputBudget = resolveModelOutputBudget({
       modelId: modelDef.id,
@@ -302,7 +304,7 @@ export function runAgentLoop(
     try {
       // Grok TaskCompletionReminder parity: ensure lifecycle events queue
       // model-visible completions for background exec (coding UX).
-      ensureBackgroundCompletionTracker();
+      ensureBackgroundCompletionTracker(params.ports.backgroundJobs);
 
       for (const syn of pendingToolAborts.consumeSyntheticMessages(sessionKey)) {
         await appendMessage(sessionKey, syn);
@@ -313,7 +315,7 @@ export function runAgentLoop(
       state.pendingMessages = [];
 
       const injectBackgroundCompletions = (): Message | null => {
-        const text = buildBackgroundCompletionSystemText();
+        const text = buildBackgroundCompletionSystemText(params.ports.backgroundJobs);
         if (!text) return null;
         return buildCorrectionMessage(text);
       };

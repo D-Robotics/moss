@@ -1,9 +1,12 @@
+import type { LoopPorts } from './agent-loop-types.js';
 import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { OverflowRecoveryState } from './overflow-recovery.js';
 import { createOverflowRecoveryState } from './overflow-recovery.js';
 import type { AgentLoopToolExecutionMetrics } from './agent-loop-tool-execution.js';
 
 export interface AgentLoopMutableState {
+  /** Product services the engine calls; fixed for the run. */
+  readonly ports: LoopPorts;
   taskIntentHalted?: boolean;
   suspendedTool?: import('../tools/tool-suspension.js').SuspendedToolCall;
   taskWaitTimeout?: import('../tools/task-observation.js').ToolWaitTimeout;
@@ -58,8 +61,9 @@ export interface AgentLoopMutableState {
   lastLlmActivityMs: number | undefined;
 }
 
-export function createInitialLoopState(): AgentLoopMutableState {
+export function createInitialLoopState(ports: LoopPorts): AgentLoopMutableState {
   return {
+    ports,
     turns: 0,
     compactionRetries: 0,
     outputContinuationCount: 0,

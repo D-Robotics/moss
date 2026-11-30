@@ -5,12 +5,12 @@ import type {
   StreamFunction,
   ThinkingLevel,
 } from '@rdk-moss/ai/provider/pi-ai-types.js';
-import type { MiniAgentEvent } from '../subagent/agent-events.js';
+import type { MiniAgentEvent } from './agent-events.js';
 import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import type { Tool } from '../tools/tool-types.js';
 import type { AgentLoopMutableState } from './agent-loop-state.js';
 import { resolveRoutedModel, type ModelTiers } from './agent-loop-types.js';
-import { getSkillRunPolicy, type SkillEffort } from '../skills/skill-run-policy.js';
+import type { SkillEffort } from '../skills/skill-run-policy.js';
 import type { CompactHookRegistry } from './compact-hooks.js';
 import { isContextOverflowError, describeError } from '@rdk-moss/ai/provider/errors.js';
 import { totalPromptTokens } from '@rdk-moss/ai/llm/usage.js';
@@ -121,7 +121,7 @@ export async function executeLlmTurn(params: ExecuteLlmTurnParams): Promise<Exec
   // D11: a loaded skill may pin the model/effort for the rest of the run. The
   // policy outranks adaptive routing — it is an explicit instruction, not a
   // pressure heuristic.
-  const skillPolicy = getSkillRunPolicy(runId);
+  const skillPolicy = state.ports.getSkillRunPolicy();
   const routedModel =
     skillPolicy?.model ??
     resolveRoutedModel({

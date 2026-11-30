@@ -19,7 +19,7 @@
  */
 
 import type { EventStream } from '@rdk-moss/ai/provider/pi-ai-types.js';
-import type { MiniAgentEvent, MiniAgentResult } from '../subagent/agent-events.js';
+import type { MiniAgentEvent, MiniAgentResult } from './agent-events.js';
 
 const MAX_MAP_SIZE = 1000;
 const TRIM_TO_SIZE = 500;

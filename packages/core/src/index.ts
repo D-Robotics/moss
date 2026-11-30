@@ -57,7 +57,7 @@ export type { NormalizedPromptUsage } from '@rdk-moss/ai/llm/index.js';
 export { createSummarizeFnFromLlmProvider } from '@rdk-moss/ai/llm/index.js';
 
 export {
-  runAgentLoop,
+  runTurnEngine,
   lastMessageNeedsToolFollowUpLlm,
   resolveEffectiveCaps,
   PendingToolAbortStore,
@@ -65,6 +65,7 @@ export {
 } from './loop/index.js';
 // Completion gates are the product layer that hooks the loop; the package
 // barrel exposes them, the loop itself never imports them.
+export { runAgentLoop } from './loop-hooks/run-agent-loop.js';
 export {
   createAcceptanceCompletionGate,
   evaluateAcceptanceCompletionGate,
@@ -149,13 +150,13 @@ export {
 } from './session/index.js';
 export { acquireSessionWriteLock } from './session/index.js';
 
-export { MINI_AGENT_EVENT_VERSION, createMiniAgentStream } from './subagent/index.js';
+export { MINI_AGENT_EVENT_VERSION, createMiniAgentStream } from './loop/agent-events.js';
 export type {
   ContextActionSummary,
   MiniAgentEvent,
   MiniAgentResult,
   RunMetrics,
-} from './subagent/index.js';
+} from './loop/agent-events.js';
 export type {
   ProviderErrorAction,
   ProviderErrorCategory,

@@ -63,8 +63,15 @@ const LARGE_FILE_LINES = 800;
 const TOOLING_MODULES = new Set(['src/cli/context-report.ts']);
 /** Public entry files the root package exposes through its exports map. */
 const ENTRY_MODULES = new Set(['src/rsi-managed-package.ts', 'src/rsi-shared.ts']);
-/** Layers that the core loop must not reach into once decoupling lands. */
-const LOOP_FORBIDDEN_TARGETS = new Set(['core/loop-hooks']);
+/** Layers the turn engine may load at runtime besides itself and core/tools. */
+const LOOP_RUNTIME_ALLOWED = new Set([
+  '@rdk-moss/contracts',
+  '@rdk-moss/foundation',
+  '@rdk-moss/ai',
+  '@rdk-moss/context',
+  'core/tools',
+  'core/loop',
+]);
 
 function walk(dir) {
   const out = [];
@@ -156,6 +163,53 @@ function resolveSpecifier(fromFile, specifier) {
   return sourceFile(base);
 }
 
+/**
+ * Specifiers the module loads at runtime: everything except `import type`
+ * and imports whose bindings are all types. Inline `import('x').T` types do
+ * not load anything and are not matched.
+ */
+function runtimeSpecifiers(file) {
+  const text = fs.readFileSync(file, 'utf8');
+  const specifiers = new Set();
+  for (const match of text.matchAll(
+    /import\s+(type\s+)?([\w$]+|\{[^}]*\})\s+from\s+['"]([^'"]+)['"]/g
+  )) {
+    if (match[1]) continue;
+    const bindings = match[2];
+    const allTypes =
+      bindings.startsWith('{') &&
+      bindings
+        .slice(1, -1)
+        .split(',')
+        .map((binding) => binding.trim())
+        .filter(Boolean)
+        .every((binding) => binding.startsWith('type '));
+    if (!allTypes) specifiers.add(match[3]);
+  }
+  // `import('x').T` and `import('x')<T>` are type positions and load nothing.
+  const typePosition = /\)\s*(?:\.|<)/;
+  for (const match of text.matchAll(/\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) {
+    if (
+      typePosition.test(
+        text.slice(match.index + match[0].length - 1, match.index + match[0].length + 1)
+      )
+    ) {
+      continue;
+    }
+    specifiers.add(match[1]);
+  }
+  return [...specifiers];
+}
+
+/** The area a first-party file belongs to, as the loop metrics name it. */
+function areaOf(target) {
+  const segments = toRel(target).split('/');
+  if (segments[0] === 'packages') {
+    return segments[1] === 'core' ? `core/${segments[3]}` : `@rdk-moss/${segments[1]}`;
+  }
+  return segments[0] === 'src' && segments.length > 1 ? segments[1] : null;
+}
+
 function importedSpecifiers(file) {
   const text = fs.readFileSync(file, 'utf8');
   const info = ts.preProcessFile(text, true, true);
@@ -244,22 +298,25 @@ const loopFiles = fs.existsSync(loopDir)
 const loopTargets = new Set();
 for (const file of loopFiles) {
   for (const target of edges.get(file) ?? []) {
-    const rel = toRel(target);
-    const segments = rel.split('/');
-    if (segments[0] === 'packages') {
-      if (segments[1] === 'core') {
-        if (segments[3]) loopTargets.add(`core/${segments[3]}`);
-      } else {
-        loopTargets.add(`@rdk-moss/${segments[1]}`);
-      }
-      continue;
-    }
-    if (segments[0] === 'src' && segments.length > 1) loopTargets.add(segments[1]);
+    const label = areaOf(target);
+    if (label) loopTargets.add(label);
   }
   for (const pkg of packageDeps.get(file) ?? []) loopTargets.add(pkg);
 }
 const loopAreaDeps = [...loopTargets].sort();
-const loopForbidden = loopAreaDeps.filter((target) => LOOP_FORBIDDEN_TARGETS.has(target));
+const loopForbiddenLabels = new Set();
+for (const file of loopFiles) {
+  for (const specifier of runtimeSpecifiers(file)) {
+    const target = resolveSpecifier(file, specifier);
+    const label = target
+      ? areaOf(target)
+      : specifier.startsWith('@rdk-moss/')
+        ? specifier.split('/').slice(0, 2).join('/')
+        : null;
+    if (label && !LOOP_RUNTIME_ALLOWED.has(label)) loopForbiddenLabels.add(label);
+  }
+}
+const loopForbidden = [...loopForbiddenLabels].sort();
 
 const report = {
   srcFiles: files.length,

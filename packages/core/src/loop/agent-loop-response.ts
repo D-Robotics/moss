@@ -1,5 +1,5 @@
 import type { StopReason } from '@rdk-moss/ai/provider/pi-ai-types.js';
-import type { MiniAgentEvent } from '../subagent/agent-events.js';
+import type { MiniAgentEvent } from './agent-events.js';
 import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import type { Tool, ToolContext } from '../tools/tool-types.js';
 import type { ToolHookRegistry } from '../tools/tool-hooks.js';
@@ -28,7 +28,6 @@ import { executeAgentLoopToolCalls } from './agent-loop-tool-execution.js';
 import type { PendingToolAbortStore } from './pending-tool-aborts.js';
 import type { TaskIntentTurn } from '../session/task-intent-turn.js';
 import { validateToolInputObject } from '../tools/tool-pipeline.js';
-import { isTaskExecutionSupersededError } from '../task/task-execution-guard.js';
 
 export const EMPTY_MODEL_RESPONSE =
   'The model returned an empty response twice without a visible answer.';
@@ -388,7 +387,7 @@ export async function processLlmResponse(
     params.assertContextCurrent?.();
     params.taskIntentTurn?.assertCurrent(toolCalls.length === 0);
   } catch (error) {
-    if (!isTaskExecutionSupersededError(error)) throw error;
+    if (!state.ports.taskGuard.isSuperseded(error)) throw error;
     while (assistantBuffer.length > 0) {
       const message = assistantBuffer.shift()!;
       await appendMessage(sessionKey, message);
@@ -441,7 +440,7 @@ export async function processLlmResponse(
     try {
       params.taskIntentTurn?.assertCurrent(true);
     } catch (error) {
-      if (!isTaskExecutionSupersededError(error)) throw error;
+      if (!state.ports.taskGuard.isSuperseded(error)) throw error;
       state.finalText = '';
       state.hasMoreToolCalls = true;
       state.pendingMessages = [
@@ -643,7 +642,7 @@ export async function processLlmResponse(
         if (prepared) dispatchContext = prepared;
       } catch (error) {
         // The ordinary per-call guard records suppressed results for the stale batch.
-        if (!isTaskExecutionSupersededError(error)) throw error;
+        if (!state.ports.taskGuard.isSuperseded(error)) throw error;
         supersededPreparation = error;
       }
     }

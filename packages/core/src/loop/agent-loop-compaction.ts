@@ -1,6 +1,6 @@
 import { estimateMessageChars, estimateMessageTokens } from '@rdk-moss/context/tokens.js';
 import { describeError } from '@rdk-moss/ai/provider/errors.js';
-import type { MiniAgentEvent } from '../subagent/agent-events.js';
+import type { MiniAgentEvent } from './agent-events.js';
 import { buildCompactionCheckpointOutline, type CompactHookRegistry } from './compact-hooks.js';
 import type { Message } from '@rdk-moss/contracts/messages.js';
 import { summarizeDroppedMessages } from './agent-loop-context-prep.js';

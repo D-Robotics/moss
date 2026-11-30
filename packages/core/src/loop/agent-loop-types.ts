@@ -7,8 +7,13 @@ import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { ToolHookRegistry } from '../tools/tool-hooks.js';
 import type { Tool, ToolContext } from '../tools/tool-types.js';
 import type { PendingToolAbortStore } from './pending-tool-aborts.js';
-import type { MiniAgentEvent } from '../subagent/agent-events.js';
+import type { MiniAgentEvent } from './agent-events.js';
 import type { HarnessAdapterReceipt } from '../agent/harness-adapter.js';
+import type { ExecuteToolCallDeps } from '../tools/execute-tool-call.js';
+import type { ExecuteToolCallOutcome } from '../tools/message-convert.js';
+import type { SkillRunPolicy } from '../skills/skill-run-policy.js';
+import type { TaskVerdict } from '../task/verdict.js';
+import type { BackgroundJobs } from './background-completion.js';
 
 export interface AgentLoopPlatformConfig {
   parallelSafeTools?: Set<string>;
@@ -299,6 +304,37 @@ export type BestOfNFixFn = (failing: {
   command: string;
   outputTail: string;
 }) => Promise<{ fixed: boolean; message: string }>;
+
+/**
+ * Everything the turn engine calls at runtime that belongs to the product.
+ * The engine imports none of it. `runAgentLoop` in core/loop-hooks binds the
+ * built-in implementations; a host can supply its own.
+ */
+export interface LoopPorts {
+  /** Runs one tool call and reports what it produced. */
+  executeToolCall(
+    call: { id: string; name: string; input: Record<string, unknown> },
+    deps: ExecuteToolCallDeps
+  ): Promise<ExecuteToolCallOutcome>;
+  /** Task execution context of the host. */
+  taskGuard: {
+    assertCurrent(): void;
+    isSuperseded(error: unknown): boolean;
+    inAcceptanceScope<T>(
+      workspaceDir: string,
+      action: () => Promise<T>
+    ): Promise<{ value: T; committed?: TaskVerdict }>;
+  };
+  /** Model or effort a skill declared for this run. Read before every model call. */
+  getSkillRunPolicy(): SkillRunPolicy | undefined;
+  /** Background processes the host tracks, for completion reminders. */
+  backgroundJobs: BackgroundJobs;
+}
+
+/** Input of `runTurnEngine`: the loop parameters plus the ports it must have. */
+export interface TurnEngineParams extends AgentLoopParams {
+  ports: LoopPorts;
+}
 
 export interface AgentLoopParams
   extends

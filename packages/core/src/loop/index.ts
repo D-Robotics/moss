@@ -1,5 +1,5 @@
 export {
-  runAgentLoop,
+  runTurnEngine,
   lastMessageNeedsToolFollowUpLlm,
   resolveEffectiveCaps,
 } from './agent-loop.js';
@@ -10,6 +10,8 @@ export type {
   AgentLoopIdentity,
   AgentLoopParams,
   AgentLoopPlatformConfig,
+  LoopPorts,
+  TurnEngineParams,
   AgentLoopPolicy,
   AgentLoopPromptInput,
   AgentLoopProviderInput,

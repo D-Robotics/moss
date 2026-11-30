@@ -179,7 +179,7 @@ export {
   buildBackgroundCompletionSystemText,
   markBackgroundCompletionReported,
   hasPendingBackgroundCompletions,
-} from '@rdk-moss/core/loop/background-completion.js';
+} from '@rdk-moss/core/loop-hooks/run-agent-loop.js';
 
 export { createWebFetchTool, type WebFetchOptions } from '@rdk-moss/tools/web-fetch.js';
 export {

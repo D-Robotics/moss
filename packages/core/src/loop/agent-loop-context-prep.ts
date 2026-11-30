@@ -1,5 +1,5 @@
 import type { Context as PiContext, Model } from '@rdk-moss/ai/provider/pi-ai-types.js';
-import type { MiniAgentEvent } from '../subagent/agent-events.js';
+import type { MiniAgentEvent } from './agent-events.js';
 import { notifyReadContextDropped } from '@rdk-moss/context/read-context-events.js';
 import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { Tool } from '../tools/tool-types.js';

@@ -7,56 +7,39 @@
  * in the background never learned when it finished unless they polled
  * exec_logs. This module is the missing reader.
  */
-import {
-  getBackgroundProcessOutputTail,
-  getBackgroundProcessSnapshot,
-  subscribeBackgroundLifecycle,
-  type BackgroundProcSnapshot,
-} from '../tools/background-process-registry.js';
+import type { BackgroundProcSnapshot } from '../tools/background-process-registry.js';
 import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import { isNudgeDisabled } from './nudges/disable.js';
 import {
   backgroundCompletionPending,
   backgroundCompletionReportedIds,
   backgroundCompletionTrackerInstalled,
-  clearBackgroundCompletionState,
   enqueueBackgroundCompletion,
-  markBackgroundIdReported,
   setBackgroundCompletionTrackerInstalled,
-} from '../tools/background-completion-state.js';
+} from './background-completion-state.js';
+
+/**
+ * The background processes a host tracks. The engine only reads them, to tell
+ * the model when a command it started in the background has finished.
+ */
+export interface BackgroundJobs {
+  /** Invoke `listener` for each process that reaches a terminal state. */
+  subscribe(listener: (snapshot: BackgroundProcSnapshot) => void): () => void;
+  outputTail(id: string, maxLines: number): string;
+  snapshot(id: string): BackgroundProcSnapshot | null;
+}
 
 const MAX_TAIL_LINES = 40;
 const MAX_REMINDER_CHARS = 4_000;
 
 let unsubscribeLifecycle: (() => void) | null = null;
 
-/** Exported for tests — reset tracker state without killing processes. */
-export function clearBackgroundCompletionReminderForTests(): void {
-  if (unsubscribeLifecycle) {
-    try {
-      unsubscribeLifecycle();
-    } catch {
-      /* ignore */
-    }
-    unsubscribeLifecycle = null;
-  }
-  clearBackgroundCompletionState();
-}
-
-/**
- * Mark an id as already surfaced (e.g. start tool result already included
- * an immediate exit). Prevents a duplicate system-reminder on the next drain.
- */
-export function markBackgroundCompletionReported(id: string): void {
-  markBackgroundIdReported(id);
-}
-
 /**
  * Install the process-level lifecycle subscriber (idempotent).
  * Call once per agent-loop run (or once per process — safe either way).
  * Re-installs after clearBackgroundRegistryForTests / clearBackgroundCompletionState.
  */
-export function ensureBackgroundCompletionTracker(): void {
+export function ensureBackgroundCompletionTracker(jobs: BackgroundJobs): void {
   if (backgroundCompletionTrackerInstalled && unsubscribeLifecycle) return;
   if (unsubscribeLifecycle) {
     try {
@@ -67,12 +50,12 @@ export function ensureBackgroundCompletionTracker(): void {
     unsubscribeLifecycle = null;
   }
   setBackgroundCompletionTrackerInstalled(true);
-  unsubscribeLifecycle = subscribeBackgroundLifecycle((snap) => {
+  unsubscribeLifecycle = jobs.subscribe((snap) => {
     enqueueBackgroundCompletion(snap);
   });
 }
 
-function formatOne(snap: BackgroundProcSnapshot): string {
+function formatOne(jobs: BackgroundJobs, snap: BackgroundProcSnapshot): string {
   const ageSec = Math.round(((snap.endedAt ?? Date.now()) - snap.startedAt) / 1000);
   const tag = snap.label ? ` (${snap.label})` : '';
   const exit =
@@ -82,12 +65,12 @@ function formatOne(snap: BackgroundProcSnapshot): string {
   const lines = [`• ${snap.id}${tag} [${snap.status}] ${exit} · ${ageSec}s · ${snap.command}`];
   let tail = '';
   try {
-    tail = redactEgress(getBackgroundProcessOutputTail(snap.id, MAX_TAIL_LINES));
+    tail = redactEgress(jobs.outputTail(snap.id, MAX_TAIL_LINES));
   } catch {
     tail = '';
   }
   if (!tail) {
-    const live = getBackgroundProcessSnapshot(snap.id);
+    const live = jobs.snapshot(snap.id);
     if (live?.errorMessage) tail = live.errorMessage;
   }
   if (tail) {
@@ -111,22 +94,22 @@ function formatOne(snap: BackgroundProcSnapshot): string {
  * Drain unreported terminal background processes into human/model-readable
  * reminder strings. Each id is reported at most once.
  */
-export function drainBackgroundCompletionReminders(): string[] {
-  ensureBackgroundCompletionTracker();
+export function drainBackgroundCompletionReminders(jobs: BackgroundJobs): string[] {
+  ensureBackgroundCompletionTracker(jobs);
   if (backgroundCompletionPending.length === 0) return [];
   const batch = backgroundCompletionPending.splice(0, backgroundCompletionPending.length);
   const out: string[] = [];
   for (const snap of batch) {
     if (backgroundCompletionReportedIds.has(snap.id)) continue;
     backgroundCompletionReportedIds.add(snap.id);
-    out.push(formatOne(snap));
+    out.push(formatOne(jobs, snap));
   }
   return out;
 }
 
 /** True when at least one unreported completion is queued. */
-export function hasPendingBackgroundCompletions(): boolean {
-  ensureBackgroundCompletionTracker();
+export function hasPendingBackgroundCompletions(jobs: BackgroundJobs): boolean {
+  ensureBackgroundCompletionTracker(jobs);
   return backgroundCompletionPending.some((p) => !backgroundCompletionReportedIds.has(p.id));
 }
 
@@ -134,13 +117,13 @@ export function hasPendingBackgroundCompletions(): boolean {
  * Build a single system message body for injection into the agent loop.
  * Returns null when there is nothing new to report.
  */
-export function buildBackgroundCompletionSystemText(): string | null {
+export function buildBackgroundCompletionSystemText(jobs: BackgroundJobs): string | null {
   if (isNudgeDisabled('background-completion')) {
     // Drop the queue so a disabled run cannot inject the reminder later.
-    drainBackgroundCompletionReminders();
+    drainBackgroundCompletionReminders(jobs);
     return null;
   }
-  const parts = drainBackgroundCompletionReminders();
+  const parts = drainBackgroundCompletionReminders(jobs);
   if (parts.length === 0) return null;
   return (
     '[System] Background command(s) finished while you were working:\n' +

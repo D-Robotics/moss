@@ -9,6 +9,9 @@ import type {
 import { shouldRoundTripAssistantThinking } from '@rdk-moss/ai/provider/reasoning-policy.js';
 import type { ToolContentBlock } from '@rdk-moss/contracts/messages.js';
 import { pruneHistoricalImages } from '@rdk-moss/context/image-budget.js';
+import type { ProtectedPathChangeReport, ToolResult, ToolResultOutcome } from './tool-types.js';
+import type { SuspendedToolCall } from './tool-suspension.js';
+import type { ToolWaitTimeout } from './task-observation.js';
 
 // Moved verbatim to provider/reasoning-policy.ts (T3.2); re-exported to keep
 // this module's public surface stable for core consumers.
@@ -199,4 +202,71 @@ export function convertMessagesToPi(
   // the single place tool-observed images enter provider messages, so the budget
   // is enforced once for loops, sub-agents and replay alike.
   return pruneHistoricalImages(result);
+}
+
+/** What one tool call produced, before it is shaped for the model. */
+export type ExecuteToolCallOutcome =
+  | {
+      kind: 'completed';
+      suspendedTool?: SuspendedToolCall;
+      waitTimeout?: ToolWaitTimeout;
+      text: string;
+      isError: boolean;
+      durationMs: number;
+      outcome?: ToolResultOutcome;
+      aborted?: { by: 'user' | 'timeout' };
+      structuredContent?: ToolContentBlock[];
+      error?: ToolResult['error'];
+      /** O152 F9b: L3 post-run changes, independent of `text` truncation. */
+      protectedPathChanges?: ProtectedPathChangeReport[];
+    }
+  | {
+      kind: 'unknown-tool';
+      text: string;
+      error?: ToolResult['error'];
+    }
+  | {
+      kind: 'pre-blocked';
+      text: string;
+      error?: ToolResult['error'];
+    }
+  | {
+      kind: 'hook-blocked';
+      text: string;
+      error?: ToolResult['error'];
+    }
+  | {
+      kind: 'denied';
+      text: string;
+      error?: ToolResult['error'];
+    };
+
+export function outcomeToResult(outcome: ExecuteToolCallOutcome): {
+  text: string;
+  isError: boolean;
+  structuredContent?: ToolContentBlock[];
+  error?: ToolResult['error'];
+  protectedPathChanges?: ProtectedPathChangeReport[];
+} {
+  switch (outcome.kind) {
+    case 'completed':
+      return {
+        text: outcome.text,
+        isError: outcome.isError,
+        ...(outcome.structuredContent ? { structuredContent: outcome.structuredContent } : {}),
+        ...(outcome.error ? { error: outcome.error } : {}),
+        ...(outcome.protectedPathChanges
+          ? { protectedPathChanges: outcome.protectedPathChanges }
+          : {}),
+      };
+    case 'unknown-tool':
+    case 'pre-blocked':
+    case 'hook-blocked':
+    case 'denied':
+      return {
+        text: outcome.text,
+        isError: true,
+        ...(outcome.error ? { error: outcome.error } : {}),
+      };
+  }
 }

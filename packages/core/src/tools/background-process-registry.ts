@@ -6,7 +6,7 @@
  * the writer.
  */
 import { runProcessSync, type ChildProcess } from '@rdk-moss/foundation/utils/run-process.js';
-import { clearBackgroundCompletionState } from './background-completion-state.js';
+import { clearBackgroundCompletionState } from '../loop/background-completion-state.js';
 
 export const IS_WIN = process.platform === 'win32';
 

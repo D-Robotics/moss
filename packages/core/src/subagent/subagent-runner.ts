@@ -17,7 +17,7 @@ import {
   type WorktreeLease,
   type WorktreePatch,
 } from './worktree-isolation.js';
-import { runAgentLoop } from '../loop/agent-loop.js';
+import { runAgentLoop } from '../loop-hooks/run-agent-loop.js';
 import { EMPTY_MODEL_RESPONSE } from '../loop/agent-loop-response.js';
 import { listBackgroundProcessSnapshots } from '../tools/background-process-registry.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';

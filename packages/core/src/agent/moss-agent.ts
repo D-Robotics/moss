@@ -76,13 +76,13 @@ import { getEffectiveContextWindowTokens } from '@rdk-moss/context/window-econom
 import { resolveModelOutputBudget } from '../loop/output-limit.js';
 import { resolveMossMaxAgentTurns } from '@rdk-moss/foundation/utils/max-agent-turns.js';
 import { buildCompactionCheckpointOutline } from '../loop/compact-hooks.js';
-import { runAgentLoop } from '../loop/agent-loop.js';
+import { runAgentLoop } from '../loop-hooks/run-agent-loop.js';
 import { summarizePromptLayers } from '../prompt/report.js';
 import { hashSystemPromptForTelemetry } from '../prompts/system-prompt-telemetry.js';
 import { PendingToolAbortStore } from '../loop/pending-tool-aborts.js';
 import { abortable, combineAbortSignals } from '@rdk-moss/foundation/utils/abort-signals.js';
 import type { AgentLoopLlmUsage, AgentLoopParams } from '../loop/agent-loop-types.js';
-import type { MiniAgentEvent } from '../subagent/agent-events.js';
+import type { MiniAgentEvent } from '../loop/agent-events.js';
 import type { SpawnToolScope } from '../subagent/spawn-profile.js';
 import {
   createSpawnProfileRegistryFromDefaults,

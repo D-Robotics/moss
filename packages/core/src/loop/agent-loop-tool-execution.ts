@@ -2,20 +2,12 @@ import type { JudgeToolResult, RuntimeJudgeRun } from '../agent/runtime-judge.js
 import { truncateWithRecoveryPath } from '@rdk-moss/context/tool-output-spill.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import type { LLMMessage } from '@rdk-moss/ai/llm/llm-provider.js';
-import type { MiniAgentEvent } from '../subagent/agent-events.js';
-import {
-  executeOneToolCall,
-  outcomeToResult,
-  type ExecuteToolCallOutcome,
-  type ExecuteToolCallDeps,
-} from '../tools/execute-tool-call.js';
+import type { MiniAgentEvent } from './agent-events.js';
+import type { ExecuteToolCallDeps } from '../tools/execute-tool-call.js';
 import { maybeSuppressRedundantWebFetchAfterOpenUrl } from '../tools/open-url-web-fetch-guard.js';
 import type { PendingToolAbortStore } from './pending-tool-aborts.js';
-import {
-  assertTaskExecutionCurrent,
-  isTaskExecutionSupersededError,
-} from '../task/task-execution-guard.js';
 import type { AgentLoopMutableState } from './agent-loop-state.js';
+import type { LoopPorts } from './agent-loop-types.js';
 import type { Message, ContentBlock } from '@rdk-moss/contracts/messages.js';
 import type { Tool, ToolContext, ToolResultOutcome } from '../tools/tool-types.js';
 import type { ToolHookRegistry } from '../tools/tool-hooks.js';
@@ -37,11 +29,12 @@ import {
   type ToolLoopGuardState,
 } from '../tools/tool-loop-guard.js';
 import { buildBackgroundCompletionSystemText } from './background-completion.js';
-import { inAcceptanceScope } from '../task/acceptance-commit-scope.js';
 import {
   MAX_STRUCTURED_SIZE,
   modelToolResultText,
+  outcomeToResult,
   structuredContentTruncationNotice,
+  type ExecuteToolCallOutcome,
 } from '../tools/message-convert.js';
 import {
   FILE_UNCHANGED_STUB,
@@ -107,6 +100,7 @@ export interface ExecuteAgentLoopToolCallsParams {
 }
 
 interface PreflightContext {
+  taskGuard: LoopPorts['taskGuard'];
   assertExecutionCurrent?: () => void;
   maxToolCalls?: number;
   metrics: AgentLoopToolExecutionMetrics;
@@ -182,10 +176,10 @@ function preflightToolCall(
   options: { parallelBatch?: boolean } = {}
 ): ExecuteToolCallOutcome | null {
   try {
-    assertTaskExecutionCurrent();
+    ctx.taskGuard.assertCurrent();
     ctx.assertExecutionCurrent?.();
   } catch (error) {
-    if (!isTaskExecutionSupersededError(error)) throw error;
+    if (!ctx.taskGuard.isSuperseded(error)) throw error;
     return supersededToolOutcome();
   }
   if (ctx.maxToolCalls !== undefined && ctx.metrics.totalToolCalls >= ctx.maxToolCalls) {
@@ -498,6 +492,7 @@ export async function executeAgentLoopToolCalls(
   const historyBeforeAssistant = currentMessages.slice(0, -1) as unknown as LLMMessage[];
 
   const preflightCtx: PreflightContext = {
+    taskGuard: state.ports.taskGuard,
     assertExecutionCurrent: params.assertExecutionCurrent,
     maxToolCalls,
     metrics,
@@ -572,8 +567,8 @@ export async function executeAgentLoopToolCalls(
     call: ToolCallRef,
     deps: ExecuteToolCallDeps
   ): Promise<ExecuteToolCallOutcome> => {
-    const executed = await inAcceptanceScope(toolCtx.workspaceDir, () =>
-      executeOneToolCall(call, deps)
+    const executed = await state.ports.taskGuard.inAcceptanceScope(toolCtx.workspaceDir, () =>
+      state.ports.executeToolCall(call, deps)
     );
     if (executed.committed) {
       state.taskAcceptanceCommitted = true;
@@ -702,7 +697,7 @@ export async function executeAgentLoopToolCalls(
   // Grok-style: surface background completions on the same tool-result turn
   // so the model does not need a pure wait-and-poll cycle after starting a
   // long test/build with run_in_background.
-  const bgReminder = buildBackgroundCompletionSystemText();
+  const bgReminder = buildBackgroundCompletionSystemText(state.ports.backgroundJobs);
   if (bgReminder) {
     toolResults.push({ type: 'text', text: bgReminder });
   }

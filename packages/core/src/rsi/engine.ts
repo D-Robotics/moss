@@ -6,7 +6,7 @@ import {
   trainingPolicyFor,
 } from './external-training.js';
 import { randomUUID } from 'node:crypto';
-import type { MiniAgentEvent } from '../subagent/agent-events.js';
+import type { MiniAgentEvent } from '../loop/agent-events.js';
 import type { HarnessAdapter } from '../agent/harness-adapter.js';
 import type {
   RsiAdapter,

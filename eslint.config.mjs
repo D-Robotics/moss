@@ -252,7 +252,10 @@ export default tseslint.config(
     name: 'moss/boundary-loop-engine',
     // core/loop is the turn engine. core/loop-hooks is the product layer that
     // supplies its completion gates through AgentLoopExtensions.completionGate.
-    // The engine takes hooks as parameters and never imports one.
+    // The engine takes hooks as parameters and never imports one, and it reaches
+    // the product only through LoopPorts: type imports are allowed, runtime
+    // imports of session, subagent, task, agent, skills, prompts, the tool
+    // executor and the process registry are not.
     files: ['packages/core/src/loop/**/!(*.d).ts'],
     rules: {
       'no-restricted-imports': [
@@ -262,6 +265,19 @@ export default tseslint.config(
             {
               regex: '^\\.\\./loop-hooks/',
               message: 'loop 引擎不得依赖产品钩子层；钩子经 AgentLoopExtensions / AgentHooks 注入',
+            },
+            {
+              regex:
+                '^\\.\\./(session|subagent|task|agent|skills|prompts|mcp|task-runtime|rsi|capabilities|experience)/',
+              allowTypeImports: true,
+              message:
+                'loop 引擎在运行时只经 LoopPorts 调用产品实现（run-agent-loop.ts 绑定）；这里只允许类型导入',
+            },
+            {
+              regex: '^\\.\\./tools/(execute-tool-call|background-process-registry)\\.js$',
+              allowTypeImports: true,
+              message:
+                'loop 引擎不直接加载工具执行器或后台进程注册表；它们经 LoopPorts（executeToolCall / backgroundJobs）注入',
             },
           ],
         },

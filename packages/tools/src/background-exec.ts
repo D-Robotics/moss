@@ -34,7 +34,7 @@ import {
 import { isProtectedPathApproved } from '@rdk-moss/foundation/safety/protected-path-approvals.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { markBackgroundIdReported } from '@rdk-moss/core/tools/background-completion-state.js';
+import { markBackgroundIdReported } from '@rdk-moss/core/loop/background-completion-state.js';
 import {
   appendOutput,
   replaceBackgroundOutput,

@@ -1,4 +1,4 @@
-import type { MiniAgentEvent } from '../subagent/agent-events.js';
+import type { MiniAgentEvent } from './agent-events.js';
 
 /** A provisional view of one model attempt. Never used by the canonical response or store. */
 export function createVersionedTextDraft(

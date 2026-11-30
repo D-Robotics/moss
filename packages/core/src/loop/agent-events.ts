@@ -4,7 +4,7 @@ import type { HarnessAdapterReceipt } from '../agent/harness-adapter.js';
 import type {
   ContextBudgetActionKind,
   ContextBudgetActionReason,
-} from '../loop/context-budget-planner.js';
+} from './context-budget-planner.js';
 import type { LlmErrorCategory } from '@rdk-moss/ai/provider/llm-error-classifier.js';
 import type {
   ProtectedPathChangeReport,
