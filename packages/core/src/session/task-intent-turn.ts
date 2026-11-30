@@ -1,3 +1,4 @@
+import { TURN_DECISION_TOOL } from '@rdk-moss/contracts/task-intent.js';
 import {
   claimDraftSchema,
   CONTEXT_CLAIMS_TOOL,
@@ -11,7 +12,6 @@ import { type TaskIntentCoordinator, type TaskIntentBatch } from './task-intent-
 import {
   parseTurnDecision,
   readOnlyTurnDecisionSchema,
-  TURN_DECISION_TOOL,
   turnDecisionSchema,
   versionedTurnDecisionSchema,
 } from './task-intent-state.js';

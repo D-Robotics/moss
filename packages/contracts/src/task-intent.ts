@@ -1,4 +1,7 @@
 /** A host-identified user input, separate from autonomous engine prompts. */
+/** Reserved name of the tool through which the model records a turn decision. */
+export const TURN_DECISION_TOOL = 'turn_decision';
+
 export interface TaskIntentInput {
   id: string;
   text: string;

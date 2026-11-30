@@ -13,7 +13,7 @@ import {
 } from '@rdk-moss/foundation/safety/read-scope.js';
 import { presentToolOutput } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import type { Tool } from '../tools/tool-types.js';
-import { abortable } from './abort.js';
+import { abortable } from '@rdk-moss/foundation/utils/abort-signals.js';
 import type {
   JudgeAnswer,
   JudgePoint,

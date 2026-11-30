@@ -10,10 +10,10 @@ import type {
 } from '@rdk-moss/contracts/versioned-context.js';
 import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 import { hashContextSources, type VersionedSessionStore } from './versioned-session-store.js';
-import { abortable } from '../agent/abort.js';
+import { abortable } from '@rdk-moss/foundation/utils/abort-signals.js';
 import { stripThinkingTagsKeepVisible } from '@rdk-moss/ai/llm/inline-thinking-stream.js';
 import { CONTEXT_CLAIMS_TOOL } from './context-claim-declaration.js';
-import { TURN_DECISION_TOOL } from './task-intent-state.js';
+import { TURN_DECISION_TOOL } from '@rdk-moss/contracts/task-intent.js';
 import {
   decodeSummaryEntries,
   extractSummaryEntries,

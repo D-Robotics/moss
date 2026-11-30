@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { shortHash } from '@rdk-moss/foundation/utils/short-hash.js';
 
 export function hashSystemPromptForTelemetry(
   combined: string,
@@ -8,11 +9,7 @@ export function hashSystemPromptForTelemetry(
   combinedLength: number;
   layerHashes: Record<string, string>;
 } {
-  const combinedHashShort = crypto
-    .createHash('sha256')
-    .update(combined, 'utf8')
-    .digest('hex')
-    .slice(0, 16);
+  const combinedHashShort = shortHash(combined);
   const layerHashes: Record<string, string> = {};
   for (const id of layerIds) {
     const start = combined.indexOf(`[[LAYER:${id}]]`);
@@ -33,11 +30,7 @@ export function hashSystemPromptLayers(
   combinedLength: number;
   layerHashes: Record<string, string>;
 } {
-  const combinedHashShort = crypto
-    .createHash('sha256')
-    .update(combined, 'utf8')
-    .digest('hex')
-    .slice(0, 16);
+  const combinedHashShort = shortHash(combined);
   const layerHashes: Record<string, string> = {};
   for (const l of layers) {
     if (!l.content.trim()) continue;

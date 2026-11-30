@@ -1,5 +1,5 @@
 import { explicitEditPolicy } from './runtime-judge.js';
-import { abortable } from './abort.js';
+import { abortable } from '@rdk-moss/foundation/utils/abort-signals.js';
 import type { MossAgentConfig, UserIntentDecision } from './moss-agent-types.js';
 import type { SessionInboxEntry } from '../session/session-inbox.js';
 import type { ToolStartGuard } from '../tools/execute-tool-call.js';

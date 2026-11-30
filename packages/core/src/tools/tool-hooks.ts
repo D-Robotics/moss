@@ -1,6 +1,6 @@
 import type { Tool, ToolContext } from './tool-types.js';
-import { abortable } from '../agent/abort.js';
-import { ErrorCode, isMossError } from '@rdk-moss/foundation/errors.js';
+import { abortable, combineAbortSignals } from '@rdk-moss/foundation/utils/abort-signals.js';
+import { ErrorCode, MossError, isMossError } from '@rdk-moss/foundation/errors.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 
 export type PreToolUseDecision =
@@ -241,6 +241,20 @@ export function createExecLikeFailureHintHook(
       if (!isExecLike(tool.name)) return null;
       if (result.includes('[Recovery hint]')) return null;
       return { result: result + hint };
+    },
+  };
+}
+
+export function wrapToolWithAbortSignal<T>(tool: Tool<T>, runSignal: AbortSignal): Tool<T> {
+  const original = tool.execute;
+  return {
+    ...tool,
+    async execute(input: T, ctx: ToolContext): Promise<string> {
+      const combined = combineAbortSignals(ctx.abortSignal, runSignal);
+      if (combined?.aborted) {
+        throw new MossError({ code: ErrorCode.USER_ABORTED, message: 'Operation aborted' });
+      }
+      return original(input, { ...ctx, abortSignal: combined });
     },
   };
 }

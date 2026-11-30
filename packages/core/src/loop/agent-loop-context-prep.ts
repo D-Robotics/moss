@@ -27,7 +27,7 @@ import { lastMessageNeedsToolFollowUp } from '@rdk-moss/ai/provider/reasoning-po
 import { hasAssistantThinkingHistory } from './agent-loop-assistant-turn.js';
 import { convertMessagesToPi } from '../tools/message-convert.js';
 import { compactToolSchema } from '../tools/tiny-window-tools.js';
-import { TURN_DECISION_TOOL } from '../session/task-intent-state.js';
+import { TURN_DECISION_TOOL } from '@rdk-moss/contracts/task-intent.js';
 import {
   checkPromptPrefixStable,
   checkToolOrderConsistency,

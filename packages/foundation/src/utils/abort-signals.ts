@@ -1,3 +1,32 @@
+import { MossError, ErrorCode } from '../errors.js';
+
+/** Reject with USER_ABORTED when `signal` aborts before `promise` settles. */
+export function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(
+      new MossError({ code: ErrorCode.USER_ABORTED, message: 'Operation aborted' })
+    );
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      signal.removeEventListener('abort', onAbort);
+      reject(new MossError({ code: ErrorCode.USER_ABORTED, message: 'Operation aborted' }));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
 export function combineAbortSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal | undefined {
   if (!a && !b) return undefined;
   if (a && !b) return a;

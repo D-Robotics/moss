@@ -10,7 +10,8 @@ export type {
   ContextSourceMessage,
   CommittedContextCorrection,
 } from '@rdk-moss/contracts/versioned-context.js';
-export { combineAbortSignals, wrapToolWithAbortSignal, abortable } from './agent/index.js';
+export { combineAbortSignals, abortable } from '@rdk-moss/foundation/utils/abort-signals.js';
+export { wrapToolWithAbortSignal } from './tools/tool-hooks.js';
 export type {
   AgentHooks,
   InputGuardrailRequest,

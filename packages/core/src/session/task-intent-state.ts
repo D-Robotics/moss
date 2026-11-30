@@ -6,8 +6,6 @@ import type {
 } from '@rdk-moss/contracts/task-intent.js';
 import type { SessionInboxEntry } from './session-inbox.js';
 
-export const TURN_DECISION_TOOL = 'turn_decision';
-
 /** Persistence is a trust boundary too: malformed receipts must never unlock actions. */
 export function validatePersistedTaskIntent(input: unknown): void {
   const value = record(input);

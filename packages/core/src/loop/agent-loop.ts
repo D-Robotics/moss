@@ -1,5 +1,6 @@
 import type { EventStream } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
+import { shortHash } from '@rdk-moss/foundation/utils/short-hash.js';
 import { errorMessage, ErrorCode } from '@rdk-moss/foundation/errors.js';
 import { toMossErrorOutcome } from './agent-error-outcome.js';
 
@@ -33,7 +34,6 @@ import {
   assessPromptCacheEligibility,
   isPromptPrefixDebugEnabled,
 } from '@rdk-moss/ai/llm/prompt-prefix-cache.js';
-import { hashSystemPromptForTelemetry } from '../prompts/system-prompt-telemetry.js';
 import { createToolLoopGuardState } from '../tools/tool-loop-guard.js';
 import type { AgentLoopHardCaps, AgentLoopParams } from './agent-loop-types.js';
 import { createInitialLoopState, resetIterationState } from './agent-loop-state.js';
@@ -851,7 +851,7 @@ export function runAgentLoop(
           systemPromptHashShort:
             activeSystemPrompt === systemPrompt && systemPromptMeta?.hashShort
               ? systemPromptMeta.hashShort
-              : hashSystemPromptForTelemetry(activeSystemPrompt, []).combinedHashShort,
+              : shortHash(activeSystemPrompt),
           effectiveContextTokens: effMetrics,
           llmCompactionFailureStreak: state.overflowState.llmCompactionFailureStreak,
           systemPromptLayerCount: systemPromptMeta?.layerCount ?? 0,

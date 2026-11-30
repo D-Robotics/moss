@@ -80,7 +80,7 @@ import { runAgentLoop } from '../loop/agent-loop.js';
 import { summarizePromptLayers } from '../prompt/report.js';
 import { hashSystemPromptForTelemetry } from '../prompts/system-prompt-telemetry.js';
 import { PendingToolAbortStore } from '../loop/pending-tool-aborts.js';
-import { abortable, combineAbortSignals } from './abort.js';
+import { abortable, combineAbortSignals } from '@rdk-moss/foundation/utils/abort-signals.js';
 import type { AgentLoopLlmUsage, AgentLoopParams } from '../loop/agent-loop-types.js';
 import type { MiniAgentEvent } from '../subagent/agent-events.js';
 import type { SpawnToolScope } from '../subagent/spawn-profile.js';

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { abortable } from '../agent/abort.js';
+import { abortable } from '@rdk-moss/foundation/utils/abort-signals.js';
 import { ErrorCode, MossError, errorMessage, isMossError } from '@rdk-moss/foundation/errors.js';
 
 /** Host opt-in for observing an existing task; never enables mutation retries. */
