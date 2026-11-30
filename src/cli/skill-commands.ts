@@ -108,7 +108,14 @@ export interface SkillListRow {
   modelInvocable: boolean;
   evals: boolean;
   description: string;
-  issues: string[];
+  issues: SkillRowIssue[];
+}
+
+/** One reported problem, kept structured for scripts instead of stringified. */
+export interface SkillRowIssue {
+  code: string;
+  message: string;
+  file: string;
 }
 
 export interface SkillListSummary {
@@ -165,7 +172,11 @@ export async function loadSkillListData(
     modelInvocable: skill.modelInvocable !== false,
     evals: Boolean(skill.resources.evals),
     description: skill.description,
-    issues: skill.issues.map((issue) => String(issue)),
+    issues: skill.issues.map((issue) => ({
+      code: issue.code,
+      message: issue.message,
+      file: issue.file,
+    })),
   }));
   return {
     rows,

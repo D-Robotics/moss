@@ -110,6 +110,7 @@ import { stage as runTestsVerdictStage } from './stages/run-tests-verdict.mjs';
 import { stage as mcpPromptSlashStage } from './stages/mcp-prompt-slash.mjs';
 import { stage as contextSurfaceStage } from './stages/context-surface.mjs';
 import { stage as skillSurfaceParityStage } from './stages/skill-surface-parity.mjs';
+import { stage as skillParseShapesStage } from './stages/skill-parse-shapes.mjs';
 import { stage as replInterruptStage } from './stages/repl-interrupt.mjs';
 import { stage as replGuidanceStage } from './stages/repl-guidance.mjs';
 import { stage as helpSurfaceStage } from './stages/help-surface.mjs';
@@ -233,6 +234,7 @@ const STAGES = new Map(
     mcpPromptSlashStage,
     contextSurfaceStage,
     skillSurfaceParityStage,
+    skillParseShapesStage,
     replInterruptStage,
     replGuidanceStage,
     helpSurfaceStage,
@@ -345,6 +347,7 @@ const FAST_GATE = [
   'mcp-prompt-slash',
   'context-surface',
   'skill-surface-parity',
+  'skill-parse-shapes',
   'goal-pause',
   'repl-interrupt',
   'repl-guidance',

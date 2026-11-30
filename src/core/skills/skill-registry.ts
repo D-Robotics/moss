@@ -209,6 +209,19 @@ export function readSkillManifest(
       file,
     });
   }
+  // A typo such as `allowed_tools` used to load silently: the skill ran with no
+  // tool restriction while the author believed it had one. Name the field and
+  // suggest the hyphenated spelling when that is the only difference.
+  for (const key of Object.keys(parsed.fields)) {
+    if (KNOWN_SKILL_FIELDS.has(key)) continue;
+    const hyphenated = key.replace(/_/g, '-');
+    const hint = KNOWN_SKILL_FIELDS.has(hyphenated) ? `; did you mean "${hyphenated}"?` : '';
+    issues.push({
+      code: 'unknown-field',
+      message: `unknown frontmatter field "${key}"${hint}`,
+      file,
+    });
+  }
   const name = (asString(parsed.fields.name) ?? fallbackName).trim();
   let description = (asString(parsed.fields.description) ?? '').trim();
   const reason = skillSkipReason(name, description);
@@ -377,6 +390,27 @@ export function readSkillManifest(
   };
 }
 
+/** Frontmatter keys the loader reads. Anything else is reported as unknown. */
+const KNOWN_SKILL_FIELDS = new Set([
+  'name',
+  'description',
+  'when',
+  'when_to_use',
+  'version',
+  'license',
+  'compatibility',
+  'allowed-tools',
+  'disallowed-tools',
+  'disable-model-invocation',
+  'context',
+  'background',
+  'model',
+  'effort',
+  'hooks',
+  'globs',
+  'metadata',
+]);
+
 function readSkillsFromDir(
   dir: string,
   scope: SkillScope,
@@ -431,6 +465,7 @@ export function loadSkillCatalog(
   options: LoadSkillsOptions = {}
 ): SkillManifest[] {
   const byName = new Map<string, SkillManifest>();
+  const seenFiles = new Set<string>();
   const announced = new Set<string>();
   const onSkip = options.onSkip
     ? (skip: SkillSkip) => {
@@ -442,15 +477,26 @@ export function loadSkillCatalog(
   const withSkip = { ...options, ...(onSkip ? { onSkip } : {}) };
   for (const { dir, scope } of dirs) {
     for (const skill of readSkillsFromDir(dir, scope, withSkip)) {
+      // The same directory linked into two scopes is one skill, not a
+      // collision. Identity is the resolved file, matching how the rest of the
+      // repo treats symlinked skills.
+      let identity = skill.file;
+      try {
+        identity = fs.realpathSync(skill.file);
+      } catch {
+        /* keep the literal path */
+      }
+      if (seenFiles.has(identity)) continue;
       const existing = byName.get(skill.name);
       if (!existing) {
+        seenFiles.add(identity);
         byName.set(skill.name, skill);
         continue;
       }
       const issue: SkillIssue = {
         code: 'duplicate-name',
-        message: `skill "${skill.name}" (${scope}, ${skill.file}) is shadowed by the ${existing.scope} skill; rename one of them`,
-        file: existing.file,
+        message: `skill "${skill.name}" at ${skill.file} (${skill.scope}) is shadowed by ${existing.file} (${existing.scope}); rename one of them`,
+        file: skill.file,
       };
       existing.issues.push(issue);
       options.onIssue?.(issue);

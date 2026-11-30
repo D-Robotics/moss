@@ -2,14 +2,19 @@
  * SKILL.md parsing: a deliberately small YAML subset.
  *
  * The previous parser split each frontmatter line on the first `:` and called it
- * a day. That silently broke on the shapes real skills use: multi-line
- * descriptions (`description: |`), inline lists (`allowed-tools: [read_file, exec]`),
- * block lists (`globs:\n  - src/**`), and the spec's `metadata:` map. A broken
- * description means the model sees an empty skill in the catalog, so this file
- * parses those shapes and reports anything it cannot represent instead of
- * guessing.
+ * a day. A later patch bolted a second regex pass on top to recover block lists
+ * (`globs:\n  - src/**`) after the first pass had reported them as unsupported.
+ * Two passes over the same text disagreed about what a line meant, and the
+ * delimiter check required `---` at byte 0, so a UTF-8 BOM or one blank line
+ * before it erased the whole header. A skill lost that way was skipped as
+ * `empty` with a `missing-frontmatter` note, which names the wrong problem.
  *
- * Not supported (reported as `unsupported-yaml`, never fatal): nested maps deeper
+ * This version parses in one pass and accepts the shapes real skills use:
+ * a BOM, leading blank lines, block scalars (`|`, `>` with chomping), inline
+ * lists (`[a, b]`), block lists (`- item`), and one level of nested map
+ * (`metadata:`).
+ *
+ * Not supported, reported as `unsupported-yaml` and never fatal: nesting deeper
  * than one level, anchors/aliases, multi-document files, tabs for indentation.
  */
 
@@ -51,34 +56,56 @@ function parseInlineList(value: string): string[] | undefined {
 }
 
 /**
- * Parse `---`-delimited frontmatter and the body after it. Lenient: a malformed
- * header returns an empty field map plus an issue; the body still loads.
+ * Index just past the opening `---` line, or -1 when the file has no header.
+ * A BOM and leading blank lines are tolerated: editors write them, and a
+ * header that only fails on them is a tooling accident, not a skill problem.
  */
-export function parseFrontmatter(text: string): ParsedFrontmatter {
-  const normalized = text.replace(/\r\n/g, '\n');
-  const issues: FrontmatterIssue[] = [];
-  if (!normalized.startsWith('---\n') && normalized.trimStart() !== normalized) {
-    // leading whitespace before the delimiter: tolerate but note it
-  }
-  const start = normalized.indexOf('---');
-  if (start !== 0) {
-    return { flat: {}, fields: {}, body: normalized, issues };
-  }
-  const close = normalized.indexOf('\n---', 3);
-  if (close === -1) {
-    issues.push({
-      code: 'malformed-frontmatter',
-      message: 'frontmatter starts with "---" but has no closing "---" line',
-    });
-    return { flat: {}, fields: {}, body: normalized, issues };
-  }
-  const header = normalized.slice(3, close).replace(/^\n/, '');
-  const body = normalized.slice(close + 4).replace(/^\n+/, '');
+function frontmatterOpenIndex(normalized: string): number {
+  const match = /^(?:[ \t]*\n)*---[ \t]*\n/.exec(normalized);
+  return match ? match[0].length : -1;
+}
 
+/**
+ * Collect the indented lines that belong to the value of `key`, plus the index
+ * of the first line that does not. Blank lines inside the block are kept for
+ * block scalars and trimmed from the end.
+ */
+function collectBlock(lines: readonly string[], start: number): { lines: string[]; next: number } {
+  const collected: string[] = [];
+  let index = start;
+  while (index < lines.length) {
+    const line = lines[index] ?? '';
+    if (!line.trim()) {
+      collected.push('');
+      index += 1;
+      continue;
+    }
+    if (!/^\s/.test(line)) break;
+    collected.push(line);
+    index += 1;
+  }
+  while (collected.length > 0 && (collected[collected.length - 1] ?? '').trim() === '') {
+    collected.pop();
+  }
+  return { lines: collected, next: index };
+}
+
+function stripIndent(line: string): string {
+  return line.replace(/^\s{1,4}/, '');
+}
+
+function parseHeader(
+  header: string,
+  issues: FrontmatterIssue[]
+): {
+  flat: Record<string, string>;
+  fields: Record<string, string | string[] | Record<string, string>>;
+} {
   const flat: Record<string, string> = {};
   const fields: Record<string, string | string[] | Record<string, string>> = {};
   const lines = header.split('\n');
   let index = 0;
+
   while (index < lines.length) {
     const line = lines[index] ?? '';
     index += 1;
@@ -99,48 +126,54 @@ export function parseFrontmatter(text: string): ParsedFrontmatter {
       continue;
     }
     const key = line.slice(0, colon).trim();
-    const rawValue = line.slice(colon + 1);
+    const rawValue = line.slice(colon + 1).trim();
 
-    // Block scalars: `|` keeps newlines, `>` folds them; the chomping
-    // indicators (`|-`, `>-`, `|+`, `>+`) are common in real skills and the
-    // trailing newline difference is not worth preserving.
-    const rawMarker = rawValue.trim();
-    const blockMarker = /^[|>][+-]?$/.test(rawMarker) ? rawMarker[0] : undefined;
-    if (blockMarker) {
-      const collected: string[] = [];
-      while (
-        index < lines.length &&
-        (/^\s/.test(lines[index] ?? '') || !(lines[index] ?? '').trim())
-      ) {
-        collected.push((lines[index] ?? '').replace(/^\s{1,4}/, ''));
-        index += 1;
-      }
+    // Block scalars: `|` keeps newlines, `>` folds them. The chomping
+    // indicators (`|-`, `>-`, `|+`, `>+`) are common and the trailing-newline
+    // difference is not worth preserving.
+    if (/^[|>][+-]?$/.test(rawValue)) {
+      const block = collectBlock(lines, index);
+      index = block.next;
       const textValue =
-        blockMarker === '|'
-          ? collected.join('\n').trim()
-          : collected.join(' ').replace(/\s+/g, ' ').trim();
+        rawValue[0] === '|'
+          ? block.lines.map(stripIndent).join('\n').trim()
+          : block.lines.map(stripIndent).join(' ').replace(/\s+/g, ' ').trim();
       fields[key] = textValue;
       flat[key] = textValue;
       continue;
     }
 
-    // One level of nested map (`metadata:` then indented `k: v`).
-    if (!rawValue.trim()) {
+    // `key:` with nothing after it: a block list or a one-level map.
+    if (!rawValue) {
+      const block = collectBlock(lines, index);
+      index = block.next;
+      const content = block.lines.filter(
+        (entry) => entry.trim() && !entry.trimStart().startsWith('#')
+      );
+      const isList = content.filter((entry) => entry.trimStart().startsWith('-')).length;
+      if (content.length === 0) {
+        fields[key] = '';
+        flat[key] = '';
+        continue;
+      }
+      if (isList === content.length) {
+        const items = content
+          .map((entry) => unquote(entry.trim().slice(1).trim()))
+          .filter((item) => item.length > 0);
+        fields[key] = items;
+        flat[key] = items.join(', ');
+        continue;
+      }
+      if (isList > 0) {
+        issues.push({
+          code: 'unsupported-yaml',
+          message: `"${key}" mixes list items and map entries; only one shape is supported`,
+        });
+        continue;
+      }
       const nested: Record<string, string> = {};
-      let sawItem = false;
-      while (index < lines.length) {
-        const next = lines[index] ?? '';
-        if (!/^\s/.test(next)) break;
-        index += 1;
-        const nestedLine = next.trim();
-        if (!nestedLine || nestedLine.startsWith('#')) continue;
-        if (nestedLine.startsWith('- ')) {
-          issues.push({
-            code: 'unsupported-yaml',
-            message: `list under "${key}" is not supported (only globs/allowed-tools take lists)`,
-          });
-          continue;
-        }
+      for (const entry of content) {
+        const nestedLine = entry.trim();
         const nestedColon = nestedLine.indexOf(':');
         if (nestedColon <= 0) {
           issues.push({
@@ -150,11 +183,9 @@ export function parseFrontmatter(text: string): ParsedFrontmatter {
           continue;
         }
         const nestedKey = nestedLine.slice(0, nestedColon).trim();
-        const nestedValue = unquote(nestedLine.slice(nestedColon + 1));
-        nested[nestedKey] = nestedValue;
-        sawItem = true;
+        nested[nestedKey] = unquote(nestedLine.slice(nestedColon + 1));
       }
-      if (sawItem) fields[key] = nested;
+      if (Object.keys(nested).length > 0) fields[key] = nested;
       continue;
     }
 
@@ -165,33 +196,49 @@ export function parseFrontmatter(text: string): ParsedFrontmatter {
       continue;
     }
 
+    // A scalars may still open an indented continuation; report it rather than
+    // folding it into the value, because that is where nested maps live.
     const scalar = unquote(rawValue);
-    // Block list: a key with an empty value followed by "- item" lines is
-    // handled by the branch above only when it is a map; lists start with "- ".
     fields[key] = scalar;
     flat[key] = scalar;
-  }
-
-  // Block lists written as `key:\n  - a\n  - b` were captured as nested unsupported
-  // lines; detect and parse them here instead (globs/allowed-tools use this form).
-  for (const match of header.matchAll(/^([a-zA-Z0-9_-]+):\s*\n((?:[ \t]+-[^\n]*\n?)+)/gm)) {
-    const key = match[1];
-    if (!key) continue;
-    const items = (match[2] ?? '')
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line.startsWith('- '))
-      .map((line) => unquote(line.slice(2)));
-    if (items.length > 0 && (fields[key] === undefined || Array.isArray(fields[key]))) {
-      fields[key] = items;
-      flat[key] = items.join(', ');
-      // remove the spurious issue recorded while reading the list lines
-      for (let i = issues.length - 1; i >= 0; i -= 1) {
-        if (issues[i]?.message.includes(`under "${key}"`)) issues.splice(i, 1);
-      }
+    const nextLine = lines[index] ?? '';
+    if (nextLine && /^\s/.test(nextLine) && !nextLine.trimStart().startsWith('-')) {
+      const block = collectBlock(lines, index);
+      index = block.next;
+      issues.push({
+        code: 'unsupported-yaml',
+        message: `"${key}" has both a scalar and indented lines; the indented lines are ignored`,
+      });
     }
   }
 
+  return { flat, fields };
+}
+
+/**
+ * Parse `---`-delimited frontmatter and the body after it. Lenient: a malformed
+ * header returns whatever fields it could read plus an issue; the body still
+ * loads.
+ */
+export function parseFrontmatter(text: string): ParsedFrontmatter {
+  const issues: FrontmatterIssue[] = [];
+  // A BOM is not whitespace to the delimiter regex; strip it before anything.
+  const normalized = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  const open = frontmatterOpenIndex(normalized);
+  if (open === -1) {
+    return { flat: {}, fields: {}, body: normalized, issues };
+  }
+  const close = normalized.indexOf('\n---', open);
+  if (close === -1) {
+    issues.push({
+      code: 'malformed-frontmatter',
+      message: 'frontmatter starts with "---" but has no closing "---" line',
+    });
+    return { flat: {}, fields: {}, body: normalized, issues };
+  }
+  const header = normalized.slice(open, close);
+  const body = normalized.slice(close + 4).replace(/^\n+/, '');
+  const { flat, fields } = parseHeader(header, issues);
   return { flat, fields, body, issues };
 }
 
