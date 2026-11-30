@@ -26,7 +26,7 @@ import { buildEmptySkillsHintLayer } from '../core/skills/skill-registry.js';
 import { renderModelCatalog } from '../core/skills/skill-catalog.js';
 import { loadSkillSnapshot } from '../core/skills/skill-snapshot.js';
 import { bundledRdkDocsSkill, includeBundledRdkDocsSkill } from '../core/skills/rdk-docs-skill.js';
-import { createSkillTool } from '../tools/skill-tool.js';
+import { createSkillTool } from '../core/skills/skill-tool.js';
 import { registerBuiltinTools } from '../tools/builtin.js';
 import { createModelInfoTool } from './model-info-tool.js';
 import { buildAgentsMdLayer } from './project-instructions.js';

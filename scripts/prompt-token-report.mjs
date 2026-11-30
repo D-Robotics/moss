@@ -25,7 +25,7 @@ import { mcpSearchToolDeclaration } from '../dist/core/mcp/registry.js';
 import { RDK_DOCS_SERVER_NAME } from '../dist/core/mcp/rdk-docs.js';
 import { bundledRdkDocsSkill } from '../dist/core/skills/rdk-docs-skill.js';
 import { registerBuiltinTools } from '../dist/tools/builtin.js';
-import { createSkillTool } from '../dist/tools/skill-tool.js';
+import { createSkillTool } from '../dist/core/skills/skill-tool.js';
 import { createModelInfoTool } from '../dist/cli/model-info-tool.js';
 
 const enc = getEncoding('cl100k_base');
