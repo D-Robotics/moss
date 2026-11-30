@@ -20,11 +20,11 @@ import {
   getRecentFailoverEvents,
   parseFallbackProvidersEnv,
 } from '@rdk-moss/ai/provider/multi-provider-router.js';
-import { getEffectiveContextWindowTokens } from '../context/window-economics.js';
+import { getEffectiveContextWindowTokens } from '@rdk-moss/context/window-economics.js';
 import {
   tinyWindowToolResultTokens,
   TINY_TOOL_RESULT_WINDOW_TOKENS,
-} from '../context/window-economics.js';
+} from '@rdk-moss/context/window-economics.js';
 import {
   tinyWindowToolSurfaceEnabled,
   TINY_WINDOW_TOOL_NAMES,

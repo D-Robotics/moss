@@ -14,7 +14,7 @@ import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const load = (relative) => import(pathToFileURL(path.join(root, relative)).href);
-const { extractShellMutationPaths } = await load('dist/context/stale-read-invalidate.js');
+const { extractShellMutationPaths } = await load('packages/context/dist/stale-read-invalidate.js');
 const transcript = await load('dist/cli/tui/transcript.js');
 const { ToolStateManager } = await load('dist/tools/tool-helpers.js');
 

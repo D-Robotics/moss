@@ -26,8 +26,8 @@ import {
 } from './project-instructions.js';
 import { buildAnswerLanguageLayer } from './cli-locale.js';
 import { buildOutputStyleLayer, currentOutputStyle, subscribeOutputStyle } from './output-style.js';
-import { buildEnvironmentContextLayer } from '../context/environment.js';
-import { buildMossDefaultWorkflowPrompt } from '../context/default-workflow.js';
+import { buildEnvironmentContextLayer } from '@rdk-moss/context/environment.js';
+import { buildMossDefaultWorkflowPrompt } from '@rdk-moss/context/default-workflow.js';
 import { PromptAssembler, promptLayersDebugEnabled } from '../core/prompt/index.js';
 import { CapabilityRegistry } from '../core/capabilities/registry.js';
 

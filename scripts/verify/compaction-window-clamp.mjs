@@ -19,7 +19,7 @@ const {
   clampCompactionSettingsToWindow,
   compactHistoryIfNeeded,
   shouldTriggerCompaction,
-} = await import(pathToFileURL(path.join(root, 'dist/context/compaction.js')).href);
+} = await import(pathToFileURL(path.join(root, 'packages/context/dist/compaction.js')).href);
 
 let checks = 0;
 function ok(name) {
@@ -69,7 +69,7 @@ ok('small-window compaction triggers on real usage, not on every turn');
 // ── 3. The summary output budget fits the window ────────────────────────────
 
 const { buildDeterministicCompactionSummary } = await import(
-  pathToFileURL(path.join(root, 'dist/context/deterministic-summary.js')).href
+  pathToFileURL(path.join(root, 'packages/context/dist/deterministic-summary.js')).href
 );
 const validSummary = buildDeterministicCompactionSummary(tiny, 'probe');
 

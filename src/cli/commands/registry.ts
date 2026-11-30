@@ -11,7 +11,7 @@ import {
 } from '../thinking-level.js';
 import { findMossPackageRoot } from '../update-command.js';
 
-import { estimateTokensForText } from '../../context/tokens.js';
+import { estimateTokensForText } from '@rdk-moss/context/tokens.js';
 import {
   buildProviderToolDeclarations,
   shouldLeanToolDescriptions,

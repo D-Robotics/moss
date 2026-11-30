@@ -1,8 +1,8 @@
-import type { MicroCompactConfig } from '../../context/microcompact.js';
+import type { MicroCompactConfig } from '@rdk-moss/context/microcompact.js';
 import {
   getContextWarningThreshold,
   getProactiveCompactThreshold,
-} from '../../context/window-economics.js';
+} from '@rdk-moss/context/window-economics.js';
 
 export type ContextBudgetActionKind =
   | 'invalidate_stale_reads'

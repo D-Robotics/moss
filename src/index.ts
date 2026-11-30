@@ -30,20 +30,26 @@ export {
   hashStableDynamicSystemPrompt,
 } from './prompts/index.js';
 
-export { buildMossDefaultWorkflowPrompt, buildRuntimeCapabilitiesPrompt } from './context/index.js';
-export type { RuntimeCapabilitiesPromptOptions, RuntimeCapabilityTool } from './context/index.js';
-export { truncateToolOutput, registerToolOutputLimits } from './context/index.js';
+export {
+  buildMossDefaultWorkflowPrompt,
+  buildRuntimeCapabilitiesPrompt,
+} from '@rdk-moss/context/index.js';
+export type {
+  RuntimeCapabilitiesPromptOptions,
+  RuntimeCapabilityTool,
+} from '@rdk-moss/context/index.js';
+export { truncateToolOutput, registerToolOutputLimits } from '@rdk-moss/context/index.js';
 export {
   CONTEXT_WINDOW_HARD_MIN_TOKENS,
   CONTEXT_WINDOW_WARN_BELOW_TOKENS,
   resolveContextWindowInfo,
   evaluateContextWindowGuard,
-} from './context/index.js';
+} from '@rdk-moss/context/index.js';
 export type {
   ContextWindowSource,
   ContextWindowInfo,
   ContextWindowGuardResult,
-} from './context/index.js';
+} from '@rdk-moss/context/index.js';
 
 // Embedded hosts use the same context policy and summarizer as the CLI.
 export {
@@ -56,8 +62,8 @@ export {
   shouldProactiveCompactByWindowEconomics,
   AUTOCOMPACT_BUFFER_TOKENS,
   SUMMARY_OUTPUT_CAP_TOKENS,
-} from './context/index.js';
-export type { ContextPruningSettings } from './context/index.js';
+} from '@rdk-moss/context/index.js';
+export type { ContextPruningSettings } from '@rdk-moss/context/index.js';
 
 // Hosts may wrap their own file and shell tools without copying these policies.
 export {

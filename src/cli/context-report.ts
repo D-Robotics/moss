@@ -8,9 +8,9 @@
 import { buildSoftwareEngineeringPromptQuick } from '@rdk-moss/contracts/prompts/software-engineering-prompt.js';
 import { buildLanguagePolicyPromptQuick } from '@rdk-moss/contracts/prompts/language-policy-prompt.js';
 import { buildAgentBehaviorPromptQuick } from '@rdk-moss/contracts/prompts/agent-behavior-prompt.js';
-import { estimateTokensForText } from '../context/tokens.js';
-import { buildEnvironmentContextLayer } from '../context/environment.js';
-import { buildRuntimeCapabilitiesPrompt } from '../context/runtime-capabilities.js';
+import { estimateTokensForText } from '@rdk-moss/context/tokens.js';
+import { buildEnvironmentContextLayer } from '@rdk-moss/context/environment.js';
+import { buildRuntimeCapabilitiesPrompt } from '@rdk-moss/context/runtime-capabilities.js';
 import { MossAgent, TOOL_RESULT_HANDLING_SECTION } from '../core/agent/moss-agent.js';
 import { resolveSoulIdentity } from '../core/agent/soul.js';
 import { toolVisibleForRun } from '../core/agent/session-tool-offer.js';

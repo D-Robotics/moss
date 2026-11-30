@@ -1,13 +1,13 @@
 import type { Message } from '../session/session-jsonl.js';
 import type { MiniAgentEvent } from '../subagent/agent-events.js';
-import { notifyReadContextDropped } from '../../context/read-context-events.js';
+import { notifyReadContextDropped } from '@rdk-moss/context/read-context-events.js';
 import { buildCompactionCheckpointOutline, type CompactHookRegistry } from './compact-hooks.js';
 import {
   invalidateStaleReadToolResults,
   dedupeUnchangedReadToolResults,
-} from '../../context/stale-read-invalidate.js';
-import { microcompact } from '../../context/microcompact.js';
-import { estimateMessagesChars, estimateMessagesTokens } from '../../context/tokens.js';
+} from '@rdk-moss/context/stale-read-invalidate.js';
+import { microcompact } from '@rdk-moss/context/microcompact.js';
+import { estimateMessagesChars, estimateMessagesTokens } from '@rdk-moss/context/tokens.js';
 import { describeError } from '@rdk-moss/ai/provider/errors.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { runWithCompactionPrepareTimeout } from './compaction-timeout.js';

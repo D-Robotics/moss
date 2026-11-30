@@ -19,7 +19,9 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const compaction = await import(pathToFileURL(path.join(root, 'dist/context/compaction.js')).href);
+const compaction = await import(
+  pathToFileURL(path.join(root, 'packages/context/dist/compaction.js')).href
+);
 const storeMod = await import(
   pathToFileURL(path.join(root, 'dist/core/session/jsonl-session-store.js')).href
 );

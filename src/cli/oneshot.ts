@@ -35,7 +35,7 @@ import { hookEventZhName } from './hook-event-names.js';
 import { configuredBaseUrl, pricingOverridesFromConfig } from './model-pricing.js';
 import { sessionReasoningOption } from './thinking-level.js';
 import type { ThinkingLevel } from '@rdk-moss/ai/provider/pi-ai-types.js';
-import { buildGitStatusSnapshot } from '../context/git-status-snapshot.js';
+import { buildGitStatusSnapshot } from '@rdk-moss/context/git-status-snapshot.js';
 import { acceptanceShell } from '../core/task/acceptance-command.js';
 import { runStopHooks, type StopHookResult } from './hooks.js';
 import { ProcessError, runProcess } from '@rdk-moss/foundation/utils/run-process.js';

@@ -1,6 +1,6 @@
 import path from 'node:path';
-import { truncateToolOutput } from '../../context/tool-output-truncate.js';
-import { spillToolOutput } from '../../context/tool-output-spill.js';
+import { truncateToolOutput } from '@rdk-moss/context/tool-output-truncate.js';
+import { spillToolOutput } from '@rdk-moss/context/tool-output-spill.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import {
   fileToolProtectedTargets,

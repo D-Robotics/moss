@@ -79,6 +79,7 @@
   "dependencies": {
     "@earendil-works/pi-mcp": "^1.7.0",
     "@rdk-moss/ai": "0.38.0",
+    "@rdk-moss/context": "0.38.0",
     "@rdk-moss/contracts": "0.38.0",
     "@rdk-moss/device": "0.38.0",
     "@rdk-moss/foundation": "0.38.0",
@@ -124,6 +125,7 @@
     "@rdk-moss/contracts",
     "@rdk-moss/foundation",
     "@rdk-moss/ai",
-    "@rdk-moss/device"
+    "@rdk-moss/device",
+    "@rdk-moss/context"
   ]
 }

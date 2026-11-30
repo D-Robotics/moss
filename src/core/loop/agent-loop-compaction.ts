@@ -1,4 +1,4 @@
-import { estimateMessageChars, estimateMessageTokens } from '../../context/tokens.js';
+import { estimateMessageChars, estimateMessageTokens } from '@rdk-moss/context/tokens.js';
 import { describeError } from '@rdk-moss/ai/provider/errors.js';
 import type { MiniAgentEvent } from '../subagent/agent-events.js';
 import { buildCompactionCheckpointOutline, type CompactHookRegistry } from './compact-hooks.js';
@@ -9,7 +9,7 @@ import {
   resolveCompactionPrepareTimeoutMs,
   runWithCompactionPrepareTimeout,
 } from './compaction-timeout.js';
-import { notifyReadContextDropped } from '../../context/read-context-events.js';
+import { notifyReadContextDropped } from '@rdk-moss/context/read-context-events.js';
 import type { AgentLoopLlmUsage } from './agent-loop-types.js';
 
 /** Distinct tool names across tool_use blocks (summary quality signal). */

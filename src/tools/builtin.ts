@@ -47,7 +47,7 @@ export { looksBinary };
 import {
   extractShellMutationPaths,
   shellCommandHasWriteAction,
-} from '../context/stale-read-invalidate.js';
+} from '@rdk-moss/context/stale-read-invalidate.js';
 import { deviceEnvFootnote } from '@rdk-moss/foundation/utils/safe-child-env.js';
 import { createRedactingChunkWriter } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import {

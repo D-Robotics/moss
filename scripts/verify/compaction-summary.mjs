@@ -13,10 +13,10 @@ import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const { buildCompactionSummary } = await import(
-  pathToFileURL(path.join(root, 'dist/context/compaction.js')).href
+  pathToFileURL(path.join(root, 'packages/context/dist/compaction.js')).href
 );
 const validate = await import(
-  pathToFileURL(path.join(root, 'dist/context/summary-validate.js')).href
+  pathToFileURL(path.join(root, 'packages/context/dist/summary-validate.js')).href
 );
 
 let checks = 0;

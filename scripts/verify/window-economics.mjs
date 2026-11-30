@@ -15,7 +15,7 @@ import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const { getEffectiveContextWindowTokens, getProactiveCompactThreshold } = await import(
-  pathToFileURL(path.join(root, 'dist/context/window-economics.js')).href
+  pathToFileURL(path.join(root, 'packages/context/dist/window-economics.js')).href
 );
 
 // Invariant sweep: no window/output combination may claim more prompt budget

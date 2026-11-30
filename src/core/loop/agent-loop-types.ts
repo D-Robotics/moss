@@ -1,7 +1,7 @@
 import type { AgentHooks } from '../agent/agent-hooks.js';
 import type { RuntimeJudgeRun } from '../agent/runtime-judge.js';
 import type { Model, StreamFunction, ThinkingLevel } from '@rdk-moss/ai/provider/pi-ai-types.js';
-import type { ContextPruningSettings } from '../../context/pruning.js';
+import type { ContextPruningSettings } from '@rdk-moss/context/pruning.js';
 import type { CompactHookRegistry } from './compact-hooks.js';
 import type { Message } from '../session/session-jsonl.js';
 import type { ToolHookRegistry } from '../tools/tool-hooks.js';

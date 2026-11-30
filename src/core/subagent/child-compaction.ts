@@ -10,7 +10,7 @@
  * adapter collects one streamed answer into text. The summary request is a
  * single user message with no tools, which is also how the stage recognizes it.
  */
-import { compactHistoryIfNeeded, type SummarizeFn } from '../../context/compaction.js';
+import { compactHistoryIfNeeded, type SummarizeFn } from '@rdk-moss/context/compaction.js';
 import type { AssistantMessage, Model, StreamFunction } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { Message } from '../session/session-jsonl.js';
 

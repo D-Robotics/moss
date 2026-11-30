@@ -59,20 +59,20 @@ import {
   type MossAsyncTaskRegistry,
   createInMemoryMossAsyncTaskRegistry,
 } from '@rdk-moss/contracts';
-import { compactHistoryIfNeeded, type SummarizeFn } from '../../context/compaction.js';
-import { buildTurnWatchNotice, turnWatchEnabled } from '../../context/turn-watch.js';
+import { compactHistoryIfNeeded, type SummarizeFn } from '@rdk-moss/context/compaction.js';
+import { buildTurnWatchNotice, turnWatchEnabled } from '@rdk-moss/context/turn-watch.js';
 import { createAcceptanceCompletionGate } from '../loop/acceptance-completion-gate.js';
 import { createVerificationCompletionGate } from '../loop/verification-completion-gate.js';
 import { createPlanCompletionGate } from '../loop/plan-completion-gate.js';
 import type { CompletionGateBlock } from './moss-agent-types.js';
 import { createBackgroundLifecycleGate } from '../loop/background-lifecycle-gate.js';
-import { createRemoteCompactProviderFromEnv } from '../../context/remote-compaction.js';
+import { createRemoteCompactProviderFromEnv } from '@rdk-moss/context/remote-compaction.js';
 import {
   resolveContextCharsPerTokenUnit,
   estimateMessagesTokens,
   estimatePromptUnitsForContextWindow,
-} from '../../context/tokens.js';
-import { getEffectiveContextWindowTokens } from '../../context/window-economics.js';
+} from '@rdk-moss/context/tokens.js';
+import { getEffectiveContextWindowTokens } from '@rdk-moss/context/window-economics.js';
 import { resolveModelOutputBudget } from '../loop/output-limit.js';
 import { resolveMossMaxAgentTurns } from '@rdk-moss/foundation/utils/max-agent-turns.js';
 import { buildCompactionCheckpointOutline } from '../loop/compact-hooks.js';

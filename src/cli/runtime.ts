@@ -180,14 +180,14 @@ import {
 } from './cli-locale.js';
 import { chrome, setTuiLocale } from './tui/copy.js';
 import { gitignoreNoticeForWorkspace } from './gitignore-suggestion.js';
-import { getGitBranch } from '../context/environment.js';
+import { getGitBranch } from '@rdk-moss/context/environment.js';
 import {
   configureDeviceWorkspace,
   projectDeviceHostWithholdsPassword,
   resolveDefaultDeviceTarget,
 } from '@rdk-moss/device/device-target.js';
-import { buildRuntimeCapabilitiesPrompt } from '../context/runtime-capabilities.js';
-import { getEffectiveContextWindowTokens } from '../context/window-economics.js';
+import { buildRuntimeCapabilitiesPrompt } from '@rdk-moss/context/runtime-capabilities.js';
+import { getEffectiveContextWindowTokens } from '@rdk-moss/context/window-economics.js';
 import { resolveModelOutputBudget } from '../core/loop/output-limit.js';
 import { tinyWindowToolSurfaceEnabled } from '../core/tools/tiny-window-tools.js';
 import { buildSoftwareEngineeringPromptQuick } from '@rdk-moss/contracts/prompts/software-engineering-prompt.js';

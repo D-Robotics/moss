@@ -11,9 +11,10 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { distResolve } from './lib/dist-resolve.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const load = async (relative) => import(pathToFileURL(path.join(root, 'dist', relative)).href);
+const load = async (relative) => import(pathToFileURL(distResolve(root, relative)).href);
 
 const { convertMessagesToPi } = await load('core/tools/message-convert.js');
 const budget = await load('context/image-budget.js');

@@ -8,7 +8,7 @@
  * and pushes them into the inner context layer's registry.
  */
 import type { Tool } from './tool-types.js';
-import { registerToolOutputDeclarations } from '../../context/tool-output-truncate.js';
+import { registerToolOutputDeclarations } from '@rdk-moss/context/tool-output-truncate.js';
 
 export interface ToolOutputDeclaration {
   name: string;

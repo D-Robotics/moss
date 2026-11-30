@@ -1,0 +1,21 @@
+{
+  "name": "@rdk-moss/context",
+  "version": "0.38.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    "./*.js": {
+      "types": "./dist/*.d.ts",
+      "import": "./dist/*.js"
+    }
+  },
+  "dependencies": {
+    "@rdk-moss/contracts": "0.38.0",
+    "@rdk-moss/foundation": "0.38.0"
+  },
+  "files": [
+    "dist"
+  ]
+}

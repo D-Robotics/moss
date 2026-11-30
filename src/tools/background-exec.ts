@@ -13,7 +13,7 @@ import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js'
 import {
   extractShellMutationPaths,
   shellCommandHasWriteAction,
-} from '../context/stale-read-invalidate.js';
+} from '@rdk-moss/context/stale-read-invalidate.js';
 import {
   filesWithIncreasedPlaceholderCount,
   formatRedactedWritebackWarning,

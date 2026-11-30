@@ -1,10 +1,10 @@
 import type { Context as PiContext, Model } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { MiniAgentEvent } from '../subagent/agent-events.js';
-import { notifyReadContextDropped } from '../../context/read-context-events.js';
+import { notifyReadContextDropped } from '@rdk-moss/context/read-context-events.js';
 import type { Message } from '../session/session-jsonl.js';
 import type { Tool } from '../tools/tool-types.js';
 import type { CompactHookRegistry } from './compact-hooks.js';
-import type { ContextPruningSettings, PruneResult } from '../../context/pruning.js';
+import type { ContextPruningSettings, PruneResult } from '@rdk-moss/context/pruning.js';
 import type { AgentLoopMutableState } from './agent-loop-state.js';
 import type { AgentLoopCompactionOutcome } from './agent-loop-compaction.js';
 import type { AgentLoopLlmUsage } from './agent-loop-types.js';
@@ -13,14 +13,14 @@ import {
   estimateMessageTokens,
   estimatePromptUnitsForContextWindow,
   estimateMessagesChars,
-} from '../../context/tokens.js';
-import { pruneContextMessages } from '../../context/pruning.js';
+} from '@rdk-moss/context/tokens.js';
+import { pruneContextMessages } from '@rdk-moss/context/pruning.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { runPerTurnContextManagement } from './per-turn-context-management.js';
 import {
   isSmallContextWindow,
   shouldProactiveCompactByWindowEconomics,
-} from '../../context/window-economics.js';
+} from '@rdk-moss/context/window-economics.js';
 import { repairMissingToolResults } from '../tools/tool-result-roundtrip-guard.js';
 import { runProactiveWindowCompaction, runPromptPruneCompaction } from './agent-loop-compaction.js';
 import { lastMessageNeedsToolFollowUp } from '@rdk-moss/ai/provider/reasoning-policy.js';

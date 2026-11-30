@@ -11,6 +11,7 @@ const PACKAGES = [
   { prefix: 'provider/', target: ['packages', 'ai', 'dist', 'provider'] },
   { prefix: 'core/llm/', target: ['packages', 'ai', 'dist', 'llm'] },
   { prefix: 'device/', target: ['packages', 'device', 'dist'] },
+  { prefix: 'context/', target: ['packages', 'context', 'dist'] },
   { prefix: 'utils/', target: ['packages', 'foundation', 'dist', 'utils'] },
   { prefix: 'safety/', target: ['packages', 'foundation', 'dist', 'safety'] },
   { exact: 'errors.js', target: ['packages', 'foundation', 'dist'] },

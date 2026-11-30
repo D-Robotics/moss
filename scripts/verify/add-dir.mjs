@@ -20,7 +20,9 @@ const addDir = await import(pathToFileURL(path.join(root, 'dist/cli/add-dir.js')
 const sandbox = await import(
   pathToFileURL(path.join(root, 'packages/foundation/dist/safety/sandbox-paths.js')).href
 );
-const envModule = await import(pathToFileURL(path.join(root, 'dist/context/environment.js')).href);
+const envModule = await import(
+  pathToFileURL(path.join(root, 'packages/context/dist/environment.js')).href
+);
 const helpers = await import(pathToFileURL(path.join(root, 'dist/tools/tool-helpers.js')).href);
 
 const realRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'moss-add-dir-')));

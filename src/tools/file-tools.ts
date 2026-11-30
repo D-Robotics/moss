@@ -18,7 +18,7 @@ import {
   FILE_UNCHANGED_STUB,
   FILE_UNCHANGED_TRUNCATED_STUB,
 } from './tool-helpers.js';
-import { wouldTruncateToolOutput } from '../context/tool-output-truncate.js';
+import { wouldTruncateToolOutput } from '@rdk-moss/context/tool-output-truncate.js';
 import {
   presentToolOutput,
   redactedPlaceholderEditError,

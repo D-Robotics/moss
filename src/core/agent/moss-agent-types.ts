@@ -21,8 +21,8 @@ import type { ToolFilter } from '../tools/tool-filter.js';
 import type { DeferredToolGroups } from '../tools/deferred-tool-offer.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from '../task/acceptance-command.js';
 import type { CommandExecutionAdapter } from '@rdk-moss/contracts/execution.js';
-import type { ContextPruningSettings } from '../../context/pruning.js';
-import type { CompactionSettings } from '../../context/compaction.js';
+import type { ContextPruningSettings } from '@rdk-moss/context/pruning.js';
+import type { CompactionSettings } from '@rdk-moss/context/compaction.js';
 import type { CompactHookRegistry } from '../loop/compact-hooks.js';
 import type { AgentHooks } from './agent-hooks.js';
 import type { HarnessAdapter, HarnessAdapterReceipt } from './harness-adapter.js';
@@ -74,7 +74,9 @@ export interface ContextManagementConfig {
   compactionSettings?: Partial<CompactionSettings>;
 
   /** Override environment-derived remote compaction; null keeps summarization local. */
-  remoteCompactProvider?: import('../../context/remote-compaction.js').RemoteCompactProvider | null;
+  remoteCompactProvider?:
+    | import('@rdk-moss/context/remote-compaction.js').RemoteCompactProvider
+    | null;
 }
 
 export interface ToolExecutionConfig {

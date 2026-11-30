@@ -20,7 +20,7 @@ import { checkRunBudgetBreach } from './agent-loop-types.js';
 import {
   resolveContextCharsPerTokenUnit,
   estimatePromptUnitsForContextWindow,
-} from '../../context/tokens.js';
+} from '@rdk-moss/context/tokens.js';
 import {
   createMiniAgentStream,
   type MiniAgentEvent,
@@ -28,7 +28,7 @@ import {
 } from '../subagent/agent-events.js';
 import { bumpAgentLoopRunEpoch, guardMiniAgentStreamPush } from './agent-loop-push-guard.js';
 import { PendingToolAbortStore } from './pending-tool-aborts.js';
-import { getEffectiveContextWindowTokens } from '../../context/window-economics.js';
+import { getEffectiveContextWindowTokens } from '@rdk-moss/context/window-economics.js';
 import {
   assessPromptCacheEligibility,
   isPromptPrefixDebugEnabled,

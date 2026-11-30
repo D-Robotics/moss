@@ -17,7 +17,7 @@ import { runProcess } from './lib/proc.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const spill = await import(
-  pathToFileURL(path.join(root, 'dist/context/tool-output-spill.js')).href
+  pathToFileURL(path.join(root, 'packages/context/dist/tool-output-spill.js')).href
 );
 
 let checks = 0;

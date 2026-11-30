@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { estimateTokensForText } from '../../context/tokens.js';
+import { estimateTokensForText } from '@rdk-moss/context/tokens.js';
 import type { AcceptanceVerdict } from '@rdk-moss/contracts/task.js';
 import type { TaskEvent } from '@rdk-moss/contracts/task-runtime.js';
 import { listAcceptanceVerdicts, listTaskRecords } from '../task-runtime/artifacts.js';

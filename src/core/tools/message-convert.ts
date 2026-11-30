@@ -8,7 +8,7 @@ import type {
 } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import { shouldRoundTripAssistantThinking } from '@rdk-moss/ai/provider/reasoning-policy.js';
 import type { ToolContentBlock } from '@rdk-moss/contracts/messages.js';
-import { pruneHistoricalImages } from '../../context/image-budget.js';
+import { pruneHistoricalImages } from '@rdk-moss/context/image-budget.js';
 
 // Moved verbatim to provider/reasoning-policy.ts (T3.2); re-exported to keep
 // this module's public surface stable for core consumers.

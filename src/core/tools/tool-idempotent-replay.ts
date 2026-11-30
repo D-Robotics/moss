@@ -1,11 +1,11 @@
 import type { LLMMessage, LLMContentBlock } from '@rdk-moss/ai/llm/llm-provider.js';
 import type { ToolSideEffectClass } from './tool-types.js';
-import { isFoldedToolResult } from '../../context/tool-result-fold.js';
+import { isFoldedToolResult } from '@rdk-moss/context/tool-result-fold.js';
 import {
   isCompactedReadPlaceholder,
   isFileMutationTool,
   toolPathKey,
-} from '../../context/stale-read-invalidate.js';
+} from '@rdk-moss/context/stale-read-invalidate.js';
 
 export function isToolAssumedMutating(
   _toolName: string,

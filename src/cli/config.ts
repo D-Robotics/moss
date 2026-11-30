@@ -2,7 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_COMPACTION_SETTINGS, type CompactionSettings } from '../context/compaction.js';
+import {
+  DEFAULT_COMPACTION_SETTINGS,
+  type CompactionSettings,
+} from '@rdk-moss/context/compaction.js';
 import { resolveMossMaxAgentTurns } from '@rdk-moss/foundation/utils/max-agent-turns.js';
 import { getMossWorkspacePaths } from '@rdk-moss/foundation/utils/workspace-paths.js';
 import {

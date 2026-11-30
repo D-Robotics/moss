@@ -9,7 +9,7 @@ Moss 是一个精简的跨平台 coding agent harness：TypeScript / ESM npm wor
 Node ≥ 22.19.0，运行于 Linux / macOS / Windows。
 
 核心能力（也是唯一应当存在的范围）：agent loop、工具框架（`src/tools/`）、上下文管理
-（`src/context/`）、provider（`packages/ai/src/provider/`）、安全（`packages/foundation/src/safety/`）、会话
+（`packages/context/src/`）、provider（`packages/ai/src/provider/`）、安全（`packages/foundation/src/safety/`）、会话
 （`src/core/session/`）、子代理（`src/core/subagent/`）与 CLI（`src/cli/`、`src/cli-main.ts`）、
 设备抽象（`packages/device/src/` + `packages/contracts/src/device.ts` + `src/tools/device-tools.ts`，SSH 连 RDK /
 Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→Physical Acceptance）。
@@ -97,7 +97,7 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 | 工具注册与执行管线                                       | `src/tools/builtin.ts`、`src/core/tools/`                                                                                            |
 | 内置工具实现                                             | `src/tools/*.ts`（`read_pdf` 在 `src/tools/read-pdf.ts`，仅 Node 内置；`diagnostics` 在 `src/tools/diagnostics.ts`）                 |
 | 设备契约 / SSH 连接 / 观测解析                           | `packages/contracts/src/device.ts`、`packages/device/src/`、`src/tools/device-tools.ts`                                              |
-| 上下文 / 压缩 / token                                    | `src/context/`                                                                                                                       |
+| 上下文 / 压缩 / token                                    | `packages/context/src/`                                                                                                              |
 | LLM provider / LLM 端口                                  | `packages/ai/src/provider/`、`packages/ai/src/llm/`（`@rdk-moss/ai`）                                                                |
 | CLI / REPL / 命令                                        | `src/cli/`、`src/cli-main.ts`                                                                                                        |
 | CLI 壳（v0.22 起对齐 Claude Code / codex，动态 import）  | `src/cli/tui/`（app.ts 外壳 + transcript.ts 语法投影 + text.ts 单元格宽度 + help.ts 键位表）                                         |
@@ -116,7 +116,7 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 | 契约（prompt、soul、async-task）                         | `packages/contracts/src/`（`@rdk-moss/contracts`）                                                                                   |
 | 错误 / 日志                                              | `packages/foundation/src/errors.ts`、`packages/foundation/src/logger.ts`                                                             |
 
-**分层规则**：依赖只能指向内层（@rdk-moss/contracts → @rdk-moss/foundation → @rdk-moss/ai → @rdk-moss/device → context → core → tools → cli）。ESLint `moss/boundary-*` 规则（`eslint.config.mjs`）强制执行——新增 import 前先看边界规则，不要申请豁免除非是新的合法端口。
+**分层规则**：依赖只能指向内层（@rdk-moss/contracts → @rdk-moss/foundation → @rdk-moss/ai → @rdk-moss/device/@rdk-moss/context → core → tools → cli）。ESLint `moss/boundary-*` 规则（`eslint.config.mjs`）强制执行——新增 import 前先看边界规则，不要申请豁免除非是新的合法端口。
 
 ## 设备子系统（robotics closed loop P0）
 

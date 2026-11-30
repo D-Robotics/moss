@@ -19,7 +19,7 @@ const { runProactiveWindowCompaction } = await import(
   pathToFileURL(path.join(root, 'dist/core/loop/agent-loop-compaction.js')).href
 );
 const { buildDeterministicCompactionSummary } = await import(
-  pathToFileURL(path.join(root, 'dist/context/deterministic-summary.js')).href
+  pathToFileURL(path.join(root, 'packages/context/dist/deterministic-summary.js')).href
 );
 
 let checks = 0;

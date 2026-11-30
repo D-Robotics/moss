@@ -187,18 +187,19 @@ export default tseslint.config(
     },
   },
   {
-    name: 'moss/boundary-context',
-    files: ['src/context/**/*.ts'],
+    name: 'moss/boundary-context-package',
+    // Context owns compaction, pruning and token accounting. It may only
+    // reach the inner layers; anything upward goes through a port.
+    files: ['packages/context/src/**/*.ts'],
     rules: {
       'no-restricted-imports': [
         'error',
         {
           patterns: [
             {
-              regex: '\\.\\./core/',
-              message: 'context 不得依赖 core；共享类型走 contracts',
+              regex: '^@rdk-moss/(?!contracts|foundation)',
+              message: 'context 包只依赖 @rdk-moss/contracts 与 @rdk-moss/foundation',
             },
-            { regex: '\\.\\./cli/', message: 'context 不得依赖 UI 层' },
           ],
         },
       ],

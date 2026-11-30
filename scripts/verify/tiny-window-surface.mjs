@@ -29,10 +29,10 @@ const { resolveModelOutputBudget } = await import(
   pathToFileURL(path.join(root, 'dist/core/loop/output-limit.js')).href
 );
 const { getEffectiveContextWindowTokens } = await import(
-  pathToFileURL(path.join(root, 'dist/context/window-economics.js')).href
+  pathToFileURL(path.join(root, 'packages/context/dist/window-economics.js')).href
 );
 const { buildDeterministicCompactionSummary } = await import(
-  pathToFileURL(path.join(root, 'dist/context/deterministic-summary.js')).href
+  pathToFileURL(path.join(root, 'packages/context/dist/deterministic-summary.js')).href
 );
 
 // A 4096 window reserves 682 output tokens, leaving 3414 prompt tokens.
@@ -235,10 +235,10 @@ assert.equal(propsOf(wideDeclarations, 'edit_file'), 5);
 
 // ── Tool results: a tiny window must not accept a result sized for a big one. ──
 const { tinyWindowToolResultTokens } = await import(
-  pathToFileURL(path.join(root, 'dist/context/window-economics.js')).href
+  pathToFileURL(path.join(root, 'packages/context/dist/window-economics.js')).href
 );
 const { truncateToolOutput } = await import(
-  pathToFileURL(path.join(root, 'dist/context/tool-output-truncate.js')).href
+  pathToFileURL(path.join(root, 'packages/context/dist/tool-output-truncate.js')).href
 );
 // The run passes the effective prompt budget (3414 = 4096 - 682 output), so the
 // cap it actually applies is 341; 409 is only what the raw window would give.
