@@ -25,9 +25,10 @@ for (const signal of ['uncaughtException', 'unhandledRejection']) {
 const root = path.resolve(import.meta.dirname, '../..');
 const load = (relative) => import(pathToFileURL(path.join(root, relative)).href);
 const transcript = await load('dist/cli/tui/transcript.js');
+const toolLabelModule = await load('dist/cli/tool-label.js');
 const renderer = await load('dist/cli/tui/renderer.js');
 const toolSummary = await load('dist/cli/tui/tool-summary.js');
-const promptHistory = await load('dist/cli/tui/prompt-history.js');
+const promptHistory = await load('dist/cli/prompt-history.js');
 const appHelpers = await load('dist/cli/tui/app-helpers.js');
 const agentFiles = await load('packages/core/dist/subagent/agent-file-loader.js');
 const permissionsPanel = await load('dist/cli/tui/permissions-panel.js');
@@ -117,16 +118,16 @@ ok("beginRun clears the previous run's checklist");
 
 // 2c. Exec titles and quiet-stream hints read like product copy, not debug logs.
 assert.equal(
-  transcript.compactExecCommand('cd /private/tmp/ws && ls -l note.txt && wc -c note.txt'),
+  toolLabelModule.compactExecCommand('cd /private/tmp/ws && ls -l note.txt && wc -c note.txt'),
   'ls -l note.txt && wc -c note.txt'
 );
-assert.equal(transcript.compactExecCommand("cd '/tmp/my ws'; printf 'hi'"), "printf 'hi'");
-assert.equal(transcript.compactExecCommand('npm test'), 'npm test');
+assert.equal(toolLabelModule.compactExecCommand("cd '/tmp/my ws'; printf 'hi'"), "printf 'hi'");
+assert.equal(toolLabelModule.compactExecCommand('npm test'), 'npm test');
 assert.equal(
-  transcript.toolLabel('exec', { command: 'cd /private/tmp/ws && ls -l a.txt' }),
+  toolLabelModule.toolLabel('exec', { command: 'cd /private/tmp/ws && ls -l a.txt' }),
   'Exec(ls -l a.txt)'
 );
-assert.equal(transcript.toolLabel('exec', { command: 'npm' }), 'Exec(npm)');
+assert.equal(toolLabelModule.toolLabel('exec', { command: 'npm' }), 'Exec(npm)');
 {
   const fs = await import('node:fs');
   const dist = fs.readFileSync(path.join(root, 'dist/cli/tui/transcript.js'), 'utf8');
@@ -158,14 +159,17 @@ ok('a streaming answer renders an open fence as a code block, not raw backticks'
   const pathModule = await import('node:path');
   const cwd = process.cwd();
   assert.equal(
-    transcript.toolLabel('read_file', { file_path: pathModule.join(cwd, 'src/a.ts') }),
+    toolLabelModule.toolLabel('read_file', { file_path: pathModule.join(cwd, 'src/a.ts') }),
     'Read(src/a.ts)'
   );
   assert.equal(
-    transcript.toolLabel('write_file', { file_path: pathModule.join(cwd, 'dist', 'x.js') }),
+    toolLabelModule.toolLabel('write_file', { file_path: pathModule.join(cwd, 'dist', 'x.js') }),
     'Write(dist/x.js)'
   );
-  assert.equal(transcript.toolLabel('read_file', { file_path: 'AGENTS.md' }), 'Read(AGENTS.md)');
+  assert.equal(
+    toolLabelModule.toolLabel('read_file', { file_path: 'AGENTS.md' }),
+    'Read(AGENTS.md)'
+  );
 }
 ok('file tool titles are workspace-relative');
 
@@ -651,7 +655,7 @@ ok('a network error row names the base URL and marks the run failed');
   ).text;
   assert.match(wide, /\/tmp\/very\/long\/path\/ux4-ws/);
 
-  const copy = await load('dist/cli/tui/copy.js');
+  const copy = await load('dist/cli/ui-copy.js');
   copy.setTuiLocale(true);
   assert.equal(copy.tui('⏵⏵ {label} mode on', { label: '完全访问' }), '⏵⏵ 完全访问');
   copy.setTuiLocale(false);

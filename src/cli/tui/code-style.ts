@@ -8,7 +8,7 @@
  * Diff rows keep the sign colour on the row and use this tokenizer for the
  * code body (keywords, comments, strings).
  */
-import type { TuiLineRun } from './text.js';
+import type { TuiLineRun } from '../ui-text.js';
 
 const KEYWORDS: Record<string, ReadonlySet<string>> = {
   ts: new Set(

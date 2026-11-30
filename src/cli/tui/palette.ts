@@ -6,9 +6,9 @@
  * about which commands exist or what they do.
  */
 import { commandRowsForSlashInput } from '../interactive-commands.js';
-import { clip, line, padEndTo, displayWidth, type TuiColor, type TuiLine } from './text.js';
+import { clip, line, padEndTo, displayWidth, type TuiColor, type TuiLine } from '../ui-text.js';
 import { TONE } from './theme.js';
-import { tui } from './copy.js';
+import { tui } from '../ui-copy.js';
 
 export type PaletteRow = readonly [command: string, description: string];
 

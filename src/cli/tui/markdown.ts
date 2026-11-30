@@ -32,8 +32,8 @@ import {
   line,
   padEndTo,
   type TuiLine,
-} from './text.js';
-import type { TuiLineRun } from './text.js';
+} from '../ui-text.js';
+import type { TuiLineRun } from '../ui-text.js';
 import { highlightCodeLine, normalizeCodeLang } from './code-style.js';
 import { TONE } from './theme.js';
 

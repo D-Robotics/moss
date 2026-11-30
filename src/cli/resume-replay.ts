@@ -1,5 +1,5 @@
 import { resumeUserText } from '@rdk-moss/core/session/internal-transcript.js';
-import { toolLabel } from './tui/transcript.js';
+import { toolLabel } from './tool-label.js';
 
 /**
  * A stored conversation message, structurally typed so the resume-replay helpers

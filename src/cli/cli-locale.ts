@@ -19,7 +19,7 @@ import {
   type UiLanguageResolution,
   type UiLanguageSource,
 } from '@rdk-moss/foundation/utils/ui-language.js';
-import { wrap } from './tui/text.js';
+import { wrap } from './ui-text.js';
 import { WORKSPACE_WRITE_LIMIT_EN, WORKSPACE_WRITE_LIMIT_ZH } from './workspace-write-copy.js';
 
 export {

@@ -41,7 +41,7 @@ import { countRememberedFacts } from './remember-command.js';
 import { exitCodeForError, ExitCode } from './exit-codes.js';
 import { createStartupTiming } from './startup-timing.js';
 import { resolveCliAgentRuntimeOptions } from './agent-runtime.js';
-import { createJevIntentRuntime } from './jev-intent.js';
+import { createJevIntentRuntime } from '@rdk-moss/core/agent/jev-intent.js';
 import {
   createCliToolApprovalHook,
   getCliInteractionMode,
@@ -182,7 +182,7 @@ import {
   isZhLocale,
   uiText,
 } from './cli-locale.js';
-import { chrome, setTuiLocale } from './tui/copy.js';
+import { chrome, setTuiLocale } from './ui-copy.js';
 import { gitignoreNoticeForWorkspace } from './gitignore-suggestion.js';
 import { getGitBranch } from '@rdk-moss/context/environment.js';
 import {

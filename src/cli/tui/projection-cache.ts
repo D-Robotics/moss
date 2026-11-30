@@ -7,7 +7,7 @@
  * verbose/expanded state, or whether it is attached to the row above. Caching by
  * row identity turns a frame into a lookup for every settled row.
  */
-import type { TuiLine } from './text.js';
+import type { TuiLine } from '../ui-text.js';
 import { isAttachedResult, renderTranscriptRow } from './transcript.js';
 import type { TranscriptRow } from './render-bridge.js';
 

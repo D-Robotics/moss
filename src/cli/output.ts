@@ -28,7 +28,7 @@ import {
   OUTPUT_CONTINUATION_NOTICE,
   OUTPUT_LIMIT_EXHAUSTED_NOTICE,
   tui,
-} from './tui/copy.js';
+} from './ui-copy.js';
 import {
   createRunProgressTracker,
   formatProgressOutcomeLine,

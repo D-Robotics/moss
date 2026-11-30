@@ -1,7 +1,7 @@
 /** `/review`, and the messages `/diff` and `/review` share when git is missing or fails. */
 
 import { isZhLocale as isZh } from '../cli-locale.js';
-import { chrome } from '../tui/copy.js';
+import { chrome } from '../ui-copy.js';
 import type { CommandSpec } from './command-types.js';
 
 /** `/diff` or `/review` run outside a git repository. */

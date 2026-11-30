@@ -8,7 +8,7 @@
  * Pure model + pure projection (no ink imports) so specs drive both directly.
  * All widths are terminal CELLS (see text.ts) so CJK/emoji stay correct.
  */
-import { displayWidth, graphemes, nextGraphemeIndex, prevGraphemeIndex } from './text.js';
+import { displayWidth, graphemes, nextGraphemeIndex, prevGraphemeIndex } from '../ui-text.js';
 
 export interface ComposerState {
   value: string;

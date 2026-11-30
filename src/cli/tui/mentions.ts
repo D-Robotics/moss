@@ -8,10 +8,10 @@
  * thousand entries.
  */
 import fs from 'node:fs';
-import { tui } from './copy.js';
+import { tui } from '../ui-copy.js';
 import path from 'node:path';
 
-import { clip, displayWidth, line, padEndTo, type TuiLine } from './text.js';
+import { clip, displayWidth, line, padEndTo, type TuiLine } from '../ui-text.js';
 import { TONE } from './theme.js';
 
 export interface MentionEntry {

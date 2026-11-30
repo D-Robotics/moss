@@ -12,7 +12,7 @@
  * row would say the same thing twice.
  */
 import { diffLinesForApproval } from '../approval-detail.js';
-import { tui } from './copy.js';
+import { tui } from '../ui-copy.js';
 import {
   extractCommandFailurePreview,
   extractCommandOutputPreview,

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createJevIntentRuntime } from '../../dist/cli/jev-intent.js';
+import { createJevIntentRuntime } from '../../packages/core/dist/agent/jev-intent.js';
 import { RuntimeJudgeRun } from '../../packages/core/dist/agent/runtime-judge.js';
 import { InMemorySessionStore, MossAgent } from '../../dist/index.js';
 import { execTool } from '../../packages/tools/dist/builtin.js';

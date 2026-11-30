@@ -6,8 +6,8 @@
  * decides what the user SEES for that array lives here, so it can be checked
  * without a terminal (scripts/verify/tui-interaction.mjs).
  */
-import { tui } from './copy.js';
-import { clip, line, type TuiLine } from './text.js';
+import { tui } from '../ui-copy.js';
+import { clip, line, type TuiLine } from '../ui-text.js';
 import { TONE } from './theme.js';
 
 /** One input waiting for the current run to finish. */

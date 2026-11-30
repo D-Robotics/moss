@@ -204,7 +204,7 @@ import {
   runStatusLineCommand,
   type StatusCommandPayload,
 } from '../status-line.js';
-import { clip, line, padEndTo, prevGraphemeIndex, rule, wrap, type TuiLine } from './text.js';
+import { clip, line, padEndTo, prevGraphemeIndex, rule, wrap, type TuiLine } from '../ui-text.js';
 import { displayWidth } from '../terminal-text.js';
 import {
   chatInterruptNoticeLine,
@@ -214,7 +214,7 @@ import {
   setTuiLocale,
   transientStatus,
   tui,
-} from './copy.js';
+} from '../ui-copy.js';
 import { WORKSPACE_WRITE_LIMIT_EN } from '../workspace-write-copy.js';
 import { clipboardNotice, writeSystemClipboard } from './clipboard.js';
 import { allocateFrame } from './layout.js';
@@ -293,7 +293,7 @@ import {
   savePromptHistory,
   walkPromptHistory,
   type HistoryCursor,
-} from './prompt-history.js';
+} from '../prompt-history.js';
 import { selectionText, type SelectionPoint } from './selection.js';
 import { spawnProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import { filterHistory, renderHistoryRule, renderHistorySearch } from './history-search.js';

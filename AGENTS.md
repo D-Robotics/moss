@@ -106,7 +106,7 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 | LLM provider / LLM 端口                                         | `packages/ai/src/provider/`、`packages/ai/src/llm/`（`@rdk-moss/ai`）                                                                                                            |
 | CLI / REPL / 命令                                               | `src/cli/`、`src/cli-main.ts`                                                                                                                                                    |
 | 不需要 agent 的命令（phase None / ConfigOnly / WorkspaceReady） | `src/cli/command-phase.ts` 的 `runCommandWithoutAgent`；启动时的上下文窗口探测在 `src/cli/context-window-probe.ts`                                                               |
-| CLI 壳（v0.22 起对齐 Claude Code / codex，动态 import）         | `src/cli/tui/`（app.ts 外壳 + transcript.ts 语法投影 + text.ts 单元格宽度 + help.ts 键位表）                                                                                     |
+| CLI 壳（v0.22 起对齐 Claude Code / codex，动态 import）         | `src/cli/tui/`（app.ts 外壳 + transcript.ts 语法投影 + help.ts 键位表）；与 CLI 共享的文案和文本工具在 `src/cli/ui-copy.ts`、`ui-text.ts`、`tool-label.ts`                       |
 | MCP 客户端（v0.16 起）                                          | `packages/core/src/mcp/`                                                                                                                                                         |
 | 轻量 skills（v0.16 起）                                         | `packages/core/src/skills/`                                                                                                                                                      |
 | 斜杠命令                                                        | `src/cli/commands/registry.ts` 只做分发；命令按子系统分文件（`session-commands`、`permission-commands` 等），契约在 `command-types.ts`                                           |
@@ -228,6 +228,7 @@ Linux CI 不是 macOS。改 shell 片段、临时目录或 git 路径时按这�
   基准走 `npm run bench:tui-feel`（opt-in）。
 - **拆模块防两类静默故障。** 结构预算 `importCycles` 统计运行时 import 环（9 个，只降不升）；`load-order` 阶段让环上的模块
   各自在全新进程里最先被加载，兜住类型检查看不见的 `Cannot access … before initialization`。不留 `export { x } from` 式转发。
+  `cliIntoTui` 与 `sdkIntoCli` 恒为 0：CLI 只能动态 `import()` TUI，`src/index.ts` 不得引用 `./cli/`；共享模块放 `src/cli/`，不放 `tui/`。
 
 ## 纪律
 

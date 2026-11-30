@@ -25,7 +25,7 @@ import {
   parseThinkingLevel,
   setSessionThinkingLevel,
 } from '../thinking-level.js';
-import { setTuiLocale } from '../tui/copy.js';
+import { setTuiLocale } from '../ui-copy.js';
 import type { CommandSpec } from './command-types.js';
 
 export const styleCommand: CommandSpec = {

@@ -14,7 +14,7 @@
  * light | mono wins over the detected background; otherwise `COLORFGBG` (set by
  * rxvt-family terminals as `fg;bg`) decides light vs dark, defaulting to dark.
  */
-import type { TuiColor } from './text.js';
+import type { TuiColor } from '../ui-text.js';
 
 /**
  * Semantic colour names (plan v3 P5). Render code names a role, not a colour: the

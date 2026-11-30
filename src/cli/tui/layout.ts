@@ -6,7 +6,7 @@
  * Fullscreen: the transcript viewport is `rows - chrome - composer`, and is
  * never given fewer than 3 rows; chrome is trimmed by the same priority.
  */
-import type { TuiLine } from './text.js';
+import type { TuiLine } from '../ui-text.js';
 
 export type FrameSectionId = 'dialog' | 'overlay' | 'status-notes' | 'todo' | 'queue' | 'live';
 

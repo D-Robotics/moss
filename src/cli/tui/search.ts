@@ -8,8 +8,8 @@
  * highlight, so a hit never lands inside one. A hit sits on one visual line: a
  * phrase that wraps onto the next line does not match.
  */
-import { tui } from './copy.js';
-import { clip, graphemes, line, type TuiLine, type TuiLineRun } from './text.js';
+import { tui } from '../ui-copy.js';
+import { clip, graphemes, line, type TuiLine, type TuiLineRun } from '../ui-text.js';
 import { TONE } from './theme.js';
 
 /** The Ctrl+F bar while it is open. `current` indexes the hits of the frame. */

@@ -5,8 +5,8 @@ import type {
   JudgeState,
   JudgeValue,
   RuntimeJudgeConfig,
-} from '@rdk-moss/core/agent/runtime-judge-types.js';
-import type { MossAgentConfig, UserIntentDecision } from '@rdk-moss/core';
+} from './runtime-judge-types.js';
+import type { MossAgentConfig, UserIntentDecision } from './moss-agent-types.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 

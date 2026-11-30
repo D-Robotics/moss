@@ -29,7 +29,7 @@ import { slashAliasHelpLines } from '../interactive-commands.js';
 import type { FirstRunSaved } from '../first-run.js';
 import type { CliRuntimeStatus } from '../onboarding.js';
 import type { ContextUsageSnapshot } from '../usage-display.js';
-import { isTuiZh, tui } from './copy.js';
+import { isTuiZh, tui } from '../ui-copy.js';
 import { paintColor, TONE } from './theme.js';
 import { DEFAULT_KEYBINDINGS, formatKeySpec, type KeyBinding } from './keymap.js';
 import {
@@ -42,7 +42,7 @@ import {
 } from './help.js';
 import { slashPaletteRows, type PaletteRow } from './palette.js';
 import type { TranscriptRow, TuiUsageState } from './render-bridge.js';
-import { clip, line, type TuiColor, type TuiLine } from './text.js';
+import { clip, line, type TuiColor, type TuiLine } from '../ui-text.js';
 
 export interface TuiReplayRow {
   kind: TranscriptRow['kind'];

@@ -9,7 +9,7 @@
  * session has no tool it says so instead of "copied".
  */
 import { spawnProcess } from '@rdk-moss/foundation/utils/run-process.js';
-import { tui } from './copy.js';
+import { tui } from '../ui-copy.js';
 
 /** A command that takes the text on its stdin. */
 export interface ClipboardCommand {

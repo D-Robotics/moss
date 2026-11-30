@@ -14,7 +14,7 @@ import {
 } from '@rdk-moss/core/mcp/rdk-docs.js';
 import type { McpServerConfig } from '@rdk-moss/core/mcp/config.js';
 import { ErrorCode, throwMoss } from '@rdk-moss/foundation/errors.js';
-import { tui } from './tui/copy.js';
+import { tui } from './ui-copy.js';
 import { loadMcpConfigs, type LoadMcpConfigOptions } from './mcp-config.js';
 
 export interface RdkDocsConfigValue {

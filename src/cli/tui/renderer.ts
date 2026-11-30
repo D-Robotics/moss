@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 
 import { runProcessSync } from '@rdk-moss/foundation/utils/run-process.js';
-import { isTuiZh } from './copy.js';
+import { isTuiZh } from '../ui-copy.js';
 
 /**
  * Which terminal renderer a TTY session uses.

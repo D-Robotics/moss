@@ -6,8 +6,8 @@
  * session rule. Adding a rule stays a command (`/permissions add …`) because
  * the spec has to be typed.
  */
-import { clip, line, wrap, type TuiLine } from './text.js';
-import { tui } from './copy.js';
+import { clip, line, wrap, type TuiLine } from '../ui-text.js';
+import { tui } from '../ui-copy.js';
 import { TONE } from './theme.js';
 import {
   WORKSPACE_WRITE_FILE_TOOLS_EN,

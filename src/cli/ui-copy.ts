@@ -39,10 +39,10 @@ export function isTuiZh(): boolean {
 }
 
 /** Esc during /goal or `moss task`. English is the dictionary key; zh is just 已中断. */
-export const INTERRUPT_NOTICE = 'Interrupted — /goal resume to continue';
+const INTERRUPT_NOTICE = 'Interrupted — /goal resume to continue';
 
 /** Esc in ordinary chat. Must not tell the user to resume a goal. */
-export const CHAT_INTERRUPT_NOTICE = 'Interrupted';
+const CHAT_INTERRUPT_NOTICE = 'Interrupted';
 
 /** Shown while the loop automatically continues a max_tokens cutoff. */
 export const OUTPUT_CONTINUATION_NOTICE = 'Output limit reached — continuing ({attempt}/{max})';
@@ -61,7 +61,7 @@ const USER_ABORT_RESULT_PREFIX = 'Execution error: aborted_by_user';
  * contains "This operation was aborted" (a Node fetch timeout, for example)
  * is not one of these.
  */
-export function isUserAbortToolResult(result: unknown): boolean {
+function isUserAbortToolResult(result: unknown): boolean {
   return typeof result === 'string' && result.startsWith(USER_ABORT_RESULT_PREFIX);
 }
 

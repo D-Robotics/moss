@@ -10,7 +10,7 @@ import {
   SESSIONS_SUBCOMMANDS,
   SKILL_SUBCOMMANDS,
 } from './command-surface.js';
-import { tui } from './tui/copy.js';
+import { tui } from './ui-copy.js';
 import { workspaceWriteLimit } from './workspace-write-copy.js';
 
 type ColorFn = (s: string) => string;

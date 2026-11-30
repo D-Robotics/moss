@@ -3,7 +3,7 @@
  * markers stay in the runtime; this module is what the transcript shows.
  * Strings go through `tui()` so zh follows the existing locale flag.
  */
-import { tui } from './tui/copy.js';
+import { tui } from './ui-copy.js';
 
 const METRIC_TOKEN = /\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g;
 const TASK_ID = /\btask_[A-Za-z0-9_]*\d[A-Za-z0-9_]*\b/g;

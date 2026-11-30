@@ -20,7 +20,7 @@ import {
   uiText,
   writeUserLanguageSetting,
 } from './cli-locale.js';
-import { setTuiLocale } from './tui/copy.js';
+import { setTuiLocale } from './ui-copy.js';
 import { probeModel } from './connection-probe.js';
 import {
   isSaveAnywayAnswer,

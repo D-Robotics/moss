@@ -28,8 +28,8 @@ for (const signal of ['uncaughtException', 'unhandledRejection']) {
 const root = path.resolve(import.meta.dirname, '../..');
 const load = (relative) => import(pathToFileURL(path.join(root, relative)).href);
 const queueView = await load('dist/cli/tui/queue-view.js');
-const copy = await load('dist/cli/tui/copy.js');
-const text = await load('dist/cli/tui/text.js');
+const copy = await load('dist/cli/ui-copy.js');
+const text = await load('dist/cli/ui-text.js');
 const catalog = await load('dist/cli/interactive-commands.js');
 
 let checks = 0;

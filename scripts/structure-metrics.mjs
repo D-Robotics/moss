@@ -272,6 +272,37 @@ function importCycles() {
   return [...found].sort();
 }
 
+/**
+ * Two directions that must stay at zero. The TUI is loaded on demand, so the
+ * rest of the CLI may reach it only through a dynamic `import()`; a static
+ import means ink's graph is back on every startup path. The SDK entry is the
+ * public library and exports the packages; it does not reach into the CLI,
+ * which is the host that uses the library.
+ */
+function seamViolations() {
+  const tuiDir = path.join(root, 'src/cli/tui') + path.sep;
+  const cliDir = path.join(root, 'src/cli') + path.sep;
+  const sdkEntry = path.join(root, 'src/index.ts');
+  const cliIntoTui = [];
+  const sdkIntoCli = [];
+  // `files` are absolute already.
+  for (const abs of files) {
+    const inTui = abs.startsWith(tuiDir);
+    const inCli = abs.startsWith(cliDir);
+    if (!inCli && abs !== sdkEntry) continue;
+    const text = fs.readFileSync(abs, 'utf8');
+    for (const match of text.matchAll(/^import (type )?([^;]*?)from '([^']+)';/gm)) {
+      const target = resolveSpecifier(abs, match[3]);
+      if (!target) continue;
+      if (!inTui && inCli && target.startsWith(tuiDir))
+        cliIntoTui.push(`${toRel(abs)} -> ${toRel(target)}`);
+      if (abs === sdkEntry && target.startsWith(cliDir))
+        sdkIntoCli.push(`${toRel(abs)} -> ${toRel(target)}`);
+    }
+  }
+  return { cliIntoTui, sdkIntoCli };
+}
+
 /** The area a first-party file belongs to, as the loop metrics name it. */
 function areaOf(target) {
   const segments = toRel(target).split('/');
@@ -387,6 +418,7 @@ for (const file of loopFiles) {
 const loopForbidden = [...loopForbiddenLabels].sort();
 
 const importCycleList = importCycles();
+const seams = seamViolations();
 const report = {
   srcFiles: files.length,
   totalLines,
@@ -397,6 +429,8 @@ const report = {
   shimFiles,
   deadModules,
   importCycles: importCycleList,
+  cliIntoTui: seams.cliIntoTui,
+  sdkIntoCli: seams.sdkIntoCli,
   loop: {
     files: loopFiles.length,
     lines: loopFiles.reduce((sum, file) => sum + countLogicLines(file), 0),
@@ -417,6 +451,8 @@ function budgetFrom(report) {
     shimFiles: report.shimFiles.length,
     deadModules: report.deadModules.length,
     importCycles: report.importCycles.length,
+    cliIntoTui: report.cliIntoTui.length,
+    sdkIntoCli: report.sdkIntoCli.length,
     loopFiles: report.loop.files,
     loopLines: report.loop.lines,
     loopAreaDeps: report.loop.areaDeps.length,
@@ -437,6 +473,8 @@ if (fs.existsSync(budgetPath)) {
     ['shimFiles', report.shimFiles.length],
     ['deadModules', report.deadModules.length],
     ['importCycles', report.importCycles.length],
+    ['cliIntoTui', report.cliIntoTui.length],
+    ['sdkIntoCli', report.sdkIntoCli.length],
     ['loopFiles', report.loop.files],
     ['loopLines', report.loop.lines],
     ['loopAreaDeps', report.loop.areaDeps.length],
@@ -478,6 +516,10 @@ if (asJson) {
   if (process.env.STRUCTURE_LIST_CYCLES) {
     for (const cycle of report.importCycles) console.log(`[structure]   cycle: ${cycle}`);
   }
+  for (const edge of report.cliIntoTui)
+    console.log(`[structure]   static import of the TUI: ${edge}`);
+  for (const edge of report.sdkIntoCli)
+    console.log(`[structure]   SDK entry imports the CLI: ${edge}`);
   for (const failure of failures) console.log(`[structure] FAIL ${failure}`);
   if (failures.length === 0) console.log('[structure] ok');
 }

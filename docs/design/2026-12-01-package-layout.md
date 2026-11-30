@@ -116,20 +116,67 @@ Line counts in this table are whole-tree numbers (`src/` plus every
 `packages/*/src`). The earlier commits reported root-only counts that fell as
 code moved into packages; those measured location, not size.
 
-| Unit            | State | Evidence                                                                                                                                                                                  |
-| --------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 scaffold      | done  | workspaces, package manifests, composite tsconfigs, publish-contract stage                                                                                                                |
-| 2 contracts     | done  | `packages/contracts`, 24 files, no internal imports                                                                                                                                       |
-| 3 foundation    | done  | `packages/foundation` (errors, logger, utils, safety); depends on contracts only                                                                                                          |
-| 4 ai            | done  | `packages/ai` (provider and the LLM port); `SummarizeFn` moved to contracts so the port has no peer dependency on context                                                                 |
-| 5 device        | done  | `packages/device` (SSH connection, shell protocol, deployment, sync)                                                                                                                      |
-| 6 context       | done  | `packages/context` (compaction, pruning, token accounting, spill)                                                                                                                         |
-| 7 core          | done  | `packages/core` (loop, agent, session, tools pipeline, task engine, MCP, skills, subagents, RSI, prompts); `RunOutcomeStatus` moved to contracts, which removed a core to CLI type import |
-| 8 tools         | done  | `packages/tools` (built-in tool implementations and registration)                                                                                                                         |
-| 9 ratchet scope | done  | the structure budget counts every first-party source and resolves package imports to files; 589 files, 169,186 lines, 52 files over 800 lines, 0 shims, 0 dead modules                    |
-| 10 build trust  | done  | the build stage checks outputs against sources in both directions; a missing output or an orphaned one forces one full rebuild                                                            |
-| 12 publish path | done  | a plain `npm pack` on the tree gives 1,198 files and 7.4 MB with nothing but the product in it; the staging script is deleted; same result on npm 10.9.8 and 11.12.1                      |
-| 11 cli          | next  | `src/cli/` including the TUI; the root keeps the assembly entries                                                                                                                         |
+| Unit            | State   | Evidence                                                                                                                                                                                  |
+| --------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 scaffold      | done    | workspaces, package manifests, composite tsconfigs, publish-contract stage                                                                                                                |
+| 2 contracts     | done    | `packages/contracts`, 24 files, no internal imports                                                                                                                                       |
+| 3 foundation    | done    | `packages/foundation` (errors, logger, utils, safety); depends on contracts only                                                                                                          |
+| 4 ai            | done    | `packages/ai` (provider and the LLM port); `SummarizeFn` moved to contracts so the port has no peer dependency on context                                                                 |
+| 5 device        | done    | `packages/device` (SSH connection, shell protocol, deployment, sync)                                                                                                                      |
+| 6 context       | done    | `packages/context` (compaction, pruning, token accounting, spill)                                                                                                                         |
+| 7 core          | done    | `packages/core` (loop, agent, session, tools pipeline, task engine, MCP, skills, subagents, RSI, prompts); `RunOutcomeStatus` moved to contracts, which removed a core to CLI type import |
+| 8 tools         | done    | `packages/tools` (built-in tool implementations and registration)                                                                                                                         |
+| 9 ratchet scope | done    | the structure budget counts every first-party source and resolves package imports to files; 589 files, 169,186 lines, 52 files over 800 lines, 0 shims, 0 dead modules                    |
+| 10 build trust  | done    | the build stage checks outputs against sources in both directions; a missing output or an orphaned one forces one full rebuild                                                            |
+| 12 publish path | done    | a plain `npm pack` on the tree gives 1,198 files and 7.4 MB with nothing but the product in it; the staging script is deleted; same result on npm 10.9.8 and 11.12.1                      |
+| 11 cli, tui     | decided | measured, not packaged: the seams are fences now (`cliIntoTui` and `sdkIntoCli` in the structure budget, both 0); see below                                                               |
+
+## `cli` and `tui`: measured, not packaged
+
+The objective named six packages, `contracts / ai / core / tools / cli / tui`.
+The first four (and their siblings foundation, device, context) are packages.
+The last two are not, and the measurements say why. Decision date 2026-12-01.
+
+What was true before this round:
+
+| direction              | before                                        | how                                                                                                                                                                                           |
+| ---------------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CLI into the TUI       | 20 static imports from 17 files               | `copy.ts`, `text.ts` and `prompt-history.ts` lived under `tui/` and were used by bootstrap, the REPL, commands, help; `resume-replay.ts` took `toolLabel` from the 1,811-line `transcript.ts` |
+| TUI into the CLI       | 50 modules, 134 names, plus 4 dynamic targets | the TUI is a consumer of CLI services                                                                                                                                                         |
+| SDK entry into the CLI | 1                                             | `src/index.ts` re-exported `createJevIntentRuntime` from `./cli/jev-intent.js`                                                                                                                |
+
+What was done:
+
+- The shared modules moved out of `tui/` to where their users are:
+  `ui-copy.ts`, `ui-text.ts`, `prompt-history.ts`, and `tool-label.ts` (the
+  five-function cluster behind `toolLabel`, 61 lines). Nine helpers that had
+  been exported from them and lost every outside user are private now.
+- `jev-intent.ts` moved to `packages/core/src/agent/`: it depended on core and
+  foundation only, and the SDK entry gets it through the core barrel. The
+  public surface is 716 exports before and after.
+- Two keys in the structure budget hold the line at zero: `cliIntoTui`
+  (a static import from the rest of the CLI into `tui/`; the dynamic
+  `import('./tui/app.js')` stays) and `sdkIntoCli` (`src/index.ts` importing
+  from `./cli/`). Each was shown to fail on a violation before it was
+  trusted.
+
+Why not two more packages:
+
+- A `tui` package would turn the 50 modules and 134 names the TUI reads
+  into the CLI's public surface and buy nothing the fence does not already
+  hold: the TUI is loaded on demand, and nothing else loads it.
+- A `cli` package would move 176 files and 49,787 lines under `packages/`
+  and change the tarball layout (`dist/cli/*` to `packages/cli/dist/*`),
+  the bin, the project references and about forty probes that load CLI
+  modules from `dist/`, while the root package stays the SDK plus the bin.
+  The boundary that matters, SDK versus CLI, is one import in one file, and
+  the fence now enforces it. Startup is resolution-bound (the measured
+  regression is in resolving modules); one more package on the entry path
+  would not help that.
+
+Revisit when a second host needs the CLI without the bin, or when the TUI
+is decomposed (see the CLI split note); either would make one of these a real
+seam with a small surface.
 
 ## Risks
 

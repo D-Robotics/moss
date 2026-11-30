@@ -5,7 +5,7 @@ import {
   loadMergedPromptHistory,
   promptHistorySources,
   savePromptHistory,
-} from './tui/prompt-history.js';
+} from './prompt-history.js';
 import type { MossAgent, MossAgentEvent } from '@rdk-moss/core';
 import { getCliInteractionMode, setCliApprovalAsker } from './approval.js';
 import { noteKnownSecret } from '@rdk-moss/foundation/safety/known-secrets.js';
@@ -72,7 +72,7 @@ import { formatLocalCommandOutput } from './tui-utils.js';
 import { FileCheckpointStore, checkpointTargetPaths } from './file-checkpoint.js';
 import type { RewindResult } from './file-checkpoint.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
-import { interruptNoticeLine, isUserAbortErrorText, tui } from './tui/copy.js';
+import { interruptNoticeLine, isUserAbortErrorText, tui } from './ui-copy.js';
 import { renderPausedGoalLines, type PausedGoalCandidate } from './goal-pause.js';
 
 let currentModel = '';

@@ -3,8 +3,8 @@
  * session's submitted prompts, mirroring the reference's search overlay.
  * Pure projection — the shell owns the state machine.
  */
-import { tui } from './copy.js';
-import { clip, displayWidth, line, type TuiLine } from './text.js';
+import { tui } from '../ui-copy.js';
+import { clip, displayWidth, line, type TuiLine } from '../ui-text.js';
 import { TONE } from './theme.js';
 
 export const HISTORY_SEARCH_MAX_ROWS = 6;

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createCliToolApprovalHook } from '../../dist/cli/approval.js';
 import { composePreToolUseGate } from '../../dist/cli/hook-ask.js';
-import { createJevIntentRuntime } from '../../dist/cli/jev-intent.js';
+import { createJevIntentRuntime } from '../../packages/core/dist/agent/jev-intent.js';
 import { parsePermissionRuleSpec } from '../../packages/core/dist/agent/permission-rules.js';
 import {
   runWithApprovalRequest,

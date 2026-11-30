@@ -21,9 +21,10 @@ import {
   OUTPUT_CONTINUATION_NOTICE,
   OUTPUT_LIMIT_EXHAUSTED_NOTICE,
   tui,
-} from './copy.js';
+} from '../ui-copy.js';
 import { nextStreamCommit } from './stream-commit.js';
-import { splitTrailingMossNotices, toolLabel } from './transcript.js';
+import { splitTrailingMossNotices } from './transcript.js';
+import { toolLabel } from '../tool-label.js';
 import { liftExecFailureLine, summarizeToolCompletion } from './tool-summary.js';
 import { userFacingAssistantText, userFacingToolResult } from '../user-facing-text.js';
 

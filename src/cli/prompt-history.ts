@@ -8,7 +8,7 @@ import { getMossWorkspacePaths } from '@rdk-moss/foundation/utils/workspace-path
 
 const MAX_ENTRIES = 500;
 
-export function promptHistoryFile(runtimeDir: string): string {
+function promptHistoryFile(runtimeDir: string): string {
   return path.join(runtimeDir, 'prompt-history.jsonl');
 }
 
@@ -22,7 +22,7 @@ export function promptHistorySources(workspaceDir: string): string[] {
   return [promptHistoryFile(getMossWorkspacePaths(workspaceDir).runtimeDir)];
 }
 
-export function loadPromptHistory(file: string): string[] {
+function loadPromptHistory(file: string): string[] {
   try {
     const text = fs.readFileSync(file, 'utf8');
     const entries: string[] = [];
@@ -46,7 +46,7 @@ export function loadPromptHistory(file: string): string[] {
  * to the end. An empty list does not erase what is already on disk: a stale
  * in-memory snapshot used to overwrite the file with a single entry.
  */
-export function mergePromptHistory(lists: readonly (readonly string[])[]): string[] {
+function mergePromptHistory(lists: readonly (readonly string[])[]): string[] {
   const out: string[] = [];
   for (const list of lists) {
     for (const text of list) {

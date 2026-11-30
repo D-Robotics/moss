@@ -26,7 +26,7 @@ import {
   listTrustedFolders,
   rememberFolderTrust,
 } from './folder-trust-store.js';
-import { chrome } from './tui/copy.js';
+import { chrome } from './ui-copy.js';
 import { runGit } from '@rdk-moss/foundation/utils/git-spawn.js';
 import {
   claudeMcpPath,

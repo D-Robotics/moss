@@ -1,4 +1,3 @@
-export { createJevIntentRuntime } from './cli/jev-intent.js';
 export * from '@rdk-moss/contracts';
 export * from '@rdk-moss/core';
 

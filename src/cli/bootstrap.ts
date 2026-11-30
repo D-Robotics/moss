@@ -27,7 +27,7 @@ import {
   uiText,
   wrapNoticeLines,
 } from './cli-locale.js';
-import { setTuiLocale } from './tui/copy.js';
+import { setTuiLocale } from './ui-copy.js';
 import { migrateLegacyWorkspacePaths } from '@rdk-moss/foundation/utils/workspace-paths.js';
 import type {
   LLMProvider,

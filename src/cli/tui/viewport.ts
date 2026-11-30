@@ -15,7 +15,7 @@
  * offset.
  */
 
-import type { TuiLine } from './text.js';
+import type { TuiLine } from '../ui-text.js';
 
 export interface ViewportLine {
   rowId: number;

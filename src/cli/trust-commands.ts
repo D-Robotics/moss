@@ -7,7 +7,7 @@ import { resolveConfigDir } from './config-env.js';
 import { safeProcessCwd } from './config.js';
 import { ExitCode } from './exit-codes.js';
 import { forgetFolderTrust, isFilesystemRoot, listTrustedFolders } from './folder-trust-store.js';
-import { chrome } from './tui/copy.js';
+import { chrome } from './ui-copy.js';
 import { resolveFolderKey } from './workspace-trust.js';
 
 export async function runTrustCommand(

@@ -4,7 +4,7 @@
  * CJK goal measured with it comes out half its real width and the line overflows
  * — which makes the terminal hard-wrap and re-flow the whole screen.
  */
-import { displayWidth } from '../terminal-text.js';
+import { displayWidth } from './terminal-text.js';
 
 export type TuiColor = 'red' | 'green' | 'yellow' | 'cyan' | 'magenta' | 'blue' | 'gray' | 'white';
 
@@ -156,7 +156,7 @@ export function isUrlToken(text: string): boolean {
  * OSC 8 hyperlink. The visible label is what the terminal draws; the target
  * stays the full URL, so a clipped label is still clickable.
  */
-export function osc8(url: string, label: string): string {
+function osc8(url: string, label: string): string {
   const target = url.replace(/[\u0000-\u001F\u007F]/g, '');
   return `\x1b]8;;${target}\x1b\\${label}\x1b]8;;\x1b\\`;
 }

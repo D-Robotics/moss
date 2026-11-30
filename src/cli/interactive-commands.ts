@@ -1,5 +1,5 @@
 import { isZhLocale } from './cli-locale.js';
-import { tui } from './tui/copy.js';
+import { tui } from './ui-copy.js';
 
 /**
  * THE command catalog — one table both interaction surfaces derive from:
