@@ -9,10 +9,13 @@ import {
   isVerifyShellTool,
 } from './tool-classes.js';
 import { createHash } from 'node:crypto';
-import { readEnv } from '../../utils/env-compat.js';
-import { windowsMissingCommand } from '../../utils/windows-missing-command.js';
+import { readEnv } from '@rdk-moss/foundation/utils/env-compat.js';
+import { windowsMissingCommand } from '@rdk-moss/foundation/utils/windows-missing-command.js';
 import path from 'node:path';
-import { canonicalPath, findProtectedWrite } from '../../safety/shell-write-detect.js';
+import {
+  canonicalPath,
+  findProtectedWrite,
+} from '@rdk-moss/foundation/safety/shell-write-detect.js';
 import { FILE_UNCHANGED_TRUNCATED_STUB } from '@rdk-moss/contracts/file-read-observation.js';
 
 // No limit in this file has a default. Each one is the harness deciding that

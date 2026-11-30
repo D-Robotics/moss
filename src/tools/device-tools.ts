@@ -6,9 +6,9 @@ import path from 'node:path';
 import type { DeviceConnection, DeviceTarget } from '@rdk-moss/contracts/device.js';
 
 const execFile = promisify(execFileCb);
-import { errorMessage } from '../errors.js';
-import { classifyDeviceOperation } from '../safety/device-risk.js';
-import { permitDeviceOperation } from '../safety/device-trust.js';
+import { errorMessage } from '@rdk-moss/foundation/errors.js';
+import { classifyDeviceOperation } from '@rdk-moss/foundation/safety/device-risk.js';
+import { permitDeviceOperation } from '@rdk-moss/foundation/safety/device-trust.js';
 import type { Tool } from '../core/tools/tool-types.js';
 import { getDeviceConnection } from '../device/device-registry.js';
 import {

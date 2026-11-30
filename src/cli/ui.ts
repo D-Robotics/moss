@@ -1,6 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
-import { isEffectiveUiZh } from '../utils/ui-language.js';
+import { isEffectiveUiZh } from '@rdk-moss/foundation/utils/ui-language.js';
 
 // Color detection: same logic as syntax-highlight.ts — check stderr.isTTY
 // because Ink intercepts stdout, making stdout.isTTY always false in TUI.

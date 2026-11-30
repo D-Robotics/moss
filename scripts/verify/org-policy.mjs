@@ -16,7 +16,9 @@ const policyModule = await import(pathToFileURL(path.join(root, 'dist/cli/org-po
 const rulesModule = await import(
   pathToFileURL(path.join(root, 'dist/cli/permission-rules.js')).href
 );
-const errorsModule = await import(pathToFileURL(path.join(root, 'dist/errors.js')).href);
+const errorsModule = await import(
+  pathToFileURL(path.join(root, 'packages/foundation/dist/errors.js')).href
+);
 
 const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'moss-policy-probe-'));
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'moss-policy-home-'));

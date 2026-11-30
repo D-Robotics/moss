@@ -21,8 +21,13 @@ import {
   LlmRetriesExhaustedError,
   retryDelayForLlmError,
 } from '../../provider/llm-error-classifier.js';
-import { parseEnvBoundedInt } from '../../utils/env-compat.js';
-import { MossError, ErrorCode, mossErrorFromOutcome, type MossErrorOutcome } from '../../errors.js';
+import { parseEnvBoundedInt } from '@rdk-moss/foundation/utils/env-compat.js';
+import {
+  MossError,
+  ErrorCode,
+  mossErrorFromOutcome,
+  type MossErrorOutcome,
+} from '@rdk-moss/foundation/errors.js';
 
 interface PiStreamEventExt {
   type: string;

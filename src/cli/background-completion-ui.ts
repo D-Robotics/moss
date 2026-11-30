@@ -2,7 +2,7 @@ import {
   getBackgroundProcessOutputTail,
   type BackgroundProcSnapshot,
 } from '../core/tools/background-process-registry.js';
-import { redactEgress } from '../safety/tool-output-redact.js';
+import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 
 /** Multi-line system notice when a background process ends (TUI transcript / CLI stderr). */
 export function formatBackgroundCompletionNotice(

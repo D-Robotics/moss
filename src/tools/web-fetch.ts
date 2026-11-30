@@ -3,8 +3,8 @@ import type { LookupAddress } from 'node:dns';
 import type { LookupFunction } from 'node:net';
 import type TurndownService from 'turndown';
 import type { Tool, ToolContext } from '../core/tools/tool-types.js';
-import { getRootLogger } from '../logger.js';
-import { MossError, ErrorCode, errorMessage } from '../errors.js';
+import { getRootLogger } from '@rdk-moss/foundation/logger.js';
+import { MossError, ErrorCode, errorMessage } from '@rdk-moss/foundation/errors.js';
 import { ensureKeepAliveDispatcherInstalled } from '../provider/keep-alive-dispatcher.js';
 
 const log = getRootLogger().child('tool:web-fetch');

@@ -12,7 +12,7 @@ import type {
   ToolResult,
   ToolResultOutcome,
 } from '../tools/tool-types.js';
-import type { MossErrorOutcome } from '../../errors.js';
+import type { MossErrorOutcome } from '@rdk-moss/foundation/errors.js';
 
 export const MINI_AGENT_EVENT_VERSION = 1 as const;
 

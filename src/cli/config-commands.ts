@@ -27,7 +27,7 @@ import {
   REASONING_BUDGET_VALUES,
   safeProcessCwd,
 } from './config.js';
-import { errorMessage } from '../errors.js';
+import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import { isZhLocale, parseLanguageSetting, uiText } from './cli-locale.js';
 import { guessModelProvider, print, renderAuthStatus, sanitizeBaseUrl } from './setup-wizard.js';
 import { withoutSecret } from './config-snapshot.js';

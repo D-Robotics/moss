@@ -6,7 +6,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { setRootLogSink, type LogEntry } from '../../logger.js';
+import { setRootLogSink, type LogEntry } from '@rdk-moss/foundation/logger.js';
 
 export interface TuiLogSinkOptions {
   logFile: string;

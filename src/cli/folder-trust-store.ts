@@ -14,4 +14,4 @@ export {
   trustStoreCovers,
   trustStorePath,
   writeTrustStore,
-} from '../utils/folder-trust-store.js';
+} from '@rdk-moss/foundation/utils/folder-trust-store.js';

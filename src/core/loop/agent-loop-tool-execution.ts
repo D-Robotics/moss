@@ -1,6 +1,6 @@
 import type { JudgeToolResult, RuntimeJudgeRun } from '../agent/runtime-judge.js';
 import { truncateWithRecoveryPath } from '../../context/tool-output-spill.js';
-import { getRootLogger } from '../../logger.js';
+import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import type { LLMMessage } from '../llm/llm-provider.js';
 import type { MiniAgentEvent } from '../subagent/agent-events.js';
 import {

@@ -1,4 +1,4 @@
-import { getRootLogger } from '../../logger.js';
+import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import path from 'node:path';
 import {
   RsiTrainingController,

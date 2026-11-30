@@ -8,7 +8,7 @@
  * proof of a copy. The status line reports what the tool did; when this
  * session has no tool it says so instead of "copied".
  */
-import { spawnProcess } from '../../utils/run-process.js';
+import { spawnProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import { tui } from './copy.js';
 
 /** A command that takes the text on its stdin. */

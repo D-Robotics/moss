@@ -1,15 +1,15 @@
 import type { Tool, ToolContext } from '../core/tools/tool-types.js';
-import { spawnProcess, type ChildProcess } from '../utils/run-process.js';
-import { hostShellChildEnv, resolveHostShell } from '../utils/host-shell.js';
+import { spawnProcess, type ChildProcess } from '@rdk-moss/foundation/utils/run-process.js';
+import { hostShellChildEnv, resolveHostShell } from '@rdk-moss/foundation/utils/host-shell.js';
 import { backgroundShellInvocation } from './windows-background-job.js';
-import { withWindowsSystemRoot } from '../utils/system-root.js';
-import { isCommandDangerous } from '../safety/channel-safety.js';
-import { assertShellWritesWithinRoots } from '../safety/shell-write-sandbox.js';
-import { buildOsSandboxPlan, type SandboxPlan } from '../safety/os-sandbox.js';
-import { errorMessage } from '../errors.js';
-import { deviceEnvFootnote } from '../utils/safe-child-env.js';
-import { commandMentionsMossCredential } from '../safety/read-scope.js';
-import { redactEgress } from '../safety/tool-output-redact.js';
+import { withWindowsSystemRoot } from '@rdk-moss/foundation/utils/system-root.js';
+import { isCommandDangerous } from '@rdk-moss/foundation/safety/channel-safety.js';
+import { assertShellWritesWithinRoots } from '@rdk-moss/foundation/safety/shell-write-sandbox.js';
+import { buildOsSandboxPlan, type SandboxPlan } from '@rdk-moss/foundation/safety/os-sandbox.js';
+import { errorMessage } from '@rdk-moss/foundation/errors.js';
+import { deviceEnvFootnote } from '@rdk-moss/foundation/utils/safe-child-env.js';
+import { commandMentionsMossCredential } from '@rdk-moss/foundation/safety/read-scope.js';
+import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import {
   extractShellMutationPaths,
   shellCommandHasWriteAction,
@@ -20,7 +20,7 @@ import {
   includeProtectedPathsInMutationSnap,
   redactedShellWriteRefusal,
   snapshotMutationFiles,
-} from '../safety/redacted-writeback.js';
+} from '@rdk-moss/foundation/safety/redacted-writeback.js';
 import {
   diffProtectedPathSnapshots,
   filterExpectedGitMetadataChanges,
@@ -30,8 +30,8 @@ import {
   takeProtectedPathSnapshotAfter,
   restoreProtectedPathChanges,
   disposeProtectedPathSnapshot,
-} from '../safety/protected-path-snapshot.js';
-import { isProtectedPathApproved } from '../safety/protected-path-approvals.js';
+} from '@rdk-moss/foundation/safety/protected-path-snapshot.js';
+import { isProtectedPathApproved } from '@rdk-moss/foundation/safety/protected-path-approvals.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { markBackgroundIdReported } from '../core/tools/background-completion-state.js';

@@ -65,6 +65,35 @@ function countLines(file) {
   return text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
 }
 
+/**
+ * Code lines: blank lines removed and import/export-from statements collapsed.
+ * The loop coupling budget measures logic, not import text, so a package split
+ * that lengthens a specifier does not read as a coupling regression.
+ */
+function countLogicLines(file) {
+  const text = fs.readFileSync(file, 'utf8');
+  let count = 0;
+  let inImport = false;
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim();
+    if (inImport) {
+      if (/\}\s*from\b|^from\b|^['"]/.test(trimmed)) inImport = false;
+      continue;
+    }
+    if (trimmed.length === 0) continue;
+    if (/^(import|export)\b[^;]*\bfrom\b/.test(trimmed) || /^import\s+['"]/.test(trimmed)) {
+      if (!/;\s*$/.test(trimmed) && /\{[^}]*$/.test(trimmed)) inImport = true;
+      continue;
+    }
+    if (/^import\s+type\b/.test(trimmed)) {
+      if (!/;\s*$/.test(trimmed) && /\{[^}]*$/.test(trimmed)) inImport = true;
+      continue;
+    }
+    count += 1;
+  }
+  return count;
+}
+
 function bodyLineCount(file) {
   const text = fs.readFileSync(file, 'utf8');
   return text.split('\n').filter((line) => {
@@ -191,7 +220,7 @@ const report = {
   deadModules,
   loop: {
     files: loopFiles.length,
-    lines: loopFiles.reduce((sum, file) => sum + countLines(file), 0),
+    lines: loopFiles.reduce((sum, file) => sum + countLogicLines(file), 0),
     areaDeps: loopAreaDeps,
     forbiddenDeps: loopForbidden,
   },

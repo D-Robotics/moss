@@ -2,8 +2,8 @@
  * Provider logs go through `redactEgress` before they reach stderr.
  * The root logger cannot import safety (layering), so the redaction stays here.
  */
-import { getRootLogger, type Logger, type LogLevel } from '../logger.js';
-import { redactEgress } from '../safety/tool-output-redact.js';
+import { getRootLogger, type Logger, type LogLevel } from '@rdk-moss/foundation/logger.js';
+import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 
 function redactLogData(data?: Record<string, unknown>): Record<string, unknown> | undefined {
   if (!data) return undefined;

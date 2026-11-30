@@ -12,7 +12,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { ensureMossRuntimeGitignore } from '../../utils/workspace-paths.js';
+import { ensureMossRuntimeGitignore } from '@rdk-moss/foundation/utils/workspace-paths.js';
 import type { Message } from '../session/session-jsonl.js';
 
 export interface SubagentTranscriptMeta {

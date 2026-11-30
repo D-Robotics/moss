@@ -1,10 +1,17 @@
 import type { ChatResult, MossAgentEvent } from '../core/index.js';
-import { redactSensitiveData } from '../safety/redact.js';
+import { redactSensitiveData } from '@rdk-moss/foundation/safety/redact.js';
 import { OUTPUT_CONTINUATION_NOTICE, OUTPUT_LIMIT_EXHAUSTED_NOTICE, tui } from './tui/copy.js';
-import { createStreamingTextRedactor, redactEgress } from '../safety/tool-output-redact.js';
-import { MossError, mossErrorToOutcome, type MossErrorOutcome } from '../errors.js';
+import {
+  createStreamingTextRedactor,
+  redactEgress,
+} from '@rdk-moss/foundation/safety/tool-output-redact.js';
+import {
+  MossError,
+  mossErrorToOutcome,
+  type MossErrorOutcome,
+} from '@rdk-moss/foundation/errors.js';
 import { quoteUsage } from './model-pricing.js';
-import { resolveHostShell, type HostShellKind } from '../utils/host-shell.js';
+import { resolveHostShell, type HostShellKind } from '@rdk-moss/foundation/utils/host-shell.js';
 import type { ModelPrice, PriceCurrency, UsageSlice } from './model-pricing.js';
 
 export type HeadlessOutputFormat = 'text' | 'json' | 'stream-json';

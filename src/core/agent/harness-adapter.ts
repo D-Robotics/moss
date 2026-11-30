@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ErrorCode, MossError } from '../../errors.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 
 /** A host-selected instruction artifact. It cannot change execution permissions. */
 export interface HarnessAdapter {

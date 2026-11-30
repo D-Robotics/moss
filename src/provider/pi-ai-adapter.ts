@@ -6,7 +6,7 @@ import type {
   LLMContentBlock,
   LLMSystemPromptParts,
 } from '../core/llm/llm-provider.js';
-import { envPreferMoss } from '../utils/env-compat.js';
+import { envPreferMoss } from '@rdk-moss/foundation/utils/env-compat.js';
 import { providerLogger } from './redacted-log.js';
 import {
   convertMessages,
@@ -22,7 +22,12 @@ import {
 import { lastMessageNeedsToolFollowUp } from './reasoning-policy.js';
 import { processEvent, convertStreamEvent } from './pi-ai-stream-parser.js';
 import { PiAiFirstEventTimeoutError, startFirstEventWatchdog } from './pi-ai-watchdog.js';
-import { ErrorCode, isMossError, MossError, safeProviderErrorIdentity } from '../errors.js';
+import {
+  ErrorCode,
+  isMossError,
+  MossError,
+  safeProviderErrorIdentity,
+} from '@rdk-moss/foundation/errors.js';
 import { classifyProviderError, renderProviderErrorSurface } from './error-classify.js';
 import { noteProviderRejectsImageInput } from './image-capability.js';
 

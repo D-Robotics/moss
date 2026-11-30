@@ -1,8 +1,8 @@
 import path from 'node:path';
 import type { MossAgentEvent } from '../core/index.js';
-import { redactSensitiveData } from '../safety/redact.js';
-import { sanitizeSecrets } from '../safety/secret-sanitizer.js';
-import { createStreamingTextRedactor } from '../safety/tool-output-redact.js';
+import { redactSensitiveData } from '@rdk-moss/foundation/safety/redact.js';
+import { sanitizeSecrets } from '@rdk-moss/foundation/safety/secret-sanitizer.js';
+import { createStreamingTextRedactor } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import { ui } from './ui.js';
 import { diffLinesForApproval } from './approval-detail.js';
 import { DIFF_PREVIEW_LINES } from './diff-preview.js';

@@ -5,7 +5,7 @@
  * config, then the system locale. English is the default, including when the
  * locale is unset or C/POSIX. This file does not import the CLI dictionary.
  */
-import { uiText } from '../utils/ui-language.js';
+import { uiText } from '@rdk-moss/foundation/utils/ui-language.js';
 import { projectDeviceHostWithholdsPassword } from './device-target.js';
 
 export type DeviceConnectKind =

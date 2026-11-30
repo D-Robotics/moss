@@ -10,7 +10,12 @@ import {
 } from '../core/tools/background-process-registry.js';
 import { isZhLocale } from './cli-locale.js';
 import { exitCodeForError, ExitCode } from './exit-codes.js';
-import { mossErrorFromOutcome, errorMessage, MossError, ErrorCode } from '../errors.js';
+import {
+  mossErrorFromOutcome,
+  errorMessage,
+  MossError,
+  ErrorCode,
+} from '@rdk-moss/foundation/errors.js';
 import {
   createHeadlessPrintState,
   formatHeadlessBackgroundStillRunningEvent,
@@ -33,7 +38,7 @@ import type { ThinkingLevel } from '../provider/pi-ai-types.js';
 import { buildGitStatusSnapshot } from '../context/git-status-snapshot.js';
 import { acceptanceShell } from '../core/task/acceptance-command.js';
 import { runStopHooks, type StopHookResult } from './hooks.js';
-import { ProcessError, runProcess } from '../utils/run-process.js';
+import { ProcessError, runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import {
   createRunCompletionTracker,
   noteGoalVerifyResult,

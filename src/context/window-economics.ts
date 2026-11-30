@@ -1,4 +1,4 @@
-import { parseEnvBoundedFloat, parseEnvBoundedInt } from '../utils/env-compat.js';
+import { parseEnvBoundedFloat, parseEnvBoundedInt } from '@rdk-moss/foundation/utils/env-compat.js';
 
 export const SUMMARY_OUTPUT_CAP_TOKENS = 20_000;
 

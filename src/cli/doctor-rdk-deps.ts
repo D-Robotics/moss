@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureKeepAliveDispatcherInstalled } from '../provider/keep-alive-dispatcher.js';
-import { uiText } from '../utils/ui-language.js';
+import { uiText } from '@rdk-moss/foundation/utils/ui-language.js';
 import { ok, warn } from './doctor.js';
 
 /** Verified HTTP 200 whl URLs only (O85 / o85-dependency-sources.md). */

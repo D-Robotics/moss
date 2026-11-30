@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { sanitizeSecrets } from '../safety/secret-sanitizer.js';
+import { sanitizeSecrets } from '@rdk-moss/foundation/safety/secret-sanitizer.js';
 import { uiText } from './cli-locale.js';
 
 export interface ApprovalDetailContext {

@@ -1,4 +1,4 @@
-import { spawnProcess, type ChildProcess } from '../utils/run-process.js';
+import { spawnProcess, type ChildProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import { sanitizeTextForTerminal } from './terminal-text.js';
 
 export const LOCAL_SHELL_OUTPUT_LIMIT = 40_000;

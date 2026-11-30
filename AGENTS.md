@@ -13,7 +13,8 @@ Node ≥ 22.19.0，运行于 Linux / macOS / Windows。
 （`src/core/session/`）、子代理（`src/core/subagent/`）与 CLI（`src/cli/`、`src/cli-main.ts`）、
 设备抽象（`src/device/` + `packages/contracts/src/device.ts` + `src/tools/device-tools.ts`，SSH 连 RDK /
 Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→Physical Acceptance）。
-共享契约在 `packages/contracts/src/`（npm workspace 包 `@rdk-moss/contracts`，私有，随主包打包发布）。
+共享契约在 `packages/contracts/src/`（npm workspace 包 `@rdk-moss/contracts`，私有，随主包打包发布）；
+错误、日志、通用工具与安全分类在 `packages/foundation/src/`（`@rdk-moss/foundation`）。
 
 范围变更（2026-09-30 v0.14–v0.20 路线图冻结决策，见
 `docs/superpowers/plans/2026-09-30-moss-v014-v020-roadmap.md`；同日机器人闭环总指令为
@@ -113,9 +114,9 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 | 统一 Task Runtime 引擎/存储/裁决/能力发现                | `src/core/task/`（engine、store、verdict、capability、agent-turn）                                                   |
 | TUI 任务投影层（CLI 壳的读路径）                         | `src/core/task-runtime/`（artifacts + runtime 视图模型）                                                             |
 | 契约（prompt、soul、async-task）                         | `packages/contracts/src/`（`@rdk-moss/contracts`）                                                                   |
-| 错误 / 日志                                              | `src/errors.ts`、`src/logger.ts`                                                                                     |
+| 错误 / 日志                                              | `packages/foundation/src/errors.ts`、`packages/foundation/src/logger.ts`                                             |
 
-**分层规则**：依赖只能指向内层（contracts → errors/logger/utils/safety → provider/context/device → core → tools → cli）。ESLint `moss/boundary-*` 规则（`eslint.config.mjs`）强制执行——新增 import 前先看边界规则，不要申请豁免除非是新的合法端口。
+**分层规则**：依赖只能指向内层（@rdk-moss/contracts → @rdk-moss/foundation → provider/context/device → core → tools → cli）。ESLint `moss/boundary-*` 规则（`eslint.config.mjs`）强制执行——新增 import 前先看边界规则，不要申请豁免除非是新的合法端口。
 
 ## 设备子系统（robotics closed loop P0）
 

@@ -10,7 +10,7 @@ import type {
   ResolvedGuardrailsConfig,
   ResolvedTextGuardrailConfig,
 } from './config.js';
-import { errorMessage, throwMoss, ErrorCode } from '../errors.js';
+import { errorMessage, throwMoss, ErrorCode } from '@rdk-moss/foundation/errors.js';
 
 interface CompiledPattern {
   label: string;

@@ -18,7 +18,7 @@
 import fs from 'node:fs/promises';
 import { inflateRawSync, inflateSync } from 'node:zlib';
 import type { StructuredToolResult, Tool, ToolContext } from '../core/tools/tool-types.js';
-import { resolveReadPath } from '../safety/read-scope.js';
+import { resolveReadPath } from '@rdk-moss/foundation/safety/read-scope.js';
 
 /** Largest PDF `read_pdf` loads. Bigger files are split or page-extracted first. */
 export const READ_PDF_MAX_BYTES = 32 * 1024 * 1024;

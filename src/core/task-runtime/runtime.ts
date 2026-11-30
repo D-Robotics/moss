@@ -25,7 +25,7 @@ import {
 } from './artifacts.js';
 import { listTaskStateSnapshots } from '../task/task-store.js';
 import type { TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
-import { isEffectiveUiZh, uiText } from '../../utils/ui-language.js';
+import { isEffectiveUiZh, uiText } from '@rdk-moss/foundation/utils/ui-language.js';
 
 export type MissionState = 'IDLE' | 'PLANNING' | 'EXECUTING' | 'BLOCKED' | 'COMPLETED';
 export type MissionResult = 'PASS' | 'FAIL' | 'NEEDS USER' | 'ABORTED';

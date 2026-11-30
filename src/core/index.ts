@@ -225,8 +225,8 @@ export {
   maybeSuppressRedundantWebFetchAfterOpenUrl,
 } from './tools/index.js';
 
-export { ErrorCode } from '../errors.js';
-export type { MossErrorOutcome } from '../errors.js';
+export { ErrorCode } from '@rdk-moss/foundation/errors.js';
+export type { MossErrorOutcome } from '@rdk-moss/foundation/errors.js';
 
 // Shared task-artifact IO + CLI-shell projection layer.
 export { appendAcceptanceVerdict, loadTaskArtifacts } from './task-runtime/artifacts.js';

@@ -9,7 +9,7 @@ import {
   type ForkSessionInput,
 } from '../session/fork-session.js';
 import type { Tool, ToolContext, ToolResult } from '../tools/tool-types.js';
-import { getRootLogger } from '../../logger.js';
+import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { buildExperienceBlock, experienceEnabled } from '../experience/experience-library.js';
 
 const log = getRootLogger().child('agent');
@@ -74,7 +74,7 @@ import {
 } from '../../context/tokens.js';
 import { getEffectiveContextWindowTokens } from '../../context/window-economics.js';
 import { resolveModelOutputBudget } from '../loop/output-limit.js';
-import { resolveMossMaxAgentTurns } from '../../utils/max-agent-turns.js';
+import { resolveMossMaxAgentTurns } from '@rdk-moss/foundation/utils/max-agent-turns.js';
 import { buildCompactionCheckpointOutline } from '../loop/compact-hooks.js';
 import { runAgentLoop } from '../loop/agent-loop.js';
 import { summarizePromptLayers } from '../prompt/report.js';
@@ -106,7 +106,7 @@ import {
 import { createStreamFunctionFromLlmProvider } from '../llm/llm-provider-stream-adapter.js';
 import { resetProviderImageRejection } from '../../provider/image-capability.js';
 import { runBestOfNFix, describeBestOfNOutcome } from '../loop/best-of-n-fix.js';
-import { runProcess } from '../../utils/run-process.js';
+import { runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import {
   ToolHookRegistry,
   type PreToolUseHook,
@@ -128,7 +128,7 @@ import type { ContextCorrection } from '@rdk-moss/contracts/versioned-context.js
 import { TaskIntentTurn } from '../session/task-intent-turn.js';
 import type { TaskIntentInput, TaskIntentSnapshot } from '@rdk-moss/contracts/task-intent.js';
 import { loadSessionInbox, updateSessionInbox } from '../session/session-inbox-store.js';
-import { getMossWorkspacePaths } from '../../utils/workspace-paths.js';
+import { getMossWorkspacePaths } from '@rdk-moss/foundation/utils/workspace-paths.js';
 import { SessionEventLog, type SessionEvent } from '../session/session-event.js';
 import { appendSessionEvent, loadSessionEventLog } from '../session/session-event-store.js';
 import { recordAgentStream } from '../session/session-event-recorder.js';
@@ -138,8 +138,8 @@ import {
 } from '../session/session-event-projector.js';
 import { initializeEpoch, reconcileEpoch, type ContextSources } from '../session/context-epoch.js';
 import { loadContextEpoch, saveContextEpoch } from '../session/context-epoch-store.js';
-import { presentToolOutput } from '../../safety/tool-output-redact.js';
-import { MossError, ErrorCode, errorMessage, isMossError } from '../../errors.js';
+import { presentToolOutput } from '@rdk-moss/foundation/safety/tool-output-redact.js';
+import { MossError, ErrorCode, errorMessage, isMossError } from '@rdk-moss/foundation/errors.js';
 import type {
   MossAgentConfig as SharedMossAgentConfig,
   ChatOptions as SharedChatOptions,

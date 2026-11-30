@@ -9,5 +9,5 @@ export {
   getPackageJsonPath,
   getPackageVersion,
   readBuildStamp,
-} from '../utils/package-info.js';
-export type { BuildStamp } from '../utils/package-info.js';
+} from '@rdk-moss/foundation/utils/package-info.js';
+export type { BuildStamp } from '@rdk-moss/foundation/utils/package-info.js';

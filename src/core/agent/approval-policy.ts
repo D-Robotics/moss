@@ -11,13 +11,13 @@
 import * as path from 'node:path';
 import micromatch from 'micromatch';
 import type { DenialClass } from '@rdk-moss/contracts/tool-denial.js';
-import { isCommandDangerous } from '../../safety/channel-safety.js';
+import { isCommandDangerous } from '@rdk-moss/foundation/safety/channel-safety.js';
 import {
   classifyDeviceOperation,
   type DeviceRiskClassification,
-} from '../../safety/device-risk.js';
-import { sanitizeSecrets } from '../../safety/secret-sanitizer.js';
-import { isReadonlyExecCommand } from '../../safety/readonly-command.js';
+} from '@rdk-moss/foundation/safety/device-risk.js';
+import { sanitizeSecrets } from '@rdk-moss/foundation/safety/secret-sanitizer.js';
+import { isReadonlyExecCommand } from '@rdk-moss/foundation/safety/readonly-command.js';
 import type { Tool, ToolSideEffectClass } from '../tools/tool-types.js';
 import type { ToolApprovalRequest } from './agent-hooks.js';
 import {

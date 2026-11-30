@@ -16,13 +16,13 @@ import { DISPATCHABLE_SLASH_COMMANDS } from './interactive-commands.js';
 import { reservedBuiltinNames, loadCustomCommands } from './commands/custom-commands.js';
 import { loadSkillSnapshot } from '../core/skills/skill-snapshot.js';
 import { loadAgentFiles } from '../core/subagent/agent-file-loader.js';
-import { isFolderTrusted } from '../utils/folder-trust-store.js';
+import { isFolderTrusted } from '@rdk-moss/foundation/utils/folder-trust-store.js';
 import { loadDeviceRegistry } from '../device/device-registry-file.js';
 import { effectiveMcpConfigs } from './rdk-docs-mcp.js';
 import { loadConfigFile } from './config.js';
 import { resolveConfigDir } from './config.js';
 import { isZhLocale } from './cli-locale.js';
-import { uiText } from '../utils/ui-language.js';
+import { uiText } from '@rdk-moss/foundation/utils/ui-language.js';
 
 export interface CapabilitiesSnapshot {
   version: 1;

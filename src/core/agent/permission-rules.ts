@@ -9,7 +9,7 @@
  * approval hook assembles inputs, never re-implements the ordering.
  */
 import micromatch from 'micromatch';
-import { ErrorCode, throwMoss } from '../../errors.js';
+import { ErrorCode, throwMoss } from '@rdk-moss/foundation/errors.js';
 
 /** Rule level: deny beats ask beats allow (deny wins in ANY mode incl. full). */
 export type PermissionLevel = 'allow' | 'ask' | 'deny';

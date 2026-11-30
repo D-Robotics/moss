@@ -17,7 +17,9 @@ import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const addDir = await import(pathToFileURL(path.join(root, 'dist/cli/add-dir.js')).href);
-const sandbox = await import(pathToFileURL(path.join(root, 'dist/safety/sandbox-paths.js')).href);
+const sandbox = await import(
+  pathToFileURL(path.join(root, 'packages/foundation/dist/safety/sandbox-paths.js')).href
+);
 const envModule = await import(pathToFileURL(path.join(root, 'dist/context/environment.js')).href);
 const helpers = await import(pathToFileURL(path.join(root, 'dist/tools/tool-helpers.js')).href);
 

@@ -3,10 +3,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_COMPACTION_SETTINGS, type CompactionSettings } from '../context/compaction.js';
-import { resolveMossMaxAgentTurns } from '../utils/max-agent-turns.js';
-import { getMossWorkspacePaths } from '../utils/workspace-paths.js';
-import { resolvePathFromSafeCwd, resolveSafeCwd, safeProcessCwd } from '../utils/safe-cwd.js';
-import { errorMessage, throwMoss, ErrorCode } from '../errors.js';
+import { resolveMossMaxAgentTurns } from '@rdk-moss/foundation/utils/max-agent-turns.js';
+import { getMossWorkspacePaths } from '@rdk-moss/foundation/utils/workspace-paths.js';
+import {
+  resolvePathFromSafeCwd,
+  resolveSafeCwd,
+  safeProcessCwd,
+} from '@rdk-moss/foundation/utils/safe-cwd.js';
+import { errorMessage, throwMoss, ErrorCode } from '@rdk-moss/foundation/errors.js';
 import { maybeDecryptApiKeyInConfig, maybeEncryptApiKeyInConfig } from './config-api-key-crypto.js';
 import {
   CliConfigFileError,
@@ -30,12 +34,15 @@ import {
   parseCliInteractionMode,
   type CliInteractionMode,
 } from './interaction-mode.js';
-import { isDotenvDeniedEnvKey } from '../utils/dotenv-denied-env.js';
-import { isDotenvSafetyEnvKey, noteDotenvSafetyEnvKey } from '../safety/dotenv-safety-env.js';
-import { uiText } from '../utils/ui-language.js';
+import { isDotenvDeniedEnvKey } from '@rdk-moss/foundation/utils/dotenv-denied-env.js';
+import {
+  isDotenvSafetyEnvKey,
+  noteDotenvSafetyEnvKey,
+} from '@rdk-moss/foundation/safety/dotenv-safety-env.js';
+import { uiText } from '@rdk-moss/foundation/utils/ui-language.js';
 import { zhConfigSource } from './config-source-label.js';
-import { isProjectRoutingEnvKey } from '../utils/project-routing-env.js';
-import { getPackageJsonPath } from '../utils/package-info.js';
+import { isProjectRoutingEnvKey } from '@rdk-moss/foundation/utils/project-routing-env.js';
+import { getPackageJsonPath } from '@rdk-moss/foundation/utils/package-info.js';
 import {
   endpointHost,
   officialBaseUrl,
@@ -47,10 +54,13 @@ import {
   envBeforeDotenv,
   isStartupEnvCaptured,
   recordDotenvOrigin,
-} from '../utils/startup-env.js';
+} from '@rdk-moss/foundation/utils/startup-env.js';
 import { officialEnvOffers } from './env-credentials.js';
 import { isZhLocale, setupCopy } from './cli-locale.js';
-import { isDeviceTrustEnv, parseDeviceTrustList } from '../safety/device-trust.js';
+import {
+  isDeviceTrustEnv,
+  parseDeviceTrustList,
+} from '@rdk-moss/foundation/safety/device-trust.js';
 import type { PricingConfig } from './model-pricing.js';
 import type { StatusLineConfig } from './status-line.js';
 import { parseOutputStyle, type OutputStyleName } from './output-style.js';

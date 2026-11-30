@@ -10,7 +10,7 @@ import type {
   TaskIntentSnapshot,
   TurnDecision,
 } from '@rdk-moss/contracts/task-intent.js';
-import { ErrorCode, MossError } from '../../errors.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 import {
   TaskExecutionSupersededError,
   isTaskExecutionSupersededError,

@@ -1,7 +1,7 @@
 // Independent control-plane proof. This is not an operations business oracle.
 import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
-import { runGit } from '../../dist/utils/git-spawn.js';
+import { runGit } from '../../packages/foundation/dist/utils/git-spawn.js';
 
 const at = process.argv.indexOf('--case');
 const caseName = at < 0 ? 'telemetry' : process.argv[at + 1];

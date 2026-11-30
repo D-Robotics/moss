@@ -12,8 +12,8 @@ import type {
   DeviceTarget,
   DeviceWriteFileOptions,
 } from '@rdk-moss/contracts/device.js';
-import { ErrorCode, MossError } from '../errors.js';
-import { uiText } from '../utils/ui-language.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
+import { uiText } from '@rdk-moss/foundation/utils/ui-language.js';
 import { classifyDeviceConnectError, formatDeviceConnectError } from './device-connect-error.js';
 import {
   buildRosSourceCommand,

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 
-import { runProcessSync } from '../../utils/run-process.js';
+import { runProcessSync } from '@rdk-moss/foundation/utils/run-process.js';
 import { isTuiZh } from './copy.js';
 
 /**

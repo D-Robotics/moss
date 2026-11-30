@@ -11,7 +11,7 @@
  * Returns `null` when stdin is not a TTY: a question the user cannot see must
  * not block, so the caller lets the tool decline and the agent continue.
  */
-import { ErrorCode, MossError } from '../errors.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 
 export interface ReadStdinLineOptions {
   stdin?: NodeJS.ReadStream;

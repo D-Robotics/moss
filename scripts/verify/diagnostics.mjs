@@ -236,7 +236,9 @@ await check('the result is compact text with a summary line first', async () => 
 
 // ── 9. Python: pytest failures are normalized, auto-detected when no Node config ──
 
-const procLib = await import(pathToFileURL(path.join(root, 'dist/utils/run-process.js')).href);
+const procLib = await import(
+  pathToFileURL(path.join(root, 'packages/foundation/dist/utils/run-process.js')).href
+);
 const pytestAvailable = (() => {
   try {
     return procLib.runProcessSync('python3', ['-m', 'pytest', '--version']).status === 0;

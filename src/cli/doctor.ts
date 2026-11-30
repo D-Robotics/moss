@@ -14,8 +14,8 @@ import type { ResolvedCliConfig } from './config.js';
 import { deriveMaxOutputTokens } from './agent-runtime.js';
 import { humanTokens } from './session-format.js';
 import { MIN_NODE_MAJOR, MIN_NODE_MINOR, nodeVersionProblem } from './node-version-check.js';
-import { errorMessage } from '../errors.js';
-import { uiText } from '../utils/ui-language.js';
+import { errorMessage } from '@rdk-moss/foundation/errors.js';
+import { uiText } from '@rdk-moss/foundation/utils/ui-language.js';
 import {
   getRecentFailoverEvents,
   parseFallbackProvidersEnv,

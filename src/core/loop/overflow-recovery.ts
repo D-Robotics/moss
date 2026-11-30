@@ -9,7 +9,7 @@ import {
 import { microcompact } from '../../context/microcompact.js';
 import { estimateMessagesChars, estimateMessagesTokens } from '../../context/tokens.js';
 import { describeError } from '../../provider/errors.js';
-import { getRootLogger } from '../../logger.js';
+import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { runWithCompactionPrepareTimeout } from './compaction-timeout.js';
 import type { AgentLoopLlmUsage } from './agent-loop-types.js';
 

@@ -10,7 +10,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { ErrorCode, MossError } from '../errors.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 import {
   parsePermissionRuleSpec,
   type PermissionLevel,

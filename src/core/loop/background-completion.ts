@@ -13,7 +13,7 @@ import {
   subscribeBackgroundLifecycle,
   type BackgroundProcSnapshot,
 } from '../tools/background-process-registry.js';
-import { redactEgress } from '../../safety/tool-output-redact.js';
+import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import { isNudgeDisabled } from './nudges/disable.js';
 import {
   backgroundCompletionPending,

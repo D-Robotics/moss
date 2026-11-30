@@ -1,5 +1,5 @@
 import { hashHarnessAdapter } from '../agent/harness-adapter.js';
-import { containsSecrets } from '../../safety/secret-sanitizer.js';
+import { containsSecrets } from '@rdk-moss/foundation/safety/secret-sanitizer.js';
 import {
   sharedDigest,
   sharedId,

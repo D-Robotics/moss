@@ -46,7 +46,7 @@ import {
 } from './task-list.js';
 import type { GoalRunFailure } from './task-list.js';
 import { persistedAcceptanceCommand } from '../core/task/acceptance-authority.js';
-import { errorMessage } from '../errors.js';
+import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import { resolveDefaultDeviceTarget } from '../device/device-target.js';
 import { isResumableTaskPhase, latestTaskFailureDetail } from '@rdk-moss/contracts/task-runtime.js';
 import type {
@@ -580,7 +580,7 @@ export async function buildCapabilityLayerForGoal(
     // Discovery stays best-effort (a broken layer must not break the task), but
     // degrading to "no capabilities" silently would also hide real bugs.
     try {
-      const { getRootLogger } = await import('../logger.js');
+      const { getRootLogger } = await import('@rdk-moss/foundation/logger.js');
       getRootLogger()
         .child('task:capability')
         .warn('capability discovery failed; continuing without it', {

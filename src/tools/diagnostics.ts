@@ -17,7 +17,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { runProcess, ProcessError } from '../utils/run-process.js';
+import { runProcess, ProcessError } from '@rdk-moss/foundation/utils/run-process.js';
 import type { Tool, ToolContext } from '../core/tools/tool-types.js';
 
 export interface DiagnosticsInput {

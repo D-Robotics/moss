@@ -4,7 +4,7 @@
  * empty result so `moss doctor` still prints.
  */
 import path from 'node:path';
-import { uiText } from '../utils/ui-language.js';
+import { uiText } from '@rdk-moss/foundation/utils/ui-language.js';
 
 /** Enough of `node:fs` for the PATH walk. Tests pass a fake. */
 export interface MossBinaryPathFs {

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { errorMessage } from '../errors.js';
+import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import type { ConfigFile } from './config.js';
 import { CliConfigFileError } from './config-errors.js';
 

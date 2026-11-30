@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { getMossWorkspacePaths } from '../../utils/workspace-paths.js';
+import { getMossWorkspacePaths } from '@rdk-moss/foundation/utils/workspace-paths.js';
 
 /** A description of the violation, or `undefined` when the frame fits. */
 export function frameViolation(

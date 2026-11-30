@@ -4,7 +4,7 @@ import {
   isMossError,
   mossErrorToOutcome,
   type MossErrorOutcome,
-} from '../../errors.js';
+} from '@rdk-moss/foundation/errors.js';
 import {
   classifyLlmError,
   LlmRetriesExhaustedError,

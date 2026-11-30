@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { defaultMaxTurnsForScope } from '../core/subagent/subagent-defaults.js';
-import { errorMessage } from '../errors.js';
+import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import {
   listSubagentTranscripts,
   loadSubagentTranscript,

@@ -3,7 +3,7 @@
  * Off unless MOSS_RDK_DOCS_PIN_CHECK is set, so startup and `npm run verify`
  * never contact the registry.
  */
-import { ProcessError, runProcess } from '../utils/run-process.js';
+import { ProcessError, runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import {
   DEFAULT_RDK_DOCS_MCP_PACKAGE,
   rdkDocsPinDrift,

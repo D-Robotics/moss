@@ -6,7 +6,7 @@
  * be requested with `@rule:<name>`. The list shows the activation class, scope,
  * globs and size so an 8 KB rule is not a surprise.
  */
-import { uiText } from '../utils/ui-language.js';
+import { uiText } from '@rdk-moss/foundation/utils/ui-language.js';
 import {
   loadInstructionRules,
   ruleActivation,

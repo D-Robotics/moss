@@ -1,4 +1,4 @@
-import { ErrorCode, MossError } from '../../errors.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 
 /** Stable domain identity plus the ordinary Moss error boundary. */
 export class RsiError extends MossError {

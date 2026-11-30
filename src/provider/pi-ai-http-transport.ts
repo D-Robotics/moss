@@ -21,7 +21,12 @@ import { buildApiV1Url } from './api-v1-url.js';
 import { providerRejectsImageInput } from './image-capability.js';
 import { fetchWithConnectionContext } from './connection-error.js';
 import { providerStopSignal } from './output-limit.js';
-import { ErrorCode, errorMessage, MossError, safeProviderErrorIdentity } from '../errors.js';
+import {
+  ErrorCode,
+  errorMessage,
+  MossError,
+  safeProviderErrorIdentity,
+} from '@rdk-moss/foundation/errors.js';
 
 /**
  * Gateway `model` ids are copied into tool results, the terminal, and session

@@ -17,9 +17,11 @@ import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const sandboxModule = await import(
-  pathToFileURL(path.join(root, 'dist/safety/os-sandbox.js')).href
+  pathToFileURL(path.join(root, 'packages/foundation/dist/safety/os-sandbox.js')).href
 );
-const procModule = await import(pathToFileURL(path.join(root, 'dist/utils/run-process.js')).href);
+const procModule = await import(
+  pathToFileURL(path.join(root, 'packages/foundation/dist/utils/run-process.js')).href
+);
 const builtin = await import(pathToFileURL(path.join(root, 'dist/tools/builtin.js')).href);
 const configModule = await import(pathToFileURL(path.join(root, 'dist/cli/config.js')).href);
 const configCommands = await import(

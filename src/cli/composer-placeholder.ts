@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadDeviceRegistry } from '../device/device-registry-file.js';
-import { dotenvOriginOf } from '../utils/startup-env.js';
+import { dotenvOriginOf } from '@rdk-moss/foundation/utils/startup-env.js';
 
 export const BOARD_COMPOSER_PLACEHOLDER = 'Try "stream the camera at 30 fps and verify it"';
 export const CODE_COMPOSER_PLACEHOLDER = 'Try "fix the failing test and explain the change"';

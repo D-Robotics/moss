@@ -1,14 +1,14 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Tool, ToolContext } from '../core/tools/tool-types.js';
-import { ErrorCode, wrapAsMoss } from '../errors.js';
-import { atomicWriteBytes } from '../utils/atomic-write.js';
+import { ErrorCode, wrapAsMoss } from '@rdk-moss/foundation/errors.js';
+import { atomicWriteBytes } from '@rdk-moss/foundation/utils/atomic-write.js';
 import {
   decodeTextBytes,
   encodeTextBytes,
   hasUtf16Bom,
   type TextEncoding,
-} from '../utils/text-encoding.js';
+} from '@rdk-moss/foundation/utils/text-encoding.js';
 import {
   globalToolStateManager,
   findSimilarFileName,
@@ -23,8 +23,8 @@ import {
   presentToolOutput,
   redactedPlaceholderEditError,
   redactedPlaceholderWriteError,
-} from '../safety/tool-output-redact.js';
-import { isMossCredentialPath, resolveReadPath } from '../safety/read-scope.js';
+} from '@rdk-moss/foundation/safety/tool-output-redact.js';
+import { isMossCredentialPath, resolveReadPath } from '@rdk-moss/foundation/safety/read-scope.js';
 
 /**
  * Lines of a text file where a trailing newline ends the last line instead of

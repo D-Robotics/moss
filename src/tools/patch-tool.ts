@@ -1,11 +1,15 @@
 import fs from 'node:fs/promises';
 import { TextDecoder } from 'node:util';
 import type { Tool } from '../core/tools/tool-types.js';
-import { applyUpdateHunk, extractAddContent, parsePatch } from '../utils/apply-patch-core.js';
-import { atomicWriteFile } from '../utils/atomic-write.js';
-import { errorMessage } from '../errors.js';
+import {
+  applyUpdateHunk,
+  extractAddContent,
+  parsePatch,
+} from '@rdk-moss/foundation/utils/apply-patch-core.js';
+import { atomicWriteFile } from '@rdk-moss/foundation/utils/atomic-write.js';
+import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import { globalToolStateManager, safePath } from './tool-helpers.js';
-import { redactedPlaceholderPatchLineError } from '../safety/tool-output-redact.js';
+import { redactedPlaceholderPatchLineError } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 
 export interface PatchFileState {
   path: string;

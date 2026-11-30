@@ -61,14 +61,14 @@ const wantsVersion = flagScope.some((arg) => arg === '--version' || arg === '-v'
 const wantsHelp = flagScope.some((arg) => arg === '--help' || arg === '-h');
 if (wantsVersion && !wantsHelp) {
   const { formatVersionLine, getPackageVersion, readBuildStamp } =
-    await import('./utils/package-info.js');
+    await import('@rdk-moss/foundation/utils/package-info.js');
   const { createColors, isColorEnabled } = await import('./cli/color-level.js');
   const c = createColors(isColorEnabled(process.argv));
   // Same rendering as displayVersion(): bold "moss", cyan version + stamp.
   const rest = formatVersionLine(getPackageVersion(), readBuildStamp()).slice('moss '.length);
   process.stdout.write(`${c.bold('moss')} ${c.cyan(rest)}\n`);
 } else {
-  const { installSafeProcessCwd } = await import('./utils/safe-cwd.js');
+  const { installSafeProcessCwd } = await import('@rdk-moss/foundation/utils/safe-cwd.js');
   installSafeProcessCwd();
   await import('./cli-main.js');
 }

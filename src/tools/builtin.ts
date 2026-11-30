@@ -1,17 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { ProcessError } from '../utils/run-process.js';
+import { ProcessError } from '@rdk-moss/foundation/utils/run-process.js';
 import { createLocalExecutionAdapter, formatCommandResult } from './execution-adapter.js';
 import {
   hostShellChildEnv,
   resolveHostShell,
   takeCmdFallbackToolNote,
-} from '../utils/host-shell.js';
-import { windowsMissingCommand } from '../utils/windows-missing-command.js';
+} from '@rdk-moss/foundation/utils/host-shell.js';
+import { windowsMissingCommand } from '@rdk-moss/foundation/utils/windows-missing-command.js';
 import type { Tool } from '../core/tools/tool-types.js';
-import { isCommandDangerous } from '../safety/channel-safety.js';
-import { assertShellWritesWithinRoots } from '../safety/shell-write-sandbox.js';
-import { buildOsSandboxPlan, type SandboxPlan } from '../safety/os-sandbox.js';
+import { isCommandDangerous } from '@rdk-moss/foundation/safety/channel-safety.js';
+import { assertShellWritesWithinRoots } from '@rdk-moss/foundation/safety/shell-write-sandbox.js';
+import { buildOsSandboxPlan, type SandboxPlan } from '@rdk-moss/foundation/safety/os-sandbox.js';
 import {
   createSubagentTool,
   fanOutSubagentsTool,
@@ -48,15 +48,15 @@ import {
   extractShellMutationPaths,
   shellCommandHasWriteAction,
 } from '../context/stale-read-invalidate.js';
-import { deviceEnvFootnote } from '../utils/safe-child-env.js';
-import { createRedactingChunkWriter } from '../safety/tool-output-redact.js';
+import { deviceEnvFootnote } from '@rdk-moss/foundation/utils/safe-child-env.js';
+import { createRedactingChunkWriter } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import {
   filesWithIncreasedPlaceholderCount,
   formatRedactedWritebackWarning,
   includeProtectedPathsInMutationSnap,
   redactedShellWriteRefusal,
   snapshotMutationFiles,
-} from '../safety/redacted-writeback.js';
+} from '@rdk-moss/foundation/safety/redacted-writeback.js';
 import {
   diffProtectedPathSnapshots,
   filterExpectedGitMetadataChanges,
@@ -67,8 +67,8 @@ import {
   disposeProtectedPathSnapshot,
   PROTECTED_PATHS_UNVERIFIED,
   type ProtectedPathChange,
-} from '../safety/protected-path-snapshot.js';
-import { isProtectedPathApproved } from '../safety/protected-path-approvals.js';
+} from '@rdk-moss/foundation/safety/protected-path-snapshot.js';
+import { isProtectedPathApproved } from '@rdk-moss/foundation/safety/protected-path-approvals.js';
 
 // Re-export tools from extracted modules for backward compatibility.
 export {

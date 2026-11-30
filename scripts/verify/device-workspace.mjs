@@ -222,7 +222,7 @@ assert.match(
   /two levels deep/
 );
 // A sync into a boot/system path is the destructive tier, a project dir is not.
-const { classifyDeviceOperation } = await load('dist/safety/device-risk.js');
+const { classifyDeviceOperation } = await load('packages/foundation/dist/safety/device-risk.js');
 const tierOf = (remotePath) =>
   classifyDeviceOperation({
     toolName: 'device_sync',

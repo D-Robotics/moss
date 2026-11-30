@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { sanitizeSecrets } from '../../safety/index.js';
+import { sanitizeSecrets } from '@rdk-moss/foundation/safety/index.js';
 import type { LLMProvider, LLMResponse } from '../llm/llm-provider.js';
 import type { RsiCase, RsiLearningBudget } from './types.js';
 import type { RsiLearningProvider } from './engine.js';

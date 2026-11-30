@@ -29,12 +29,12 @@ import {
   ensureKeepAliveDispatcherInstalled,
   hasProxyConfigured,
 } from '../provider/keep-alive-dispatcher.js';
-import { resolveHostShell } from '../utils/host-shell.js';
+import { resolveHostShell } from '@rdk-moss/foundation/utils/host-shell.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { configureWindowsUtf8Console } from '../utils/run-process.js';
-import { errorMessage } from '../errors.js';
-import { noteKnownSecret } from '../safety/known-secrets.js';
+import { configureWindowsUtf8Console } from '@rdk-moss/foundation/utils/run-process.js';
+import { errorMessage } from '@rdk-moss/foundation/errors.js';
+import { noteKnownSecret } from '@rdk-moss/foundation/safety/known-secrets.js';
 import { buildResumeReplay } from './resume-replay.js';
 import { countRememberedFacts } from './remember-command.js';
 import { exitCodeForError, ExitCode } from './exit-codes.js';
@@ -123,7 +123,7 @@ import { JsonlSessionStore } from '../core/session/jsonl-session-store.js';
 import { VersionedSessionStore } from '../core/session/versioned-session-store.js';
 import { resolveContextEngine, taskIntentRequested } from '../core/session/context-engine.js';
 import { registerFileBasedTools } from '../tools/file-based-tools.js';
-import { sanitizeSecrets } from '../safety/secret-sanitizer.js';
+import { sanitizeSecrets } from '@rdk-moss/foundation/safety/secret-sanitizer.js';
 import {
   effectiveMcpConfigs,
   formatMcpStartupLine,

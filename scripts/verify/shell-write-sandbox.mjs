@@ -17,7 +17,7 @@ import { pathToFileURL } from 'node:url';
 const root = path.resolve(import.meta.dirname, '../..');
 const load = (relative) => import(pathToFileURL(path.join(root, relative)).href);
 const { findShellWriteEscape, assertShellWritesWithinRoots } = await load(
-  'dist/safety/shell-write-sandbox.js'
+  'packages/foundation/dist/safety/shell-write-sandbox.js'
 );
 
 let checks = 0;

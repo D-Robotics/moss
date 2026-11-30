@@ -12,7 +12,7 @@ import {
   pythonTestLayout,
   pytestCommand,
   unittestDiscoverArgs,
-} from '../../utils/python-test-layout.js';
+} from '@rdk-moss/foundation/utils/python-test-layout.js';
 import { isZhLocale } from '../cli-locale.js';
 import { quoteCommandArg } from '../task-run.js';
 

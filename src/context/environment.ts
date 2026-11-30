@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
-import { runGit } from '../utils/git-spawn.js';
-import { formatDeviceEnvReport } from '../utils/safe-child-env.js';
+import { runGit } from '@rdk-moss/foundation/utils/git-spawn.js';
+import { formatDeviceEnvReport } from '@rdk-moss/foundation/utils/safe-child-env.js';
 
 const GIT_TIMEOUT_MS = 3000;
 const MAX_TREE_ENTRIES = 40;

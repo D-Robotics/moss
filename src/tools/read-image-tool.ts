@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Tool, ToolContext, StructuredToolResult } from '../core/tools/tool-types.js';
 import type { ToolContentBlock } from '@rdk-moss/contracts/messages.js';
-import { resolveReadPath } from '../safety/read-scope.js';
+import { resolveReadPath } from '@rdk-moss/foundation/safety/read-scope.js';
 import { providerRejectsImageInput } from '../provider/image-capability.js';
 
 /**

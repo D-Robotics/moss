@@ -14,8 +14,10 @@
     "baseUrl": ".",
     "paths": {
       "@rdk-moss/contracts": ["packages/contracts/src/index.ts"],
+      "@rdk-moss/contracts/*": ["packages/contracts/src/*"],
       "@rdk-moss/contracts/*.js": ["packages/contracts/src/*.ts"],
-      "@rdk-moss/contracts/*": ["packages/contracts/src/*"]
+      "@rdk-moss/foundation/*": ["packages/foundation/src/*"],
+      "@rdk-moss/foundation/*.js": ["packages/foundation/src/*.ts"]
     }
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "packages/*/src/**/*.ts"]

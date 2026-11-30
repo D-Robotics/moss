@@ -3,7 +3,7 @@ import type {
   ContextSummaryEntry,
 } from '@rdk-moss/contracts/versioned-context.js';
 import { estimateTokensForText } from '../../context/tokens.js';
-import { ErrorCode, MossError } from '../../errors.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 
 const MAX_EVIDENCE_TOKENS = 9_000;
 const MAX_SUMMARY_ENTRIES = 64;

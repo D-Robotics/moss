@@ -1,7 +1,7 @@
 import { isOutputLimitStopReason } from '../../provider/output-limit.js';
 import type { Model } from '../../provider/pi-ai-types.js';
-import { redactEgress } from '../../safety/tool-output-redact.js';
-import { createAssistantTextRedactor } from '../../safety/redact-stream.js';
+import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
+import { createAssistantTextRedactor } from '@rdk-moss/foundation/safety/redact-stream.js';
 import type { MiniAgentEvent, MiniAgentResult } from '../subagent/agent-events.js';
 import type { ChatResult, MossAgentConfig, MossAgentEvent } from './moss-agent-types.js';
 import type { ToolCall, ToolResult } from '../tools/tool-types.js';

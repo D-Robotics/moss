@@ -22,7 +22,7 @@ import type {
 } from './llm-provider.js';
 import { describeError } from '../../provider/errors.js';
 import { isOutputLimitStopReason } from '../../provider/output-limit.js';
-import { isMossError, mossErrorToOutcome } from '../../errors.js';
+import { isMossError, mossErrorToOutcome } from '@rdk-moss/foundation/errors.js';
 import { createAssistantMessageEventStream } from '../../provider/event-stream.js';
 import {
   createInlineThinkingRouter,

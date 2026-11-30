@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { distResolve } from './lib/dist-resolve.mjs';
 const root = process.env.MOSS_VERIFY_DIST_ROOT ?? path.resolve('dist');
-const load = (file) => import(pathToFileURL(path.join(root, file)).href);
+const repoRoot = path.resolve(path.dirname(root));
+const load = (file) => import(pathToFileURL(distResolve(repoRoot, file)).href);
 const { PiAiLLMProvider } = await load('provider/pi-ai-adapter.js');
 const { mossErrorToOutcome, mossErrorFromOutcome } = await load('errors.js');
 const { classifyProviderError } = await load('provider/error-classify.js');

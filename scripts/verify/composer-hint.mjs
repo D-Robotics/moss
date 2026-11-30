@@ -12,9 +12,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { distResolve } from './lib/dist-resolve.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const load = (relative) => import(pathToFileURL(path.join(root, 'dist', relative)).href);
+const load = (relative) => import(pathToFileURL(distResolve(root, relative)).href);
 const composer = await load('cli/composer-placeholder.js');
 const startup = await load('utils/startup-env.js');
 

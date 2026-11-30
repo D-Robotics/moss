@@ -15,7 +15,7 @@ import {
   estimateMessagesChars,
 } from '../../context/tokens.js';
 import { pruneContextMessages } from '../../context/pruning.js';
-import { getRootLogger } from '../../logger.js';
+import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { runPerTurnContextManagement } from './per-turn-context-management.js';
 import {
   isSmallContextWindow,

@@ -13,8 +13,8 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { ensureMossRuntimeGitignore } from '../utils/workspace-paths.js';
-import { presentToolOutput } from '../safety/tool-output-redact.js';
+import { ensureMossRuntimeGitignore } from '@rdk-moss/foundation/utils/workspace-paths.js';
+import { presentToolOutput } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import { truncateToolOutput } from './tool-output-truncate.js';
 
 /** Refuse to write a spill larger than this; the note then has no recovery path. */

@@ -28,6 +28,50 @@ function hasSource(srcDir, rel) {
   return SRC_EXTENSIONS.some((ext) => fs.existsSync(path.join(srcDir, `${base}${ext}`)));
 }
 
+/**
+ * Workspace packages build in dependency order: a package's tsconfig resolves
+ * its internal dependencies through their built declarations, so contracts
+ * must emit before foundation, and so on.
+ */
+function orderPackageProjects(root, packagesDir) {
+  if (!fs.existsSync(packagesDir)) return [];
+  const manifests = new Map();
+  for (const entry of fs.readdirSync(packagesDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const dir = path.join(packagesDir, entry.name);
+    const manifestPath = path.join(dir, 'package.json');
+    if (!fs.existsSync(manifestPath)) continue;
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    if (typeof manifest.name !== 'string') continue;
+    manifests.set(manifest.name, {
+      dir,
+      project: path.join('packages', entry.name, 'tsconfig.json'),
+      deps: Object.keys(manifest.dependencies ?? {}),
+    });
+  }
+  const byName = new Map([...manifests].map(([name, value]) => [name, value]));
+  const ordered = [];
+  const state = new Map();
+  const visit = (name) => {
+    const current = state.get(name);
+    if (current === 'done') return;
+    if (current === 'visiting') throw new Error(`workspace package dependency cycle at ${name}`);
+    state.set(name, 'visiting');
+    const entry = byName.get(name);
+    if (!entry) throw new Error(`unknown workspace package dependency: ${name}`);
+    for (const dep of entry.deps) {
+      if (!byName.has(dep) && /^@rdk-moss\//.test(dep)) visit(dep);
+    }
+    state.set(name, 'done');
+    ordered.push(entry);
+  };
+  for (const name of [...byName.keys()].sort()) {
+    if (!fs.existsSync(path.join(root, byName.get(name).project))) continue;
+    visit(name);
+  }
+  return ordered.map((entry) => entry.project);
+}
+
 function sweepStaleOutputs(distDir, srcDir) {
   if (!fs.existsSync(distDir)) return;
   const stack = [distDir];
@@ -63,13 +107,7 @@ export const stage = {
     }
 
     const packagesDir = path.join(root, 'packages');
-    const packageProjects = fs.existsSync(packagesDir)
-      ? fs
-          .readdirSync(packagesDir, { withFileTypes: true })
-          .filter((entry) => entry.isDirectory())
-          .map((entry) => path.join('packages', entry.name, 'tsconfig.json'))
-          .filter((project) => fs.existsSync(path.join(root, project)))
-      : [];
+    const packageProjects = orderPackageProjects(root, packagesDir);
 
     if (context.clean) {
       // A clean build must also drop the incremental state: otherwise tsc

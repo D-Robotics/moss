@@ -7,8 +7,8 @@ import type {
   RuntimeJudgeConfig,
 } from '../core/agent/runtime-judge-types.js';
 import type { MossAgentConfig, UserIntentDecision } from '../core/index.js';
-import { getRootLogger } from '../logger.js';
-import { redactEgress } from '../safety/tool-output-redact.js';
+import { getRootLogger } from '@rdk-moss/foundation/logger.js';
+import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 
 const intentCriteria = {
   new_task: 'Requests action on a new objective independent of the ongoing task.',

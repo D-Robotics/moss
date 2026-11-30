@@ -3,8 +3,8 @@
  * command whose stdout replaces the line (Claude Code `statusLine`).
  * The command is bounded by a timeout and any failure falls back to the fields.
  */
-import { ProcessError, runProcess } from '../utils/run-process.js';
-import { safeChildEnv } from '../utils/safe-child-env.js';
+import { ProcessError, runProcess } from '@rdk-moss/foundation/utils/run-process.js';
+import { safeChildEnv } from '@rdk-moss/foundation/utils/safe-child-env.js';
 import { formatCompactTokenCount } from './usage-display.js';
 
 export const STATUS_LINE_FIELDS = [

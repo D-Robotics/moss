@@ -8,7 +8,7 @@ import {
 } from './tui/prompt-history.js';
 import type { MossAgent, MossAgentEvent } from '../core/index.js';
 import { getCliInteractionMode, setCliApprovalAsker } from './approval.js';
-import { noteKnownSecret } from '../safety/known-secrets.js';
+import { noteKnownSecret } from '@rdk-moss/foundation/safety/known-secrets.js';
 import { wrapApprovalAsker } from './permission-request.js';
 import { handleCompactCommand } from './compact-command.js';
 import {
@@ -71,11 +71,11 @@ import {
 } from './onboarding.js';
 import { createCliSessionKey, selectSessionForResume } from './session.js';
 import { compactPath, label, ui } from './ui.js';
-import { runWorkingTreeDiff } from '../utils/git-spawn.js';
+import { runWorkingTreeDiff } from '@rdk-moss/foundation/utils/git-spawn.js';
 import { formatLocalCommandOutput } from './tui-utils.js';
 import { FileCheckpointStore, checkpointTargetPaths } from './file-checkpoint.js';
 import type { RewindResult } from './file-checkpoint.js';
-import { errorMessage } from '../errors.js';
+import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import { interruptNoticeLine, isUserAbortErrorText, tui } from './tui/copy.js';
 import { renderPausedGoalLines, type PausedGoalCandidate } from './goal-pause.js';
 

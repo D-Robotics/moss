@@ -1,15 +1,15 @@
 {
   "note": "Ratchet only. Lower a number in the same commit that earns it; never raise one to pass a change.",
-  "srcFiles": 564,
-  "totalLines": 166439,
-  "importEdges": 2292,
+  "srcFiles": 499,
+  "totalLines": 148704,
+  "importEdges": 1868,
   "largestFileLines": 5209,
   "largestFilePath": "src/cli/tui/app.ts",
-  "filesOverLarge": 52,
+  "filesOverLarge": 47,
   "shimFiles": 3,
   "deadModules": 0,
   "loopFiles": 33,
-  "loopLines": 8057,
-  "loopAreaDeps": 16,
+  "loopLines": 7340,
+  "loopAreaDeps": 13,
   "loopForbiddenDeps": 0
 }

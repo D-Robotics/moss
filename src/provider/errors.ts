@@ -1,4 +1,4 @@
-import { isMossError } from '../errors.js';
+import { isMossError } from '@rdk-moss/foundation/errors.js';
 import { isOverflowMessage } from './overflow-patterns.js';
 
 export type FailoverReason =

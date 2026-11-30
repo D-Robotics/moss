@@ -5,9 +5,10 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { distResolve } from './lib/dist-resolve.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const load = (relative) => import(pathToFileURL(path.join(root, 'dist', relative)).href);
+const load = (relative) => import(pathToFileURL(distResolve(root, relative)).href);
 await load('safety/tool-output-redact.js');
 const { executeOneToolCall } = await load('core/tools/execute-tool-call.js');
 const { readTaskObservation } = await load('core/tools/task-observation.js');

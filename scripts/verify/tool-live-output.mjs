@@ -7,9 +7,9 @@ import { join } from 'node:path';
 import { executeOneToolCall } from '../../dist/core/tools/execute-tool-call.js';
 import { createMossAgentLoopEventAdapter } from '../../dist/core/agent/moss-agent-loop-adapter.js';
 import { execTool } from '../../dist/tools/builtin.js';
-import { noteKnownSecret } from '../../dist/safety/known-secrets.js';
+import { noteKnownSecret } from '../../packages/foundation/dist/safety/known-secrets.js';
 import { suspendToolCall } from '../../dist/core/tools/tool-suspension.js';
-import { resolveHostShell } from '../../dist/utils/host-shell.js';
+import { resolveHostShell } from '../../packages/foundation/dist/utils/host-shell.js';
 
 const workspace = await mkdtemp(join(tmpdir(), 'moss-tool-live-'));
 const controller = new AbortController();

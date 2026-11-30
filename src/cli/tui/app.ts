@@ -34,7 +34,7 @@ import {
   formatDeploymentLine,
   isGoalResumeCandidate,
 } from '../../core/task-runtime/runtime.js';
-import { errorMessage } from '../../errors.js';
+import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import {
   applyAgentEvent,
   flushProse,
@@ -64,7 +64,7 @@ import {
   subscribeBackgroundLifecycle,
 } from '../../core/tools/background-process-registry.js';
 import { formatBackgroundCompletionFlash } from '../background-completion-ui.js';
-import { redactEgress } from '../../safety/tool-output-redact.js';
+import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import { installNonTtyOutputDimensions } from './output-dimensions.js';
 import { formatMcpStatusLine } from '../rdk-docs-mcp.js';
 import { createSessionUsageAccumulator } from '../session-usage.js';
@@ -167,7 +167,7 @@ import {
   type FirstRunView,
 } from '../first-run.js';
 import { formatLocalCommandOutput, runLocalShellCommand } from '../repl-process.js';
-import { runWorkingTreeDiff } from '../../utils/git-spawn.js';
+import { runWorkingTreeDiff } from '@rdk-moss/foundation/utils/git-spawn.js';
 import {
   setCliApprovalViewAsker,
   type CliApprovalAnswer,
@@ -299,7 +299,7 @@ import {
   type HistoryCursor,
 } from './prompt-history.js';
 import { selectionText, type SelectionPoint } from './selection.js';
-import { spawnProcess } from '../../utils/run-process.js';
+import { spawnProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import { filterHistory, renderHistoryRule, renderHistorySearch } from './history-search.js';
 import {
   findMatches,
@@ -320,7 +320,7 @@ import {
 import { renderPermissionsPanel, type PermissionPanelRule } from './permissions-panel.js';
 import { buildResumeReplay } from '../resume-replay.js';
 import { getPackageVersion } from '../package-info.js';
-import { getMossWorkspacePaths } from '../../utils/workspace-paths.js';
+import { getMossWorkspacePaths } from '@rdk-moss/foundation/utils/workspace-paths.js';
 
 import {
   INTERACTION_MODE_CYCLE,

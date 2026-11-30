@@ -16,8 +16,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { READ_IMAGE_MAX_BYTES, detectImageMimeType } from '../tools/read-image-tool.js';
-import { runProcess } from '../utils/run-process.js';
-import { ensureMossRuntimeGitignore } from '../utils/workspace-paths.js';
+import { runProcess } from '@rdk-moss/foundation/utils/run-process.js';
+import { ensureMossRuntimeGitignore } from '@rdk-moss/foundation/utils/workspace-paths.js';
 
 const CLIPBOARD_TIMEOUT_MS = 4_000;
 

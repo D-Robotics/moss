@@ -1,6 +1,6 @@
 import type { Message } from '../session/session-jsonl.js';
-import { getRootLogger } from '../../logger.js';
-import { errorMessage } from '../../errors.js';
+import { getRootLogger } from '@rdk-moss/foundation/logger.js';
+import { errorMessage } from '@rdk-moss/foundation/errors.js';
 
 const log = getRootLogger().child('agent:compact-hooks');
 const COMPACTION_CHECKPOINT_SECTIONS = [

@@ -10,7 +10,7 @@ import {
   isOfficialPresetBaseUrl,
   type CliProviderPreset,
 } from '../provider/provider-presets.js';
-import { envBeforeDotenv } from '../utils/startup-env.js';
+import { envBeforeDotenv } from '@rdk-moss/foundation/utils/startup-env.js';
 
 export interface DetectedCredential {
   id: string;

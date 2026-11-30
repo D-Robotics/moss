@@ -15,7 +15,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { ensureMossRuntimeGitignore } from '../../utils/workspace-paths.js';
+import { ensureMossRuntimeGitignore } from '@rdk-moss/foundation/utils/workspace-paths.js';
 import type { ReviewLedgerSummary } from '../loop/review-ledger.js';
 import { readJsonlFile } from './artifacts.js';
 

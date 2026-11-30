@@ -7,7 +7,7 @@ import {
   holdOpenSecretSuffix,
   redactEgress,
   visibleStreamPrefix,
-} from '../safety/tool-output-redact.js';
+} from '@rdk-moss/foundation/safety/tool-output-redact.js';
 
 const MODEL_HINT_LINE = 'Verify with tests instead of re-reading every file.';
 const TASK_PROGRESS_LINE = /^\[task [a-z]+\]/;

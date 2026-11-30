@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { ErrorCode, MossError } from '../../errors.js';
-import { spawnProcess, runProcessSync } from '../../utils/run-process.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
+import { spawnProcess, runProcessSync } from '@rdk-moss/foundation/utils/run-process.js';
 
 /** Exact optional upstream supported by integrations/hermit/worker.py. */
 export const HERMIT_WORKER_PIN = {

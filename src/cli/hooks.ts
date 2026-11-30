@@ -8,22 +8,26 @@ import {
   type SkillHookEvent,
 } from '../core/skills/skill-hooks.js';
 import { claudeToolInput, claudeToolName, hookMatcherMatches } from './claude-compat.js';
-import { redactEgress } from '../safety/tool-output-redact.js';
+import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import { CompactHookRegistry } from '../core/loop/compact-hooks.js';
-import { safeChildEnv } from '../utils/safe-child-env.js';
+import { safeChildEnv } from '@rdk-moss/foundation/utils/safe-child-env.js';
 import {
   extractRuleOperand,
   matchPermissionRule,
   parsePermissionRuleSpec,
   type PermissionRule,
 } from './permission-rules.js';
-import { errorMessage } from '../errors.js';
-import { DEFAULT_MAX_BUFFER, ProcessError, runProcess } from '../utils/run-process.js';
-import { resolveCommandHead } from '../utils/resolve-executable.js';
+import { errorMessage } from '@rdk-moss/foundation/errors.js';
+import {
+  DEFAULT_MAX_BUFFER,
+  ProcessError,
+  runProcess,
+} from '@rdk-moss/foundation/utils/run-process.js';
+import { resolveCommandHead } from '@rdk-moss/foundation/utils/resolve-executable.js';
 import { isZhLocale } from './cli-locale.js';
 import { hookEventZhName } from './hook-event-names.js';
 import type { MossHookEventId } from './hook-event-names.js';
-import { windowsMissingCommand } from '../utils/windows-missing-command.js';
+import { windowsMissingCommand } from '@rdk-moss/foundation/utils/windows-missing-command.js';
 import { hookAskHeadlessReason, type PreToolUseHookAsk } from './hook-ask.js';
 export type { PreToolUseHookAsk } from './hook-ask.js';
 

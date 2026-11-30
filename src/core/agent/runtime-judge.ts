@@ -1,14 +1,17 @@
 import path from 'node:path';
 import { truncateToolOutput } from '../../context/tool-output-truncate.js';
 import { spillToolOutput } from '../../context/tool-output-spill.js';
-import { getRootLogger } from '../../logger.js';
-import { fileToolProtectedTargets, PROTECTED_FILE_TOOLS } from '../../safety/protected-paths.js';
+import { getRootLogger } from '@rdk-moss/foundation/logger.js';
+import {
+  fileToolProtectedTargets,
+  PROTECTED_FILE_TOOLS,
+} from '@rdk-moss/foundation/safety/protected-paths.js';
 import {
   credentialPathFollowCandidates,
   isUnderPath,
   realpathOfNearestAncestor,
-} from '../../safety/read-scope.js';
-import { presentToolOutput } from '../../safety/tool-output-redact.js';
+} from '@rdk-moss/foundation/safety/read-scope.js';
+import { presentToolOutput } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import type { Tool } from '../tools/tool-types.js';
 import { abortable } from './abort.js';
 import type {

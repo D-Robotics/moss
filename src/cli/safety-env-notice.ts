@@ -3,7 +3,7 @@
  * `-p` and the REPL print them on stderr. The fullscreen TUI hides anything
  * written before the alternate screen, so that path goes to the transcript.
  */
-import { takeDotenvSafetyEnvNotices } from '../safety/dotenv-safety-env.js';
+import { takeDotenvSafetyEnvNotices } from '@rdk-moss/foundation/safety/dotenv-safety-env.js';
 import { isZhLocale } from './cli-locale.js';
 
 export function deliverDotenvSafetyEnvNotices(

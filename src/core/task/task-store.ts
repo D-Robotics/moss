@@ -11,9 +11,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { acquireTaskArtifactWriteLock } from '../session/session-write-lock.js';
 import path from 'node:path';
 
-import { MossError, ErrorCode } from '../../errors.js';
-import { getRootLogger } from '../../logger.js';
-import { isEffectiveUiZh, uiText } from '../../utils/ui-language.js';
+import { MossError, ErrorCode } from '@rdk-moss/foundation/errors.js';
+import { getRootLogger } from '@rdk-moss/foundation/logger.js';
+import { isEffectiveUiZh, uiText } from '@rdk-moss/foundation/utils/ui-language.js';
 import type { AcceptanceVerdict, TaskContract } from '@rdk-moss/contracts/task.js';
 import { latestAcceptanceVerdict } from '@rdk-moss/contracts/task.js';
 import {
@@ -41,7 +41,7 @@ import {
   listTaskRecords,
   readJsonlFile,
 } from '../task-runtime/artifacts.js';
-import { ensureMossRuntimeGitignore } from '../../utils/workspace-paths.js';
+import { ensureMossRuntimeGitignore } from '@rdk-moss/foundation/utils/workspace-paths.js';
 import { ensureDirectoryDurably } from '../session/jsonl-session-store.js';
 import { TaskExecutionSupersededError } from './task-execution-guard.js';
 

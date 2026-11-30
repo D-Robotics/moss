@@ -14,9 +14,9 @@ import {
   sessionMessageIdsForReplacement,
   sessionMessageParentsForReplacement,
 } from './session.js';
-import { WriteChain } from '../../utils/write-chain.js';
-import { ensureMossRuntimeGitignore } from '../../utils/workspace-paths.js';
-import { ErrorCode, MossError } from '../../errors.js';
+import { WriteChain } from '@rdk-moss/foundation/utils/write-chain.js';
+import { ensureMossRuntimeGitignore } from '@rdk-moss/foundation/utils/workspace-paths.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 import { acquireSessionWriteLock } from './session-write-lock.js';
 import { sessionTitleFromTexts } from './internal-transcript.js';
 import { redactJsonLine } from './redact-json-line.js';

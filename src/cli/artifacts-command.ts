@@ -16,7 +16,7 @@ import {
   listTaskStateSnapshots,
 } from '../core/task/task-store.js';
 import { runTasksCommand } from './tasks-commands.js';
-import { errorMessage } from '../errors.js';
+import { errorMessage } from '@rdk-moss/foundation/errors.js';
 
 import { ARTIFACT_KINDS } from './command-surface.js';
 

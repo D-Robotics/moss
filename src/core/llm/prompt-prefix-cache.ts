@@ -1,5 +1,5 @@
 import type { Message, ContentBlock } from '../session/session-jsonl.js';
-import { readEnvFlag } from '../../utils/env-compat.js';
+import { readEnvFlag } from '@rdk-moss/foundation/utils/env-compat.js';
 
 export interface PromptPrefixStabilityIssue {
   kind: 'shorter' | 'changed' | 'role_changed' | 'content_modified';

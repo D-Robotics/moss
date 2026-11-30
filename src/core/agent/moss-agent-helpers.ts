@@ -1,4 +1,4 @@
-import { MossError, ErrorCode } from '../../errors.js';
+import { MossError, ErrorCode } from '@rdk-moss/foundation/errors.js';
 import type { ChatOptions, InternalContentBlock, InternalMessage } from './moss-agent-types.js';
 
 export function buildUserMessageContent(

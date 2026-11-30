@@ -1,8 +1,8 @@
 import type { ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { spawnProcess } from '../../utils/run-process.js';
-import { ErrorCode, MossError } from '../../errors.js';
+import { spawnProcess } from '@rdk-moss/foundation/utils/run-process.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 import type {
   SuperagentAssessment,
   SuperagentWorkRequest,

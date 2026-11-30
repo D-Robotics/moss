@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, openSync, closeSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
-import { ensureMossRuntimeGitignore } from '../../utils/workspace-paths.js';
+import { ensureMossRuntimeGitignore } from '@rdk-moss/foundation/utils/workspace-paths.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { createRequire } from 'node:module';
 import type {
@@ -14,7 +14,7 @@ import type {
   ContextSourceMessage,
   VersionedContextSnapshot,
 } from '@rdk-moss/contracts/versioned-context.js';
-import { ErrorCode, MossError } from '../../errors.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 import type { LLMMessage } from '../llm/llm-provider.js';
 import { redactJsonLine } from './redact-json-line.js';
 import type {

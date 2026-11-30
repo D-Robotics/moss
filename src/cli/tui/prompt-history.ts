@@ -4,7 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { getMossWorkspacePaths } from '../../utils/workspace-paths.js';
+import { getMossWorkspacePaths } from '@rdk-moss/foundation/utils/workspace-paths.js';
 
 const MAX_ENTRIES = 500;
 

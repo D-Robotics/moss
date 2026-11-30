@@ -1,6 +1,6 @@
 import { hashHarnessAdapter } from '../agent/harness-adapter.js';
 import { createPublicKey } from 'node:crypto';
-import { containsSecrets } from '../../safety/secret-sanitizer.js';
+import { containsSecrets } from '@rdk-moss/foundation/safety/secret-sanitizer.js';
 import { RsiError } from './error.js';
 import type {
   RsiSharedConfiguration,

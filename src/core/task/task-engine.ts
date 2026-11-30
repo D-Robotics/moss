@@ -11,7 +11,7 @@ import {
   latestTaskFailureDetail,
   type TaskStateSnapshot,
 } from '@rdk-moss/contracts/task-runtime.js';
-import { ErrorCode, MossError } from '../../errors.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 import {
   appendTaskEvent,
   buildTaskTimeline,

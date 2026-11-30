@@ -12,10 +12,10 @@ import type { DeploymentRecord } from '@rdk-moss/contracts/deployment.js';
 import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
 import type { AcceptanceVerdict, TaskContract } from '@rdk-moss/contracts/task.js';
 import { listDeploymentRecords } from '../../device/deployment.js';
-import { getRootLogger } from '../../logger.js';
-import { redactEgress } from '../../safety/tool-output-redact.js';
-import { ensureMossRuntimeGitignore } from '../../utils/workspace-paths.js';
-import { ErrorCode, MossError } from '../../errors.js';
+import { getRootLogger } from '@rdk-moss/foundation/logger.js';
+import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
+import { ensureMossRuntimeGitignore } from '@rdk-moss/foundation/utils/workspace-paths.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 import { TaskExecutionSupersededError } from '../task/task-execution-guard.js';
 import {
   withTaskEventLock,

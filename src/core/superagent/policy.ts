@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { SuperagentConfig } from '@rdk-moss/contracts/superagent.js';
 import type { Policy } from './upstream/index.js';
-import { ErrorCode, MossError } from '../../errors.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 
 export function invalid(message: string): MossError {
   return new MossError({ code: ErrorCode.USER_INPUT_INVALID, message });

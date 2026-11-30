@@ -1,4 +1,4 @@
-import { ErrorCode, MossError } from '../../errors.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 
 export type RecordedAcceptanceVerdict = 'pass' | 'fail' | 'partial';
 

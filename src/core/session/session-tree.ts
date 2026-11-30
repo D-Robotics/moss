@@ -9,7 +9,7 @@
  *
  * This is a read model only: it never mutates the store or publishes a branch.
  */
-import { ErrorCode, MossError } from '../../errors.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 import type { SessionMessage, SessionStore } from './session.js';
 
 export interface SessionTreeNode {

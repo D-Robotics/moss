@@ -25,7 +25,7 @@ import {
   renderCliStatus,
   type CliRuntimeStatus,
 } from '../onboarding.js';
-import { MossError, errorMessage } from '../../errors.js';
+import { MossError, errorMessage } from '@rdk-moss/foundation/errors.js';
 import type { ContextUsageSnapshot } from '../usage-display.js';
 import {
   effectiveUiLanguage,

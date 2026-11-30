@@ -3,7 +3,7 @@
  * scrapers these return structured JSON and need no markup parsing.
  */
 
-import { MossError, ErrorCode } from '../../errors.js';
+import { MossError, ErrorCode } from '@rdk-moss/foundation/errors.js';
 import type { WebSearchBackend, WebSearchResult } from './types.js';
 import { coerceString, fetchWithTimeout, searchHttpStatusHint, stripTags } from './http.js';
 

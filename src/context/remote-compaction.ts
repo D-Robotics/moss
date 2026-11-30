@@ -1,6 +1,6 @@
 import type { Message } from '@rdk-moss/contracts/messages.js';
-import { MossError, ErrorCode } from '../errors.js';
-import { sanitizeSecrets } from '../safety/secret-sanitizer.js';
+import { MossError, ErrorCode } from '@rdk-moss/foundation/errors.js';
+import { sanitizeSecrets } from '@rdk-moss/foundation/safety/secret-sanitizer.js';
 
 export function resolveRemoteCompactUrls(endpoint: string): {
   compactUrl: string;

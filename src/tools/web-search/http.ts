@@ -4,7 +4,7 @@
  * Pure infrastructure — no backend or tool policy lives here.
  */
 
-import { MossError, ErrorCode, errorMessage } from '../../errors.js';
+import { MossError, ErrorCode, errorMessage } from '@rdk-moss/foundation/errors.js';
 import { ensureKeepAliveDispatcherInstalled } from '../../provider/keep-alive-dispatcher.js';
 
 /**

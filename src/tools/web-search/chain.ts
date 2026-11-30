@@ -4,8 +4,8 @@
  * window, and shared-latency-budget fan-out.
  */
 
-import { getRootLogger } from '../../logger.js';
-import { MossError, ErrorCode, errorMessage } from '../../errors.js';
+import { getRootLogger } from '@rdk-moss/foundation/logger.js';
+import { MossError, ErrorCode, errorMessage } from '@rdk-moss/foundation/errors.js';
 import type {
   WebSearchBackend,
   WebSearchBackendOptions,

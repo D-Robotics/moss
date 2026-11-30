@@ -7,8 +7,8 @@ import type {
   DeploymentStepLog,
 } from '@rdk-moss/contracts/deployment.js';
 import type { DeviceConnection } from '@rdk-moss/contracts/device.js';
-import { isCommandDangerous } from '../safety/channel-safety.js';
-import { ensureMossRuntimeGitignore } from '../utils/workspace-paths.js';
+import { isCommandDangerous } from '@rdk-moss/foundation/safety/channel-safety.js';
+import { ensureMossRuntimeGitignore } from '@rdk-moss/foundation/utils/workspace-paths.js';
 
 /**
  * Deployment lifecycle runner (robotics closed loop P0-5): one place that

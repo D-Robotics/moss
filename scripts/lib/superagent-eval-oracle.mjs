@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { spawnProcess } from '../../dist/utils/run-process.js';
-import { runGit } from '../../dist/utils/git-spawn.js';
+import { spawnProcess } from '../../packages/foundation/dist/utils/run-process.js';
+import { runGit } from '../../packages/foundation/dist/utils/git-spawn.js';
 
 export const CASES = ['telemetry', 'alerts', 'queue'];
 const sample = (seq, patch = {}) => ({

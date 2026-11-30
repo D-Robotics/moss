@@ -107,7 +107,7 @@ export default tseslint.config(
   // ---- 架构边界：依赖只能指向内层（见 docs/superpowers/plans/2026-09-28-moss-clean-architecture-cleanup.md §0.3）
   {
     name: 'moss/boundary-root',
-    files: ['src/errors.ts', 'src/logger.ts'],
+    files: ['packages/foundation/src/errors.ts', 'packages/foundation/src/logger.ts'],
     rules: {
       'no-restricted-imports': [
         'error',
@@ -134,7 +134,7 @@ export default tseslint.config(
   },
   {
     name: 'moss/boundary-utils-safety',
-    files: ['src/utils/**/*.ts', 'src/safety/**/*.ts'],
+    files: ['packages/foundation/src/utils/**/*.ts', 'packages/foundation/src/safety/**/*.ts'],
     rules: {
       'no-restricted-imports': [
         'error',
@@ -143,6 +143,23 @@ export default tseslint.config(
             {
               regex: '\\.\\./(safety|provider|context|core|tools|cli)/',
               message: 'utils/safety 是底层，不得依赖上层模块',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    name: 'moss/boundary-foundation-package',
+    files: ['packages/foundation/src/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^@rdk-moss/(?!contracts)',
+              message: 'foundation 包只依赖 @rdk-moss/contracts；其余包依赖必须走上层',
             },
           ],
         },

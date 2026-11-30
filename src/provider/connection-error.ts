@@ -3,7 +3,7 @@ import {
   hasProxyConfigured,
   scheduleKeepAliveDispatcherInstalled,
 } from './keep-alive-dispatcher.js';
-import { MossError, ErrorCode, errorMessage } from '../errors.js';
+import { MossError, ErrorCode, errorMessage } from '@rdk-moss/foundation/errors.js';
 
 const UPSTREAM = ErrorCode.PROVIDER_UPSTREAM_ERROR;
 

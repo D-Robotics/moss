@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { PostToolUseHook } from './tool-hooks.js';
-import { runProcess } from '../../utils/run-process.js';
+import { runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 
 const MUTATING_TOOLS = new Set(['write_file', 'edit_file', 'multi_edit', 'apply_patch']);
 const CHECK_TIMEOUT_MS = 5_000;

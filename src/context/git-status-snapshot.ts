@@ -6,7 +6,7 @@
  * cheap (porcelain only, 3s timeout) and is injected into extraContext each
  * turn so the model protects uncommitted work like Claude Code / Codex.
  */
-import { runGit } from '../utils/git-spawn.js';
+import { runGit } from '@rdk-moss/foundation/utils/git-spawn.js';
 
 const GIT_TIMEOUT_MS = 2500;
 const MAX_STATUS_LINES = 16;

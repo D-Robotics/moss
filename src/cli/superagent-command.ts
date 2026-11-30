@@ -7,7 +7,7 @@ import { superagentHelp } from './subcommand-help.js';
 import { createMossSuperagent } from '../core/superagent/runtime.js';
 import { NativeMossWorker } from '../core/superagent/worker.js';
 import type { SuperagentConfig } from '@rdk-moss/contracts/superagent.js';
-import { ErrorCode, MossError } from '../errors.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 
 function usage(message: string): never {
   throw new MossError({ code: ErrorCode.USER_INPUT_INVALID, message });

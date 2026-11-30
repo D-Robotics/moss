@@ -29,7 +29,7 @@ import {
   type WorkflowStepRunner,
   type WorkflowStepState,
 } from '../core/workflow/workflow-runner.js';
-import { ProcessError, runProcess } from '../utils/run-process.js';
+import { ProcessError, runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import { isZhLocale } from './cli-locale.js';
 
 export interface WorkflowCommandContext {

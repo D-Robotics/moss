@@ -1,5 +1,5 @@
 import { COMPACTION_SUMMARY_PREFIX, type Message } from '@rdk-moss/contracts/messages.js';
-import { sanitizeSecrets } from '../safety/secret-sanitizer.js';
+import { sanitizeSecrets } from '@rdk-moss/foundation/safety/secret-sanitizer.js';
 
 const DEFAULT_SUMMARY_FALLBACK = 'No prior history.';
 const DETERMINISTIC_SUMMARY_MAX_CHARS = 12_000;

@@ -1,20 +1,26 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { assertSandboxPath } from '../safety/sandbox-paths.js';
-import { EXTERNAL_DIFF_DISABLED_COMMAND } from '../utils/git-builtin-diff.js';
-import { appendGitConfigEnv, untrustedShellGitConfig } from '../utils/git-config-env.js';
-import { isExternalDiffConfigKey } from '../utils/git-spawn.js';
-import { preferredLocale } from '../utils/locale-preference.js';
-import { safeChildEnv } from '../utils/safe-child-env.js';
-import { isWorkspaceTrusted } from '../utils/workspace-trust-state.js';
-import { errorMessage, isMossError, MossError } from '../errors.js';
+import { assertSandboxPath } from '@rdk-moss/foundation/safety/sandbox-paths.js';
+import { EXTERNAL_DIFF_DISABLED_COMMAND } from '@rdk-moss/foundation/utils/git-builtin-diff.js';
+import {
+  appendGitConfigEnv,
+  untrustedShellGitConfig,
+} from '@rdk-moss/foundation/utils/git-config-env.js';
+import { isExternalDiffConfigKey } from '@rdk-moss/foundation/utils/git-spawn.js';
+import { preferredLocale } from '@rdk-moss/foundation/utils/locale-preference.js';
+import { safeChildEnv } from '@rdk-moss/foundation/utils/safe-child-env.js';
+import { isWorkspaceTrusted } from '@rdk-moss/foundation/utils/workspace-trust-state.js';
+import { errorMessage, isMossError, MossError } from '@rdk-moss/foundation/errors.js';
 import { setFoldedResultListener } from '../context/tool-result-fold.js';
 import { wouldTruncateToolOutput } from '../context/tool-output-truncate.js';
 import { onReadContextDropped } from '../context/read-context-events.js';
-import { isCredentialLikePath, isRawApiKeyFile } from '../safety/credential-path.js';
-import { isMossCredentialPath } from '../safety/read-scope.js';
-import { presentToolOutput } from '../safety/tool-output-redact.js';
+import {
+  isCredentialLikePath,
+  isRawApiKeyFile,
+} from '@rdk-moss/foundation/safety/credential-path.js';
+import { isMossCredentialPath } from '@rdk-moss/foundation/safety/read-scope.js';
+import { presentToolOutput } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 
 export const IS_WIN = process.platform === 'win32';
 

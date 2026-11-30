@@ -1,6 +1,9 @@
 import path from 'node:path';
-import { hostShellInvocation, type ResolvedHostShell } from '../utils/host-shell.js';
-import { windowsSystemRoot } from '../utils/system-root.js';
+import {
+  hostShellInvocation,
+  type ResolvedHostShell,
+} from '@rdk-moss/foundation/utils/host-shell.js';
+import { windowsSystemRoot } from '@rdk-moss/foundation/utils/system-root.js';
 
 // The owner joins an anonymous Job before dispatching user code. The handle is
 // noninheritable and stays open until owner process exit, including normal exit.

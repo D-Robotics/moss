@@ -14,7 +14,7 @@ import path from 'node:path';
 import { runOneShotWithCliCancellation } from './run-cancellation.js';
 import { createSessionUsageAccumulator } from './session-usage.js';
 import { runUsageFromSlices } from './run-usage.js';
-import { runProcess } from '../utils/run-process.js';
+import { runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import { isZhLocale } from './cli-locale.js';
 import type { MossAgent } from '../core/agent/moss-agent.js';
 

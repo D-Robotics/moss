@@ -16,7 +16,7 @@ import type { MossAgent } from '../../core/agent/moss-agent.js';
 import { skillSkipReason } from '../../core/skills/skill-registry.js';
 import { userTextWithoutTurnContext } from '../../core/session/internal-transcript.js';
 import type { TaskRuntime } from '../../core/task-runtime/runtime.js';
-import { errorMessage } from '../../errors.js';
+import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import {
   CLI_APPROVAL_FOOTER,
   CLI_APPROVAL_OPTIONS,

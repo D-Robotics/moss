@@ -9,16 +9,16 @@ import {
   estimateTokensForText,
   CHARS_PER_TOKEN_ESTIMATE,
 } from './tokens.js';
-import { assertSandboxPath } from '../safety/sandbox-paths.js';
-import { sanitizeSecrets } from '../safety/secret-sanitizer.js';
+import { assertSandboxPath } from '@rdk-moss/foundation/safety/sandbox-paths.js';
+import { sanitizeSecrets } from '@rdk-moss/foundation/safety/secret-sanitizer.js';
 import {
   expandKeptWithToolRoundtrips,
   pruneContextMessages,
   type ContextPruningSettings,
   type PruneResult,
 } from './pruning.js';
-import { getRootLogger } from '../logger.js';
-import { parsePatch } from '../utils/apply-patch-core.js';
+import { getRootLogger } from '@rdk-moss/foundation/logger.js';
+import { parsePatch } from '@rdk-moss/foundation/utils/apply-patch-core.js';
 
 /**
  * Extract every workspace file path a tool_use input touches, as raw display
@@ -100,7 +100,7 @@ import {
   UPDATE_SUMMARIZATION_PROMPT,
 } from './compaction-prompts.js';
 import { buildSummaryCorrectionPrompt, validateSummaryStructure } from './summary-validate.js';
-import { errorMessage } from '../errors.js';
+import { errorMessage } from '@rdk-moss/foundation/errors.js';
 
 const log = getRootLogger().child('agent:compaction');
 

@@ -13,10 +13,10 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { runGit } from '../../utils/git-spawn.js';
-import type { RunProcessResult } from '../../utils/run-process.js';
-import { getRootLogger } from '../../logger.js';
-import { errorMessage } from '../../errors.js';
+import { runGit } from '@rdk-moss/foundation/utils/git-spawn.js';
+import type { RunProcessResult } from '@rdk-moss/foundation/utils/run-process.js';
+import { getRootLogger } from '@rdk-moss/foundation/logger.js';
+import { errorMessage } from '@rdk-moss/foundation/errors.js';
 
 const log = getRootLogger().child('worktree-isolation');
 const GIT_TIMEOUT_MS = 60_000;

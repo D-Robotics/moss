@@ -7,8 +7,11 @@
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { PROTECTED_CATEGORY_LABEL, type ProtectedPathHit } from '../safety/protected-paths.js';
-import { sanitizeSecrets } from '../safety/secret-sanitizer.js';
+import {
+  PROTECTED_CATEGORY_LABEL,
+  type ProtectedPathHit,
+} from '@rdk-moss/foundation/safety/protected-paths.js';
+import { sanitizeSecrets } from '@rdk-moss/foundation/safety/secret-sanitizer.js';
 import type { CliApprovalView } from './approval-view.js';
 
 const OP_EN: Record<ProtectedPathHit['operation'], string> = {

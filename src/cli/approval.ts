@@ -18,10 +18,10 @@ import {
   grantDeviceOperation,
   isDeviceTrustEnv,
   parseDeviceTrustList,
-} from '../safety/device-trust.js';
-import { assertSandboxPath } from '../safety/sandbox-paths.js';
-import { sanitizeSecrets } from '../safety/secret-sanitizer.js';
-import { findProtectedPathHits } from '../safety/protected-paths.js';
+} from '@rdk-moss/foundation/safety/device-trust.js';
+import { assertSandboxPath } from '@rdk-moss/foundation/safety/sandbox-paths.js';
+import { sanitizeSecrets } from '@rdk-moss/foundation/safety/secret-sanitizer.js';
+import { findProtectedPathHits } from '@rdk-moss/foundation/safety/protected-paths.js';
 import {
   mossConfigDirs,
   protectedGrantKey,
@@ -31,7 +31,7 @@ import {
   protectedPathStringPrompt,
   protectedPathView,
 } from './protected-path-prompt.js';
-import { noteProtectedPathApproved } from '../safety/protected-path-approvals.js';
+import { noteProtectedPathApproved } from '@rdk-moss/foundation/safety/protected-path-approvals.js';
 import { recordDevicePolicyDecision } from './device-policy-log.js';
 import { deviceDestructivePrompt } from './device-safety-prompt.js';
 import { formatHeadlessBlockNotice, formatHeadlessBlockReason, isZhLocale } from './cli-locale.js';
@@ -70,7 +70,7 @@ export {
 export type CliSafetyMode = ApprovalSafetyMode;
 
 export { isAllowedDuringPlanMode } from '../core/agent/approval-policy.js';
-export { isReadonlyExecCommand } from '../safety/readonly-command.js';
+export { isReadonlyExecCommand } from '@rdk-moss/foundation/safety/readonly-command.js';
 
 /**
  * Structured approval payload, so a UI does not have to re-parse the flattened

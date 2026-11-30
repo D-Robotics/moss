@@ -9,12 +9,12 @@ import { MossAgent } from '../../dist/core/agent/moss-agent.js';
 import { createMossAgentLoopEventAdapter } from '../../dist/core/agent/moss-agent-loop-adapter.js';
 import { createInlineThinkingRouter } from '../../dist/core/llm/inline-thinking-stream.js';
 import { InMemorySessionStore } from '../../dist/core/session/session.js';
-import { noteKnownSecret } from '../../dist/safety/known-secrets.js';
+import { noteKnownSecret } from '../../packages/foundation/dist/safety/known-secrets.js';
 import {
   createAssistantTextRedactor,
   createStreamingTextRedactor,
-} from '../../dist/safety/redact-stream.js';
-import { redactEgress } from '../../dist/safety/tool-output-redact.js';
+} from '../../packages/foundation/dist/safety/redact-stream.js';
+import { redactEgress } from '../../packages/foundation/dist/safety/tool-output-redact.js';
 
 const known = 'boundary sample\nsecond line';
 noteKnownSecret(known);

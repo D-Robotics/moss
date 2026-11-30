@@ -1,4 +1,4 @@
-import { createStreamingTextRedactor } from '../safety/redact-stream.js';
+import { createStreamingTextRedactor } from '@rdk-moss/foundation/safety/redact-stream.js';
 
 export type ExecEventStream = 'stdout' | 'stderr';
 

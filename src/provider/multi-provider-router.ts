@@ -5,7 +5,7 @@ import type {
   LLMStreamEvent,
 } from '../core/llm/llm-provider.js';
 import { classifyLlmError, type LlmErrorClassification } from './llm-error-classifier.js';
-import { MossError, ErrorCode } from '../errors.js';
+import { MossError, ErrorCode } from '@rdk-moss/foundation/errors.js';
 
 export interface FallbackProviderConfig {
   provider: string;

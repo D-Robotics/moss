@@ -1,6 +1,6 @@
 import type { EventStream } from '../../provider/pi-ai-types.js';
-import { getRootLogger } from '../../logger.js';
-import { errorMessage, ErrorCode } from '../../errors.js';
+import { getRootLogger } from '@rdk-moss/foundation/logger.js';
+import { errorMessage, ErrorCode } from '@rdk-moss/foundation/errors.js';
 import { toMossErrorOutcome } from './agent-error-outcome.js';
 
 const log = getRootLogger().child('agent:loop');
@@ -13,8 +13,8 @@ import {
   scheduleKeepAliveDispatcherInstalled,
   wasConnectionReused,
 } from '../../provider/keep-alive-dispatcher.js';
-import { resolveToolFollowupBypassCap } from '../../utils/max-agent-turns.js';
-import { uiText } from '../../utils/ui-language.js';
+import { resolveToolFollowupBypassCap } from '@rdk-moss/foundation/utils/max-agent-turns.js';
+import { uiText } from '@rdk-moss/foundation/utils/ui-language.js';
 import { checkRunBudgetBreach } from './agent-loop-types.js';
 import {
   resolveContextCharsPerTokenUnit,

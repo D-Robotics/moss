@@ -17,7 +17,7 @@ import { persistedAcceptanceCommand } from '../core/task/acceptance-authority.js
 import { verifyTaskOnce } from './commands/task-verify.js';
 import { createSessionUsageAccumulator } from './session-usage.js';
 import { runUsageFromSlices } from './run-usage.js';
-import { ErrorCode, MossError } from '../errors.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 
 function send(value: unknown): void {
   if (process.connected) process.send?.(value, () => {});

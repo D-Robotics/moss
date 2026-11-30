@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { ErrorCode, MossError } from '../../errors.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 
 const executionGuards = new AsyncLocalStorage<readonly (() => void)[]>();
 const settlements = new AsyncLocalStorage<{ sealed: boolean }>();

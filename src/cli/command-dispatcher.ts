@@ -943,7 +943,7 @@ export const COMMANDS: Record<string, CommandConfig> = {
     handler: async (ctx) => {
       const { JsonlSessionStore } = await import('../core/index.js');
       const { ExitCode } = await import('./exit-codes.js');
-      const { errorMessage } = await import('../errors.js');
+      const { errorMessage } = await import('@rdk-moss/foundation/errors.js');
 
       const store = new JsonlSessionStore({
         dir: (ctx.workspacePathMigration as any).paths.sessionsDir,

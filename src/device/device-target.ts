@@ -1,6 +1,6 @@
 import type { DeviceAuthConfig, DeviceKind, DeviceTarget } from '@rdk-moss/contracts/device.js';
 import { loadDeviceRegistry } from './device-registry-file.js';
-import { dotenvOriginOf } from '../utils/startup-env.js';
+import { dotenvOriginOf } from '@rdk-moss/foundation/utils/startup-env.js';
 
 /**
  * A project `.env` (even in a trusted folder) may name the board, but the

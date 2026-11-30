@@ -5,8 +5,8 @@
 import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
 import { appendEvidenceRecord } from '../core/task-runtime/artifacts.js';
 import { findLatestLiveTaskSnapshot, tryAppendTaskEvent } from '../core/task/task-store.js';
-import type { DeviceRiskTier } from '../safety/device-risk.js';
-import { sanitizeSecrets } from '../safety/secret-sanitizer.js';
+import type { DeviceRiskTier } from '@rdk-moss/foundation/safety/device-risk.js';
+import { sanitizeSecrets } from '@rdk-moss/foundation/safety/secret-sanitizer.js';
 
 export interface DevicePolicyLogInput {
   workspaceDir: string | undefined;

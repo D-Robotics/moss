@@ -1,7 +1,7 @@
 import type { Tool, ToolContext } from './tool-types.js';
 import { abortable } from '../agent/abort.js';
-import { ErrorCode, isMossError } from '../../errors.js';
-import { getRootLogger } from '../../logger.js';
+import { ErrorCode, isMossError } from '@rdk-moss/foundation/errors.js';
+import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 
 export type PreToolUseDecision =
   | { action: 'allow' }

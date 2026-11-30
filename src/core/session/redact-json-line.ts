@@ -1,4 +1,4 @@
-import { redactEgress } from '../../safety/tool-output-redact.js';
+import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 
 /**
  * Whole-line redaction can match `Password=\S{8,}` across a JSON string

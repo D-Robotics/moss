@@ -2,8 +2,8 @@
  * Exit-code acceptance command. The task engine's command verdict runs this
  * and treats exit 0 as pass. The output tail is the failure evidence.
  */
-import { ErrorCode, errorMessage, MossError } from '../../errors.js';
-import { runProcess } from '../../utils/run-process.js';
+import { ErrorCode, errorMessage, MossError } from '@rdk-moss/foundation/errors.js';
+import { runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import { assertTaskExecutionCurrent } from './task-execution-guard.js';
 
 export type AcceptanceLocation = 'workspace' | 'board';

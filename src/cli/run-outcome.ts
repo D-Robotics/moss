@@ -30,7 +30,7 @@ import {
 import {
   protectedPathModReason,
   type GitConfigChangeReason,
-} from '../safety/protected-path-snapshot.js';
+} from '@rdk-moss/foundation/safety/protected-path-snapshot.js';
 import { hookEventZhName } from './hook-event-names.js';
 
 export {

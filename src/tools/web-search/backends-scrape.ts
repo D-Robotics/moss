@@ -5,7 +5,7 @@
  * (as backend failures, never as empty result sets).
  */
 
-import { MossError, ErrorCode } from '../../errors.js';
+import { MossError, ErrorCode } from '@rdk-moss/foundation/errors.js';
 import type { WebSearchBackendOptions, WebSearchResult } from './types.js';
 import { decodeEntities, fetchWithTimeout, stripTags } from './http.js';
 

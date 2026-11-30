@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { MossError } from '../../errors.js';
+import { MossError } from '@rdk-moss/foundation/errors.js';
 import { RsiError } from './error.js';
 export { RsiError } from './error.js';
-import { ensureMossRuntimeGitignore } from '../../utils/workspace-paths.js';
+import { ensureMossRuntimeGitignore } from '@rdk-moss/foundation/utils/workspace-paths.js';
 import { hashHarnessAdapter } from '../agent/harness-adapter.js';
 import type { RsiDailyState } from './daily-store.js';
 import type { RsiReplayState } from './replay-types.js';

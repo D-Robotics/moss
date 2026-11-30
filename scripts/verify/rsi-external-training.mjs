@@ -11,7 +11,7 @@ import {
   rsiDigest,
   rsiTaskScopeDigest,
 } from '../../dist/index.js';
-import { runProcess } from '../../dist/utils/run-process.js';
+import { runProcess } from '../../packages/foundation/dist/utils/run-process.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'moss-rsi-protocol-'));
 const scope = { ownerKey: 'probe-owner', environment: 'test' };

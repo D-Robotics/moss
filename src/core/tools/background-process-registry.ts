@@ -5,7 +5,7 @@
  * read it without crossing into the tools layer; the exec tool family is
  * the writer.
  */
-import { runProcessSync, type ChildProcess } from '../../utils/run-process.js';
+import { runProcessSync, type ChildProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import { clearBackgroundCompletionState } from './background-completion-state.js';
 
 export const IS_WIN = process.platform === 'win32';

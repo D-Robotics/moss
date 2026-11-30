@@ -3,7 +3,7 @@ import { abortable } from './abort.js';
 import type { MossAgentConfig, UserIntentDecision } from './moss-agent-types.js';
 import type { SessionInboxEntry } from '../session/session-inbox.js';
 import type { ToolStartGuard } from '../tools/execute-tool-call.js';
-import { getRootLogger } from '../../logger.js';
+import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 
 const log = getRootLogger().child('steering-intent');
 const MIN_PROBABILITY = 0.8;

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { MossError, ErrorCode } from '../../errors.js';
+import { MossError, ErrorCode } from '@rdk-moss/foundation/errors.js';
 
 type LockOwner = {
   version: 1;

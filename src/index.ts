@@ -12,13 +12,17 @@ export {
   matchTextApproval,
   classifyFileKind,
   stripShellPrefixBeforeHeredoc,
-} from './safety/index.js';
-export type { ChannelSource, ChannelSafetyResult, TextApprovalResult } from './safety/index.js';
+} from '@rdk-moss/foundation/safety/index.js';
+export type {
+  ChannelSource,
+  ChannelSafetyResult,
+  TextApprovalResult,
+} from '@rdk-moss/foundation/safety/index.js';
 export type {
   DeviceRiskTier,
   DeviceRiskClassification,
   DeviceOperationInput,
-} from './safety/index.js';
+} from '@rdk-moss/foundation/safety/index.js';
 
 export {
   hashSystemPromptForTelemetry,
@@ -61,15 +65,15 @@ export {
   resolveSandboxPath,
   redactSecretsInText,
   appendShellContinueHint,
-} from './safety/index.js';
+} from '@rdk-moss/foundation/safety/index.js';
 export {
   atomicWriteFile,
   parsePatch,
   applyUpdateHunk,
   extractAddContent,
   mossRunTrace,
-} from './utils/index.js';
-export type { ParsedPatch, PatchHunk } from './utils/index.js';
+} from '@rdk-moss/foundation/utils/index.js';
+export type { ParsedPatch, PatchHunk } from '@rdk-moss/foundation/utils/index.js';
 
 export * from './provider/index.js';
 
@@ -185,18 +189,18 @@ export {
   type WebSearchResult,
 } from './tools/web-search.js';
 
-export { TextDeltaSmoother } from './utils/index.js';
-export { parseAtRefs, hasAtRefs } from './utils/index.js';
+export { TextDeltaSmoother } from '@rdk-moss/foundation/utils/index.js';
+export { parseAtRefs, hasAtRefs } from '@rdk-moss/foundation/utils/index.js';
 export {
   MOSS_DEFAULT_MAX_AGENT_TURNS,
   resolveMossMaxAgentTurns,
   resolveToolFollowupBypassCap,
-} from './utils/index.js';
+} from '@rdk-moss/foundation/utils/index.js';
 export {
   envPreferMoss,
   parseEnvNumberPreferMoss,
   envTruthyUnlessZeroPreferMoss,
-} from './utils/index.js';
+} from '@rdk-moss/foundation/utils/index.js';
 
 export {
   createLogger,
@@ -207,7 +211,7 @@ export {
   type LogEntry,
   type Logger,
   type LoggerOptions,
-} from './logger.js';
+} from '@rdk-moss/foundation/logger.js';
 
 export {
   ErrorCode,
@@ -220,7 +224,7 @@ export {
   errorMessage,
   type MossErrorDetails,
   type MossErrorOutcome,
-} from './errors.js';
+} from '@rdk-moss/foundation/errors.js';
 
 /** Per-agent local compaction override and inherited zero-retry provider policy. */
 export const mossScopedInferenceVersion = 1;

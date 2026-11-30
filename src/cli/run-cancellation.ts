@@ -1,4 +1,4 @@
-import { ErrorCode, MossError } from '../errors.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 import type { MossAgent } from '../core/agent/moss-agent.js';
 import { runOneShot, type RunOneShotOptions } from './oneshot.js';
 

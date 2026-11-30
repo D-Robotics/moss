@@ -10,7 +10,7 @@ import path from 'node:path';
 import { setupCopy } from './cli-locale.js';
 import { resolveConfigDir } from './config.js';
 import { getPackageJsonPath } from './package-info.js';
-import { preferredLocale } from '../utils/locale-preference.js';
+import { preferredLocale } from '@rdk-moss/foundation/utils/locale-preference.js';
 
 export interface UninstallPlan {
   /** Global uninstall command for this package. */

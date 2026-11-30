@@ -1,4 +1,4 @@
-import { ErrorCode, isMossError } from '../errors.js';
+import { ErrorCode, isMossError } from '@rdk-moss/foundation/errors.js';
 
 export enum ExitCode {
   SUCCESS = 0,

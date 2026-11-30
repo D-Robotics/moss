@@ -46,7 +46,10 @@ export function inheritAutoAllows(tier) {
 
 export async function inheritPolicySnapshot() {
   const href = pathToFileURL(
-    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../dist/safety/device-risk.js')
+    path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../../packages/foundation/dist/safety/device-risk.js'
+    )
   ).href;
   const { classifyDeviceOperation } = await import(href);
   const samples = INHERIT_PROBES.map((command) => {

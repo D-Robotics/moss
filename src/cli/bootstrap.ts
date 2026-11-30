@@ -8,7 +8,7 @@
  * `cli/runtime.ts` imports this module and receives parsed values, so a bad flag
  * still fails before any workspace or network work.
  */
-import { ErrorCode, errorMessage, MossError } from '../errors.js';
+import { ErrorCode, errorMessage, MossError } from '@rdk-moss/foundation/errors.js';
 import { ExitCode } from './exit-codes.js';
 import {
   commitProjectRoutingEnv,
@@ -21,7 +21,7 @@ import { parseCliArgs } from './args.js';
 import { displayHelp, displayVersion } from './help.js';
 import { renderSubcommandHelp } from './subcommand-help.js';
 import { resolveFolderTrust } from './workspace-trust.js';
-import { configureRootLogger, type LogLevel } from '../logger.js';
+import { configureRootLogger, type LogLevel } from '@rdk-moss/foundation/logger.js';
 import { createColors, isColorEnabled, type ColorHelpers } from './color-level.js';
 import {
   installCliUiLanguage,
@@ -31,7 +31,7 @@ import {
   wrapNoticeLines,
 } from './cli-locale.js';
 import { setTuiLocale } from './tui/copy.js';
-import { migrateLegacyWorkspacePaths } from '../utils/workspace-paths.js';
+import { migrateLegacyWorkspacePaths } from '@rdk-moss/foundation/utils/workspace-paths.js';
 import type {
   LLMProvider,
   LLMResponse,

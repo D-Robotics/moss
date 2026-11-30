@@ -5,7 +5,7 @@
  * Does not implement O87 (CONNECT-without-answer) product fixes.
  */
 import { ensureKeepAliveDispatcherInstalled } from '../provider/keep-alive-dispatcher.js';
-import { uiText } from '../utils/ui-language.js';
+import { uiText } from '@rdk-moss/foundation/utils/ui-language.js';
 import { ok, warn } from './doctor.js';
 
 const GATEWAY_PROBE_MS = 2_500;

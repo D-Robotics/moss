@@ -14,9 +14,9 @@
  */
 import { normalizeMcpInputSchema } from '@earendil-works/pi-mcp';
 import type { Tool, ToolContext } from '../tools/tool-types.js';
-import { MossError, ErrorCode, errorMessage } from '../../errors.js';
-import { getRootLogger } from '../../logger.js';
-import { uiText } from '../../utils/ui-language.js';
+import { MossError, ErrorCode, errorMessage } from '@rdk-moss/foundation/errors.js';
+import { getRootLogger } from '@rdk-moss/foundation/logger.js';
+import { uiText } from '@rdk-moss/foundation/utils/ui-language.js';
 import { McpClient } from './pi-client.js';
 import type { McpPromptMessage, McpToolCallResult, McpToolDescriptor } from './pi-client.js';
 import type { McpServerConfig } from './config.js';

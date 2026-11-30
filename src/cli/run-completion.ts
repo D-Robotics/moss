@@ -27,12 +27,12 @@ import {
   isFileMutationTool,
   isSurgicalEditTool,
 } from '../core/tools/tool-classes.js';
-import { parseProtectedPathModMarker } from '../safety/protected-path-snapshot.js';
+import { parseProtectedPathModMarker } from '@rdk-moss/foundation/safety/protected-path-snapshot.js';
 import { ExitCode } from './exit-codes.js';
 import path from 'node:path';
-import { canonicalPath } from '../safety/shell-write-detect.js';
+import { canonicalPath } from '@rdk-moss/foundation/safety/shell-write-detect.js';
 import { rawMutationPaths } from '../core/tools/tool-loop-guard.js';
-import { stripNegatedActionClauses } from '../utils/request-intent.js';
+import { stripNegatedActionClauses } from '@rdk-moss/foundation/utils/request-intent.js';
 
 export type VerificationCheck = 'format' | 'lint' | 'typecheck' | 'test' | 'check';
 

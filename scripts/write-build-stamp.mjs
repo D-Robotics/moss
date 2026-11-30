@@ -1,5 +1,5 @@
 /**
- * Write dist/utils/build-stamp.json after tsc. `moss --version` reads it.
+ * Write packages/foundation/dist/utils/build-stamp.json after tsc. `moss --version` reads it.
  * Git missing or not a repository is not a build failure: the stamp then
  * carries only the UTC date, and the version line omits the parenthetical.
  */
@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const outDir = path.join(root, 'dist', 'utils');
+const outDir = path.join(root, 'packages', 'foundation', 'dist', 'utils');
 const outFile = path.join(outDir, 'build-stamp.json');
 
 function shortCommit() {
