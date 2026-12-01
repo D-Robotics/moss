@@ -19,7 +19,11 @@ import {
   safeChildEnv,
   startupChildEnv,
 } from '@rdk-moss/foundation/utils/safe-child-env.js';
-import type { McpServerConfig } from './config.js';
+import type {
+  McpCredentialResolver,
+  McpServerConfig,
+  McpServerCredentials,
+} from '@rdk-moss/contracts/mcp.js';
 
 export type McpToolDescriptor = PiTool;
 export type McpResourceDescriptor = Resource;
@@ -50,6 +54,17 @@ export interface McpGetPromptResult {
 export interface McpClientOptions {
   connectTimeoutMs?: number;
   requestTimeoutMs?: number;
+  /**
+   * Host-answered workspace. A stdio server without its own `cwd` starts here,
+   * and every host port is asked with it. Undefined keeps the process cwd.
+   */
+  workspaceDir?: string;
+  /**
+   * Host-supplied credentials for this server, resolved at connect time and
+   * merged over the config's `env` / `headers` (resolver values win). The
+   * config itself never carries a secret the host mints per connection.
+   */
+  resolveCredentials?: McpCredentialResolver;
 }
 
 export function resolveMcpClientTimeouts(
@@ -70,8 +85,10 @@ export interface McpListToolsOptions {
 /** Moss configuration and resource caches over pi-mcp's protocol client. */
 export class McpClient {
   readonly name: string;
+  readonly workspaceDir: string | undefined;
   private readonly connectTimeoutMs: number;
   private readonly requestTimeoutMs: number;
+  private readonly resolveCredentialsPort: McpCredentialResolver | undefined;
   private peer: PiMcpClient | undefined;
   private initPromise: Promise<void> | undefined;
   private closing = false;
@@ -88,6 +105,8 @@ export class McpClient {
     const timeouts = resolveMcpClientTimeouts(config, opts);
     this.connectTimeoutMs = timeouts.connectTimeoutMs;
     this.requestTimeoutMs = timeouts.requestTimeoutMs;
+    this.workspaceDir = opts.workspaceDir;
+    this.resolveCredentialsPort = opts.resolveCredentials;
   }
 
   get state(): string {
@@ -136,23 +155,33 @@ export class McpClient {
     });
     this.peer = peer;
     try {
+      const credentials = await this.resolveCredentials();
+      // A host that gave the registry a workspace gets stdio children that
+      // start there instead of in the host process's own cwd. An explicit
+      // server `cwd` still wins.
+      const cwd = this.config.cwd ?? this.workspaceDir;
       if (this.config.transport === 'http') {
         if (!this.config.url) throw new Error('http transport requires url');
         await ensureKeepAliveDispatcherInstalled();
+        const headers = { ...this.config.headers, ...credentials.headers };
         await this.connectPeer(
           peer,
-          new StreamableHttpTransport({ url: this.config.url, headers: this.config.headers })
+          new StreamableHttpTransport({
+            url: this.config.url,
+            ...(Object.keys(headers).length > 0 ? { headers } : {}),
+          })
         );
       } else {
         const command = this.config.command;
         if (!command) throw new Error('stdio transport requires command');
+        const mergedEnv = { ...this.config.env, ...credentials.env };
         const env = this.config.startupEnvOnly
-          ? pinNpmUserConfig(startupChildEnv(this.config.env))
-          : safeChildEnv(this.config.env ?? {});
-        if (this.config.cwd) fs.mkdirSync(this.config.cwd, { recursive: true });
+          ? pinNpmUserConfig(startupChildEnv(mergedEnv))
+          : safeChildEnv(mergedEnv);
+        if (cwd) fs.mkdirSync(cwd, { recursive: true });
         const npxScript =
           process.platform === 'win32' && command === 'npx'
-            ? [...trustedSearchDirs({ env, cwd: this.config.cwd }), path.dirname(process.execPath)]
+            ? [...trustedSearchDirs({ env, cwd }), path.dirname(process.execPath)]
                 .map((dir) => path.join(dir, 'node_modules', 'npm', 'bin', 'npx-cli.js'))
                 .find((candidate) => fs.existsSync(candidate))
             : undefined;
@@ -163,7 +192,7 @@ export class McpClient {
             args: [...(npxScript ? [npxScript] : []), ...(this.config.args ?? [])],
             env,
             inheritEnv: false,
-            ...(this.config.cwd ? { cwd: this.config.cwd } : {}),
+            ...(cwd ? { cwd } : {}),
             maxMessageBytes: 4 * 1024 * 1024,
             maxStderrBytes: 16 * 1024,
           })
@@ -174,6 +203,29 @@ export class McpClient {
       throw new MossError({
         code: ErrorCode.TOOL_EXECUTION_FAILED,
         message: `mcp server "${this.name}" failed to start: ${this.lastErrorValue}`,
+        cause: error,
+      });
+    }
+  }
+
+  /**
+   * Ask the host for this server's credentials. A resolver throw is a connect
+   * failure for this server only: the registry reports it and the other
+   * servers keep running.
+   */
+  private async resolveCredentials(): Promise<McpServerCredentials> {
+    if (!this.resolveCredentialsPort) return {};
+    try {
+      return (
+        (await this.resolveCredentialsPort({
+          server: this.config,
+          ...(this.workspaceDir ? { workspaceDir: this.workspaceDir } : {}),
+        })) ?? {}
+      );
+    } catch (error) {
+      throw new MossError({
+        code: ErrorCode.TOOL_EXECUTION_FAILED,
+        message: `credential resolution failed: ${errorMessage(error)}`,
         cause: error,
       });
     }

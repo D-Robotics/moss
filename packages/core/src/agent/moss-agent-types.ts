@@ -21,6 +21,7 @@ import type {
   DeviceConnectionFactory,
   DeviceTargetResolver,
 } from '@rdk-moss/contracts/device.js';
+import type { McpToolApprovalPolicy } from '@rdk-moss/contracts/mcp.js';
 import type { ContextPruningSettings } from '@rdk-moss/context/pruning.js';
 import type { CompactionSettings } from '@rdk-moss/context/compaction.js';
 import type { CompactHookRegistry } from '../loop/compact-hooks.js';
@@ -193,6 +194,8 @@ export interface MossAgentConfig
   deviceConnectionFactory?: DeviceConnectionFactory;
   /** Host's standing approval of gated (sensitive / destructive) device operations it already approved itself; read by the device risk gate. */
   deviceApprovalPolicy?: DeviceApprovalPolicy;
+  /** Host approval of real MCP server tool calls; copied into every ToolContext the way the device ports are. */
+  mcpToolApprovalPolicy?: McpToolApprovalPolicy;
   runtimeJudge?: RuntimeJudgeConfig;
   /** Optional shadow observer for host-marked input and live steering. Its result is never used by the loop. */
   observeUserIntent?: (input: UserIntentInput, signal: AbortSignal) => Promise<void>;

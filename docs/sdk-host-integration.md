@@ -1,6 +1,6 @@
 # SDK host integration
 
-Use the package-root API to configure deferred tools, run shell commands and acceptance through host connections, resolve the device target per call, and fork sessions at stable message boundaries.
+Use the package-root API to configure deferred tools, run shell commands and acceptance through host connections, resolve the device target per call, hand MCP server configs to the host MCP API, and fork sessions at stable message boundaries.
 
 ## Configure deferred tools
 
@@ -150,6 +150,55 @@ const agent = createAgent({
 ```
 
 The device tools gate two risk tiers: `sensitive` (reads of `/etc/shadow`, private keys, `sshd_config`, `authorized_keys`) and `destructive` (reboot, flash, `/boot` and `/etc`, network changes, package removal, `systemctl stop` of ssh or networking, account changes), classified by `packages/foundation/src/safety/device-risk.ts`. The gate admits them only on `MOSS_DEVICE_TRUST`, a `MOSS_DEVICE_TRUST_DEVICES` allowlist, or a one-shot grant that moss's own CLI approval hook issues — none of which a host with its own approval layer has, even though it already approved the call in `onBeforeToolExec`. `DeviceApprovalPolicy` (contracts, beside the two device ports above; a trust type, not a transport) is the hand-off of that decision: `MossAgentConfig.deviceApprovalPolicy` is copied into every `ToolContext`, and the gate consults it wherever `permitDeviceOperation` is — `device_exec`, `device_file_read`, `device_file_write`, `device_deploy` and `device_sync`. `true` approves both gated tiers; a predicate approves exactly the operations it returns `true` for and receives `{ toolName, operation: { tier, signal, reason, operand } }`, where `operand` is the command, path or deploy target the classifier judged. Only an exact `true` grants. The policy is consulted nowhere else: `readonly` and `reversible` operations are never gated, and it cannot revoke anything — a denial is the approval layer's job and wins there. Without a policy the gate is exactly what the CLI knows (fail-closed), and a hook-issued grant is still spent first, so a host that also runs moss's hook leaves no entry behind. A host that used to import the private `device-trust` module to call `grantDeviceOperation` should delete that and supply this policy instead: the grant is keyed to a `toolCallId` and to an operand that depends on the resolved target's SSH user, which only the tool knows when it runs.
+
+## Run MCP servers through the host MCP API
+
+```ts
+import { McpToolRegistry, buildMcpStableIndex, mcpToolWireName } from '@rdk-moss/agent';
+import type { McpServerConfig } from '@rdk-moss/agent';
+
+const servers: McpServerConfig[] = [
+  { name: 'docs', transport: 'stdio', command: 'npx', args: ['-y', 'rdk-docs-mcp@0.3.0'] },
+  { name: 'bridge', transport: 'http', url: 'http://127.0.0.1:7331/mcp' },
+];
+
+const mcp = await McpToolRegistry.connectAll(servers, {
+  workspaceDir: workspace,
+  // Asked once per connection (and once more for the lazy reconnect). The
+  // config stays loggable; the host mints the secret here.
+  resolveCredentials: async ({ server, workspaceDir }) =>
+    server.name === 'bridge'
+      ? { headers: { authorization: `Bearer ${await bridge.tokenFor(workspaceDir)}` } }
+      : { env: { DOCS_HOME: workspaceDir ?? workspace } },
+  // One dead server is one report; the other servers keep running.
+  reportFailure: (failure) => telemetry.mcp(failure),
+});
+
+for (const tool of mcp.getTools()) agent.tools.register(tool);
+agent.config.resolveMissingTool = (name, signal) => mcp.resolveCallableTool(name, signal);
+agent.config.describeMissingTool = (name) => mcp.missingToolReason(name);
+
+mcp.getStatuses(); // [{ name, state, toolCount?, error? }] per server
+mcp.getCatalog(); // [{ server, tool, wireName, description }] — no schemas
+mcp.buildPromptLayer(); // the cache-stable "## MCP Tool Servers" index, one line per server
+```
+
+The host supplies server configs and gets the machinery back; it does not re-implement transports, wire naming, lifecycle, or prompt layers. What the registry owns:
+
+- `McpClient` (exported) wraps `@earendil-works/pi-mcp`: stdio and streamable-http transports, connect/request timeouts, keep-alive, safe child env and version pinning. `connectAll` never throws for one server's failure — a broken config becomes a `failed` status entry and no tools.
+- Wire naming is one function, `mcpToolWireName(server, tool)` → `mcp__<server>__<tool>` (sanitized, provider-capped at 64 chars). `mcpServerWirePrefix(server)` is the prefix used by the per-server meta-tools.
+- Lazy reveal: `getTools()` returns one `mcp__<server>__search` / `__resources` / `__prompts` meta-tool per server (readonly, no approval); `getCatalog()` returns the wire-named server tools without schemas; `revealTools(wireNames)` installs exactly those so they are directly callable, and `resolveCallableTool(wireName)` resolves one lazily (bounded by that server's connect timeout, then a single reconnect after a drop).
+- `buildPromptLayer()` / `buildMcpStableIndex(names)` produce the system-prompt index (names only, no counts — a late handshake must not rewrite the cached prefix). Add it to the host's prompt assembly as a dynamic layer; the CLI does the same with its `cli:mcp-index` layer.
+- `getStatuses()` is the per-server source of truth (`deferred` / `connecting` / `connected` / `failed` / `closed`, plus `toolCount` and the first line of `error`); `promptCatalog()` and `expandPrompt()` cover `prompts/list` + `prompts/get`, and `readResourceText()` covers `resources/read`. `closeAll()` terminates every stdio child.
+
+The four host ports are contracts, beside the three device ports:
+
+- `workspaceDir` (a `McpRegistryOptions` field): the workspace the servers belong to. A stdio server with no `cwd` starts there, and the connection-time ports are asked with it. A multi-tenant host creates one registry per workspace instead of relying on the process cwd.
+- `resolveCredentials` (`McpCredentialResolver`): `({ server, workspaceDir }) → { env?, headers? } | undefined`, may be async. `env` is merged over the config's `env` for a stdio child, `headers` over the config's `headers` for an http request (resolver values win). A throw fails only that server's connection, with the resolver's message.
+- `reportFailure` (`McpFailureReporter`): `({ server, phase: 'connect' | 'reconnect' | 'call', state, error, toolName?, serverTool?, workspaceDir? })`. The status entry stays the source of truth; a throwing reporter is logged and ignored, so reporting cannot break a run. A cancelled call (`USER_ABORTED`) is not reported as a server failure.
+- `MossAgentConfig.mcpToolApprovalPolicy` (`McpToolApprovalPolicy`): the per-call approval of a _real_ MCP server tool, copied into every `ToolContext` the way the device ports are. `true` approves all; a predicate receives `{ toolName (wire name), serverTool, server, input, workspaceDir, toolCallId }` and approves exactly what it returns exactly `true` for (a truthy non-boolean does not grant). A denied call throws before the server is called and leaves the server's status alone. The `search` / `resources` / `prompts` meta-tools never reach a server-side tool, so they are never gated. Without a policy the registry adds no gate, and an agent run is still governed by the ordinary approval layer.
+
+A host that executes registry tools itself, outside an agent run, puts the same policy on the `ToolContext` it passes to `tool.execute`. The CLI is one such host: it keeps using the same `McpToolRegistry` (`connectInBackground`, `registerTool`, `onStatusChange`) and is unchanged by this API.
 
 ## Fork a session
 

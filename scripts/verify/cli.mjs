@@ -85,6 +85,7 @@ import { stage as skillCatalogUsageStage } from './stages/skill-catalog-usage.mj
 import { stage as toolOutputSpillStage } from './stages/tool-output-spill.mjs';
 import { stage as loopCommandStage } from './stages/loop-command.mjs';
 import { stage as mcpProtocolStage } from './stages/mcp-protocol.mjs';
+import { stage as mcpHostApiStage } from './stages/mcp-host-api.mjs';
 import { stage as rememberStage } from './stages/remember.mjs';
 import { stage as startupTimingStage } from './stages/startup-timing.mjs';
 import { stage as skillForkStage } from './stages/skill-fork.mjs';
@@ -224,6 +225,7 @@ const STAGES = new Map(
     toolOutputSpillStage,
     loopCommandStage,
     mcpProtocolStage,
+    mcpHostApiStage,
     rememberStage,
     startupTimingStage,
     skillForkStage,
@@ -386,6 +388,7 @@ const FAST_GATE = [
   'session-fork',
   'loop-ledger',
   'mcp-protocol',
+  'mcp-host-api',
   'remember',
   'startup-timing',
   'skill-fork',

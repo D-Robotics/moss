@@ -14,12 +14,18 @@
  */
 import { normalizeMcpInputSchema } from '@earendil-works/pi-mcp';
 import type { Tool, ToolContext } from '../tools/tool-types.js';
-import { MossError, ErrorCode, errorMessage } from '@rdk-moss/foundation/errors.js';
+import { MossError, ErrorCode, errorMessage, isMossError } from '@rdk-moss/foundation/errors.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { uiText } from '@rdk-moss/foundation/utils/ui-language.js';
 import { McpClient } from './pi-client.js';
 import type { McpPromptMessage, McpToolCallResult, McpToolDescriptor } from './pi-client.js';
-import type { McpServerConfig } from './config.js';
+import type {
+  McpCredentialResolver,
+  McpFailureReporter,
+  McpServerConfig,
+  McpServerFailure,
+  McpToolApprovalRequest,
+} from '@rdk-moss/contracts/mcp.js';
 
 const log = getRootLogger().child('mcp:registry');
 
@@ -33,6 +39,26 @@ export interface McpRegistryOptions {
   requestTimeoutMs?: number;
   /** Called after a server reaches connected or failed. */
   onStatusChange?: (status: McpServerStatus) => void;
+  /**
+   * The workspace this registry's servers belong to, answered by the host. A
+   * stdio server without its own `cwd` starts here, and every host port
+   * (`resolveCredentials`, `reportFailure`) is asked with it. Not a global:
+   * a multi-tenant host creates one registry per workspace instead of relying
+   * on the process cwd.
+   */
+  workspaceDir?: string;
+  /**
+   * Host-supplied credentials, asked once per server connection (the contracts
+   * `McpCredentialResolver` port). Lets a host mint an OAuth token or a
+   * per-account key at connect time instead of putting it in the config.
+   */
+  resolveCredentials?: McpCredentialResolver;
+  /**
+   * Host-supplied sink for connect / reconnect / call failures (the contracts
+   * `McpFailureReporter` port). The per-server status entry stays the source
+   * of truth; the reporter is what a host routes to telemetry or a banner.
+   */
+  reportFailure?: McpFailureReporter;
 }
 
 export interface McpServerStatus {
@@ -176,18 +202,56 @@ function toolCallResultToText(result: McpToolCallResult): string {
   return parts.length > 0 ? parts.join('\n') : '(no content)';
 }
 
+/** A cancelled call is not a server failure: `USER_ABORTED` or an aborted signal. */
+function isAbortFailure(error: unknown, signal: AbortSignal | undefined): boolean {
+  return (isMossError(error) && error.code === ErrorCode.USER_ABORTED) || signal?.aborted === true;
+}
+
 export class McpToolRegistry {
   private entries: ServerEntry[] = [];
   private readonly registerTool: (tool: Tool) => void;
   private readonly connectTimeoutMs: number | undefined;
   private readonly requestTimeoutMs: number | undefined;
   private readonly onStatusChange: ((status: McpServerStatus) => void) | undefined;
+  readonly workspaceDir: string | undefined;
+  private readonly resolveCredentialsPort: McpCredentialResolver | undefined;
+  private readonly reportFailurePort: McpFailureReporter | undefined;
 
   private constructor(opts: McpRegistryOptions = {}) {
     this.registerTool = opts.registerTool ?? (() => {});
     this.connectTimeoutMs = opts.connectTimeoutMs;
     this.requestTimeoutMs = opts.requestTimeoutMs;
     this.onStatusChange = opts.onStatusChange;
+    this.workspaceDir = opts.workspaceDir;
+    this.resolveCredentialsPort = opts.resolveCredentials;
+    this.reportFailurePort = opts.reportFailure;
+  }
+
+  /** Every client is built here so the host ports reach it the same way each connect. */
+  private createClient(config: McpServerConfig): McpClient {
+    return new McpClient(config, {
+      connectTimeoutMs: this.connectTimeoutMs,
+      requestTimeoutMs: this.requestTimeoutMs,
+      ...(this.workspaceDir ? { workspaceDir: this.workspaceDir } : {}),
+      ...(this.resolveCredentialsPort ? { resolveCredentials: this.resolveCredentialsPort } : {}),
+    });
+  }
+
+  /**
+   * Report one failure through the host port. The per-server status entry is
+   * already recorded; a throwing reporter is logged and dropped, because
+   * reporting must never break the registry or the run.
+   */
+  private reportServerFailure(failure: McpServerFailure): void {
+    if (!this.reportFailurePort) return;
+    try {
+      this.reportFailurePort(failure);
+    } catch (err) {
+      log.warn(uiText('failure reporter failed', 'MCP 失败回调失败'), {
+        server: failure.server,
+        error: errorMessage(err),
+      });
+    }
   }
 
   /**
@@ -215,10 +279,7 @@ export class McpToolRegistry {
   ): McpToolRegistry {
     const registry = new McpToolRegistry(opts);
     for (const config of configs) {
-      const client = new McpClient(config, {
-        connectTimeoutMs: opts.connectTimeoutMs,
-        requestTimeoutMs: opts.requestTimeoutMs,
-      });
+      const client = registry.createClient(config);
       const deferred = config.deferStart === true;
       const status: McpServerStatus = {
         name: config.name,
@@ -302,6 +363,13 @@ export class McpToolRegistry {
       log.warn(uiText('server connect failed', '服务器连接失败'), {
         server: entry.config.name,
         error: entry.status.error,
+      });
+      this.reportServerFailure({
+        server: entry.config.name,
+        phase: 'connect',
+        state: entry.status.state,
+        error: entry.status.error,
+        ...(this.workspaceDir ? { workspaceDir: this.workspaceDir } : {}),
       });
     }
     try {
@@ -536,10 +604,7 @@ export class McpToolRegistry {
     let client: McpClient | undefined;
     try {
       await entry.client.close().catch(() => undefined);
-      client = new McpClient(entry.config, {
-        connectTimeoutMs: this.connectTimeoutMs,
-        requestTimeoutMs: this.requestTimeoutMs,
-      });
+      client = this.createClient(entry.config);
       await client.connect();
       entry.descriptors = await client.listTools();
       for (const descriptor of entry.descriptors) {
@@ -568,6 +633,13 @@ export class McpToolRegistry {
       log.warn(uiText('server reconnect failed', 'MCP 服务器重连失败'), {
         server: entry.config.name,
         error: entry.status.error,
+      });
+      this.reportServerFailure({
+        server: entry.config.name,
+        phase: 'reconnect',
+        state: entry.status.state,
+        error: entry.status.error,
+        ...(this.workspaceDir ? { workspaceDir: this.workspaceDir } : {}),
       });
       return false;
     }
@@ -818,6 +890,9 @@ export class McpToolRegistry {
     }
     const entry = this.entryFor(client.name);
     const liveClient = entry?.client ?? client;
+    const serverName = entry?.status.name ?? client.name;
+    const workspaceDir = ctx.workspaceDir || this.workspaceDir;
+    await this.assertToolApproved(serverName, descriptor, tool, input, ctx);
     // First call is the lazy-schema trigger: pull the (already cached)
     // descriptor and attach the true schema so subsequent requests render it.
     if (tool.inputSchema.properties && Object.keys(tool.inputSchema.properties).length === 0) {
@@ -844,9 +919,26 @@ export class McpToolRegistry {
         };
       }
     }
-    const result = await liveClient.callTool(descriptor.name, input ?? {}, {
-      signal: ctx.abortSignal,
-    });
+    let result: McpToolCallResult;
+    try {
+      result = await liveClient.callTool(descriptor.name, input ?? {}, {
+        signal: ctx.abortSignal,
+      });
+    } catch (error) {
+      // A cancellation is the caller's decision, not a server failure.
+      if (!isAbortFailure(error, ctx.abortSignal)) {
+        this.reportServerFailure({
+          server: serverName,
+          phase: 'call',
+          state: entry?.status.state ?? 'failed',
+          error: errorMessage(error).split('\n')[0] ?? 'call failed',
+          toolName: tool.name,
+          serverTool: descriptor.name,
+          ...(workspaceDir ? { workspaceDir } : {}),
+        });
+      }
+      throw error;
+    }
     const text = toolCallResultToText(result);
     if (result.isError) {
       throw new MossError({
@@ -869,6 +961,66 @@ export class McpToolRegistry {
         `（mcp 工具「${descriptor.name}」没有内容）`
       )
     );
+  }
+
+  /**
+   * The host's last-moment approval for one real server tool call (contracts
+   * `McpToolApprovalPolicy`, threaded per call through `ToolContext` the way
+   * the device ports are). The search / resources / prompts meta-tools never
+   * reach a server-side tool, so they are never gated. Only an exact `true`
+   * grants; a missing policy leaves the registry exactly as it was and the
+   * agent approval layer still governs an agent run.
+   */
+  private async assertToolApproved(
+    server: string,
+    descriptor: McpToolDescriptor,
+    tool: Tool,
+    input: Record<string, unknown>,
+    ctx: ToolContext
+  ): Promise<void> {
+    const policy = ctx.mcpToolApprovalPolicy;
+    if (policy === undefined) return;
+    const workspaceDir = ctx.workspaceDir || this.workspaceDir;
+    const request: McpToolApprovalRequest = {
+      toolName: tool.name,
+      serverTool: descriptor.name,
+      server,
+      input,
+      ...(workspaceDir ? { workspaceDir } : {}),
+      ...(ctx.toolCallId ? { toolCallId: ctx.toolCallId } : {}),
+    };
+    let approved = false;
+    if (policy === true) {
+      approved = true;
+    } else if (typeof policy === 'function') {
+      try {
+        approved = (await policy(request)) === true;
+      } catch (error) {
+        throw new MossError({
+          code: ErrorCode.TOOL_EXECUTION_FAILED,
+          message: uiText(
+            `mcp tool "${descriptor.name}" on "${server}" approval check failed: ${errorMessage(error)}`,
+            `「${server}」上的 mcp 工具「${descriptor.name}」审批检查失败：${errorMessage(error)}`
+          ),
+          cause: error,
+          recoverable: false,
+        });
+      }
+    }
+    if (!approved) {
+      throw new MossError({
+        code: ErrorCode.TOOL_EXECUTION_FAILED,
+        message: uiText(
+          `mcp tool "${descriptor.name}" on "${server}" was not approved by the host; the server was not called.`,
+          `「${server}」上的 mcp 工具「${descriptor.name}」未获宿主批准；服务器未被调用。`
+        ),
+        hint: uiText(
+          'The host approval policy denied this call. Ask the user to approve it or use another tool.',
+          '宿主审批策略拒绝了这次调用。请让用户批准后再试，或改用其他工具。'
+        ),
+        recoverable: false,
+      });
+    }
   }
 
   private async readyMetaClient(

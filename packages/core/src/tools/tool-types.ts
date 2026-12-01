@@ -9,6 +9,7 @@ import type {
   DeviceConnectionFactory,
   DeviceTargetResolver,
 } from '@rdk-moss/contracts/device.js';
+import type { McpToolApprovalPolicy } from '@rdk-moss/contracts/mcp.js';
 
 export type { ToolContentBlock, ToolResultOutcome } from '@rdk-moss/contracts/messages.js';
 
@@ -101,6 +102,8 @@ export interface ToolContext {
   deviceConnectionFactory?: DeviceConnectionFactory;
   /** Host approval of gated (sensitive / destructive) device operations; when set, the device risk gate treats an approved operation as granted. */
   deviceApprovalPolicy?: DeviceApprovalPolicy;
+  /** Host approval of one real MCP server tool call; when set, a call it does not answer exactly `true` for never reaches the server. */
+  mcpToolApprovalPolicy?: McpToolApprovalPolicy;
   sessionKey: string;
   sessionId?: string;
   agentId?: string;

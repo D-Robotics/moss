@@ -43,6 +43,19 @@ export type {
 } from './execution.js';
 
 export type {
+  McpTransportKind,
+  McpServerConfig,
+  McpServerCredentials,
+  McpCredentialRequest,
+  McpCredentialResolver,
+  McpToolApprovalRequest,
+  McpToolApprovalPolicy,
+  McpFailurePhase,
+  McpServerFailure,
+  McpFailureReporter,
+} from './mcp.js';
+
+export type {
   DeploymentStatus,
   DeploymentStepLog,
   DeploymentHealthCheck,

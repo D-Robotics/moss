@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { McpClient } from '@rdk-moss/core/mcp/pi-client.js';
-import type { McpServerConfig } from '@rdk-moss/core/mcp/config.js';
+import type { McpServerConfig } from '@rdk-moss/contracts/mcp.js';
 import { isZhLocale } from './cli-locale.js';
 import { loadMcpConfigs } from './mcp-config.js';
 import {
