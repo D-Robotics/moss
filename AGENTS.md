@@ -113,7 +113,7 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 | 配置                                                            | `src/cli/config.ts`（`resolveCliConfig`）；`config-types`、`config-env`、`config-file`、`config-project-rules`、`config-values`、`config-audit`、`config-notices`                |
 | `moss config` 子命令                                            | `src/cli/config-commands.ts`（入口）、`config-set.ts`、`config-help.ts`、`config-init.ts`、`config-serialize.ts`                                                                 |
 | 拆分巨型模块                                                    | `node scripts/split/cli.mjs <source.ts> <plan.json>`，见 `docs/design/2026-12-01-cli-split.md`                                                                                   |
-| 设备风险分级 / 信任 / 审批文案                                  | `packages/foundation/src/safety/device-risk.ts`、`packages/foundation/src/safety/device-trust.ts`、`src/cli/device-safety-prompt.ts`                                             |
+| 设备风险分级 / 信任 / 审批文案 / 宿主审批端口                   | `packages/foundation/src/safety/device-risk.ts`、`packages/foundation/src/safety/device-trust.ts`、`src/cli/device-safety-prompt.ts`、`packages/contracts/src/device.ts`         |
 | Hooks（事件 / 阻塞语义 / Stop 完成门 recipe / 技能自带）        | `src/cli/hooks.ts`、`docs/hooks.md`、`docs/hooks/stop-verified-completion.mjs`、`packages/core/src/skills/skill-hooks.ts`                                                        |
 | 显式记忆写路径（`/remember`）                                   | `src/cli/remember-command.ts`（写 `AGENTS.md`）                                                                                                                                  |
 | 设备任务基准                                                    | `bench/device-tasks/`、`scripts/bench-device.mjs`、`scripts/lib/device-bench*.mjs`                                                                                               |
@@ -145,6 +145,13 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
   `Error: <tool>: …` 结果约定（与连接失败相同），resolver 答 `null` 时仍先返回 missing-target 帮助、不询问工厂。它不改变工具
   是否被提供（仍由 resolver / 进程级目标决定）；未提供时 SSH 路径与从前完全一致。moss 每次工具调用都询问工厂，想要持久 shell
   的宿主对同一 target 返回同一连接。同一探针 `scripts/verify/device-target-resolver.mjs` 覆盖。
+- 设备审批端口（按次、宿主拥有，信任而非传输）：`MossAgentConfig.deviceApprovalPolicy`（契约 `DeviceApprovalPolicy`，与前两个端口相邻，
+  同样经 agent 配置进入每个 ToolContext）是宿主对敏感 / 毁灭性两档的**既有决定交接**：`true` 放行两档，谓词只对它返回 `true` 的操作放行，
+  收到 `{ toolName, operation: { tier, signal, reason, operand } }`，只有精确的 `true` 算批准。闸门在每一处 `permitDeviceOperation`
+  （device_exec / file_read / file_write / deploy / sync）咨询它，且只咨询这两档——readonly / reversible 从不被闸、它也不能撤销任何东西
+  （拒绝是审批层的事，在那里赢）。自带审批层（审批卡 + 危险命令闸 + 板端写允许表，已在 `onBeforeToolExec` 里问过用户）的宿主靠它接入，
+  不再需要定位私有 `device-trust.js` 复刻一次性 grant——grant 按 toolCallId 与 operand 键控，而 operand 依赖解析出的 target 的 SSH 用户，
+  只有工具运行时才知道。未提供时闸门与 CLI 完全一致（fail-closed），hook 发出的 grant 仍先被消费，不留条目。同一探针覆盖。
 - 进程级设备目标（CLI 与未提供 resolver 的 SDK 宿主）从 `MOSS_DEVICE_HOST/PORT/USER/KIND` + `MOSS_DEVICE_PASSWORD`（或 `MOSS_DEVICE_KEY`，或
   `MOSS_DEVICE_SSH_AGENT=1` 借用宿主 ssh-agent，可同时给 `MOSS_DEVICE_KEY` 指定密钥文件并优先尝试，`~/` 会展开）解析，
   凭据只在 env/.env，绝不写入 DeviceTarget / 日志。`safeChildEnv` 剥离全部 `MOSS_DEVICE_*`（含 HOST/PORT/USER/KIND/ID 与 PASSWORD/KEY/KEY_PASSPHRASE）。子进程看不到这些值；环境提示和 `printenv` 脚注只列出已设置的变量名。
@@ -156,7 +163,7 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
   毁灭性档（重启、刷机、`/boot` 与 `/etc`、网络、卸系统包、关键单元的 systemd stop/disable/mask、ssh 与账号）
   与敏感读取档（`/etc/shadow`、私钥、`sshd_config`、`authorized_keys`）在 TTY 上确认，headless 拒绝，
   除非 `--trust-device`、`MOSS_DEVICE_TRUST=full`、`permissions.deviceTrust=full`、
-  `permissions.trustedDevices` / `MOSS_DEVICE_TRUST_DEVICES` 或匹配的 allow 规则。会话里选 `a`
+  `permissions.trustedDevices` / `MOSS_DEVICE_TRUST_DEVICES`、匹配的 allow 规则，或宿主经 `deviceApprovalPolicy` 交接的批准。会话里选 `a`
   只信任提示写明的命令范围。deny 规则在任何模式下都赢。分类器在 `packages/foundation/src/safety/device-risk.ts`。
   工具名已被 subagent scope、截断预算、loop-guard 等按保留名引用，改名等于破坏契约。
 - `device_exec` 默认跑在**每设备一个持久 shell**（`SshDeviceConnection.execPersistent`，无 PTY；帧协议在

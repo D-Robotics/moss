@@ -16,7 +16,11 @@ import type { ToolFilter } from '../tools/tool-filter.js';
 import type { DeferredToolGroups } from '../tools/deferred-tool-offer.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from '../task/acceptance-command.js';
 import type { CommandExecutionAdapter } from '@rdk-moss/contracts/execution.js';
-import type { DeviceConnectionFactory, DeviceTargetResolver } from '@rdk-moss/contracts/device.js';
+import type {
+  DeviceApprovalPolicy,
+  DeviceConnectionFactory,
+  DeviceTargetResolver,
+} from '@rdk-moss/contracts/device.js';
 import type { ContextPruningSettings } from '@rdk-moss/context/pruning.js';
 import type { CompactionSettings } from '@rdk-moss/context/compaction.js';
 import type { CompactHookRegistry } from '../loop/compact-hooks.js';
@@ -187,6 +191,8 @@ export interface MossAgentConfig
   deviceTargetResolver?: DeviceTargetResolver;
   /** Host-built connection for the resolved device target; replaces the SSH connection built from env credentials. */
   deviceConnectionFactory?: DeviceConnectionFactory;
+  /** Host's standing approval of gated (sensitive / destructive) device operations it already approved itself; read by the device risk gate. */
+  deviceApprovalPolicy?: DeviceApprovalPolicy;
   runtimeJudge?: RuntimeJudgeConfig;
   /** Optional shadow observer for host-marked input and live steering. Its result is never used by the loop. */
   observeUserIntent?: (input: UserIntentInput, signal: AbortSignal) => Promise<void>;

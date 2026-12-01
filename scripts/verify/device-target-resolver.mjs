@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 /**
  * Device target resolver probe (offline): the host-supplied, per-call device
- * target port, and the matching connection port. A multi-tenant host (one
- * process, many accounts, one board per run) answers for each tool call
- * instead of sharing the process-wide target, and may supply the transport
- * too (a relay, ordered credential candidates) instead of letting moss build
- * an SSH connection from env credentials.
+ * target port, the matching connection port, and the matching trust port. A
+ * multi-tenant host (one process, many accounts, one board per run) answers
+ * for each tool call instead of sharing the process-wide target, may supply
+ * the transport too (a relay, ordered credential candidates) instead of
+ * letting moss build an SSH connection from env credentials, and may hand the
+ * device risk gate a decision it already made in its own approval layer
+ * (DeviceApprovalPolicy) instead of reaching into the trust ledger.
  *
  * Every "which target did the tool use" check is a real signal. The tool hands
  * the resolved target to the real connection registry, and the real SSH
@@ -13,8 +15,9 @@
  * before any socket opens — with a message naming that target's own
  * `host:port`. Every "which connection ran the command" check drives the tool
  * over a fake DeviceConnection whose exec answers an info-probe frame with a
- * hostname marker, and asserts on the command that connection received. No
- * ssh2 fixture, no network, no board.
+ * hostname marker, and asserts on the command that connection received. Every
+ * trust check asserts on what did or did not reach that connection and on the
+ * gate's own `Command blocked:` text. No ssh2 fixture, no network, no board.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -36,7 +39,10 @@ const { DEVICE_TOOL_NAMES, deviceTargetConfigured } = await load(
   'packages/device/dist/device-tool-offer.js'
 );
 const { toolVisibleForRun } = await load('packages/core/dist/agent/session-tool-offer.js');
-const { deviceProbeTool } = await load('packages/tools/dist/device-tools.js');
+const { deviceExecTool, deviceFileReadTool, deviceProbeTool } = await load(
+  'packages/tools/dist/device-tools.js'
+);
+const { grantDeviceOperation } = await load('packages/foundation/dist/safety/device-trust.js');
 const { INFO_PROBE_SCRIPT } = await load('packages/device/dist/observation.js');
 
 // The probe owns every process-wide source: no env board, no registry tier and
@@ -88,6 +94,7 @@ const own = (result, expected, ...others) => {
  */
 const fakeConnection = (target, marker) => {
   const execs = [];
+  const reads = [];
   /** @type {import('@rdk-moss/contracts').DeviceConnection} */
   const conn = {
     target,
@@ -103,7 +110,8 @@ const fakeConnection = (target, marker) => {
         durationMs: 1,
       };
     },
-    async readFile() {
+    async readFile(filePath) {
+      reads.push(filePath);
       return '';
     },
     async writeFile() {},
@@ -112,7 +120,7 @@ const fakeConnection = (target, marker) => {
     },
     async disconnect() {},
   };
-  return { conn, execs };
+  return { conn, execs, reads };
 };
 
 try {
@@ -214,7 +222,7 @@ try {
 
   // 7. End to end: the port on createAgent reaches the tool through the real
   //    agent loop, and the device tools are offered to the model because of it.
-  const scripted = (marker, offered) => ({
+  const scripted = (marker, offered, call = { name: 'device_probe', input: { kind: 'info' } }) => ({
     id: `scripted-device-target-${marker}`,
     displayName: `Scripted device target ${marker}`,
     capabilities: { streaming: false },
@@ -230,17 +238,17 @@ try {
           {
             type: 'tool_use',
             id: `probe-${marker}`,
-            name: 'device_probe',
-            input: { kind: 'info' },
+            name: call.name,
+            input: call.input,
           },
         ],
       };
     },
   });
-  const runAgent = async (sessionKey, marker, extra) => {
+  const runAgent = async (sessionKey, marker, extra, call) => {
     const offered = [];
     const agent = createAgent({
-      llmProvider: scripted(marker, offered),
+      llmProvider: scripted(marker, offered, call),
       sessionStore: new InMemorySessionStore(),
       workspaceDir: workspace,
       domainPrompt: false,
@@ -453,6 +461,223 @@ try {
     { target: ACCT_B, request: { toolName: 'device_info', workspaceDir: workspace } },
   ]);
   ok('createAgent deviceConnectionFactory is threaded to the tool and replaces the SSH connection');
+
+  // ── Trust port: the host's approval of the gated tiers ──────────────────
+  // The two ports above answer "which board" and "which transport"; neither
+  // answers "may this destructive command run". The gate admits the sensitive
+  // and destructive tiers only on env trust, a device allowlist, or the CLI
+  // hook's one-shot grant — none of which a host with its own approval layer
+  // has, though it already approved the call in onBeforeToolExec.
+  // `MossAgentConfig.deviceApprovalPolicy` is the hand-off of that decision.
+  // Every check uses a fresh fake connection, so `execs` / `reads` name
+  // exactly what reached the board.
+  const STOP_SSH = 'systemctl stop ssh';
+  const STOP_SSH_BLOCKED =
+    'Command blocked: systemctl stop of a critical unit or with no unit name';
+  const SHADOW = '/etc/shadow';
+  const SHADOW_BLOCKED = `Command blocked: read of credential or ssh file ${SHADOW}`;
+  const approvesTier = (tier) => (request) => request.operation.tier === tier;
+  let callSeq = 0;
+  const gated = (conn, { policy, toolCallId = `policy-call-${++callSeq}` } = {}) => ({
+    workspaceDir: workspace,
+    sessionKey: 'probe',
+    toolCallId,
+    deviceTargetResolver: () => ACCT_A,
+    deviceConnectionFactory: () => conn,
+    ...(policy !== undefined ? { deviceApprovalPolicy: policy } : {}),
+  });
+
+  // 15. A host policy that approves the destructive tier: `systemctl stop ssh`
+  //     runs over the factory connection, and the predicate is handed the
+  //     gate's own classification. Before the port existed the policy was an
+  //     unknown field: the gate refused the destructive tier and the
+  //     connection saw nothing.
+  const approvedRelay = fakeConnection(ACCT_A, 'relay-approved');
+  const asked = [];
+  const approvedRun = await deviceExecTool.execute(
+    { command: STOP_SSH },
+    gated(approvedRelay.conn, {
+      policy: (request) => {
+        asked.push(request);
+        return approvesTier('destructive')(request);
+      },
+    })
+  );
+  assert.doesNotMatch(approvedRun, /^Command blocked/);
+  assert.match(approvedRun, /relay-approved/);
+  assert.deepEqual(
+    approvedRelay.execs.map((call) => call.command),
+    [STOP_SSH]
+  );
+  assert.deepEqual(asked, [
+    {
+      toolName: 'device_exec',
+      operation: {
+        tier: 'destructive',
+        signal: 'systemd-lockout',
+        reason: 'systemctl stop of a critical unit or with no unit name',
+        operand: STOP_SSH,
+      },
+    },
+  ]);
+  ok(
+    'a host policy approving the destructive tier lets systemctl stop ssh run over the factory connection'
+  );
+
+  // 16. Fail-closed: no policy, a `false` policy and a refusing predicate all
+  //     refuse exactly as before, and nothing reaches the board. The factory
+  //     is still asked (the gate sits after target resolution, as it always
+  //     did); only the command is withheld.
+  const bareRelay = fakeConnection(ACCT_A, 'relay-bare');
+  for (const policy of [undefined, false, () => false]) {
+    const refused = await deviceExecTool.execute(
+      { command: STOP_SSH },
+      gated(bareRelay.conn, policy === undefined ? {} : { policy })
+    );
+    assert.equal(refused, STOP_SSH_BLOCKED);
+  }
+  assert.deepEqual(bareRelay.execs, []);
+  ok(
+    'no policy, a false policy and a refusing predicate: the destructive tier is refused exactly as before'
+  );
+
+  // 17. A predicate grants only the tiers it says yes to. One that approves
+  //     the sensitive tier does not admit a destructive command, and the
+  //     converse: a destructive-only policy does not admit a credential read.
+  const sensitiveOnlyRelay = fakeConnection(ACCT_A, 'relay-sensitive-only');
+  assert.equal(
+    await deviceExecTool.execute(
+      { command: STOP_SSH },
+      gated(sensitiveOnlyRelay.conn, { policy: approvesTier('sensitive') })
+    ),
+    STOP_SSH_BLOCKED
+  );
+  assert.deepEqual(sensitiveOnlyRelay.execs, []);
+  const destructiveOnlyRelay = fakeConnection(ACCT_A, 'relay-destructive-only');
+  assert.equal(
+    await deviceFileReadTool.execute(
+      { path: SHADOW },
+      gated(destructiveOnlyRelay.conn, { policy: approvesTier('destructive') })
+    ),
+    SHADOW_BLOCKED
+  );
+  assert.deepEqual(destructiveOnlyRelay.reads, []);
+  const sensitiveRelay = fakeConnection(ACCT_A, 'relay-sensitive');
+  assert.equal(
+    await deviceFileReadTool.execute(
+      { path: SHADOW },
+      gated(sensitiveRelay.conn, { policy: approvesTier('sensitive') })
+    ),
+    '(empty file)'
+  );
+  assert.deepEqual(sensitiveRelay.reads, [SHADOW]);
+  const everyTierRelay = fakeConnection(ACCT_A, 'relay-every-tier');
+  await deviceExecTool.execute({ command: STOP_SSH }, gated(everyTierRelay.conn, { policy: true }));
+  await deviceFileReadTool.execute({ path: SHADOW }, gated(everyTierRelay.conn, { policy: true }));
+  assert.deepEqual(
+    everyTierRelay.execs.map((call) => call.command),
+    [STOP_SSH]
+  );
+  assert.deepEqual(everyTierRelay.reads, [SHADOW]);
+  ok(
+    'a predicate grants only the tiers it approves; true approves both; the sensitive tier is gated the same way'
+  );
+
+  // 18. The CLI path, with no policy, is unchanged: the approval hook's
+  //     one-shot grant — keyed by tool call id and operand, spent once — is
+  //     still what admits the call. A grant for another call id is refused,
+  //     and a spent grant cannot be replayed.
+  const cliRelay = fakeConnection(ACCT_A, 'relay-cli');
+  grantDeviceOperation('device_exec', STOP_SSH, 'cli-granted');
+  assert.equal(
+    await deviceExecTool.execute(
+      { command: STOP_SSH },
+      gated(cliRelay.conn, { toolCallId: 'cli-other' })
+    ),
+    STOP_SSH_BLOCKED
+  );
+  assert.deepEqual(cliRelay.execs, []);
+  await deviceExecTool.execute(
+    { command: STOP_SSH },
+    gated(cliRelay.conn, { toolCallId: 'cli-granted' })
+  );
+  assert.deepEqual(
+    cliRelay.execs.map((call) => call.command),
+    [STOP_SSH]
+  );
+  assert.equal(
+    await deviceExecTool.execute(
+      { command: STOP_SSH },
+      gated(cliRelay.conn, { toolCallId: 'cli-granted' })
+    ),
+    STOP_SSH_BLOCKED
+  );
+  assert.deepEqual(
+    cliRelay.execs.map((call) => call.command),
+    [STOP_SSH]
+  );
+  ok(
+    'no policy: the CLI hook one-shot grant still admits the call, once, and only for its own call id'
+  );
+
+  // 19. A grant does not survive a call the host policy approved: the ledger
+  //     entry is spent either way, so nothing is left for a later replay.
+  const spentRelay = fakeConnection(ACCT_A, 'relay-spent');
+  grantDeviceOperation('device_exec', STOP_SSH, 'cli-and-host');
+  await deviceExecTool.execute(
+    { command: STOP_SSH },
+    gated(spentRelay.conn, { policy: true, toolCallId: 'cli-and-host' })
+  );
+  assert.equal(
+    await deviceExecTool.execute(
+      { command: STOP_SSH },
+      gated(spentRelay.conn, { toolCallId: 'cli-and-host' })
+    ),
+    STOP_SSH_BLOCKED
+  );
+  assert.deepEqual(
+    spentRelay.execs.map((call) => call.command),
+    [STOP_SSH]
+  );
+  ok('a grant is consumed even when the host policy is what approves');
+
+  // 20. End to end: the policy on createAgent reaches the gate through the
+  //     real agent loop — the one threading site the direct checks cannot
+  //     see. The scripted model runs `systemctl stop ssh`; with the policy the
+  //     result carries the connection's frame, without it `Command blocked`
+  //     and the connection sees nothing. (The frame, not the bare marker: the
+  //     scripted model's tool_use id embeds the marker, the board alone emits
+  //     the frame.)
+  const RAN = 'stop-ssh-ran';
+  const FRAME = /stop-ssh-ran\|5\.10/;
+  const runExec = async (sessionKey, extra) => {
+    const relay = fakeConnection(ACCT_B, RAN);
+    const run = await runAgent(
+      sessionKey,
+      RAN,
+      {
+        deviceTargetResolver: () => ACCT_B,
+        deviceConnectionFactory: () => relay.conn,
+        ...extra,
+      },
+      { name: 'device_exec', input: { command: STOP_SSH } }
+    );
+    return { ...run, execs: relay.execs.map((call) => call.command) };
+  };
+  const hostApproved = await runExec('policy-approves', {
+    deviceApprovalPolicy: approvesTier('destructive'),
+  });
+  assert.ok(hostApproved.offered.includes('device_exec'), 'device_exec is offered with a resolver');
+  assert.match(hostApproved.history, FRAME);
+  assert.doesNotMatch(hostApproved.history, /Command blocked/);
+  assert.deepEqual(hostApproved.execs, [STOP_SSH]);
+  const hostSilent = await runExec('policy-absent', {});
+  assert.match(hostSilent.history, /Command blocked: systemctl stop of a critical unit/);
+  assert.doesNotMatch(hostSilent.history, FRAME);
+  assert.deepEqual(hostSilent.execs, []);
+  ok(
+    'createAgent deviceApprovalPolicy is threaded to the gate; without it the agent loop is refused as before'
+  );
 } finally {
   configureDefaultDeviceTarget(null);
   await fs.rm(workspace, { recursive: true, force: true });

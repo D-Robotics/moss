@@ -199,7 +199,13 @@ export const deviceExecTool: Tool = {
     });
     if (
       classification &&
-      !permitDeviceOperation(classification, 'device_exec', process.env, ctx.toolCallId)
+      !permitDeviceOperation(
+        classification,
+        'device_exec',
+        process.env,
+        ctx.toolCallId,
+        ctx.deviceApprovalPolicy
+      )
     ) {
       return `Command blocked: ${classification.reason}`;
     }
@@ -268,7 +274,13 @@ export const deviceFileReadTool: Tool = {
     });
     if (
       readRisk &&
-      !permitDeviceOperation(readRisk, 'device_file_read', process.env, ctx.toolCallId)
+      !permitDeviceOperation(
+        readRisk,
+        'device_file_read',
+        process.env,
+        ctx.toolCallId,
+        ctx.deviceApprovalPolicy
+      )
     ) {
       return `Command blocked: ${readRisk.reason}`;
     }
@@ -374,7 +386,13 @@ export const deviceFileWriteTool: Tool = {
     });
     if (
       writeRisk &&
-      !permitDeviceOperation(writeRisk, 'device_file_write', process.env, ctx.toolCallId)
+      !permitDeviceOperation(
+        writeRisk,
+        'device_file_write',
+        process.env,
+        ctx.toolCallId,
+        ctx.deviceApprovalPolicy
+      )
     ) {
       return `Command blocked: ${writeRisk.reason}`;
     }
@@ -571,7 +589,13 @@ export const deviceDeployTool: Tool = {
     });
     if (
       deployRisk &&
-      !permitDeviceOperation(deployRisk, 'device_deploy', process.env, ctx.toolCallId)
+      !permitDeviceOperation(
+        deployRisk,
+        'device_deploy',
+        process.env,
+        ctx.toolCallId,
+        ctx.deviceApprovalPolicy
+      )
     ) {
       return `Command blocked: ${deployRisk.reason}`;
     }
@@ -864,7 +888,16 @@ export const deviceSyncTool: Tool = {
       remotePath: remoteDir,
       remoteUser: resolved.target.user,
     });
-    if (risk && !permitDeviceOperation(risk, 'device_sync', process.env, ctx.toolCallId)) {
+    if (
+      risk &&
+      !permitDeviceOperation(
+        risk,
+        'device_sync',
+        process.env,
+        ctx.toolCallId,
+        ctx.deviceApprovalPolicy
+      )
+    ) {
       return `Command blocked: ${risk.reason}`;
     }
     const excludes =

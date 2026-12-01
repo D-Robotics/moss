@@ -5,7 +5,16 @@
  * call (user confirmed, allow rule, or full trust). The device tool consumes
  * that token so a host that skipped the hook still refuses the destructive
  * tier unless `MOSS_DEVICE_TRUST` / `MOSS_DEVICE_TRUST_DEVICES` says otherwise.
+ *
+ * A host with its own approval layer has none of those and already approved
+ * the call in `onBeforeToolExec`; `DeviceApprovalPolicy` is how it says so.
+ * The gate consults it only for the gated tiers, only after the ledger, and
+ * only an exact `true` grants.
  */
+import type {
+  DeviceApprovalPolicy,
+  DeviceOperationClassification,
+} from '@rdk-moss/contracts/device.js';
 import type { DeviceRiskClassification } from './device-risk.js';
 
 interface DeviceOperationGrant {
@@ -75,14 +84,47 @@ export function currentDeviceIds(env: NodeJS.ProcessEnv = process.env): string[]
 }
 
 /**
+ * The host's standing approval, if it supplied one. Never consulted for an
+ * ungated tier, whatever the caller passes: readonly and reversible
+ * operations are not gated in the first place, and a policy must not become
+ * a second opinion on them. A predicate grants only when it answers exactly
+ * `true`; anything else — `false`, undefined, a truthy non-boolean from a
+ * JavaScript host — leaves the operation refused.
+ */
+function hostApprovedDeviceOperation(
+  policy: DeviceApprovalPolicy | undefined,
+  toolName: string,
+  classification: DeviceRiskClassification
+): boolean {
+  if (policy === undefined) return false;
+  const { tier } = classification;
+  if (tier !== 'sensitive' && tier !== 'destructive') return false;
+  if (typeof policy === 'boolean') return policy;
+  const operation: DeviceOperationClassification = {
+    tier,
+    signal: classification.signal,
+    reason: classification.reason,
+    operand: classification.operand,
+  };
+  return policy({ toolName, operation }) === true;
+}
+
+/**
  * Destructive operations run only with an env trust, a per-device env
- * allowlist, or a one-shot grant from the approval hook. Other tiers run.
+ * allowlist, a one-shot grant from the approval hook, or the host's own
+ * approval of that tier. Other tiers run.
+ *
+ * `policy` is the host's `DeviceApprovalPolicy`. It changes nothing for the
+ * CLI (which passes none): the grant is still consumed first, so an entry
+ * never outlives the call it was issued for, whether the ledger or the host
+ * is what admits that call.
  */
 export function permitDeviceOperation(
   classification: DeviceRiskClassification,
   toolName: string,
   env: NodeJS.ProcessEnv = process.env,
-  toolCallId?: string
+  toolCallId?: string,
+  policy?: DeviceApprovalPolicy
 ): boolean {
   if (classification.tier !== 'destructive' && classification.tier !== 'sensitive') return true;
   if (isDeviceTrustEnv(env)) return true;
@@ -94,5 +136,6 @@ export function permitDeviceOperation(
   ) {
     return true;
   }
-  return consumeDeviceGrant(toolName, classification.operand, toolCallId);
+  const granted = consumeDeviceGrant(toolName, classification.operand, toolCallId);
+  return granted || hostApprovedDeviceOperation(policy, toolName, classification);
 }

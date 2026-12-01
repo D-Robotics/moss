@@ -88,7 +88,7 @@ The adapter replaces local process spawning for the `exec` tool. Moss still owns
 
 An ordinary non-zero exit can be reported either way: reject with `ProcessError` to keep the historical `Command failed (exit N)` wording and shell-fault classification, or resolve the result to use the shared `exit_code: N` failure form. Both mark the tool result as failed. Reject when no exit code can be reported, and reject on cancellation rather than resolving `timedOut: true`.
 
-`device_exec` keeps its own `DeviceConnection` adapter: the persistent device shell, device trust, and device risk classification stay in the device subsystem. The connection underneath it can be host-supplied; see [Supply the device connection](#supply-the-device-connection) below.
+`device_exec` keeps its own `DeviceConnection` adapter: the persistent device shell, device trust, and device risk classification stay in the device subsystem. The connection underneath it can be host-supplied; see [Supply the device connection](#supply-the-device-connection) below. A host with its own approval layer can also vouch for the gated tiers it already approved; see [Approve gated device operations](#approve-gated-device-operations).
 
 ## Resolve the device target per call
 
@@ -129,6 +129,27 @@ const agent = createAgent({
 Resolving the target is only half of reaching a board: without this port, moss still builds the connection itself — `getDeviceConnection(target)` opens an SSH session whose password is read from one process-wide env var — so a host that reaches boards another way could not use the device tools at all. `DeviceConnectionFactory` (contracts, beside `DeviceTargetResolver`) receives the `DeviceTarget` that was just answered — by the resolver, or by the process-wide sources when no resolver is supplied — together with the same `{ toolName, workspaceDir }` request, and returns a `DeviceConnection` or a promise of one. The tool runs every command, file read and deploy over that connection and never touches the SSH registry. It may be async. A factory that throws surfaces as the tool's usual `Error: <tool>: …` result, exactly like a failed connect; a resolver that answers `null` still yields the missing-target help before the factory is asked. The factory does not change which tools are offered — that is decided by the resolver / process target — and without a factory the SSH path runs exactly as before.
 
 The connection is the host's to keep alive across calls: moss asks the factory once per tool call, so a host that wants a persistent shell returns the same connection for the same target.
+
+## Approve gated device operations
+
+```ts
+import type { DeviceApprovalPolicy } from '@rdk-moss/agent';
+
+// The host already asked the user (approval card, danger-command gate,
+// board-write allowlist) in onBeforeToolExec. This is that decision, handed
+// to the gate — not a second prompt.
+const deviceApprovalPolicy: DeviceApprovalPolicy = ({ toolName, operation }) =>
+  operation.tier === 'destructive' && boardWrites.allows(toolName, operation.operand);
+
+const agent = createAgent({
+  llmProvider,
+  sessionStore,
+  deviceTargetResolver,
+  deviceApprovalPolicy,
+});
+```
+
+The device tools gate two risk tiers: `sensitive` (reads of `/etc/shadow`, private keys, `sshd_config`, `authorized_keys`) and `destructive` (reboot, flash, `/boot` and `/etc`, network changes, package removal, `systemctl stop` of ssh or networking, account changes), classified by `packages/foundation/src/safety/device-risk.ts`. The gate admits them only on `MOSS_DEVICE_TRUST`, a `MOSS_DEVICE_TRUST_DEVICES` allowlist, or a one-shot grant that moss's own CLI approval hook issues — none of which a host with its own approval layer has, even though it already approved the call in `onBeforeToolExec`. `DeviceApprovalPolicy` (contracts, beside the two device ports above; a trust type, not a transport) is the hand-off of that decision: `MossAgentConfig.deviceApprovalPolicy` is copied into every `ToolContext`, and the gate consults it wherever `permitDeviceOperation` is — `device_exec`, `device_file_read`, `device_file_write`, `device_deploy` and `device_sync`. `true` approves both gated tiers; a predicate approves exactly the operations it returns `true` for and receives `{ toolName, operation: { tier, signal, reason, operand } }`, where `operand` is the command, path or deploy target the classifier judged. Only an exact `true` grants. The policy is consulted nowhere else: `readonly` and `reversible` operations are never gated, and it cannot revoke anything — a denial is the approval layer's job and wins there. Without a policy the gate is exactly what the CLI knows (fail-closed), and a hook-issued grant is still spent first, so a host that also runs moss's hook leaves no entry behind. A host that used to import the private `device-trust` module to call `grantDeviceOperation` should delete that and supply this policy instead: the grant is keyed to a `toolCallId` and to an operand that depends on the resolved target's SSH user, which only the tool knows when it runs.
 
 ## Fork a session
 

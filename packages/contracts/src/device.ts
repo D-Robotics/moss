@@ -67,6 +67,42 @@ export type DeviceConnectionFactory = (
   request: { toolName: string; workspaceDir?: string }
 ) => DeviceConnection | Promise<DeviceConnection>;
 
+/**
+ * The one gated device operation a host approval policy is asked about, as
+ * the device risk classifier named it. Only the gated tiers — `sensitive`
+ * and `destructive` — ever reach a policy; `readonly` and `reversible`
+ * operations are never gated. `operand` is the command, path or deploy
+ * target the classifier judged.
+ */
+export interface DeviceOperationClassification {
+  tier: 'sensitive' | 'destructive';
+  /** Stable id for evidence (`reboot`, `package-remove`, `credential-read`, …). */
+  signal: string;
+  reason: string;
+  operand: string;
+}
+
+/** What a `DeviceApprovalPolicy` is asked: the calling tool and its classification. */
+export interface DeviceApprovalRequest {
+  toolName: string;
+  operation: DeviceOperationClassification;
+}
+
+/**
+ * Host-supplied trust for the device risk gate — not a transport. The gate
+ * admits a `sensitive` or `destructive` device operation only on env trust,
+ * a device allowlist, or the CLI approval hook's one-shot grant, so a host
+ * with its own approval layer (which already approved the call in
+ * `onBeforeToolExec`) was refused anyway and had to reach into the trust
+ * ledger to reproduce that grant. This port hands over the decision the host
+ * already made: `true` approves both gated tiers, a predicate approves
+ * exactly the operations it returns `true` for, and it is consulted nowhere
+ * else — readonly and reversible operations are never gated, and it cannot
+ * revoke anything (a denial is the approval layer's job and wins there).
+ * Undefined leaves the gate exactly as the CLI knows it (fail-closed).
+ */
+export type DeviceApprovalPolicy = boolean | ((request: DeviceApprovalRequest) => boolean);
+
 export type DeviceConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
 
 /** Result of one command executed on a device. */
