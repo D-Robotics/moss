@@ -72,19 +72,25 @@ interface ResolvedDevice {
  * Resolve the device target and ensure a live connection. Failures return
  * tool-result strings (prefix `Error:`) so failure gates see them — the same
  * convention as the exec tool. A host resolver on the context owns the answer,
- * `null` included: no caller may fall through to the process-wide target.
+ * `null` included: no caller may fall through to the process-wide target. A
+ * host connection factory on the context owns the transport for whichever
+ * target was answered; only without one does moss build the SSH connection.
  */
 async function connectDefaultDevice(
   toolName: string,
-  ctx: Pick<ToolContext, 'workspaceDir'> & Partial<Pick<ToolContext, 'deviceTargetResolver'>>
+  ctx: Pick<ToolContext, 'workspaceDir'> &
+    Partial<Pick<ToolContext, 'deviceTargetResolver' | 'deviceConnectionFactory'>>
 ): Promise<ResolvedDevice | string> {
   const resolver = ctx.deviceTargetResolver;
+  const factory = ctx.deviceConnectionFactory;
   try {
     const target = resolver
       ? await resolver({ toolName, workspaceDir: ctx.workspaceDir })
       : resolveDefaultDeviceTarget();
     if (!target) return missingTargetHelp(toolName);
-    const conn = await getDeviceConnection(target);
+    const conn = factory
+      ? await factory(target, { toolName, workspaceDir: ctx.workspaceDir })
+      : await getDeviceConnection(target);
     return { conn, target, endpoint: formatDeviceTarget(target) };
   } catch (err) {
     return `Error: ${toolName}: ${errorMessage(err)}`;

@@ -1856,6 +1856,9 @@ ${result.stderr ?? ''}`.trim();
       ...(this.config.deviceTargetResolver
         ? { deviceTargetResolver: this.config.deviceTargetResolver }
         : {}),
+      ...(this.config.deviceConnectionFactory
+        ? { deviceConnectionFactory: this.config.deviceConnectionFactory }
+        : {}),
       ...(options?.toolInputLimits ? { toolInputLimits: options.toolInputLimits } : {}),
       ...(options?.toolInputOverrides ? { toolInputOverrides: options.toolInputOverrides } : {}),
       ...(options?.taskFlow === false ? { taskContracts: 'deny' as const } : {}),

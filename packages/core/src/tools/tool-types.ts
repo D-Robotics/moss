@@ -4,7 +4,7 @@ import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { TaskObservationPolicy, ToolWaitProgress } from './task-observation.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from '../task/acceptance-command.js';
 import type { CommandExecutionAdapter } from '@rdk-moss/contracts/execution.js';
-import type { DeviceTargetResolver } from '@rdk-moss/contracts/device.js';
+import type { DeviceConnectionFactory, DeviceTargetResolver } from '@rdk-moss/contracts/device.js';
 
 export type { ToolContentBlock, ToolResultOutcome } from '@rdk-moss/contracts/messages.js';
 
@@ -93,6 +93,8 @@ export interface ToolContext {
   executionAdapter?: CommandExecutionAdapter;
   /** Host-answered device target; when set, the device tools use only it (null is final). */
   deviceTargetResolver?: DeviceTargetResolver;
+  /** Host-built device connection for the resolved target; when set, the device tools never build an SSH one. */
+  deviceConnectionFactory?: DeviceConnectionFactory;
   sessionKey: string;
   sessionId?: string;
   agentId?: string;

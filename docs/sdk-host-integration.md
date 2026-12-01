@@ -88,7 +88,7 @@ The adapter replaces local process spawning for the `exec` tool. Moss still owns
 
 An ordinary non-zero exit can be reported either way: reject with `ProcessError` to keep the historical `Command failed (exit N)` wording and shell-fault classification, or resolve the result to use the shared `exit_code: N` failure form. Both mark the tool result as failed. Reject when no exit code can be reported, and reject on cancellation rather than resolving `timedOut: true`.
 
-`device_exec` keeps its own `DeviceConnection` adapter: the persistent device shell, device trust, and device risk classification stay in the device subsystem.
+`device_exec` keeps its own `DeviceConnection` adapter: the persistent device shell, device trust, and device risk classification stay in the device subsystem. The connection underneath it can be host-supplied; see [Supply the device connection](#supply-the-device-connection) below.
 
 ## Resolve the device target per call
 
@@ -106,6 +106,29 @@ const agent = createAgent({ llmProvider, sessionStore, deviceTargetResolver });
 The device tools (`device_probe`, `device_exec`, `device_sync`, `device_file_*`, `device_deploy`) ask the resolver once per call with the calling `toolName` and the run's `workspaceDir`, and connect to the `DeviceTarget` it returns. The resolver may be async. Credentials stay references (`auth.passwordEnvVar`, `auth.privateKeyPath`), exactly as in a target from `moss device add`; Moss reads them at connect time.
 
 Without a resolver, the device tools use the process-wide target (`configureDefaultDeviceTarget`, `MOSS_DEVICE_*`, the workspace `.moss/devices.json`), which is one answer for the whole process. A host that serves many accounts from one process therefore supplies a resolver: when it is present it is the only source, and its answer is final — `null` means "this caller has no device", and the tool returns the usual missing-target help instead of falling through to another caller's board. The device tools are offered to the model because a resolver is present (the per-call answer is only known when the tool runs); a run option `deviceConfigured: false` still hides them.
+
+## Supply the device connection
+
+```ts
+import type { DeviceConnectionFactory } from '@rdk-moss/agent';
+
+const deviceConnectionFactory: DeviceConnectionFactory = async (target, request) => {
+  // The host owns the path to the board: a relay, ordered credential
+  // candidates, a per-device queue, resource locks.
+  return relay.connect(target, { toolName: request.toolName });
+};
+
+const agent = createAgent({
+  llmProvider,
+  sessionStore,
+  deviceTargetResolver,
+  deviceConnectionFactory,
+});
+```
+
+Resolving the target is only half of reaching a board: without this port, moss still builds the connection itself — `getDeviceConnection(target)` opens an SSH session whose password is read from one process-wide env var — so a host that reaches boards another way could not use the device tools at all. `DeviceConnectionFactory` (contracts, beside `DeviceTargetResolver`) receives the `DeviceTarget` that was just answered — by the resolver, or by the process-wide sources when no resolver is supplied — together with the same `{ toolName, workspaceDir }` request, and returns a `DeviceConnection` or a promise of one. The tool runs every command, file read and deploy over that connection and never touches the SSH registry. It may be async. A factory that throws surfaces as the tool's usual `Error: <tool>: …` result, exactly like a failed connect; a resolver that answers `null` still yields the missing-target help before the factory is asked. The factory does not change which tools are offered — that is decided by the resolver / process target — and without a factory the SSH path runs exactly as before.
+
+The connection is the host's to keep alive across calls: moss asks the factory once per tool call, so a host that wants a persistent shell returns the same connection for the same target.
 
 ## Fork a session
 

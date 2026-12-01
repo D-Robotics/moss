@@ -138,6 +138,13 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
   `{ toolName, workspaceDir } → DeviceTarget | null`（可异步）。一旦提供就是唯一来源，`null` 为最终答案（工具返回既有的
   missing-target 帮助），绝不回退到进程级来源——多租户宿主（一个进程、多个账号、每次运行一块板）靠它隔离；CLI 不设置。
   设备工具因它而被提供（`deviceTargetConfigured`；显式 `deviceConfigured: false` 仍然隐藏）。探针 `scripts/verify/device-target-resolver.mjs`。
+- 设备连接端口（按次、宿主拥有）：`MossAgentConfig.deviceConnectionFactory`（契约 `DeviceConnectionFactory`，与 resolver 相邻，
+  同样经 agent 配置进入每个 ToolContext）接收刚解析出的 `DeviceTarget` 与同一个 `{ toolName, workspaceDir }`，返回
+  `DeviceConnection | Promise<DeviceConnection>`。提供后设备工具的全部命令 / 文件 / 部署都跑在它返回的连接上，绝不进入 SSH
+  注册表（`getDeviceConnection`）——自带传输的宿主（WebSocket 中继、有序凭据候选、每设备队列与资源锁）靠它接入；抛错走既有
+  `Error: <tool>: …` 结果约定（与连接失败相同），resolver 答 `null` 时仍先返回 missing-target 帮助、不询问工厂。它不改变工具
+  是否被提供（仍由 resolver / 进程级目标决定）；未提供时 SSH 路径与从前完全一致。moss 每次工具调用都询问工厂，想要持久 shell
+  的宿主对同一 target 返回同一连接。同一探针 `scripts/verify/device-target-resolver.mjs` 覆盖。
 - 进程级设备目标（CLI 与未提供 resolver 的 SDK 宿主）从 `MOSS_DEVICE_HOST/PORT/USER/KIND` + `MOSS_DEVICE_PASSWORD`（或 `MOSS_DEVICE_KEY`，或
   `MOSS_DEVICE_SSH_AGENT=1` 借用宿主 ssh-agent，可同时给 `MOSS_DEVICE_KEY` 指定密钥文件并优先尝试，`~/` 会展开）解析，
   凭据只在 env/.env，绝不写入 DeviceTarget / 日志。`safeChildEnv` 剥离全部 `MOSS_DEVICE_*`（含 HOST/PORT/USER/KIND/ID 与 PASSWORD/KEY/KEY_PASSPHRASE）。子进程看不到这些值；环境提示和 `printenv` 脚注只列出已设置的变量名。

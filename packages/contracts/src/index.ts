@@ -8,6 +8,7 @@ export type {
   DeviceAuthConfig,
   DeviceTarget,
   DeviceTargetResolver,
+  DeviceConnectionFactory,
   DeviceConnectionStatus,
   DeviceCommandResult,
   DeviceFileEntry,

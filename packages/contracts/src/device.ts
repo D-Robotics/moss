@@ -53,6 +53,20 @@ export type DeviceTargetResolver = (request: {
   workspaceDir?: string;
 }) => DeviceTarget | null | Promise<DeviceTarget | null>;
 
+/**
+ * Host-supplied transport for a device tool call. It receives the target the
+ * resolver (or the process-wide sources) just answered and returns a live
+ * connection, or a promise of one. A host with its own path to the board (a
+ * relay, ordered credential candidates, per-device queues) supplies this
+ * instead of letting moss build an SSH connection from env credentials; the
+ * returned connection is the only thing the tool runs on. A throw surfaces
+ * as the tool's `Error:` result, like a failed connect.
+ */
+export type DeviceConnectionFactory = (
+  target: DeviceTarget,
+  request: { toolName: string; workspaceDir?: string }
+) => DeviceConnection | Promise<DeviceConnection>;
+
 export type DeviceConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
 
 /** Result of one command executed on a device. */

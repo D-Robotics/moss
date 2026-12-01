@@ -1,14 +1,20 @@
 #!/usr/bin/env node
 /**
  * Device target resolver probe (offline): the host-supplied, per-call device
- * target port. A multi-tenant host (one process, many accounts, one board per
- * run) answers for each tool call instead of sharing the process-wide target.
+ * target port, and the matching connection port. A multi-tenant host (one
+ * process, many accounts, one board per run) answers for each tool call
+ * instead of sharing the process-wide target, and may supply the transport
+ * too (a relay, ordered credential candidates) instead of letting moss build
+ * an SSH connection from env credentials.
  *
  * Every "which target did the tool use" check is a real signal. The tool hands
  * the resolved target to the real connection registry, and the real SSH
  * connection fails in resolveAuth on a target that carries no credentials —
  * before any socket opens — with a message naming that target's own
- * `host:port`. No ssh2 fixture, no network, no board.
+ * `host:port`. Every "which connection ran the command" check drives the tool
+ * over a fake DeviceConnection whose exec answers an info-probe frame with a
+ * hostname marker, and asserts on the command that connection received. No
+ * ssh2 fixture, no network, no board.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -31,6 +37,7 @@ const { DEVICE_TOOL_NAMES, deviceTargetConfigured } = await load(
 );
 const { toolVisibleForRun } = await load('packages/core/dist/agent/session-tool-offer.js');
 const { deviceProbeTool } = await load('packages/tools/dist/device-tools.js');
+const { INFO_PROBE_SCRIPT } = await load('packages/device/dist/observation.js');
 
 // The probe owns every process-wide source: no env board, no registry tier and
 // no host target unless a check installs a synthetic one. A developer shell
@@ -60,15 +67,52 @@ const ACCT_B = target('board-acct-b.invalid', 2468);
 const ASYNC = target('board-async.invalid', 2223);
 const MISSING = 'no device configured, run /device add';
 
-const ctx = (deviceTargetResolver, workspaceDir = workspace) => ({
+const ctx = (deviceTargetResolver, deviceConnectionFactory, workspaceDir = workspace) => ({
   workspaceDir,
   sessionKey: 'probe',
   toolCallId: 'probe',
   ...(deviceTargetResolver ? { deviceTargetResolver } : {}),
+  ...(deviceConnectionFactory ? { deviceConnectionFactory } : {}),
 });
 const own = (result, expected, ...others) => {
   assert.match(result, new RegExp(`${expected.host.replace('.', '\\.')}:${expected.port}`));
   for (const other of others) assert.doesNotMatch(result, new RegExp(other.host));
+};
+
+/**
+ * A minimal host transport for the connection-port checks, typed against the
+ * real interface: `exec` answers an info-probe frame whose hostname is the
+ * marker, so a tool result names the connection that ran the command. Every
+ * command the connection received is recorded on `execs`. No `execPersistent`:
+ * the interface makes it optional and callers fall back to `exec`.
+ */
+const fakeConnection = (target, marker) => {
+  const execs = [];
+  /** @type {import('@rdk-moss/contracts').DeviceConnection} */
+  const conn = {
+    target,
+    status: 'connected',
+    async exec(command, options) {
+      execs.push({ command, options });
+      return {
+        command,
+        exitCode: 0,
+        stdout: `S|Linux|${marker}|5.10|aarch64\nOS|relay ${marker}`,
+        stderr: '',
+        timedOut: false,
+        durationMs: 1,
+      };
+    },
+    async readFile() {
+      return '';
+    },
+    async writeFile() {},
+    async listDir() {
+      return [];
+    },
+    async disconnect() {},
+  };
+  return { conn, execs };
 };
 
 try {
@@ -236,6 +280,179 @@ try {
   const globalRun = await runAgent('no-resolver-global-device', GLOBAL.host, {});
   own(globalRun.history, GLOBAL, ACCT_A, ACCT_B);
   ok('no resolver with a process target: device tools run against it (unchanged)');
+
+  // 8. Connection port: a host factory on the context receives the resolver's
+  //    target and the tool runs its command over the connection it returns,
+  //    never reaching the SSH registry. Before the port existed the factory
+  //    was ignored: the real registry answered for the credential-less
+  //    target with an `Error:` result and the fake connection saw nothing.
+  const factoryCalls = [];
+  const relayA = fakeConnection(ACCT_A, 'relay-a');
+  const viaFactory = await deviceProbeTool.execute(
+    { kind: 'info' },
+    ctx(
+      () => ACCT_A,
+      (target, request) => {
+        factoryCalls.push({ target, request });
+        return relayA.conn;
+      }
+    )
+  );
+  assert.match(viaFactory, /hostname: relay-a/);
+  assert.doesNotMatch(viaFactory, /^Error:/);
+  assert.deepEqual(factoryCalls, [
+    { target: ACCT_A, request: { toolName: 'device_info', workspaceDir: workspace } },
+  ]);
+  assert.deepEqual(
+    relayA.execs.map((call) => call.command),
+    [INFO_PROBE_SCRIPT]
+  );
+  ok(
+    'a context factory receives the resolver target; the tool runs over its connection, not the registry'
+  );
+
+  // 9. A factory without a resolver still owns the transport, for the
+  //    process-wide target: the port sits after target resolution, not
+  //    inside the resolver branch.
+  configureDefaultDeviceTarget(GLOBAL);
+  const globalCalls = [];
+  const relayGlobal = fakeConnection(GLOBAL, 'relay-global');
+  const viaGlobal = await deviceProbeTool.execute(
+    { kind: 'info' },
+    ctx(null, (target, request) => {
+      globalCalls.push({ target, request });
+      return relayGlobal.conn;
+    })
+  );
+  assert.match(viaGlobal, /hostname: relay-global/);
+  assert.deepEqual(globalCalls, [
+    { target: GLOBAL, request: { toolName: 'device_info', workspaceDir: workspace } },
+  ]);
+  assert.deepEqual(
+    relayGlobal.execs.map((call) => call.command),
+    [INFO_PROBE_SCRIPT]
+  );
+  ok('a factory with no resolver is consulted for the process-wide target');
+
+  // 10. An async factory is awaited (a host may open a relay first). Unawaited,
+  //     the tool would hold a promise and fail on `exec` not being a function.
+  const relayAsync = fakeConnection(ASYNC, 'relay-async');
+  let asyncTarget;
+  const viaAsync = await deviceProbeTool.execute(
+    { kind: 'info' },
+    ctx(
+      () => ASYNC,
+      async (target) => {
+        asyncTarget = target;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return relayAsync.conn;
+      }
+    )
+  );
+  assert.deepEqual(asyncTarget, ASYNC);
+  assert.match(viaAsync, /hostname: relay-async/);
+  assert.deepEqual(
+    relayAsync.execs.map((call) => call.command),
+    [INFO_PROBE_SCRIPT]
+  );
+  ok('an async factory is awaited');
+
+  // 11. Multi-tenant property for the transport: two contexts with different
+  //     factories, in one process, at the same time, each run over their own
+  //     connection. The assertion is on what each connection received — the
+  //     command, and the target its factory was handed — never on identity.
+  const tenantA = fakeConnection(ACCT_A, 'relay-a');
+  const tenantB = fakeConnection(ACCT_B, 'relay-b');
+  const handedTo = [];
+  const [ownA, ownB] = await Promise.all([
+    deviceProbeTool.execute(
+      { kind: 'info' },
+      ctx(
+        () => ACCT_A,
+        (target) => {
+          handedTo.push(['A', target]);
+          return tenantA.conn;
+        }
+      )
+    ),
+    deviceProbeTool.execute(
+      { kind: 'info' },
+      ctx(
+        () => ACCT_B,
+        (target) => {
+          handedTo.push(['B', target]);
+          return tenantB.conn;
+        }
+      )
+    ),
+  ]);
+  assert.match(ownA, /hostname: relay-a/);
+  assert.doesNotMatch(ownA, /relay-b/);
+  assert.match(ownB, /hostname: relay-b/);
+  assert.doesNotMatch(ownB, /relay-a/);
+  assert.equal(handedTo.length, 2);
+  assert.ok(handedTo.some(([who, target]) => who === 'A' && target === ACCT_A));
+  assert.ok(handedTo.some(([who, target]) => who === 'B' && target === ACCT_B));
+  assert.deepEqual(
+    tenantA.execs.map((call) => call.command),
+    [INFO_PROBE_SCRIPT]
+  );
+  assert.deepEqual(
+    tenantB.execs.map((call) => call.command),
+    [INFO_PROBE_SCRIPT]
+  );
+  ok('two contexts with different factories each run over their own connection');
+
+  // 12. No factory: the default SSH path exactly as before. The resolver
+  //     target still reaches the real registry, which fails on the
+  //     credential-less target by naming its own host:port (check 2's
+  //     signal), and no factory connection receives a command.
+  const before = relayA.execs.length + relayGlobal.execs.length;
+  const viaSsh = await deviceProbeTool.execute(
+    { kind: 'info' },
+    ctx(() => ACCT_A)
+  );
+  assert.match(viaSsh, /^Error: device_info: /);
+  own(viaSsh, ACCT_A, GLOBAL);
+  own(await deviceProbeTool.execute({ kind: 'info' }, ctx()), GLOBAL);
+  assert.equal(relayA.execs.length + relayGlobal.execs.length, before);
+  ok('no factory: the default SSH path runs exactly as before');
+
+  // 13. A factory that throws surfaces through the existing `Error: <tool>: …`
+  //     result convention, like a failed connect — never as an exception out
+  //     of the tool.
+  const thrown = await deviceProbeTool.execute(
+    { kind: 'info' },
+    ctx(
+      () => ACCT_A,
+      () => {
+        throw new Error('relay refused: no candidate credential worked');
+      }
+    )
+  );
+  assert.equal(thrown, 'Error: device_info: relay refused: no candidate credential worked');
+  ok("a factory that throws surfaces as the tool's Error result, like a failed connect");
+
+  // 14. End to end: the port on createAgent reaches the tool through the real
+  //     agent loop, which is the one threading site the direct checks above
+  //     cannot see. The scripted provider calls device_probe; the result
+  //     carries the fake connection's hostname and no SSH connect error.
+  const relayAgent = fakeConnection(ACCT_B, 'relay-agent');
+  const agentCalls = [];
+  const viaAgent = await runAgent('factory-acct-b', 'relay-agent', {
+    deviceTargetResolver: () => ACCT_B,
+    deviceConnectionFactory: (target, request) => {
+      agentCalls.push({ target, request });
+      return relayAgent.conn;
+    },
+  });
+  assert.ok(viaAgent.offered.includes('device_probe'), 'device_probe is offered with a resolver');
+  assert.match(viaAgent.history, /hostname: relay-agent/);
+  assert.doesNotMatch(viaAgent.history, /No credentials are configured/);
+  assert.deepEqual(agentCalls, [
+    { target: ACCT_B, request: { toolName: 'device_info', workspaceDir: workspace } },
+  ]);
+  ok('createAgent deviceConnectionFactory is threaded to the tool and replaces the SSH connection');
 } finally {
   configureDefaultDeviceTarget(null);
   await fs.rm(workspace, { recursive: true, force: true });

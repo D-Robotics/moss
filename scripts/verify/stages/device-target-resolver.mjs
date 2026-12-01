@@ -5,7 +5,7 @@ export const stage = {
   name: 'device-target-resolver',
   requires: ['build'],
   description:
-    'Host deviceTargetResolver is consulted per call and offers device tools without a process target',
+    'Host deviceTargetResolver is consulted per call and offers device tools without a process target; a host deviceConnectionFactory replaces the SSH connection',
   async run(context) {
     const result = await captureProcess(
       process.execPath,
