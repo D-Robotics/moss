@@ -180,7 +180,13 @@ export {
   hasPendingBackgroundCompletions,
 } from '@rdk-moss/core/loop-hooks/run-agent-loop.js';
 
-export { createWebFetchTool, type WebFetchOptions } from '@rdk-moss/tools/web-fetch.js';
+export {
+  createWebFetchTool,
+  type WebFetchOptions,
+  type WebFetchHeaders,
+  type WebFetchHopRequest,
+  type WebFetchPrivateNetworkPolicy,
+} from '@rdk-moss/tools/web-fetch.js';
 export {
   createWebSearchTool,
   bingSearch,

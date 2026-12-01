@@ -59,6 +59,7 @@ import { stage as shellApprovalStage } from './stages/shell-approval.mjs';
 import { stage as deviceWorkspaceStage } from './stages/device-workspace.mjs';
 import { stage as readImageStage } from './stages/read-image.mjs';
 import { stage as readPdfStage } from './stages/read-pdf.mjs';
+import { stage as webFetchStage } from './stages/web-fetch.mjs';
 import { stage as osSandboxStage } from './stages/os-sandbox.mjs';
 import { stage as shellWriteSandboxStage } from './stages/shell-write-sandbox.mjs';
 import { stage as orgPolicyStage } from './stages/org-policy.mjs';
@@ -199,6 +200,7 @@ const STAGES = new Map(
     deviceWorkspaceStage,
     readImageStage,
     readPdfStage,
+    webFetchStage,
     osSandboxStage,
     shellWriteSandboxStage,
     orgPolicyStage,
@@ -345,6 +347,7 @@ const FAST_GATE = [
   'device-workspace',
   'read-image',
   'read-pdf',
+  'web-fetch',
   'os-sandbox',
   'shell-write-sandbox',
   'org-policy',

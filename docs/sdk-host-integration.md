@@ -203,6 +203,13 @@ The six host ports are contracts, beside the three device ports:
 
 A host that executes registry tools itself, outside an agent run, puts the same policy on the `ToolContext` it passes to `tool.execute`. The CLI is one such host: it keeps using the same `McpToolRegistry` (`connectInBackground`, `registerTool`, `onStatusChange`) and is unchanged by this API.
 
+## Fetch the web with the host's headers and private-network rule
+
+`createWebFetchTool(opts)` is the exported tool; a host owns its instance and its options, so the two deployment-specific behaviours are options, both optional and both defaulting to today's behaviour.
+
+- `headers` (`WebFetchHeaders`): a header map, or a function asked once per fetch, merged into every request hop (the first request, a redirect and the Cloudflare retry alike). This is how a host sends `Accept-Language` for its UI locale. The tool's own `User-Agent` (use the `userAgent` option), `Accept` and `Host` values win over a same-named header, because `Host` is pinned when the tool rewrites a request to the verified IP.
+- `privateNetworkPolicy` (`WebFetchPrivateNetworkPolicy`): asked on the first request and again on every redirect hop with `{ url, hostname, phase: 'request' | 'redirect', addresses }`, where `addresses` are the resolved addresses that hop would connect to (`[]` when resolution failed). Return `true` to allow the hop even when it is private, `false` to refuse it with a dedicated `web_fetch: the host private-network policy refused ...` error, or `undefined` to fall back to `blockPrivateNetwork` + `allowPrivateHosts`. This replaces a hostname-pattern list for a deployment-wide rule (a desktop reaches its board's LAN pages, a web-cloud process reaches none, a link-local metadata address is never acceptable) and the redirect hop is decided by the same callback, so a chain cannot hop into a network the host refused. The policy is asked whether or not `blockPrivateNetwork` is set; without one nothing changes.
+
 ## Fork a session
 
 ```ts

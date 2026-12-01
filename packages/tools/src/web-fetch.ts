@@ -1,5 +1,6 @@
 import dns from 'node:dns/promises';
 import type { LookupAddress } from 'node:dns';
+import { isIP } from 'node:net';
 import type { LookupFunction } from 'node:net';
 import type TurndownService from 'turndown';
 import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
@@ -59,6 +60,40 @@ type BodyProbeReader = {
 };
 type ClosableDispatcher = { close?: () => Promise<void> | void };
 
+/** One request a `web_fetch` call makes: the URL it was asked for, then every redirect hop. */
+export interface WebFetchHopRequest {
+  /** Absolute URL of this hop. */
+  url: string;
+  /** Lowercased hostname of this hop. */
+  hostname: string;
+  /** `request` for the URL that was asked for, `redirect` for each followed hop. */
+  phase: 'request' | 'redirect';
+  /** Addresses this hop would connect to; empty when DNS resolution failed. */
+  addresses: readonly string[];
+}
+
+/**
+ * Host-supplied private-network decision for one hop. A hostname-pattern list
+ * cannot express a deployment-wide rule (a desktop that reaches its own board's
+ * LAN pages, a web-cloud process that reaches none), and it can never be
+ * decided on the address a name actually resolves to. This port is asked on the
+ * first request and again on every redirect hop, with the resolved addresses,
+ * and returns `true` to allow the hop (even a private one), `false` to refuse it
+ * with a clear error, or `undefined` to fall back to `blockPrivateNetwork` +
+ * `allowPrivateHosts` exactly as before. The port is consulted only when the
+ * tool was created with one; without it nothing changes.
+ */
+export type WebFetchPrivateNetworkPolicy = (
+  request: WebFetchHopRequest
+) => boolean | undefined | Promise<boolean | undefined>;
+
+/**
+ * Extra request headers for every hop (e.g. `Accept-Language` for the UI
+ * locale), or a function asked once per fetch. The tool's own `User-Agent`
+ * (`userAgent`), `Accept` and `Host` values win over the same-named header.
+ */
+export type WebFetchHeaders = Record<string, string> | (() => Record<string, string>);
+
 export interface WebFetchOptions {
   maxBytes?: number;
 
@@ -75,6 +110,16 @@ export interface WebFetchOptions {
   userAgent?: string;
 
   resolveHostAddresses?: HostAddressResolver;
+
+  /** Extra headers sent on every hop (see {@link WebFetchHeaders}). Default: none. */
+  headers?: WebFetchHeaders;
+
+  /**
+   * Host decision for private-network hops, asked on the first request and on
+   * every redirect (see {@link WebFetchPrivateNetworkPolicy}). Default: the
+   * built-in rule only.
+   */
+  privateNetworkPolicy?: WebFetchPrivateNetworkPolicy;
 }
 
 const PRIVATE_IP_RES = [
@@ -117,6 +162,23 @@ async function resolveHostAddressesWithTimeout(
     ]);
   } finally {
     if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * The addresses a hop would connect to, for the host's private-network policy.
+ * An IP-literal hostname answers itself without a DNS round trip; a resolution
+ * failure answers `[]`, so the host can still allow a name it knows.
+ */
+async function resolveHopAddresses(
+  hostname: string,
+  resolver: HostAddressResolver
+): Promise<string[]> {
+  if (isIP(hostname) !== 0) return [hostname];
+  try {
+    return await resolveHostAddressesWithTimeout(hostname, resolver);
+  } catch {
+    return [];
   }
 }
 
@@ -485,6 +547,17 @@ export function createWebFetchTool(opts: WebFetchOptions = {}): Tool<{
       .map((h) => h.toLowerCase());
   };
   const resolveAddresses = opts.resolveHostAddresses ?? resolveHostAddresses;
+  const privateNetworkPolicy = opts.privateNetworkPolicy;
+  /** The host's extra headers for every hop; asked once per fetch. */
+  const resolveExtraHeaders = (): Record<string, string> => {
+    const raw = typeof opts.headers === 'function' ? opts.headers() : opts.headers;
+    if (!raw) return {};
+    const headers: Record<string, string> = {};
+    for (const [name, value] of Object.entries(raw)) {
+      if (name.trim() && typeof value === 'string') headers[name] = value;
+    }
+    return headers;
+  };
 
   return {
     name: 'web_fetch',
@@ -565,23 +638,61 @@ export function createWebFetchTool(opts: WebFetchOptions = {}): Tool<{
         });
       }
 
-      const privateWaived =
-        blockPrivate && resolveAllowPrivate().some((p) => hostMatches(url.hostname, p));
-      let verifiedIp: string | null = null;
-      if (blockPrivate && !privateWaived) {
-        verifiedIp = await resolveHostIp(url.hostname, resolveAddresses);
-        if (verifiedIp === null) {
+      /**
+       * The SSRF gate for one hop: the host's private-network policy first
+       * (asked with the addresses the hop would connect to), then the built-in
+       * `blockPrivateNetwork` / `allowPrivateHosts` rule. Returns the IP to pin
+       * the request to, or null when the hop is waived (as before).
+       */
+      const admitHop = async (
+        target: URL,
+        phase: 'request' | 'redirect'
+      ): Promise<string | null> => {
+        const hostname = target.hostname.toLowerCase();
+        if (privateNetworkPolicy) {
+          const addresses = await resolveHopAddresses(hostname, resolveAddresses);
+          const decision = await privateNetworkPolicy({
+            url: target.toString(),
+            hostname,
+            phase,
+            addresses,
+          });
+          if (decision === true) return null;
+          if (decision === false) {
+            throw new MossError({
+              code: ErrorCode.TOOL_NOT_ALLOWED,
+              message:
+                phase === 'redirect'
+                  ? `web_fetch: the host private-network policy refused the redirect to "${hostname}"`
+                  : `web_fetch: the host private-network policy refused "${hostname}"`,
+              hint: 'The host decides which private-network targets this deployment may reach. Use a public URL, or ask the host operator to allow it.',
+              recoverable: false,
+            });
+          }
+        }
+        if (!blockPrivate) return null;
+        if (resolveAllowPrivate().some((p) => hostMatches(hostname, p))) return null;
+        const ip = await resolveHostIp(hostname, resolveAddresses);
+        if (ip === null) {
           throw new MossError({
             code: ErrorCode.TOOL_NOT_ALLOWED,
-            message: `web_fetch: refused to connect to private host "${url.hostname}"`,
+            message:
+              phase === 'redirect'
+                ? `web_fetch: redirect to private host "${hostname}" blocked (SSRF protection)`
+                : `web_fetch: refused to connect to private host "${hostname}"`,
             hint:
-              'Private/loopback/link-local IPs are blocked by default (SSRF protection). ' +
-              'For a connected board, moss waives this for the /connect target automatically; ' +
-              'otherwise create the tool with `blockPrivateNetwork: false` only for trusted URLs.',
+              phase === 'redirect'
+                ? 'The target server redirected to a private/internal address.'
+                : 'Private/loopback/link-local IPs are blocked by default (SSRF protection). ' +
+                  'For a connected board, moss waives this for the /connect target automatically; ' +
+                  'otherwise create the tool with `blockPrivateNetwork: false` only for trusted URLs.',
             recoverable: false,
           });
         }
-      }
+        return ip;
+      };
+
+      let verifiedIp: string | null = await admitHop(url, 'request');
 
       const controller = new AbortController();
       const mergedSignal = ctx.abortSignal
@@ -595,6 +706,7 @@ export function createWebFetchTool(opts: WebFetchOptions = {}): Tool<{
       try {
         await ensureKeepAliveDispatcherInstalled();
         let activeUserAgent = userAgent;
+        const extraHeaders = resolveExtraHeaders();
 
         const runOnce = async (): Promise<{ res: Response; finalUrl: URL }> => {
           let currentUrl = url;
@@ -620,6 +732,10 @@ export function createWebFetchTool(opts: WebFetchOptions = {}): Tool<{
             const fetchInit: RequestInit = {
               signal: mergedSignal,
               headers: {
+                // The host's per-hop headers first; the tool-owned values below
+                // win over a same-named port header (UA has its own option and
+                // Host must stay pinned for the SSRF rewrite).
+                ...extraHeaders,
                 'User-Agent': activeUserAgent,
                 Accept:
                   'text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.9,text/plain;q=0.8,*/*;q=0.5',
@@ -650,20 +766,6 @@ export function createWebFetchTool(opts: WebFetchOptions = {}): Tool<{
                 });
               }
               redirectCount++;
-              const redirectPrivateWaived =
-                blockPrivate && resolveAllowPrivate().some((p) => hostMatches(nextUrl.hostname, p));
-              if (blockPrivate && !redirectPrivateWaived) {
-                verifiedIp = await resolveHostIp(nextUrl.hostname, resolveAddresses);
-                if (verifiedIp === null) {
-                  await res.body?.cancel?.().catch(() => {});
-                  throw new MossError({
-                    code: ErrorCode.TOOL_NOT_ALLOWED,
-                    message: `web_fetch: redirect to private host "${nextUrl.hostname}" blocked (SSRF protection)`,
-                    hint: 'The target server redirected to a private/internal address.',
-                    recoverable: false,
-                  });
-                }
-              }
               if (
                 allowHosts.length > 0 &&
                 !allowHosts.some((p) => hostMatches(nextUrl.hostname, p))
@@ -676,15 +778,22 @@ export function createWebFetchTool(opts: WebFetchOptions = {}): Tool<{
                   recoverable: false,
                 });
               }
+              // The same private-network rule decides every hop: the host policy
+              // and the built-in SSRF check are asked again for the redirect
+              // target with its own resolved addresses.
+              let nextVerifiedIp: string | null;
+              try {
+                nextVerifiedIp = await admitHop(nextUrl, 'redirect');
+              } catch (err) {
+                await res.body?.cancel?.().catch(() => {});
+                throw err;
+              }
               await res.body?.cancel?.().catch(() => {});
               currentUrl = nextUrl;
-              // When private SSRF checks are waived for the next host (or
-              // disabled entirely), drop any IP pin from the previous hop so
-              // the next fetch targets the redirect hostname — not the
-              // original request host's IP (which broke final_url tracking).
-              if (!blockPrivate || redirectPrivateWaived) {
-                verifiedIp = null;
-              }
+              // A waived hop drops any IP pin from the previous one, so the
+              // next fetch targets the redirect hostname (not the original
+              // request host's IP, which broke final_url tracking).
+              verifiedIp = nextVerifiedIp;
               continue;
             }
             break;
