@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * `web_fetch` host-port probe: extra request headers on every hop and the
- * private-network policy that is asked per hop (the redirect hop included) with
- * the addresses the hop would connect to.
+ * `web_fetch` host-port probe: extra request headers on every hop, the
+ * private-network policy asked per hop (the redirect hop included) with the
+ * addresses the hop would connect to, and the bounded `inspect` mode.
  *
  * One loopback HTTP server is the whole network: no DNS, no external host. The
  * checks assert on what the server actually received (headers, request order)
@@ -203,6 +203,65 @@ try {
       );
     }
   );
+  // -------------------------------------------------------------------------
+  // 3. Inspect mode: the source status plus bounded links/anchors, while read
+  //    mode keeps its exact result shape.
+  // -------------------------------------------------------------------------
+  await check('inspect returns the source status and bounded links/anchors as JSON', async () => {
+    const tool = sdk.createWebFetchTool({ blockPrivateNetwork: false });
+    const report = JSON.parse(
+      await tool.execute({ url: `${base}/redirect-page`, mode: 'inspect' }, ctx)
+    );
+    assert.equal(report.schema, 'moss.web.inspect.v1');
+    assert.equal(report.requestedUrl, `${base}/redirect-page`);
+    assert.equal(report.finalUrl, `${base}/page`);
+    assert.equal(report.httpStatus, 200);
+    assert.equal(report.httpOk, true);
+    assert.equal(report.staticHtmlOnly, true);
+    assert.equal(report.bodyTruncated, false);
+    assert.deepEqual(
+      report.links.map((link) => link.url),
+      [`${base}/docs/one`, `${base}/docs/two`]
+    );
+    assert.deepEqual(
+      report.links.map((link) => link.label),
+      ['Documentation one', 'Documentation two']
+    );
+    assert.deepEqual(report.anchors, ['section-one']);
+    assert.equal(report.linksTruncated, false);
+    assert.equal(report.anchorsTruncated, false);
+  });
+
+  await check('inspect reports a non-2xx source status instead of a text error', async () => {
+    const tool = sdk.createWebFetchTool({ blockPrivateNetwork: false });
+    const report = JSON.parse(await tool.execute({ url: `${base}/missing`, mode: 'inspect' }, ctx));
+    assert.equal(report.httpStatus, 404);
+    assert.equal(report.httpOk, false);
+    assert.equal(report.finalUrl, `${base}/missing`);
+    assert.ok(Array.isArray(report.links), 'a missing page still answers with a JSON report');
+  });
+
+  await check('inspect keeps the link set inside max_chars and flags truncation', async () => {
+    const tool = sdk.createWebFetchTool({ blockPrivateNetwork: false });
+    const result = await tool.execute(
+      { url: `${base}/page`, mode: 'inspect', max_chars: 400 },
+      ctx
+    );
+    const report = JSON.parse(result);
+    assert.ok(report.linksTruncated || report.anchorsTruncated, 'a small budget truncates');
+    assert.ok(
+      result.length <= 400 + 160,
+      `inspect output stays near the budget, got ${result.length} characters`
+    );
+  });
+
+  await check('read mode is unchanged: same text extract and header shape', async () => {
+    const tool = sdk.createWebFetchTool({ blockPrivateNetwork: false });
+    const result = await tool.execute({ url: `${base}/page` }, ctx);
+    assert.match(result, /^web_fetch_ok:/);
+    assert.match(result, /BEGIN UNTRUSTED WEB CONTENT/);
+    assert.doesNotMatch(result, /moss\.web\.inspect\.v1/, 'no JSON report in read mode');
+  });
 } finally {
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));

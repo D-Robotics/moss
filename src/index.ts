@@ -185,6 +185,7 @@ export {
   type WebFetchOptions,
   type WebFetchHeaders,
   type WebFetchHopRequest,
+  type WebFetchInspectReport,
   type WebFetchPrivateNetworkPolicy,
 } from '@rdk-moss/tools/web-fetch.js';
 export {

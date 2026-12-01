@@ -10,7 +10,7 @@ export const stage = {
   name: 'web-fetch',
   requires: ['build'],
   description:
-    'web_fetch host ports: extra headers on every hop, a per-hop private-network policy with resolved addresses (redirect included)',
+    'web_fetch host ports and inspect: extra headers on every hop, a per-hop private-network policy with resolved addresses (redirect included), bounded source-status/link JSON',
   async run(context) {
     const result = await captureProcess(
       process.execPath,

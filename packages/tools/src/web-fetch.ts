@@ -7,6 +7,7 @@ import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { MossError, ErrorCode, errorMessage } from '@rdk-moss/foundation/errors.js';
 import { ensureKeepAliveDispatcherInstalled } from '@rdk-moss/ai/provider/keep-alive-dispatcher.js';
+import { inspectHtmlLinks } from './web-inspect.js';
 
 const log = getRootLogger().child('tool:web-fetch');
 
@@ -52,6 +53,31 @@ function assumeHttps(raw: string): string | null {
   // `http://host/path` matches neither pattern above, but guard anyway so a
   // real scheme is never rewritten.
   return /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? null : `https://${raw}`;
+}
+
+/**
+ * The JSON `web_fetch` returns in `mode=inspect`: the source status and final
+ * URL, plus the document's hrefs and anchors bounded by the requested
+ * `max_chars`. It never fetches a linked target, and it is the only mode that
+ * returns the raw document's link set; `mode=read` is untouched.
+ */
+export interface WebFetchInspectReport {
+  schema: 'moss.web.inspect.v1';
+  requestedUrl: string;
+  finalUrl: string;
+  httpStatus: number;
+  httpOk: boolean;
+  contentType: string;
+  fetchedAt: string;
+  /** The body hit the byte cap: links after the cut are missing. */
+  bodyTruncated: boolean;
+  bytes: number;
+  /** Inspect never executes JavaScript: the links are the static HTML ones. */
+  staticHtmlOnly: true;
+  links: { url: string; label: string }[];
+  anchors: string[];
+  linksTruncated: boolean;
+  anchorsTruncated: boolean;
 }
 
 type HostAddressResolver = (hostname: string) => Promise<string[]>;
@@ -516,6 +542,45 @@ function coerceString(v: unknown, fallback = ''): string {
   return String(v);
 }
 
+/**
+ * Build the inspect report. Metadata is always returned; the extracted link and
+ * anchor lists fill whatever character budget remains under `maxChars`, so a
+ * long document cannot blow the model's requested limit.
+ */
+function buildInspectReport(args: {
+  requestedUrl: string;
+  finalUrl: string;
+  status: number;
+  contentType: string;
+  body: Buffer;
+  bodyTruncated: boolean;
+  bytes: number;
+  maxChars: number;
+}): string {
+  const metadata: Omit<
+    WebFetchInspectReport,
+    'links' | 'anchors' | 'linksTruncated' | 'anchorsTruncated'
+  > = {
+    schema: 'moss.web.inspect.v1',
+    requestedUrl: args.requestedUrl,
+    finalUrl: args.finalUrl,
+    httpStatus: args.status,
+    httpOk: args.status >= 200 && args.status < 300,
+    contentType: args.contentType,
+    fetchedAt: new Date().toISOString(),
+    bodyTruncated: args.bodyTruncated,
+    bytes: args.bytes,
+    staticHtmlOnly: true,
+  };
+  const empty = { links: [], anchors: [], linksTruncated: false, anchorsTruncated: false };
+  const budget = Math.max(0, args.maxChars - JSON.stringify({ ...metadata, ...empty }).length);
+  const html = args.contentType.includes('html')
+    ? decodeTextBody(args.body, args.contentType, true)
+    : '';
+  const extracted = html ? inspectHtmlLinks(html, args.finalUrl, budget) : empty;
+  return JSON.stringify({ ...metadata, ...extracted });
+}
+
 function proxyEnvActive(): boolean {
   return Boolean(
     process.env.HTTP_PROXY ||
@@ -530,6 +595,8 @@ export function createWebFetchTool(opts: WebFetchOptions = {}): Tool<{
   /** Optional keywords/topic to keep matching sections (lightweight extract). */
   focus?: string;
   max_chars?: number;
+  /** `read` (default) extracts text; `inspect` returns the source status + link set as JSON. */
+  mode?: 'read' | 'inspect';
 }> {
   const maxBytes = Math.max(1024, opts.maxBytes ?? DEFAULT_MAX_BYTES);
   const maxTextChars = Math.max(256, opts.maxTextChars ?? DEFAULT_MAX_TEXT_CHARS);
@@ -566,10 +633,12 @@ export function createWebFetchTool(opts: WebFetchOptions = {}): Tool<{
       'Optional `focus` keeps paragraphs matching those keywords (depth reading after web_search). ' +
       'Optional `max_chars` caps returned text (default from tool config). ' +
       'Blocks private / loopback / link-local addresses by default (anti-SSRF). ' +
+      'Optional `mode: "inspect"` returns the source HTTP status, final URL and bounded href/anchor JSON ' +
+      'instead of text (link auditing; it never fetches the links). ' +
       'For live JS apps, prefer a headless browser tool. Prefer article/docs URLs over SPA marketing homepages.',
     metadata: {
       leanDescription:
-        'Fetch an http(s) URL as readable text; focus/max_chars tune it. Not for private hosts or JS apps.',
+        'Fetch an http(s) URL as readable text; mode:"inspect" returns source status + links. Not for private hosts or JS apps.',
       promptGuidelines: ['Prefer article and documentation URLs over SPA marketing homepages.'],
       maxResultTokens: 8_000,
       sideEffectClass: 'readonly',
@@ -591,12 +660,19 @@ export function createWebFetchTool(opts: WebFetchOptions = {}): Tool<{
           type: 'number',
           description: `Max characters of text to return (default ${maxTextChars}, min 256).`,
         },
+        mode: {
+          type: 'string',
+          enum: ['read', 'inspect'],
+          description:
+            'Default "read" extracts readable text. "inspect" returns the source HTTP status, final URL and bounded href/anchor JSON for link auditing; it never fetches the links and never executes JavaScript.',
+        },
       },
       required: ['url'],
     },
     async execute(input, ctx: ToolContext) {
       const raw = coerceString(input?.url).trim();
       const focus = coerceString((input as { focus?: unknown })?.focus).trim();
+      const inspect = (input as { mode?: unknown })?.mode === 'inspect';
       const maxCharsInput = Number((input as { max_chars?: unknown })?.max_chars);
       const effectiveMaxChars = Math.max(
         256,
@@ -803,7 +879,10 @@ export function createWebFetchTool(opts: WebFetchOptions = {}): Tool<{
 
         let { res, finalUrl } = await runOnce();
 
+        // Inspect reports the source exactly as it answered: no browser-UA
+        // retry, because the audit wants the status the origin returned.
         if (
+          !inspect &&
           res.status === 403 &&
           res.headers.get('cf-mitigated') === 'challenge' &&
           activeUserAgent !== BROWSER_USER_AGENT
@@ -813,7 +892,7 @@ export function createWebFetchTool(opts: WebFetchOptions = {}): Tool<{
           ({ res, finalUrl } = await runOnce());
         }
         const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
-        if (!res.ok) {
+        if (!res.ok && !inspect) {
           log.warn('non-2xx response', { url: url.toString(), status: res.status });
           return `web_fetch_error: HTTP ${res.status} ${res.statusText} — ${url.toString()}`;
         }
@@ -823,6 +902,25 @@ export function createWebFetchTool(opts: WebFetchOptions = {}): Tool<{
           truncated,
           totalBytes,
         } = await readBodyCapped(res.body as ReadableStream<Uint8Array> | null, maxBytes);
+        if (inspect) {
+          const report = buildInspectReport({
+            requestedUrl: url.toString(),
+            finalUrl: finalUrl.toString(),
+            status: res.status,
+            contentType,
+            body,
+            bodyTruncated: truncated,
+            bytes: totalBytes,
+            maxChars: effectiveMaxChars,
+          });
+          log.debug('inspect ok', {
+            url: url.toString(),
+            finalUrl: finalUrl.toString(),
+            status: res.status,
+            chars: report.length,
+          });
+          return report;
+        }
         const isJson = contentType.includes('application/json');
         const isText = contentType.startsWith('text/') || isJson || contentType.includes('xml');
         let out: string;
