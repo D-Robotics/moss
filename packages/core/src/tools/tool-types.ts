@@ -9,7 +9,7 @@ import type {
   DeviceConnectionFactory,
   DeviceTargetResolver,
 } from '@rdk-moss/contracts/device.js';
-import type { McpToolApprovalPolicy } from '@rdk-moss/contracts/mcp.js';
+import type { McpBinaryContentSink, McpToolApprovalPolicy } from '@rdk-moss/contracts/mcp.js';
 
 export type { ToolContentBlock, ToolResultOutcome } from '@rdk-moss/contracts/messages.js';
 
@@ -104,6 +104,13 @@ export interface ToolContext {
   deviceApprovalPolicy?: DeviceApprovalPolicy;
   /** Host approval of one real MCP server tool call; when set, a call it does not answer exactly `true` for never reaches the server. */
   mcpToolApprovalPolicy?: McpToolApprovalPolicy;
+  /**
+   * Host persistence for MCP content the shared `ToolContentBlock` contract
+   * cannot carry (an `audio` block, a non-image resource blob): asked once per
+   * such block, returns the text the model reads in place of the bytes. A
+   * missing sink keeps the legacy placeholder, so the CLI path is unchanged.
+   */
+  mcpBinaryContentSink?: McpBinaryContentSink;
   sessionKey: string;
   sessionId?: string;
   agentId?: string;

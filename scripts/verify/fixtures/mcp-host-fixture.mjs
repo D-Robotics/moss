@@ -24,6 +24,8 @@
  */
 import fs from 'node:fs';
 import {
+  HOST_FIXTURE_AUDIO_BASE64,
+  HOST_FIXTURE_BINARY_BASE64,
   HOST_FIXTURE_IMAGE_BASE64,
   HOST_FIXTURE_STRUCTURED_CONTENT,
 } from './mcp-host-fixture-data.mjs';
@@ -60,6 +62,16 @@ const TOOLS = [
     // every call, so a refused tool is provably never reached.
     name: 'host_hidden',
     description: 'A server tool the host visibility filter hides',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'host_audio',
+    description: 'Return an MCP audio content block',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'host_binary',
+    description: 'Return an embedded non-image binary resource',
     inputSchema: { type: 'object', properties: {} },
   },
 ];
@@ -157,6 +169,32 @@ function handle(line) {
       }
       if (name === 'host_hidden') {
         return ok({ content: [{ type: 'text', text: 'hidden:reached' }] });
+      }
+      if (name === 'host_audio') {
+        // A speech/TTS server: the bytes are the result, and the shared
+        // ToolContentBlock contract has no audio member to carry them.
+        return ok({
+          content: [
+            { type: 'text', text: 'audio:ok' },
+            { type: 'audio', data: HOST_FIXTURE_AUDIO_BASE64, mimeType: 'audio/wav' },
+          ],
+        });
+      }
+      if (name === 'host_binary') {
+        // A document server returning a non-image blob as an embedded resource.
+        return ok({
+          content: [
+            { type: 'text', text: 'binary:ok' },
+            {
+              type: 'resource',
+              resource: {
+                uri: 'host://files/report.pdf',
+                mimeType: 'application/pdf',
+                blob: HOST_FIXTURE_BINARY_BASE64,
+              },
+            },
+          ],
+        });
       }
       return fail(-32602, `unknown tool ${String(name)}`);
     }

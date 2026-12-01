@@ -22,6 +22,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  HOST_FIXTURE_AUDIO_BASE64,
+  HOST_FIXTURE_BINARY_BASE64,
   HOST_FIXTURE_IMAGE_BASE64,
   HOST_FIXTURE_STRUCTURED_CONTENT,
 } from './fixtures/mcp-host-fixture-data.mjs';
@@ -234,7 +236,7 @@ try {
   await check('per-server status carries the exposed tool count', async () => {
     const byName = Object.fromEntries(registry.getStatuses().map((s) => [s.name, s]));
     // 3 meta-tools (search/resources/prompts) + the server's own tools.
-    assert.equal(byName['mock-host'].toolCount, 9);
+    assert.equal(byName['mock-host'].toolCount, 11);
     assert.equal(byName['http-host'].toolCount, 4);
     assert.equal(byName['mock-host'].error, undefined);
   });
@@ -244,6 +246,8 @@ try {
     const names = catalog.map((entry) => entry.wireName).sort();
     assert.deepEqual(names, [
       'mcp__http-host__http_echo',
+      'mcp__mock-host__host_audio',
+      'mcp__mock-host__host_binary',
       'mcp__mock-host__host_cwd',
       'mcp__mock-host__host_echo',
       'mcp__mock-host__host_env',
@@ -380,6 +384,176 @@ try {
     assert.match(text, /^structured:ok/, 'the server text mirror keeps its place');
     assert.match(text, /\[structuredContent\]/, 'the fallback text keeps the structured payload');
   });
+
+  // -------------------------------------------------------------------------
+  // 3c. Audio / non-image binary blocks: the shared ToolContentBlock contract
+  //     cannot carry the bytes, so the host saves them through the per-call
+  //     sink and the result text references what it saved. Without a sink the
+  //     legacy placeholder is byte-identical to the pre-fix text.
+  // -------------------------------------------------------------------------
+  await check(
+    'audio and binary blocks keep the exact legacy placeholder without a sink',
+    async () => {
+      const audioTool = await registry.resolveCallableTool('mcp__mock-host__host_audio');
+      const audio = await audioTool.executeStructured({}, fidelityCtx);
+      assert.deepEqual(audio.content, [
+        { type: 'text', text: 'audio:ok' },
+        { type: 'text', text: '[audio content]' },
+      ]);
+      const binaryTool = await registry.resolveCallableTool('mcp__mock-host__host_binary');
+      const binary = await binaryTool.executeStructured({}, fidelityCtx);
+      assert.deepEqual(binary.content, [
+        { type: 'text', text: 'binary:ok' },
+        { type: 'text', text: '[resource content]' },
+      ]);
+    }
+  );
+
+  await check(
+    'the host sink persists the bytes and its reference text replaces the placeholder',
+    async () => {
+      const seen = [];
+      const sink = (content) => {
+        seen.push(content);
+        return {
+          text: `[saved ${content.kind} ${content.mimeType} ${Buffer.from(content.data, 'base64').length}B]`,
+        };
+      };
+      const ctx = {
+        ...fidelityCtx,
+        toolCallId: 'audio-call',
+        mcpBinaryContentSink: sink,
+      };
+      const audioTool = await registry.resolveCallableTool('mcp__mock-host__host_audio');
+      const audio = await audioTool.executeStructured({}, ctx);
+      assert.deepEqual(audio.content, [
+        { type: 'text', text: 'audio:ok' },
+        { type: 'text', text: '[saved audio audio/wav 44B]' },
+      ]);
+      const audioContent = seen[0];
+      assert.equal(audioContent.server, 'mock-host');
+      assert.equal(audioContent.serverTool, 'host_audio');
+      assert.equal(audioContent.toolName, 'mcp__mock-host__host_audio');
+      assert.equal(audioContent.kind, 'audio');
+      assert.equal(audioContent.mimeType, 'audio/wav');
+      assert.equal(
+        audioContent.data,
+        HOST_FIXTURE_AUDIO_BASE64,
+        'the exact server bytes reach the sink'
+      );
+      assert.equal(audioContent.workspaceDir, workspace);
+      assert.equal(audioContent.toolCallId, 'audio-call');
+      assert.equal(audioContent.sessionKey, 'probe');
+      // The string form goes through the same converter and the same reference.
+      assert.equal(await audioTool.execute({}, ctx), 'audio:ok\n[saved audio audio/wav 44B]');
+
+      const binaryTool = await registry.resolveCallableTool('mcp__mock-host__host_binary');
+      const binary = await binaryTool.executeStructured({}, ctx);
+      assert.deepEqual(binary.content, [
+        { type: 'text', text: 'binary:ok' },
+        { type: 'text', text: '[saved binary-resource application/pdf 15B]' },
+      ]);
+      const binaryContent = seen.find((content) => content.kind === 'binary-resource');
+      assert.equal(binaryContent.uri, 'host://files/report.pdf');
+      assert.equal(binaryContent.mimeType, 'application/pdf');
+      assert.equal(binaryContent.data, HOST_FIXTURE_BINARY_BASE64);
+    }
+  );
+
+  await check('a declining or throwing sink keeps the legacy placeholder', async () => {
+    const audioTool = await registry.resolveCallableTool('mcp__mock-host__host_audio');
+    const declined = await audioTool.executeStructured(
+      {},
+      { ...fidelityCtx, mcpBinaryContentSink: () => undefined }
+    );
+    assert.deepEqual(declined.content, [
+      { type: 'text', text: 'audio:ok' },
+      { type: 'text', text: '[audio content]' },
+    ]);
+    const throwing = await audioTool.execute(
+      {},
+      {
+        ...fidelityCtx,
+        mcpBinaryContentSink: () => {
+          throw new Error('disk full');
+        },
+      }
+    );
+    assert.equal(throwing, 'audio:ok\n[audio content]', 'a broken sink never fails the call');
+  });
+
+  await check(
+    'createAgent carries the binary sink to the registry tool through the loop',
+    async () => {
+      const saved = [];
+      const scripted = {
+        id: 'scripted-mcp-binary-sink',
+        displayName: 'Scripted MCP binary host',
+        capabilities: { streaming: false },
+        async complete(request) {
+          const blocks = request.messages.flatMap((message) =>
+            Array.isArray(message.content) ? message.content : []
+          );
+          const answered = blocks.some(
+            (block) =>
+              block.type === 'tool_result' &&
+              String(block.content ?? '').includes('AUDIO_SAVED_LOCALLY')
+          );
+          if (answered) {
+            return {
+              stopReason: 'end_turn',
+              content: [{ type: 'text', text: 'saw the saved audio' }],
+            };
+          }
+          return {
+            stopReason: 'tool_use',
+            content: [
+              {
+                type: 'tool_use',
+                id: 'probe-audio-e2e',
+                name: 'mcp__mock-host__host_audio',
+                input: {},
+              },
+            ],
+          };
+        },
+      };
+      const agent = sdk.createAgent({
+        llmProvider: scripted,
+        sessionStore: new sdk.InMemorySessionStore(),
+        workspaceDir: workspace,
+        domainPrompt: false,
+        maxLLMRetries: 0,
+        mcpBinaryContentSink: (content) => {
+          saved.push(content);
+          return { text: 'AUDIO_SAVED_LOCALLY /tmp/answer.wav' };
+        },
+      });
+      try {
+        for (const tool of registry.getTools()) agent.tools.register(tool);
+        agent.tools.register(await registry.resolveCallableTool('mcp__mock-host__host_audio'));
+        // Registering everything is unnecessary; the audio tool is what the run calls.
+        await agent.chat('mcp-binary-e2e', 'call the mcp audio tool', { maxTurns: 3 });
+        const messages = JSON.stringify(
+          await agent.config.sessionStore.loadMessages('mcp-binary-e2e')
+        );
+        assert.equal(saved.length, 1, 'the agent config sink was asked once');
+        assert.equal(saved[0].workspaceDir, workspace, 'the run workspace reaches the sink');
+        assert.match(
+          messages,
+          /AUDIO_SAVED_LOCALLY/,
+          'the reference text is what the model received'
+        );
+        assert.doesNotMatch(
+          messages,
+          /\[audio content\]/,
+          'the placeholder is gone when the sink saves'
+        );
+      } finally {
+        await agent.close();
+      }
+    }
+  );
 
   await check('revealTools installs exactly the requested catalog entries', async () => {
     const revealed = registry.revealTools(['mcp__http-host__http_echo', 'mcp__nope__none']);
@@ -638,8 +812,8 @@ try {
         'the other server tools stay'
       );
       const status = visibilityRegistry.getStatuses()[0];
-      // 3 meta-tools + 5 visible server tools (hidden one excluded).
-      assert.equal(status.toolCount, 8);
+      // 3 meta-tools + 7 visible server tools (hidden one excluded).
+      assert.equal(status.toolCount, 10);
       assert.equal(status.state, 'connected');
       const echoRequest = visibilityRequests.find((request) => request.serverTool === 'host_echo');
       assert.deepEqual(echoRequest, {

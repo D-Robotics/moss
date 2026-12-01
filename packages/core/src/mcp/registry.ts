@@ -25,6 +25,7 @@ import { uiText } from '@rdk-moss/foundation/utils/ui-language.js';
 import { McpClient } from './pi-client.js';
 import type { McpPromptMessage, McpToolCallResult, McpToolDescriptor } from './pi-client.js';
 import type {
+  McpBinaryContent,
   McpCredentialResolver,
   McpFailureReporter,
   McpServerConfig,
@@ -239,6 +240,16 @@ function structuredContentToText(value: unknown): string {
 }
 
 /**
+ * One block the shared `ToolContentBlock` contract cannot carry: an MCP `audio`
+ * block, or an embedded resource whose blob is not an image. The host sink gets
+ * the bytes and returns the text to use; the converter keeps the legacy
+ * placeholder when there is no sink (or the sink declines).
+ */
+type CarriedBinaryBlock =
+  | { kind: 'audio'; data: string; mimeType?: string }
+  | { kind: 'binary-resource'; data: string; mimeType?: string; uri: string };
+
+/**
  * The full result of one MCP tool call, as the contracts' `ToolContentBlock`
  * list: the legacy text blocks in the legacy order, plus what the old text
  * flattening threw away.
@@ -257,13 +268,18 @@ function structuredContentToText(value: unknown): string {
  *   marker is what tells the two copies apart.
  *
  * A block the contract cannot carry (`audio`, binary non-image resources,
- * resource links without a text body) keeps the exact legacy placeholder, so
- * nothing degrades beyond what the old text already said.
+ * resource links without a text body) is handed to `carryBinary` when the host
+ * supplied a sink: its reference text replaces the legacy placeholder. Without
+ * a sink the block keeps the exact legacy placeholder, so nothing degrades
+ * beyond what the old text already said.
  */
-function toolCallResultToContent(
+async function toolCallResultToContent(
   result: McpToolCallResult,
-  options: { attachImages: boolean }
-): ToolContentBlock[] {
+  options: {
+    attachImages: boolean;
+    carryBinary?: (block: CarriedBinaryBlock) => Promise<string | undefined>;
+  }
+): Promise<ToolContentBlock[]> {
   const blocks: ToolContentBlock[] = [];
   for (const block of result.content ?? []) {
     if (block.type === 'text' && typeof block.text === 'string') {
@@ -282,7 +298,17 @@ function toolCallResultToContent(
         blocks.push({ type: 'text', text: `[${block.type} content]` });
         blocks.push({ type: 'image', data: resource.blob, mimeType: resource.mimeType });
       } else {
-        blocks.push({ type: 'text', text: `[${block.type} content]` });
+        // An image resource a text-only run declined above stays a placeholder:
+        // the sink is for audio and non-image blobs, not for pixels.
+        const carried = resource.mimeType?.startsWith('image/')
+          ? undefined
+          : await options.carryBinary?.({
+              kind: 'binary-resource',
+              data: resource.blob,
+              ...(resource.mimeType ? { mimeType: resource.mimeType } : {}),
+              uri: resource.uri,
+            });
+        blocks.push({ type: 'text', text: carried ?? `[${block.type} content]` });
       }
     } else if (
       block.type === 'image' &&
@@ -293,6 +319,17 @@ function toolCallResultToContent(
       if (options.attachImages) {
         blocks.push({ type: 'image', data: block.data, mimeType: block.mimeType });
       }
+    } else if (
+      block.type === 'audio' &&
+      typeof block.data === 'string' &&
+      typeof block.mimeType === 'string'
+    ) {
+      const carried = await options.carryBinary?.({
+        kind: 'audio',
+        data: block.data,
+        mimeType: block.mimeType,
+      });
+      blocks.push({ type: 'text', text: carried ?? `[${block.type} content]` });
     } else {
       blocks.push({ type: 'text', text: `[${block.type} content]` });
     }
@@ -1079,7 +1116,10 @@ export class McpToolRegistry {
   ): Promise<string> {
     const result = await this.callRealTool(client, descriptor, tool, input, ctx);
     const text = contentBlocksToText(
-      toolCallResultToContent(result, { attachImages: ctx.supportsImages !== false })
+      await toolCallResultToContent(result, {
+        attachImages: ctx.supportsImages !== false,
+        carryBinary: this.binaryCarrier(client.name, descriptor, tool, ctx),
+      })
     );
     return (
       text ||
@@ -1088,6 +1128,48 @@ export class McpToolRegistry {
         `（mcp 工具「${descriptor.name}」没有内容）`
       )
     );
+  }
+
+  /**
+   * The host sink bridge for one call: asks `ctx.mcpBinaryContentSink` for every
+   * block the shared contract cannot carry and returns its reference text.
+   * A missing sink, a `undefined` answer and a throw all leave the legacy
+   * placeholder in place; a throwing sink is logged and never fails the call.
+   */
+  private binaryCarrier(
+    serverName: string,
+    descriptor: McpToolDescriptor,
+    tool: Tool,
+    ctx: ToolContext
+  ): ((block: CarriedBinaryBlock) => Promise<string | undefined>) | undefined {
+    const sink = ctx.mcpBinaryContentSink;
+    if (!sink) return undefined;
+    return async (block) => {
+      const content: McpBinaryContent = {
+        server: serverName,
+        serverTool: descriptor.name,
+        toolName: tool.name,
+        kind: block.kind,
+        data: block.data,
+        ...(block.mimeType ? { mimeType: block.mimeType } : {}),
+        ...(block.kind === 'binary-resource' ? { uri: block.uri } : {}),
+        ...(ctx.workspaceDir ? { workspaceDir: ctx.workspaceDir } : {}),
+        ...(ctx.toolCallId ? { toolCallId: ctx.toolCallId } : {}),
+        ...(ctx.sessionKey ? { sessionKey: ctx.sessionKey } : {}),
+      };
+      try {
+        const reference = await sink(content);
+        const text = reference?.text?.trim();
+        return text ? text : undefined;
+      } catch (err) {
+        log.warn(uiText('binary content sink failed', '二进制内容保存回调失败'), {
+          server: content.server,
+          tool: content.toolName,
+          error: errorMessage(err),
+        });
+        return undefined;
+      }
+    };
   }
 
   /**
@@ -1107,7 +1189,10 @@ export class McpToolRegistry {
   ): Promise<StructuredToolResult> {
     const result = await this.callRealTool(client, descriptor, tool, input, ctx);
     return {
-      content: toolCallResultToContent(result, { attachImages: ctx.supportsImages !== false }),
+      content: await toolCallResultToContent(result, {
+        attachImages: ctx.supportsImages !== false,
+        carryBinary: this.binaryCarrier(client.name, descriptor, tool, ctx),
+      }),
     };
   }
 

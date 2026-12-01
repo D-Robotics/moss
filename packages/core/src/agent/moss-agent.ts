@@ -1865,6 +1865,9 @@ ${result.stderr ?? ''}`.trim();
       ...(this.config.mcpToolApprovalPolicy
         ? { mcpToolApprovalPolicy: this.config.mcpToolApprovalPolicy }
         : {}),
+      ...(this.config.mcpBinaryContentSink
+        ? { mcpBinaryContentSink: this.config.mcpBinaryContentSink }
+        : {}),
       ...(options?.toolInputLimits ? { toolInputLimits: options.toolInputLimits } : {}),
       ...(options?.toolInputOverrides ? { toolInputOverrides: options.toolInputOverrides } : {}),
       ...(options?.taskFlow === false ? { taskContracts: 'deny' as const } : {}),

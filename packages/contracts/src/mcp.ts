@@ -173,3 +173,58 @@ export interface McpServerFailure {
  * registry or the run.
  */
 export type McpFailureReporter = (failure: McpServerFailure) => void;
+
+/**
+ * One MCP content block the shared `ToolContentBlock` contract cannot carry: an
+ * `audio` block, or an embedded resource whose blob is not an image. The shared
+ * contract has text, image and resource members only, and the transcript and
+ * provider paths are built around those; adding a bytes member here would put
+ * base64 into every session JSONL and every model message for a payload the
+ * provider types cannot accept anyway. Instead the host persists the bytes and
+ * hands back a reference.
+ */
+export interface McpBinaryContent {
+  /** Server name as configured. */
+  server: string;
+  /** The server's own tool name (not the wire name). */
+  serverTool: string;
+  /** `mcp__<server>__<tool>` — the tool the model called. */
+  toolName: string;
+  /** `audio` is an MCP audio block; `binary-resource` is a non-image resource blob. */
+  kind: 'audio' | 'binary-resource';
+  /** Base64 exactly as the server sent it. */
+  data: string;
+  /** The server-declared mime type, when it sent one. */
+  mimeType?: string;
+  /** Resource URI, for `binary-resource` only. */
+  uri?: string;
+  /** The run's workspace, when the registry or the tool context has one. */
+  workspaceDir?: string;
+  /** The caller's tool call id, when it has one. */
+  toolCallId?: string;
+  /** The caller's session key, when it has one. */
+  sessionKey?: string;
+}
+
+/**
+ * What the sink returns for one block: the text the model reads in place of the
+ * bytes, e.g. `audio saved to /workspace/.moss/attachments/answer.wav (audio/wav)`.
+ * Keep it short — it replaces the legacy `[audio content]` placeholder.
+ */
+export interface McpBinaryContentReference {
+  text: string;
+}
+
+/**
+ * Host-supplied persistence for MCP audio / binary blocks. A host that can save
+ * the bytes and pass a reference through supplies this instead of receiving the
+ * legacy placeholder: it is asked for every such block, may be async, and
+ * returns the text to use. `undefined` (or a throw, which is logged) keeps the
+ * exact legacy placeholder, so a host that only handles some mime types still
+ * gets the old behaviour for the rest. This is a per-call port on
+ * `MossAgentConfig` / `ToolContext`, like the approval and device ports, so a
+ * multi-tenant host can save into the run's own directory.
+ */
+export type McpBinaryContentSink = (
+  content: McpBinaryContent
+) => McpBinaryContentReference | undefined | Promise<McpBinaryContentReference | undefined>;

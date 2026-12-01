@@ -15,3 +15,23 @@ export const HOST_FIXTURE_STRUCTURED_CONTENT = {
   exposure: { seconds: 0.25, iso: 800 },
   tags: ['camera', 'screenshot'],
 };
+
+/** A tiny RIFF/WAVE header (44 bytes): `host_audio` returns it as an MCP audio block. */
+export const HOST_FIXTURE_AUDIO_BASE64 = Buffer.from(
+  [
+    'RIFF',
+    '\u0024\u0000\u0000\u0000',
+    'WAVEfmt ',
+    '\u0010\u0000\u0000\u0000',
+    '\u0001\u0000\u0001\u0000',
+    '\u0044\u00ac\u0000\u0000',
+    '\u0088\u0058\u0001\u0000',
+    '\u0002\u0000\u0010\u0000',
+    'data',
+    '\u0000\u0000\u0000\u0000',
+  ].join(''),
+  'latin1'
+).toString('base64');
+
+/** A non-text, non-image blob `host_binary` returns as an embedded resource. */
+export const HOST_FIXTURE_BINARY_BASE64 = Buffer.from('%PDF-1.4\n%%EOF\n').toString('base64');
