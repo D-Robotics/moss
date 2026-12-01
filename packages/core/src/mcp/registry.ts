@@ -13,7 +13,12 @@
  *    default (local_write) routes every MCP call through approval.
  */
 import { normalizeMcpInputSchema } from '@earendil-works/pi-mcp';
-import type { Tool, ToolContext } from '../tools/tool-types.js';
+import type {
+  StructuredToolResult,
+  Tool,
+  ToolContentBlock,
+  ToolContext,
+} from '../tools/tool-types.js';
 import { MossError, ErrorCode, errorMessage, isMossError } from '@rdk-moss/foundation/errors.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { uiText } from '@rdk-moss/foundation/utils/ui-language.js';
@@ -200,6 +205,111 @@ function toolCallResultToText(result: McpToolCallResult): string {
     }
   }
   return parts.length > 0 ? parts.join('\n') : '(no content)';
+}
+
+/** Marks where the `structuredContent` JSON starts inside the text fallback. */
+const STRUCTURED_CONTENT_MARKER = '[structuredContent]';
+
+/**
+ * The legacy text for one MCP block. The converter below keeps the same text
+ * before the richer block it adds, so a text-only result's text is unchanged.
+ */
+function imageBlockPlaceholder(mimeType: unknown): string {
+  return `[image: ${typeof mimeType === 'string' ? mimeType : 'unknown'}]`;
+}
+
+/** Serialize `structuredContent` for the text fallback: marked, indented JSON. */
+function structuredContentToText(value: unknown): string {
+  let json: string;
+  try {
+    json = JSON.stringify(value, null, 2) ?? String(value);
+  } catch {
+    json = String(value);
+  }
+  return `${STRUCTURED_CONTENT_MARKER}\n${json}`;
+}
+
+/**
+ * The full result of one MCP tool call, as the contracts' `ToolContentBlock`
+ * list: the legacy text blocks in the legacy order, plus what the old text
+ * flattening threw away.
+ *
+ * - `image` blocks (and embedded `image/*` resources) carry the server's
+ *   base64 data and mimeType instead of only a `[image: mime]` placeholder.
+ *   The placeholder text stays in front of the image so string-only consumers
+ *   (and a text-only model) still see the same words as before;
+ * - text resources keep their uri/mimeType, with the text projection unchanged;
+ * - `structuredContent` is appended last as one text block beginning with
+ *   {@link STRUCTURED_CONTENT_MARKER} and pretty-printed JSON. The shared
+ *   `ToolContentBlock` contract has no raw-JSON member — adding one would
+ *   change the transcript/session schema for every tool — so the marked JSON
+ *   is the shape a host UI can render as text and a model can read as data.
+ *   Servers that mirror structured content into text duplicate it here; the
+ *   marker is what tells the two copies apart.
+ *
+ * A block the contract cannot carry (`audio`, binary non-image resources,
+ * resource links without a text body) keeps the exact legacy placeholder, so
+ * nothing degrades beyond what the old text already said.
+ */
+function toolCallResultToContent(
+  result: McpToolCallResult,
+  options: { attachImages: boolean }
+): ToolContentBlock[] {
+  const blocks: ToolContentBlock[] = [];
+  for (const block of result.content ?? []) {
+    if (block.type === 'text' && typeof block.text === 'string') {
+      blocks.push({ type: 'text', text: block.text });
+    } else if (block.type === 'resource') {
+      const resource = block.resource;
+      if ('text' in resource) {
+        blocks.push({
+          type: 'resource',
+          uri: resource.uri,
+          ...(resource.mimeType ? { mimeType: resource.mimeType } : {}),
+          text: resource.text,
+        });
+      } else if (options.attachImages && resource.mimeType?.startsWith('image/')) {
+        // An embedded image resource is a picture too: carry the blob bytes.
+        blocks.push({ type: 'text', text: `[${block.type} content]` });
+        blocks.push({ type: 'image', data: resource.blob, mimeType: resource.mimeType });
+      } else {
+        blocks.push({ type: 'text', text: `[${block.type} content]` });
+      }
+    } else if (
+      block.type === 'image' &&
+      typeof block.data === 'string' &&
+      typeof block.mimeType === 'string'
+    ) {
+      blocks.push({ type: 'text', text: imageBlockPlaceholder(block.mimeType) });
+      if (options.attachImages) {
+        blocks.push({ type: 'image', data: block.data, mimeType: block.mimeType });
+      }
+    } else {
+      blocks.push({ type: 'text', text: `[${block.type} content]` });
+    }
+  }
+  if (result.structuredContent !== undefined) {
+    blocks.push({ type: 'text', text: structuredContentToText(result.structuredContent) });
+  }
+  return blocks.length > 0 ? blocks : [{ type: 'text', text: '(no content)' }];
+}
+
+/**
+ * Text projection of {@link toolCallResultToContent}: the same join the loop
+ * uses for `StructuredToolResult.content`, so `execute()` and the model-facing
+ * text of a registry tool agree. A text-only result projects to exactly
+ * {@link toolCallResultToText}.
+ */
+function contentBlocksToText(blocks: readonly ToolContentBlock[]): string {
+  const text = blocks
+    .map((block) => {
+      if (block.type === 'text') return block.text;
+      if (block.type === 'resource' && typeof block.text === 'string') return block.text;
+      return '';
+    })
+    .filter((part) => part.length > 0)
+    .join('\n');
+  return text;
 }
 
 /** A cancelled call is not a server failure: `USER_ABORTED` or an aborted signal. */
@@ -842,6 +952,11 @@ export class McpToolRegistry {
       inputSchema: { type: 'object', properties: {} },
       execute: (input: Record<string, unknown>, ctx: ToolContext) =>
         this.executeRealTool(client, descriptor, tool, input, ctx),
+      // The loop prefers this over execute(): it receives the image blocks and
+      // the structuredContent the server sent, instead of only the flattened
+      // text. execute() stays as the string form for callers that want text.
+      executeStructured: (input: Record<string, unknown>, ctx: ToolContext) =>
+        this.executeRealToolStructured(client, descriptor, tool, input, ctx),
     };
     this.entryFor(client.name)?.realTools.set(wireName, tool);
     this.registerTool(tool);
@@ -852,6 +967,13 @@ export class McpToolRegistry {
     return this.entries.find((e) => e.status.name === serverName);
   }
 
+  /**
+   * `execute()` for a real server tool: the string form. It runs the same call
+   * as {@link executeRealToolStructured} and projects the structured content to
+   * text, so a caller that only wants text sees the same words as the agent
+   * loop (which prefers `executeStructured`) and a text-only result is
+   * byte-identical to the pre-fidelity output.
+   */
   private async executeRealTool(
     client: McpClient,
     descriptor: McpToolDescriptor,
@@ -859,6 +981,52 @@ export class McpToolRegistry {
     input: Record<string, unknown>,
     ctx: ToolContext
   ): Promise<string> {
+    const result = await this.callRealTool(client, descriptor, tool, input, ctx);
+    const text = contentBlocksToText(
+      toolCallResultToContent(result, { attachImages: ctx.supportsImages !== false })
+    );
+    return (
+      text ||
+      uiText(
+        `(no content from mcp tool "${descriptor.name}")`,
+        `（mcp 工具「${descriptor.name}」没有内容）`
+      )
+    );
+  }
+
+  /**
+   * `executeStructured()` for a real server tool: the image blocks and the
+   * marked `structuredContent` JSON the server sent, carried instead of being
+   * flattened to text. A model the run declared text-only (`ctx.supportsImages
+   * === false`) keeps the placeholder text only, the same guard `read_image`
+   * applies, so an image block is never attached where the provider would
+   * reject it.
+   */
+  private async executeRealToolStructured(
+    client: McpClient,
+    descriptor: McpToolDescriptor,
+    tool: Tool,
+    input: Record<string, unknown>,
+    ctx: ToolContext
+  ): Promise<StructuredToolResult> {
+    const result = await this.callRealTool(client, descriptor, tool, input, ctx);
+    return {
+      content: toolCallResultToContent(result, { attachImages: ctx.supportsImages !== false }),
+    };
+  }
+
+  /**
+   * The one call path both execute forms use: reconnect, approval, lazy schema,
+   * transport, failure reporting and the server's `isError` verdict. Keeping it
+   * single means the text and structured results can never drift.
+   */
+  private async callRealTool(
+    client: McpClient,
+    descriptor: McpToolDescriptor,
+    tool: Tool,
+    input: Record<string, unknown>,
+    ctx: ToolContext
+  ): Promise<McpToolCallResult> {
     // A revealed tool outlives its connection in the host registry; a dropped
     // server gets one lazy reconnect attempt before the call fails with a
     // clear reason. The reconnect swaps entry.client, so re-resolve it.
@@ -939,8 +1107,8 @@ export class McpToolRegistry {
       }
       throw error;
     }
-    const text = toolCallResultToText(result);
     if (result.isError) {
+      const text = toolCallResultToText(result);
       throw new MossError({
         code: ErrorCode.TOOL_EXECUTION_FAILED,
         message: uiText(
@@ -952,15 +1120,15 @@ export class McpToolRegistry {
           '服务器已执行调用并返回 isError=true；请修正参数或服务器状态。'
         ),
         recoverable: true,
+        // An isError result is an exception, so its blocks cannot ride the
+        // structured result; keep the machine-readable payload on the error for
+        // hosts/diagnostics instead of dropping it.
+        ...(result.structuredContent !== undefined
+          ? { context: { structuredContent: result.structuredContent } }
+          : {}),
       });
     }
-    return (
-      text ||
-      uiText(
-        `(no content from mcp tool "${descriptor.name}")`,
-        `（mcp 工具「${descriptor.name}」没有内容）`
-      )
-    );
+    return result;
   }
 
   /**

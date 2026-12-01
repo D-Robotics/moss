@@ -3,12 +3,17 @@
  * Minimal MCP stdio server for the SDK-host-API probe.
  *
  * It answers tools / resources / prompts over newline-delimited JSON-RPC and
- * exposes three signals the probe needs and a real server can prove:
+ * exposes these signals the probe needs and a real server can prove:
  *
  * - `host_env` reports the child process's `MCP_HOST_TOKEN`, so a host
  *   credential resolver's `env` merge is observable in the tool result;
  * - `host_cwd` reports the realpath of the child's cwd, so the registry
  *   workspace / config `cwd` hand-off is observable;
+ * - `host_structured` returns a text mirror plus a `structuredContent` JSON
+ *   payload, so the probe can prove the registry no longer flattens it;
+ * - `host_image` returns a text mirror plus a real `image` block, so the probe
+ *   can prove the registry carries the base64 data and mimeType instead of a
+ *   `[image: mime]` placeholder;
  * - every `tools/call` is appended to the file named by `MCP_HOST_CALL_LOG`
  *   (when set), so a denied call can be proven never to have reached the
  *   server instead of inferred from an error message.
@@ -16,6 +21,10 @@
  * No network, no dependencies.
  */
 import fs from 'node:fs';
+import {
+  HOST_FIXTURE_IMAGE_BASE64,
+  HOST_FIXTURE_STRUCTURED_CONTENT,
+} from './mcp-host-fixture-data.mjs';
 
 const TOOLS = [
   {
@@ -31,6 +40,16 @@ const TOOLS = [
   {
     name: 'host_cwd',
     description: 'Report the child process working directory',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'host_structured',
+    description: 'Return a structuredContent payload with a text mirror',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'host_image',
+    description: 'Return an image content block with a text mirror',
     inputSchema: { type: 'object', properties: {} },
   },
 ];
@@ -107,6 +126,24 @@ function handle(line) {
       }
       if (name === 'host_cwd') {
         return ok({ content: [{ type: 'text', text: `cwd:${fs.realpathSync(process.cwd())}` }] });
+      }
+      if (name === 'host_structured') {
+        // MCP 2026-07-28 lets a server send text content and structuredContent
+        // together; a host registry that only reads `content` loses the JSON.
+        return ok({
+          content: [{ type: 'text', text: 'structured:ok' }],
+          structuredContent: HOST_FIXTURE_STRUCTURED_CONTENT,
+        });
+      }
+      if (name === 'host_image') {
+        // A camera/screenshot tool: the picture is the result, the text is a
+        // mirror. A registry that flattens blocks to text loses the pixels.
+        return ok({
+          content: [
+            { type: 'text', text: 'image:ok' },
+            { type: 'image', data: HOST_FIXTURE_IMAGE_BASE64, mimeType: 'image/png' },
+          ],
+        });
       }
       return fail(-32602, `unknown tool ${String(name)}`);
     }

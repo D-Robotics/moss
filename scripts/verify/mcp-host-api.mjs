@@ -21,6 +21,10 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import {
+  HOST_FIXTURE_IMAGE_BASE64,
+  HOST_FIXTURE_STRUCTURED_CONTENT,
+} from './fixtures/mcp-host-fixture-data.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const fixture = path.join(root, 'scripts/verify/fixtures/mcp-host-fixture.mjs');
@@ -230,7 +234,7 @@ try {
   await check('per-server status carries the exposed tool count', async () => {
     const byName = Object.fromEntries(registry.getStatuses().map((s) => [s.name, s]));
     // 3 meta-tools (search/resources/prompts) + the server's own tools.
-    assert.equal(byName['mock-host'].toolCount, 6);
+    assert.equal(byName['mock-host'].toolCount, 8);
     assert.equal(byName['http-host'].toolCount, 4);
     assert.equal(byName['mock-host'].error, undefined);
   });
@@ -243,6 +247,8 @@ try {
       'mcp__mock-host__host_cwd',
       'mcp__mock-host__host_echo',
       'mcp__mock-host__host_env',
+      'mcp__mock-host__host_image',
+      'mcp__mock-host__host_structured',
     ]);
     for (const entry of catalog) {
       assert.equal(entry.wireName, sdk.mcpToolWireName(entry.server, entry.tool));
@@ -304,6 +310,74 @@ try {
     );
     assert.equal(text, 'echo:hello');
     assert.deepEqual(readCallLog(), ['host_echo']);
+  });
+
+  // -------------------------------------------------------------------------
+  // 3b. Result fidelity: the real-server tool keeps what the server sent.
+  //     The legacy text flattening dropped structuredContent and turned an
+  //     image into "[image: mime]", so both checks fail before the fix.
+  // -------------------------------------------------------------------------
+  const fidelityCtx = { workspaceDir: workspace, sessionKey: 'probe' };
+
+  await check('structuredContent survives on the tool result', async () => {
+    const tool = await registry.resolveCallableTool('mcp__mock-host__host_structured');
+    assert.ok(tool, 'the structured wire name resolves to a tool');
+    assert.equal(
+      typeof tool.executeStructured,
+      'function',
+      'the registry registers a structured result path, not only execute()'
+    );
+    const structured = await tool.executeStructured({}, fidelityCtx);
+    assert.ok(Array.isArray(structured.content), 'the structured result carries content blocks');
+    const text = structured.content
+      .filter((block) => block.type === 'text' && typeof block.text === 'string')
+      .map((block) => block.text)
+      .join('\n');
+    const markerIndex = text.indexOf('[structuredContent]');
+    assert.ok(
+      markerIndex >= 0,
+      `no [structuredContent] section in ${JSON.stringify(structured.content)}`
+    );
+    const payload = JSON.parse(text.slice(markerIndex + '[structuredContent]'.length).trim());
+    assert.deepEqual(payload, HOST_FIXTURE_STRUCTURED_CONTENT, 'the JSON value survives unchanged');
+  });
+
+  await check('an image block reaches the result as an image part', async () => {
+    const tool = await registry.resolveCallableTool('mcp__mock-host__host_image');
+    assert.ok(tool, 'the image wire name resolves to a tool');
+    const structured = await tool.executeStructured({}, fidelityCtx);
+    const images = structured.content.filter((block) => block.type === 'image');
+    assert.equal(
+      images.length,
+      1,
+      `expected one image part in ${JSON.stringify(structured.content)}`
+    );
+    const [image] = images;
+    assert.equal(image.mimeType, 'image/png', 'the server mimeType survives');
+    assert.equal(image.data, HOST_FIXTURE_IMAGE_BASE64, 'the exact server bytes survive');
+    const bytes = Buffer.from(image.data, 'base64');
+    assert.equal(bytes.length, 70, 'the base64 carries the 70 PNG bytes the server sent');
+    assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', 'PNG signature intact');
+  });
+
+  await check('a text-only result keeps its exact legacy string in both paths', async () => {
+    const text = await mockEcho.execute({ text: 'plain' }, fidelityCtx);
+    assert.equal(text, 'echo:plain', 'execute() output is byte-identical to the pre-fix text');
+    assert.equal(typeof mockEcho.executeStructured, 'function');
+    const structured = await mockEcho.executeStructured({ text: 'plain' }, fidelityCtx);
+    assert.deepEqual(
+      structured.content,
+      [{ type: 'text', text: 'echo:plain' }],
+      'a text-only result adds no extra blocks'
+    );
+  });
+
+  await check('execute() still returns the text form for a structuredContent result', async () => {
+    const tool = await registry.resolveCallableTool('mcp__mock-host__host_structured');
+    const text = await tool.execute({}, fidelityCtx);
+    assert.equal(typeof text, 'string', 'string-only callers still receive a string');
+    assert.match(text, /^structured:ok/, 'the server text mirror keeps its place');
+    assert.match(text, /\[structuredContent\]/, 'the fallback text keeps the structured payload');
   });
 
   await check('revealTools installs exactly the requested catalog entries', async () => {
