@@ -1,6 +1,6 @@
 # SDK host integration
 
-Use the package-root API to configure deferred tools, run shell commands and acceptance through host connections, and fork sessions at stable message boundaries.
+Use the package-root API to configure deferred tools, run shell commands and acceptance through host connections, resolve the device target per call, and fork sessions at stable message boundaries.
 
 ## Configure deferred tools
 
@@ -89,6 +89,23 @@ The adapter replaces local process spawning for the `exec` tool. Moss still owns
 An ordinary non-zero exit can be reported either way: reject with `ProcessError` to keep the historical `Command failed (exit N)` wording and shell-fault classification, or resolve the result to use the shared `exit_code: N` failure form. Both mark the tool result as failed. Reject when no exit code can be reported, and reject on cancellation rather than resolving `timedOut: true`.
 
 `device_exec` keeps its own `DeviceConnection` adapter: the persistent device shell, device trust, and device risk classification stay in the device subsystem.
+
+## Resolve the device target per call
+
+```ts
+import type { DeviceTarget, DeviceTargetResolver } from '@rdk-moss/agent';
+
+const deviceTargetResolver: DeviceTargetResolver = async (request) => {
+  const board = await accounts.boardForWorkspace(request.workspaceDir);
+  return board ?? null;
+};
+
+const agent = createAgent({ llmProvider, sessionStore, deviceTargetResolver });
+```
+
+The device tools (`device_probe`, `device_exec`, `device_sync`, `device_file_*`, `device_deploy`) ask the resolver once per call with the calling `toolName` and the run's `workspaceDir`, and connect to the `DeviceTarget` it returns. The resolver may be async. Credentials stay references (`auth.passwordEnvVar`, `auth.privateKeyPath`), exactly as in a target from `moss device add`; Moss reads them at connect time.
+
+Without a resolver, the device tools use the process-wide target (`configureDefaultDeviceTarget`, `MOSS_DEVICE_*`, the workspace `.moss/devices.json`), which is one answer for the whole process. A host that serves many accounts from one process therefore supplies a resolver: when it is present it is the only source, and its answer is final — `null` means "this caller has no device", and the tool returns the usual missing-target help instead of falling through to another caller's board. The device tools are offered to the model because a resolver is present (the per-call answer is only known when the tool runs); a run option `deviceConfigured: false` still hides them.
 
 ## Fork a session
 

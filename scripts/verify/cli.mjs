@@ -72,6 +72,7 @@ import { stage as toolSurfaceStage } from './stages/tool-surface.mjs';
 import { stage as toolDefinitionContractStage } from './stages/tool-definition-contract.mjs';
 import { stage as toolPromptContributionsStage } from './stages/tool-prompt-contributions.mjs';
 import { stage as executionAdapterContractStage } from './stages/execution-adapter-contract.mjs';
+import { stage as deviceTargetResolverStage } from './stages/device-target-resolver.mjs';
 import { stage as approvalPolicyContractStage } from './stages/approval-policy-contract.mjs';
 import { stage as sessionTreeStage } from './stages/session-tree.mjs';
 import { stage as providerGatewayFallbacksStage } from './stages/provider-gateway-fallbacks.mjs';
@@ -210,6 +211,7 @@ const STAGES = new Map(
     toolDefinitionContractStage,
     toolPromptContributionsStage,
     executionAdapterContractStage,
+    deviceTargetResolverStage,
     approvalPolicyContractStage,
     sessionTreeStage,
     providerGatewayFallbacksStage,
@@ -355,6 +357,7 @@ const FAST_GATE = [
   'tool-definition-contract',
   'tool-prompt-contributions',
   'execution-adapter-contract',
+  'device-target-resolver',
   'approval-policy-contract',
   'session-tree',
   'provider-gateway-fallbacks',

@@ -133,7 +133,12 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 
 ## 设备子系统（robotics closed loop P0）
 
-- 设备目标从 `MOSS_DEVICE_HOST/PORT/USER/KIND` + `MOSS_DEVICE_PASSWORD`（或 `MOSS_DEVICE_KEY`，或
+- 设备目标来源 0（按次、宿主拥有）：`MossAgentConfig.deviceTargetResolver`（契约 `DeviceTargetResolver`，
+  `packages/contracts/src/device.ts`，经 agent 配置进入每个 ToolContext）为每次设备工具调用回答
+  `{ toolName, workspaceDir } → DeviceTarget | null`（可异步）。一旦提供就是唯一来源，`null` 为最终答案（工具返回既有的
+  missing-target 帮助），绝不回退到进程级来源——多租户宿主（一个进程、多个账号、每次运行一块板）靠它隔离；CLI 不设置。
+  设备工具因它而被提供（`deviceTargetConfigured`；显式 `deviceConfigured: false` 仍然隐藏）。探针 `scripts/verify/device-target-resolver.mjs`。
+- 进程级设备目标（CLI 与未提供 resolver 的 SDK 宿主）从 `MOSS_DEVICE_HOST/PORT/USER/KIND` + `MOSS_DEVICE_PASSWORD`（或 `MOSS_DEVICE_KEY`，或
   `MOSS_DEVICE_SSH_AGENT=1` 借用宿主 ssh-agent，可同时给 `MOSS_DEVICE_KEY` 指定密钥文件并优先尝试，`~/` 会展开）解析，
   凭据只在 env/.env，绝不写入 DeviceTarget / 日志。`safeChildEnv` 剥离全部 `MOSS_DEVICE_*`（含 HOST/PORT/USER/KIND/ID 与 PASSWORD/KEY/KEY_PASSPHRASE）。子进程看不到这些值；环境提示和 `printenv` 脚注只列出已设置的变量名。
 - `device_probe`（kind=info/processes/resources/temperature/network/cameras/robotics_status）与

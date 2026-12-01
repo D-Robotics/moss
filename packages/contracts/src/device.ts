@@ -41,6 +41,18 @@ export interface DeviceTarget {
   labels?: Record<string, string>;
 }
 
+/**
+ * Host-supplied device target, answered per tool call. The process-wide
+ * sources are one answer for the whole process, so a multi-tenant host (one
+ * process, many accounts, one board per run) answers here instead of leaking
+ * one account's board to everyone. May be async (the board can need a lookup).
+ * `null` is final — "this caller has no device", never a fall-through.
+ */
+export type DeviceTargetResolver = (request: {
+  toolName: string;
+  workspaceDir?: string;
+}) => DeviceTarget | null | Promise<DeviceTarget | null>;
+
 export type DeviceConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
 
 /** Result of one command executed on a device. */

@@ -17,7 +17,10 @@ export function projectDeviceHostWithholdsPassword(): string | undefined {
 }
 
 /**
- * Device target resolution, three sources in precedence order:
+ * Device target resolution. Source 0 is per call and host-owned: a
+ * `DeviceTargetResolver` on the agent config answers for each tool call and,
+ * when present, is the only source (a multi-tenant host cannot share the
+ * sources below); its `null` is final. The process-wide sources, in order:
  *  1. a host-installed programmatic target (configureDefaultDeviceTarget),
  *  2. MOSS_DEVICE_* environment variables (credentials in .env only),
  *  3. the workspace device registry `.moss/devices.json` (persisted by
@@ -81,7 +84,7 @@ function normalizeKind(raw: string | undefined): DeviceKind {
 /**
  * Resolve the default device target: host override, then MOSS_DEVICE_* env,
  * then the workspace registry's first (or named) entry. Returns null when no
- * source is configured.
+ * source is configured. The device tools reach this only without a resolver.
  */
 export function resolveDefaultDeviceTarget(
   options: { workspaceDir?: string; registryDeviceId?: string } = {}

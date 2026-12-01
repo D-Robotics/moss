@@ -9,7 +9,7 @@ const execFile = promisify(execFileCb);
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import { classifyDeviceOperation } from '@rdk-moss/foundation/safety/device-risk.js';
 import { permitDeviceOperation } from '@rdk-moss/foundation/safety/device-trust.js';
-import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
+import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { getDeviceConnection } from '@rdk-moss/device/device-registry.js';
 import {
   appendDeploymentRecord,
@@ -69,14 +69,21 @@ interface ResolvedDevice {
 }
 
 /**
- * Resolve the default device target and ensure a live connection. Failures
- * return tool-result strings (prefix `Error:`) so failure gates see them —
- * the same convention as the exec tool.
+ * Resolve the device target and ensure a live connection. Failures return
+ * tool-result strings (prefix `Error:`) so failure gates see them — the same
+ * convention as the exec tool. A host resolver on the context owns the answer,
+ * `null` included: no caller may fall through to the process-wide target.
  */
-async function connectDefaultDevice(toolName: string): Promise<ResolvedDevice | string> {
-  const target = resolveDefaultDeviceTarget();
-  if (!target) return missingTargetHelp(toolName);
+async function connectDefaultDevice(
+  toolName: string,
+  ctx: Pick<ToolContext, 'workspaceDir'> & Partial<Pick<ToolContext, 'deviceTargetResolver'>>
+): Promise<ResolvedDevice | string> {
+  const resolver = ctx.deviceTargetResolver;
   try {
+    const target = resolver
+      ? await resolver({ toolName, workspaceDir: ctx.workspaceDir })
+      : resolveDefaultDeviceTarget();
+    if (!target) return missingTargetHelp(toolName);
     const conn = await getDeviceConnection(target);
     return { conn, target, endpoint: formatDeviceTarget(target) };
   } catch (err) {
@@ -112,8 +119,8 @@ export const deviceInfoTool: Tool = {
     type: 'object',
     properties: {},
   },
-  async execute() {
-    const resolved = await connectDefaultDevice('device_info');
+  async execute(_input, ctx) {
+    const resolved = await connectDefaultDevice('device_info', ctx);
     if (typeof resolved === 'string') return resolved;
     let stdout: string;
     try {
@@ -172,7 +179,7 @@ export const deviceExecTool: Tool = {
     required: ['command'],
   },
   async execute(input, ctx) {
-    const resolved = await connectDefaultDevice('device_exec');
+    const resolved = await connectDefaultDevice('device_exec', ctx);
     if (typeof resolved === 'string') return resolved;
     const command = String(input.command ?? '');
     if (!command.trim()) {
@@ -245,7 +252,7 @@ export const deviceFileReadTool: Tool = {
     required: ['path'],
   },
   async execute(input, ctx) {
-    const resolved = await connectDefaultDevice('device_file_read');
+    const resolved = await connectDefaultDevice('device_file_read', ctx);
     if (typeof resolved === 'string') return resolved;
     const path = String(input.path ?? '');
     const readRisk = classifyDeviceOperation({
@@ -293,8 +300,8 @@ export const deviceFileListTool: Tool = {
     },
     required: ['path'],
   },
-  async execute(input) {
-    const resolved = await connectDefaultDevice('device_file_list');
+  async execute(input, ctx) {
+    const resolved = await connectDefaultDevice('device_file_list', ctx);
     if (typeof resolved === 'string') return resolved;
     try {
       const entries = await resolved.conn.listDir(String(input.path ?? ''));
@@ -350,7 +357,7 @@ export const deviceFileWriteTool: Tool = {
     required: ['path'],
   },
   async execute(input, ctx) {
-    const resolved = await connectDefaultDevice('device_file_write');
+    const resolved = await connectDefaultDevice('device_file_write', ctx);
     if (typeof resolved === 'string') return resolved;
     const remotePath = String(input.path ?? '');
     const writeRisk = classifyDeviceOperation({
@@ -412,8 +419,8 @@ export const deviceProcessesTool: Tool = {
     type: 'object',
     properties: {},
   },
-  async execute() {
-    const resolved = await connectDefaultDevice('device_processes');
+  async execute(_input, ctx) {
+    const resolved = await connectDefaultDevice('device_processes', ctx);
     if (typeof resolved === 'string') return resolved;
     try {
       const result = await resolved.conn.exec(PROCESSES_PROBE_SCRIPT, { timeoutMs: 20_000 });
@@ -442,8 +449,8 @@ export const deviceResourcesTool: Tool = {
     type: 'object',
     properties: {},
   },
-  async execute() {
-    const resolved = await connectDefaultDevice('device_resources');
+  async execute(_input, ctx) {
+    const resolved = await connectDefaultDevice('device_resources', ctx);
     if (typeof resolved === 'string') return resolved;
     try {
       const result = await resolved.conn.exec(RESOURCES_PROBE_SCRIPT, { timeoutMs: 20_000 });
@@ -472,8 +479,8 @@ export const deviceTemperatureTool: Tool = {
     type: 'object',
     properties: {},
   },
-  async execute() {
-    const resolved = await connectDefaultDevice('device_temperature');
+  async execute(_input, ctx) {
+    const resolved = await connectDefaultDevice('device_temperature', ctx);
     if (typeof resolved === 'string') return resolved;
     try {
       const result = await resolved.conn.exec(TEMPERATURE_PROBE_SCRIPT, { timeoutMs: 20_000 });
@@ -534,7 +541,7 @@ export const deviceDeployTool: Tool = {
     required: ['artifact_path', 'remote_path'],
   },
   async execute(input, ctx) {
-    const resolved = await connectDefaultDevice('device_deploy');
+    const resolved = await connectDefaultDevice('device_deploy', ctx);
     if (typeof resolved === 'string') return resolved;
     let artifactAbs: string;
     try {
@@ -623,8 +630,8 @@ export const deviceRoboticsStatusTool: Tool = {
     type: 'object',
     properties: {},
   },
-  async execute() {
-    const resolved = await connectDefaultDevice('device_robotics_status');
+  async execute(_input, ctx) {
+    const resolved = await connectDefaultDevice('device_robotics_status', ctx);
     if (typeof resolved === 'string') return resolved;
     try {
       const result = await resolved.conn.exec(ROBOTICS_PROBE_SCRIPT, { timeoutMs: 20_000 });
@@ -653,8 +660,8 @@ export const deviceNetworkTool: Tool = {
     type: 'object',
     properties: {},
   },
-  async execute() {
-    const resolved = await connectDefaultDevice('device_network');
+  async execute(_input, ctx) {
+    const resolved = await connectDefaultDevice('device_network', ctx);
     if (typeof resolved === 'string') return resolved;
     try {
       const result = await resolved.conn.exec(NETWORK_PROBE_SCRIPT, { timeoutMs: 20_000 });
@@ -683,8 +690,8 @@ export const deviceCamerasTool: Tool = {
     type: 'object',
     properties: {},
   },
-  async execute() {
-    const resolved = await connectDefaultDevice('device_cameras');
+  async execute(_input, ctx) {
+    const resolved = await connectDefaultDevice('device_cameras', ctx);
     if (typeof resolved === 'string') return resolved;
     try {
       const result = await resolved.conn.exec(CAMERAS_PROBE_SCRIPT, { timeoutMs: 20_000 });
@@ -828,7 +835,7 @@ export const deviceSyncTool: Tool = {
     const remoteDir = String(input.remote_dir ?? '').trim();
     const dirError = assertSyncRemoteDir(remoteDir);
     if (dirError) return dirError;
-    const resolved = await connectDefaultDevice('device_sync');
+    const resolved = await connectDefaultDevice('device_sync', ctx);
     if (typeof resolved === 'string') return resolved;
     let localAbs: string;
     try {

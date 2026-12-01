@@ -2,8 +2,9 @@
  * Tools the model is offered for one run.
  *
  * Device tools stay registered (SDK hosts and `/device add` still reach them)
- * but are omitted from the model list until a target exists, so a docs
- * question cannot spend a turn on device_info. The whole task ledger is omitted
+ * but are omitted from the model list until a target exists — or the host
+ * answers per call through a device target resolver — so a docs question
+ * cannot spend a turn on device_info. The whole task ledger is omitted
  * when the host has already marked the turn as ordinary chat (`taskFlow: false`).
  * Headless `moss -p` leaves taskFlow unset, so bench prompts still see the ledger.
  * A tool with `requiresUserQuestion` is omitted when the run has no asker
@@ -13,6 +14,7 @@
  * `plan`; outside it they stay registered but unreachable from the model.
  */
 import type { Tool, ToolContext } from '../tools/tool-types.js';
+import type { DeviceTargetResolver } from '@rdk-moss/contracts/device.js';
 import { deviceTargetConfigured, isDeviceToolName } from '@rdk-moss/device/device-tool-offer.js';
 import { TASK_DEFERRED_TOOLS } from '../tools/deferred-tool-offer.js';
 
@@ -101,7 +103,9 @@ export function toolVisibleForRun(
   tool: Pick<Tool, 'name' | 'metadata'>,
   options: {
     taskFlow?: boolean;
+    /** Unset `deviceConfigured` lets a supplied resolver offer the device tools. */
     deviceConfigured?: boolean;
+    deviceTargetResolver?: DeviceTargetResolver;
     userQuestions?: boolean;
     /** True while the interaction mode is `plan` (the mode, not a tool flag). */
     planMode?: boolean;
@@ -110,7 +114,8 @@ export function toolVisibleForRun(
   if (tool.metadata?.hiddenFromModel === true) return false;
   if (hiddenToolNames().has(tool.name)) return false;
   if (tool.metadata?.planOnly === true && options.planMode !== true) return false;
-  const deviceConfigured = options.deviceConfigured ?? deviceTargetConfigured();
+  const deviceConfigured =
+    options.deviceConfigured ?? deviceTargetConfigured(options.deviceTargetResolver);
   if (isDeviceToolName(tool.name) && !deviceConfigured) return false;
   if (options.taskFlow === false && TASK_LEDGER_TOOL_NAMES.has(tool.name)) return false;
   if (tool.metadata?.requiresUserQuestion === true && options.userQuestions === false) return false;

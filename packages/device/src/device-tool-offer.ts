@@ -2,6 +2,7 @@
  * Which device tools the model may see. The names match `deviceTools` in
  * src/tools/device-tools.ts; a spec locks the two lists together.
  */
+import type { DeviceTargetResolver } from '@rdk-moss/contracts/device.js';
 import { resolveDefaultDeviceTarget } from './device-target.js';
 
 export const DEVICE_TOOL_NAMES: readonly string[] = [
@@ -31,7 +32,12 @@ export function isDeviceToolName(name: string): boolean {
   return DEVICE_TOOL_NAME_SET.has(name);
 }
 
-/** True when host config, MOSS_DEVICE_HOST, or the workspace registry names a device. */
-export function deviceTargetConfigured(): boolean {
+/**
+ * True when a process-wide source or a supplied resolver names a device. The
+ * resolver's answer is only known when the tool runs, so its presence offers
+ * the tools and `null` then returns the missing-target help from the tool.
+ */
+export function deviceTargetConfigured(resolver?: DeviceTargetResolver): boolean {
+  if (resolver) return true;
   return resolveDefaultDeviceTarget() !== null;
 }

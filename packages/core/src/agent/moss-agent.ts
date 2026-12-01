@@ -1853,6 +1853,9 @@ ${result.stderr ?? ''}`.trim();
         ? { acceptanceLocation: this.config.acceptanceLocation }
         : {}),
       ...(this.config.executionAdapter ? { executionAdapter: this.config.executionAdapter } : {}),
+      ...(this.config.deviceTargetResolver
+        ? { deviceTargetResolver: this.config.deviceTargetResolver }
+        : {}),
       ...(options?.toolInputLimits ? { toolInputLimits: options.toolInputLimits } : {}),
       ...(options?.toolInputOverrides ? { toolInputOverrides: options.toolInputOverrides } : {}),
       ...(options?.taskFlow === false ? { taskContracts: 'deny' as const } : {}),
@@ -1891,6 +1894,7 @@ ${result.stderr ?? ''}`.trim();
       toolVisibleForRun(tool, {
         taskFlow: ledgerVisible ? true : options?.taskFlow,
         deviceConfigured: options?.deviceConfigured,
+        deviceTargetResolver: this.config.deviceTargetResolver,
         userQuestions,
         planMode: this.config.planModeActive?.() === true,
       }) &&
