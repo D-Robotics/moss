@@ -255,7 +255,7 @@ export type {
   SuperagentWorkerResult,
   SuperagentAssessment,
 } from '@rdk-moss/contracts/superagent.js';
-export { suspendToolCall } from '@rdk-moss/core/tools/tool-suspension.js';
+export { suspendToolCall, ToolSuspension } from '@rdk-moss/core/tools/tool-suspension.js';
 export type { SuspendedToolCall } from '@rdk-moss/core/tools/tool-suspension.js';
 export { readTaskObservation } from '@rdk-moss/core/tools/task-observation.js';
 export type {

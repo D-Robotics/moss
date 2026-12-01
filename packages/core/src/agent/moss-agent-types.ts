@@ -196,6 +196,13 @@ export interface MossAgentConfig
   deviceApprovalPolicy?: DeviceApprovalPolicy;
   /** Host approval of real MCP server tool calls; copied into every ToolContext the way the device ports are. */
   mcpToolApprovalPolicy?: McpToolApprovalPolicy;
+  /**
+   * How `ask_user_question` reaches the user; copied into every ToolContext.
+   * `blocking` (default) uses the in-process asker and is what the CLI does.
+   * `deferred` suspends the call and lets a request/response host answer it on
+   * the next run (`MossAgent.answerUserQuestion`), keeping the tool offered.
+   */
+  userQuestionMode?: 'blocking' | 'deferred';
   /** Host persistence for MCP audio / non-image binary blocks; copied into every ToolContext. */
   mcpBinaryContentSink?: McpBinaryContentSink;
   runtimeJudge?: RuntimeJudgeConfig;

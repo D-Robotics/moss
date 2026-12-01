@@ -7,9 +7,11 @@
  * cannot spend a turn on device_info. The whole task ledger is omitted
  * when the host has already marked the turn as ordinary chat (`taskFlow: false`).
  * Headless `moss -p` leaves taskFlow unset, so bench prompts still see the ledger.
- * A tool with `requiresUserQuestion` is omitted when the run has no asker
- * (`userQuestions: false`): headless `-p` and any non-interactive host.
- * The tool name is not the signal. A host that injects an asker keeps it.
+ * A tool with `requiresUserQuestion` is omitted when the run has no question
+ * channel (`userQuestions: false`): headless `-p` and any non-interactive host.
+ * The tool name is not the signal. A host that injects an asker keeps it, and
+ * so does a host in `userQuestionMode: 'deferred'` (the question is answered on
+ * a later run, so no in-process asker exists or is needed).
  * Plan-only tools (`exit_plan`) are offered only while the interaction mode is
  * `plan`; outside it they stay registered but unreachable from the model.
  */
@@ -23,17 +25,22 @@ const TASK_LEDGER_TOOL_NAMES = new Set<string>(TASK_DEFERRED_TOOLS);
 
 /**
  * A question is visible when this agent has an asker, a process asker is
- * installed and stdin is a TTY, or a host hook supplies an asker.
- * Headless `-p` has none of those.
+ * installed and stdin is a TTY, a host hook supplies an asker, or the run is in
+ * deferred mode (a durable host answers the suspended call on a later run, so
+ * no in-process asker exists or is needed). Headless `-p` has none of those.
  */
 export function userQuestionsOffered(options: {
   agentAsker: boolean;
   processAsker: boolean;
   stdinIsTTY: boolean;
   hookAsker?: boolean;
+  deferredUserQuestion?: boolean;
 }): boolean {
   return (
-    options.agentAsker || options.hookAsker === true || (options.processAsker && options.stdinIsTTY)
+    options.agentAsker ||
+    options.hookAsker === true ||
+    options.deferredUserQuestion === true ||
+    (options.processAsker && options.stdinIsTTY)
   );
 }
 

@@ -14,6 +14,16 @@
 调用关联不匹配会被拒绝。若工具结果已落盘但下一回合尚未开始，重试恢复会复用该结果；
 若会话已经继续推进，重复恢复会拒绝，宿主应重新加载当前状态而非重复调度。
 
+## 内置用例：durable 提问
+
+`ask_user_question` 在 `MossAgentConfig.userQuestionMode: 'deferred'` 下就用这套契约：
+工具不等待进程内 asker，而是 `suspendToolCall` 挂起本轮，payload 是
+`{ kind: 'moss.user_question.v1', askedAt, questions }`。宿主从会话读取待答问题用
+`agent.getPendingUserQuestion(sessionKey)`，用户作答后调
+`agent.answerUserQuestion(sessionKey, answers)`——它追加该工具调用的唯一结果（与阻塞路径
+同一段 `User has answered your questions: ...` 文案）并继续。阻塞形态仍是 CLI 的默认，
+请求/响应宿主不需要伪造新用户消息。契约与文本格式化在 `packages/contracts/src/user-question.ts`。
+
 ## English
 
 A host tool declaring `metadata.canSuspend: true` may call
@@ -33,6 +43,17 @@ a tool is suspended.
 Mismatched continuations are rejected. A retry after the result was persisted but before the next
 assistant turn reuses the persisted result; a continuation that already advanced is rejected.
 The host reloads the session instead of scheduling the same work twice.
+
+## Built-in use: durable questions
+
+`ask_user_question` uses this contract when `MossAgentConfig.userQuestionMode` is `'deferred'`:
+instead of awaiting an in-process asker it calls `suspendToolCall` with
+`{ kind: 'moss.user_question.v1', askedAt, questions }` as the payload. A host reads the pending
+question with `agent.getPendingUserQuestion(sessionKey)` and answers it with
+`agent.answerUserQuestion(sessionKey, answers)`, which appends the single tool result for that call
+(the same `User has answered your questions: ...` text the blocking path returns) and continues.
+The blocking form stays the CLI default; a request/response host never has to fake a user message.
+The contract and its formatting live in `packages/contracts/src/user-question.ts`.
 
 ## Executable example
 

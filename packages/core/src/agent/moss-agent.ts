@@ -58,6 +58,10 @@ import {
   DEFAULT_MODEL,
   type MossAsyncTaskRegistry,
   createInMemoryMossAsyncTaskRegistry,
+  formatUserQuestionAnswerMessage,
+  parseDeferredUserQuestionPayload,
+  type DeferredUserQuestion,
+  type UserQuestionAnswer,
 } from '@rdk-moss/contracts';
 import { compactHistoryIfNeeded, type SummarizeFn } from '@rdk-moss/context/compaction.js';
 import { buildTurnWatchNotice, turnWatchEnabled } from '@rdk-moss/context/turn-watch.js';
@@ -351,6 +355,66 @@ export class MossAgent {
       this.resumingTools.delete(sessionKey);
     }
   }
+
+  /**
+   * The durable user question this session is waiting on, when the suspended
+   * call is `ask_user_question` in `userQuestionMode: 'deferred'`. Reads the
+   * persisted continuation, so a new process can recover it. Any other
+   * suspended tool answers `undefined`; a host must not treat it as a question.
+   */
+  async getPendingUserQuestion(sessionKey: string): Promise<DeferredUserQuestion | undefined> {
+    const pending = await this.getPendingTool(sessionKey);
+    if (!pending || pending.toolName !== 'ask_user_question') return undefined;
+    const parsed = parseDeferredUserQuestionPayload(pending.payload);
+    if (!parsed) return undefined;
+    return {
+      ...parsed,
+      questionId: pending.continuationId,
+      ...(pending.toolCallId ? { toolCallId: pending.toolCallId } : {}),
+    };
+  }
+
+  /**
+   * Submit the user's answers for the pending durable question and resume the
+   * suspended call. The answer text is the same one the blocking CLI path
+   * returns, so the model sees one format in both modes; an empty answer list
+   * submits the decline message. Throws when the session has no pending
+   * question, so a duplicate submission cannot silently start a second run.
+   */
+  async answerUserQuestion(
+    sessionKey: string,
+    answers: readonly UserQuestionAnswer[],
+    options?: ChatOptions
+  ): Promise<ChatResult> {
+    this.assertOpen();
+    const pending = await this.getPendingUserQuestion(sessionKey);
+    if (!pending) {
+      throw new MossError({
+        code: ErrorCode.TOOL_EXECUTION_FAILED,
+        message: 'No pending user question in this session; nothing to answer.',
+      });
+    }
+    if (!pending.toolCallId) {
+      throw new MossError({
+        code: ErrorCode.INTERNAL_INVARIANT_VIOLATED,
+        message: 'The pending user question has no tool call id to resume.',
+      });
+    }
+    return this.resumePendingTool(
+      sessionKey,
+      {
+        continuationId: pending.questionId,
+        toolCallId: pending.toolCallId,
+        result: {
+          toolUseId: pending.toolCallId,
+          content: formatUserQuestionAnswerMessage(answers),
+          isError: false,
+        },
+      },
+      options
+    );
+  }
+
   readonly pendingToolAborts = new PendingToolAbortStore();
   readonly tools: ToolRegistry;
   readonly config: MossAgentConfig;
@@ -1889,11 +1953,13 @@ ${result.stderr ?? ''}`.trim();
       },
       asyncTaskRegistry: this.asyncTasks,
     });
+    const userQuestionMode = this.config.userQuestionMode ?? 'blocking';
     const userQuestions = userQuestionsOffered({
       agentAsker: this.userQuestionAsker !== undefined,
       processAsker: getUserQuestionAsker() !== undefined,
       stdinIsTTY: process.stdin.isTTY === true,
       hookAsker: enrichedRun.askUserQuestion !== undefined,
+      deferredUserQuestion: userQuestionMode === 'deferred',
     });
     // B66: a window too small for the standard surface gets a core tool set, or
     // the very first request exceeds the provider context limit.
@@ -1995,6 +2061,7 @@ ${result.stderr ?? ''}`.trim();
       ...enrichedRun,
       contextWindowTokens: effectiveContextTokens,
       supportsImages: this.config.supportsImages !== false,
+      userQuestionMode,
       resolveMissingTool: resolveMissingToolForRun,
       revealDeferredTools: (group) => this.deferredTools.reveal(group),
       describeMissingTool: (name) => {

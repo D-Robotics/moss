@@ -1,8 +1,12 @@
 /**
- * Run-scoped question channel stage (B122).
+ * Run-scoped question channel stage (B122), plus the durable request/response
+ * shape.
  *
  * Locks the fix for the round-32 hang: an `ask_user_question` inside a task run
- * must resolve from stdin (or decline), never wait on the paused readline.
+ * must resolve from stdin (or decline), never wait on the paused readline. Also
+ * locks `userQuestionMode: 'deferred'`: the tool yields through tool suspension,
+ * the persisted question is recoverable, and the submitted answer resumes the
+ * call with the canonical text.
  */
 import path from 'node:path';
 import { captureProcess, formatDuration } from '../lib/proc.mjs';
@@ -10,7 +14,8 @@ import { captureProcess, formatDuration } from '../lib/proc.mjs';
 export const stage = {
   name: 'task-question-ask',
   requires: ['build'],
-  description: 'questions inside a task run resolve or decline instead of hanging',
+  description:
+    'questions inside a task run resolve or decline instead of hanging; a deferred host gets a suspended call, a persisted question and an answer-on-next-run resume',
   async run(context) {
     const result = await captureProcess(
       process.execPath,

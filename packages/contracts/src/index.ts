@@ -2,6 +2,7 @@ export type { MossSoul } from './soul.js';
 export { DEFAULT_MODEL } from './constants.js';
 
 export * from './messages.js';
+export * from './user-question.js';
 
 export type {
   DeviceKind,

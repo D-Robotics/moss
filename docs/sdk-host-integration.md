@@ -212,6 +212,27 @@ A host that executes registry tools itself, outside an agent run, puts the same 
 
 - `mode: "inspect"` on the tool input returns a JSON report instead of text: `schema: 'moss.web.inspect.v1'`, `requestedUrl`, `finalUrl`, `httpStatus`, `httpOk`, `contentType`, `fetchedAt`, `bodyTruncated`, `bytes`, `staticHtmlOnly: true`, `links: [{ url, label }]`, `anchors: [id]`, and the two truncation flags. It follows redirects (the report's `finalUrl` is the landing page and every hop still passes the private-network rule), reports a non-2xx status as data instead of `web_fetch_error`, skips the browser-UA retry so the status is the source's own, and bounds the link set (200 links, 500 anchors, 2048-char URLs, 160-char labels) inside the requested `max_chars`. It never fetches a linked target and never executes JavaScript. `mode: "read"` (the default) keeps the exact text result and `web_fetch_ok:` header, so nothing changes for an existing caller. `WebFetchInspectReport` is exported from the SDK root.
 
+## Ask the user in a request/response host
+
+`ask_user_question` has two host shapes, chosen with `MossAgentConfig.userQuestionMode` (`'blocking'` is the default and what the CLI does; the mode is copied into every `ToolContext`):
+
+- `blocking`: the tool awaits `ctx.askUserQuestion`, so the answer must exist while the tool runs. That is the CLI REPL.
+- `deferred`: the tool yields the run through the tool-suspension contract instead. `chat()` returns `stopReason: 'suspended'` with `suspendedTool = { continuationId, toolCallId, toolName: 'ask_user_question', payload }`; the call stays unresolved in the session. A request/response host (a web UI that projects a question card from the tool call, ends the run, and receives the answer as the next request) persists that, and on the next run submits the answer — no in-process asker exists or is needed, and the tool stays offered because the mode is a question channel.
+
+The payload and the host-facing surface are contracts (`@rdk-moss/contracts/user-question`):
+
+```ts
+const pending = await agent.getPendingUserQuestion(sessionKey);
+// { questionId, toolCallId?, kind: 'moss.user_question.v1', askedAt,
+//   questions: [{ question, options?, multiSelect, id?, header? }] } | undefined
+
+const result = await agent.answerUserQuestion(sessionKey, [
+  { question: 'Which file?', answer: 'note.txt' },
+]);
+```
+
+`getPendingUserQuestion` reads the persisted continuation (a new process recovers it). `answerUserQuestion` appends the answer as the suspended call's one tool result and resumes the run; it throws instead of starting a second run when there is no matching pending question, and an empty answer list submits the decline message. The answer text is `formatUserQuestionAnswerMessage`, which is exactly what the blocking path returns, so the model sees one format in both modes. Lower-level hosts can use `getPendingTool` / `resumePendingTool` directly with `parseDeferredUserQuestionPayload` and the formatter; direct `tool.execute` callers receive `ToolSuspension` from the SDK root. `userQuestionMode: 'deferred'` does not change the blocking CLI path, and a host that never sets it sees no difference.
+
 ## Fork a session
 
 ```ts

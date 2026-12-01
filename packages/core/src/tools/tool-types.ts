@@ -147,6 +147,14 @@ export interface ToolContext {
   /** Host-owned interactive question channel scoped to this agent instance. */
   askUserQuestion?: (question: string, abortSignal?: AbortSignal) => Promise<string>;
   /**
+   * How `ask_user_question` reaches the user. `blocking` (default) awaits
+   * `askUserQuestion`; `deferred` suspends the call through the tool-suspension
+   * contract instead and the host answers it on the next run with
+   * `MossAgent.answerUserQuestion` (a request/response host has no in-process
+   * answer to await). A deferred run offers the tool even without an asker.
+   */
+  userQuestionMode?: 'blocking' | 'deferred';
+  /**
    * Whether the user can see a question on this run. `ask_user_question`
    * applies it only to the process-wide fallback asker. Omitted means
    * `process.stdin.isTTY`. Tests inject the value.

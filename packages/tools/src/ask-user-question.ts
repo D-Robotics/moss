@@ -6,8 +6,16 @@
  * before implementing. In non-interactive runs, returns a clear error so the
  * model continues with best judgment rather than hanging.
  */
+import { randomUUID } from 'node:crypto';
 import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
 import { getUserQuestionAsker } from '@rdk-moss/core/tools/user-question-asker.js';
+import { suspendToolCall } from '@rdk-moss/core/tools/tool-suspension.js';
+import {
+  USER_QUESTION_DECLINED_MESSAGE,
+  formatUserQuestionAnswerMessage,
+  type DeferredUserQuestionPayload,
+  type UserQuestionAnswer,
+} from '@rdk-moss/contracts/user-question.js';
 
 /**
  * A question the user cannot see must not block. Non-interactive runs (no
@@ -107,6 +115,9 @@ export const askUserQuestionTool: Tool = {
     planMode: 'allow',
     retainResult: true,
     requiresUserQuestion: true,
+    // A deferred host yields the turn instead of answering in-process; the loop
+    // must honour the suspension and never replay a question from its cache.
+    canSuspend: true,
   },
   inputSchema: {
     type: 'object',
@@ -176,6 +187,25 @@ export const askUserQuestionTool: Tool = {
     }
     if (questions.length === 0) return 'Error: no valid questions provided.';
 
+    // Deferred host (request/response UI): yield the run with the question as
+    // the suspended call's payload. The host shows the card, persists the
+    // question, and submits the answer on the next run through
+    // MossAgent.answerUserQuestion — there is no in-process answer to await.
+    if (ctx.userQuestionMode === 'deferred') {
+      const asks = questions.map((item) => ({
+        question: item.question,
+        ...(item.options && item.options.length > 0 ? { options: item.options } : {}),
+        multiSelect: item.multi_select === true,
+      }));
+      const payload: DeferredUserQuestionPayload = {
+        kind: 'moss.user_question.v1',
+        askedAt: new Date().toISOString(),
+        questions: asks,
+      };
+      const questionId = ctx.toolCallId?.trim() || `question-${randomUUID()}`;
+      suspendToolCall({ continuationId: questionId, payload });
+    }
+
     const stdinIsTTY =
       typeof ctx.stdinIsTTY === 'boolean' ? ctx.stdinIsTTY : Boolean(process.stdin.isTTY);
     // A host-provided asker is the UI the user can see (SDK / IDE). The TTY
@@ -186,29 +216,24 @@ export const askUserQuestionTool: Tool = {
       return NON_INTERACTIVE_QUESTION;
     }
 
-    const answers: string[] = [];
+    const answers: UserQuestionAnswer[] = [];
     for (let i = 0; i < questions.length; i++) {
-      if (ctx.abortSignal?.aborted) {
-        return 'User declined to answer the questions. Continue with the task using your best judgment, or ask different questions.';
-      }
+      if (ctx.abortSignal?.aborted) return USER_QUESTION_DECLINED_MESSAGE;
       const q = questions[i]!;
       const prompt = formatQuestionPrompt(q, i, questions.length);
       let rawAnswer: string;
       try {
         rawAnswer = await asker(prompt, ctx.abortSignal);
       } catch {
-        return 'User declined to answer the questions. Continue with the task using your best judgment, or ask different questions.';
+        return USER_QUESTION_DECLINED_MESSAGE;
       }
-      if (!rawAnswer || !String(rawAnswer).trim()) {
-        return 'User declined to answer the questions. Continue with the task using your best judgment, or ask different questions.';
-      }
-      const resolved = resolveChoice(String(rawAnswer), q.options, Boolean(q.multi_select));
-      answers.push(`"${q.question}"="${resolved}"`);
+      if (!rawAnswer || !String(rawAnswer).trim()) return USER_QUESTION_DECLINED_MESSAGE;
+      answers.push({
+        question: q.question,
+        answer: resolveChoice(String(rawAnswer), q.options, Boolean(q.multi_select)),
+      });
     }
 
-    return (
-      `User has answered your questions: ${answers.join(', ')}. ` +
-      `You can now continue with the user's answers in mind.`
-    );
+    return formatUserQuestionAnswerMessage(answers);
   },
 };
