@@ -50,6 +50,8 @@ export type {
   McpCredentialResolver,
   McpToolApprovalRequest,
   McpToolApprovalPolicy,
+  McpToolVisibilityRequest,
+  McpToolVisibilityFilter,
   McpFailurePhase,
   McpServerFailure,
   McpFailureReporter,

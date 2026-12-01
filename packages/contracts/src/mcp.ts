@@ -110,6 +110,37 @@ export type McpToolApprovalPolicy =
   | boolean
   | ((request: McpToolApprovalRequest) => boolean | Promise<boolean>);
 
+/** What an `McpToolVisibilityFilter` is asked about one server tool. */
+export interface McpToolVisibilityRequest {
+  /** Server name as configured. */
+  server: string;
+  /** The server's own tool name (not the wire name). */
+  serverTool: string;
+  /** `mcp__<server>__<tool>` — the name the model would call. */
+  wireName: string;
+}
+
+/**
+ * Host-supplied visibility filter for real MCP server tools. Return exactly
+ * `true` to keep a tool; `false`, `undefined` and a truthy non-boolean from a
+ * JavaScript host all hide it. A tool the filter hides is left out of
+ * `getCatalog()`, out of the per-server search listing (so it is never revealed
+ * into the model's tool list), and out of the prompt/status tool counts, and
+ * `resolveCallableTool` refuses it with the same reason `missingToolReason`
+ * gives. A filter that throws hides that tool (the host's answer is unknown, so
+ * moss does not offer what the host may refuse) and is logged; it never breaks
+ * the registry or the other tools.
+ *
+ * This is the catalog-side twin of `McpToolApprovalPolicy`: a host whose
+ * approval layer denies a tool hands the same decision here, so the model never
+ * sees a tool it would be refused at call time and spend a turn on it. The
+ * filter is asked wherever the model-facing surface is built, before a server
+ * is called, and again at call time, so a tool revealed before the host's
+ * decision changed cannot run either. The per-server `search` / `resources` /
+ * `prompts` meta-tools are moss's own index and are never hidden.
+ */
+export type McpToolVisibilityFilter = (request: McpToolVisibilityRequest) => boolean;
+
 /** Where a server failed: the initial handshake, the lazy reconnect, or a tool call. */
 export type McpFailurePhase = 'connect' | 'reconnect' | 'call';
 

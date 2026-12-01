@@ -30,6 +30,7 @@ import type {
   McpServerConfig,
   McpServerFailure,
   McpToolApprovalRequest,
+  McpToolVisibilityFilter,
 } from '@rdk-moss/contracts/mcp.js';
 
 const log = getRootLogger().child('mcp:registry');
@@ -64,6 +65,14 @@ export interface McpRegistryOptions {
    * of truth; the reporter is what a host routes to telemetry or a banner.
    */
   reportFailure?: McpFailureReporter;
+  /**
+   * Host-supplied visibility filter for real server tools (the contracts
+   * `McpToolVisibilityFilter` port). A hidden tool never enters the catalog,
+   * the search listing, the prompt/status counts, or the callable set; the
+   * registry asks the filter again at call time. Omitted = every tool visible,
+   * exactly as before.
+   */
+  isToolVisible?: McpToolVisibilityFilter;
 }
 
 export interface McpServerStatus {
@@ -326,6 +335,7 @@ export class McpToolRegistry {
   readonly workspaceDir: string | undefined;
   private readonly resolveCredentialsPort: McpCredentialResolver | undefined;
   private readonly reportFailurePort: McpFailureReporter | undefined;
+  private readonly isToolVisiblePort: McpToolVisibilityFilter | undefined;
 
   private constructor(opts: McpRegistryOptions = {}) {
     this.registerTool = opts.registerTool ?? (() => {});
@@ -335,6 +345,7 @@ export class McpToolRegistry {
     this.workspaceDir = opts.workspaceDir;
     this.resolveCredentialsPort = opts.resolveCredentials;
     this.reportFailurePort = opts.reportFailure;
+    this.isToolVisiblePort = opts.isToolVisible;
   }
 
   /** Every client is built here so the host ports reach it the same way each connect. */
@@ -362,6 +373,63 @@ export class McpToolRegistry {
         error: errorMessage(err),
       });
     }
+  }
+
+  /**
+   * Ask the host whether one server tool belongs in the model-facing surface.
+   * Only an exact `true` keeps it; a throwing filter hides it (the answer is
+   * unknown, so moss does not offer what the host may refuse) and is logged.
+   * Without a filter every tool is visible, so the CLI path is unchanged.
+   */
+  private toolVisible(serverName: string, serverTool: string): boolean {
+    const filter = this.isToolVisiblePort;
+    if (!filter) return true;
+    try {
+      return (
+        filter({
+          server: serverName,
+          serverTool,
+          wireName: mcpToolWireName(serverName, serverTool),
+        }) === true
+      );
+    } catch (err) {
+      log.warn(
+        uiText(
+          'tool visibility filter failed; hiding the tool',
+          '工具可见性过滤器出错；隐藏该工具'
+        ),
+        {
+          server: serverName,
+          tool: serverTool,
+          error: errorMessage(err),
+        }
+      );
+      return false;
+    }
+  }
+
+  /**
+   * The one reason a hidden tool gives. `resolveCallableTool` throws it and
+   * `missingToolReason` returns it, so a direct host call, the agent loop's
+   * unknown-tool path and a search listing all explain the same decision.
+   */
+  private hiddenToolReason(serverName: string, serverTool: string): string {
+    return uiText(
+      `mcp tool "${mcpToolWireName(serverName, serverTool)}" on "${serverName}" is hidden by the host tool visibility policy; it is not listed to the model and its calls are refused.`,
+      `宿主工具可见性策略隐藏了「${serverName}」上的 mcp 工具「${mcpToolWireName(serverName, serverTool)}」：它不进入模型面，调用一律被拒绝。`
+    );
+  }
+
+  private hiddenToolError(serverName: string, serverTool: string): MossError {
+    return new MossError({
+      code: ErrorCode.TOOL_NOT_ALLOWED,
+      message: this.hiddenToolReason(serverName, serverTool),
+      hint: uiText(
+        'The host hides tools its own policy denies. Do not retry this tool; choose another one, or ask the user to allow it.',
+        '宿主隐藏了它自己的策略所拒绝的工具。不要重试；改用其他工具，或让用户放开该工具。'
+      ),
+      recoverable: false,
+    });
   }
 
   /**
@@ -448,6 +516,7 @@ export class McpToolRegistry {
       entry.descriptors = tools;
       // D4: alwaysLoadTools are installed before the first turn, so a
       // "must always be callable" tool costs one schema, not a search step.
+      // ensureRealTool never installs a host-hidden tool.
       for (const descriptor of tools) {
         if (matchesToolPattern(entry.config.alwaysLoadTools, descriptor.name)) {
           this.ensureRealTool(entry.client, descriptor);
@@ -493,8 +562,9 @@ export class McpToolRegistry {
   }
 
   /**
-   * Tools the session can actually call: every `tools/list` descriptor, plus
-   * the search meta-tool when its wire name is not already a server tool.
+   * Tools the session can actually call: every visible `tools/list`
+   * descriptor, plus the search meta-tool when its wire name is not already a
+   * server tool.
    */
   private exposedToolCount(entry: ServerEntry): number {
     const names = new Set<string>([
@@ -503,6 +573,7 @@ export class McpToolRegistry {
       entry.promptTool.name,
     ]);
     for (const descriptor of entry.descriptors) {
+      if (!this.toolVisible(entry.status.name, descriptor.name)) continue;
       names.add(mcpToolWireName(entry.status.name, descriptor.name));
     }
     return names.size;
@@ -773,7 +844,9 @@ export class McpToolRegistry {
 
   /**
    * Every tool the connected servers expose, from the `tools/list` cache taken
-   * at connect time — no extra round trip, no prompt cost.
+   * at connect time — no extra round trip, no prompt cost. Tools the host's
+   * `isToolVisible` filter hides are left out, so capability discovery cannot
+   * reveal a tool the host would refuse at call time.
    *
    * Capability discovery scores this catalog against the goal and then calls
    * `revealTools` for the few that matched, so a 50-tool server costs one
@@ -785,6 +858,7 @@ export class McpToolRegistry {
       if (entry.status.state !== 'connected') continue;
       for (const descriptor of entry.descriptors) {
         if (matchesToolPattern(entry.config.deferTools, descriptor.name)) continue;
+        if (!this.toolVisible(entry.status.name, descriptor.name)) continue;
         catalog.push({
           server: entry.status.name,
           tool: descriptor.name,
@@ -798,9 +872,10 @@ export class McpToolRegistry {
 
   /**
    * Install the named tools so they are directly callable, without the model
-   * having to run the search meta-tool first. Unknown or unreachable wire names
-   * are ignored (a stale catalog must not throw mid-run). Returns what was
-   * actually revealed, so the caller can report only what exists.
+   * having to run the search meta-tool first. Unknown, unreachable and
+   * host-hidden wire names are ignored (a stale catalog must not throw
+   * mid-run). Returns what was actually revealed, so the caller can report only
+   * what exists.
    */
   revealTools(wireNames: readonly string[]): string[] {
     const revealed: string[] = [];
@@ -811,8 +886,10 @@ export class McpToolRegistry {
           (descriptor) => mcpToolWireName(entry.status.name, descriptor.name) === wireName
         );
         if (matches.length === 0) continue;
-        for (const descriptor of matches)
+        for (const descriptor of matches) {
+          if (!this.toolVisible(entry.status.name, descriptor.name)) continue;
           revealed.push(this.ensureRealTool(entry.client, descriptor));
+        }
         break;
       }
     }
@@ -849,7 +926,9 @@ export class McpToolRegistry {
    * A server still connecting is awaited (bounded by its connect timeout,
    * and by `signal`). After the handshake, a catalog hit is registered and
    * returned. Unknown names and servers that failed return undefined;
-   * `missingToolReason` explains the failure.
+   * `missingToolReason` explains the failure. A tool the host hides is refused
+   * with a `TOOL_NOT_ALLOWED` error carrying that same reason, so the model
+   * cannot spend a turn on a call the host would deny.
    */
   async resolveCallableTool(wireName: string, signal?: AbortSignal): Promise<Tool | undefined> {
     const entry = this.entryForWireName(wireName);
@@ -860,20 +939,33 @@ export class McpToolRegistry {
     if (wireName === entry.searchTool.name) return entry.searchTool;
     if (wireName === entry.resourceTool.name) return entry.resourceTool;
     if (wireName === entry.promptTool.name) return entry.promptTool;
-    const existing = entry.realTools.get(wireName);
-    if (existing) return existing;
     const descriptor = entry.descriptors.find(
       (candidate) => mcpToolWireName(entry.status.name, candidate.name) === wireName
     );
+    if (descriptor && !this.toolVisible(entry.status.name, descriptor.name)) {
+      throw this.hiddenToolError(entry.status.name, descriptor.name);
+    }
+    const existing = entry.realTools.get(wireName);
+    if (existing) return existing;
     if (!descriptor) return undefined;
     this.ensureRealTool(entry.client, descriptor);
     return entry.realTools.get(wireName);
   }
 
-  /** Replaces "Unknown tool" when the server itself is down or closed. */
+  /**
+   * Replaces "Unknown tool" when the server is down or closed, or when the host
+   * hidden the tool. For a hidden tool this is the same reason
+   * `resolveCallableTool` refuses with.
+   */
   missingToolReason(wireName: string): string | undefined {
     const entry = this.entryForWireName(wireName);
     if (!entry) return undefined;
+    const serverTool = entry.descriptors.find(
+      (candidate) => mcpToolWireName(entry.status.name, candidate.name) === wireName
+    )?.name;
+    if (serverTool !== undefined && !this.toolVisible(entry.status.name, serverTool)) {
+      return this.hiddenToolReason(entry.status.name, serverTool);
+    }
     if (entry.status.state === 'failed') {
       const reason = entry.status.error?.trim() || 'connection failed';
       return `MCP server "${entry.status.name}" failed to connect: ${reason}. Its tools are not available.`;
@@ -928,9 +1020,13 @@ export class McpToolRegistry {
   }
 
   /** Create (or reuse) the real moss Tool wrapping a server tool, and install
-   *  it through the host registerTool hook. Returns the wire name. */
+   *  it through the host registerTool hook. Returns the wire name. A hidden
+   *  tool is never created or registered; callers filter it out too, so the
+   *  returned name is not a promise that the tool exists. */
   private ensureRealTool(client: McpClient, descriptor: McpToolDescriptor): string {
+    const serverName = this.entryFor(client.name)?.status.name ?? client.name;
     const wireName = mcpToolWireName(client.name, descriptor.name);
+    if (!this.toolVisible(serverName, descriptor.name)) return wireName;
     const existing = this.entryFor(client.name)?.realTools.get(wireName);
     if (existing) return wireName;
 
@@ -1060,6 +1156,11 @@ export class McpToolRegistry {
     const liveClient = entry?.client ?? client;
     const serverName = entry?.status.name ?? client.name;
     const workspaceDir = ctx.workspaceDir || this.workspaceDir;
+    // A revealed tool can outlive the host's decision: re-ask visibility at the
+    // call boundary so a tool hidden after it was installed cannot run either.
+    if (!this.toolVisible(serverName, descriptor.name)) {
+      throw this.hiddenToolError(serverName, descriptor.name);
+    }
     await this.assertToolApproved(serverName, descriptor, tool, input, ctx);
     // First call is the lazy-schema trigger: pull the (already cached)
     // descriptor and attach the true schema so subsequent requests render it.
@@ -1372,10 +1473,18 @@ export class McpToolRegistry {
           entry.descriptors = tools;
           entry.status.toolCount = this.exposedToolCount(entry);
         }
+        // A hidden tool is not listed, so the model cannot reveal a call the
+        // host would refuse. The counts say how many the host keeps out.
+        const visible = tools.filter((tool) => this.toolVisible(client.name, tool.name));
+        const hiddenCount = tools.length - visible.length;
+        const hiddenNote = hiddenCount > 0 ? ` (${hiddenCount} hidden by the host)` : '';
         if (tools.length === 0) {
           return `MCP server "${client.name}" exposes no tools.`;
         }
-        const matched = tools.filter((t) => {
+        if (visible.length === 0) {
+          return `MCP server "${client.name}" exposes ${tools.length} tool(s), but the host hides all of them; none are callable here.`;
+        }
+        const matched = visible.filter((t) => {
           if (!query) return true;
           return (
             t.name.toLowerCase().includes(query) ||
@@ -1394,11 +1503,12 @@ export class McpToolRegistry {
           );
         }
         const header =
-          `MCP server "${client.name}": ${matched.length}/${tools.length} tool(s)` +
+          `MCP server "${client.name}": ${matched.length}/${visible.length} tool(s)` +
+          hiddenNote +
           (query ? ` matching "${(input.query ?? '').trim()}"` : '') +
           '. All of them are now registered and callable by the names below.';
         if (matched.length === 0) {
-          return `MCP server "${client.name}": no tools match "${(input.query ?? '').trim()}" (${tools.length} tools total). Drop the query or set refresh=true.`;
+          return `MCP server "${client.name}": no tools match "${(input.query ?? '').trim()}" (${visible.length} visible${hiddenNote}). Drop the query or set refresh=true.`;
         }
         return `${header}\n${lines.join('\n')}`;
       },

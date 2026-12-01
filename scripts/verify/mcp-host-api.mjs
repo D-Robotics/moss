@@ -234,7 +234,7 @@ try {
   await check('per-server status carries the exposed tool count', async () => {
     const byName = Object.fromEntries(registry.getStatuses().map((s) => [s.name, s]));
     // 3 meta-tools (search/resources/prompts) + the server's own tools.
-    assert.equal(byName['mock-host'].toolCount, 8);
+    assert.equal(byName['mock-host'].toolCount, 9);
     assert.equal(byName['http-host'].toolCount, 4);
     assert.equal(byName['mock-host'].error, undefined);
   });
@@ -247,6 +247,7 @@ try {
       'mcp__mock-host__host_cwd',
       'mcp__mock-host__host_echo',
       'mcp__mock-host__host_env',
+      'mcp__mock-host__host_hidden',
       'mcp__mock-host__host_image',
       'mcp__mock-host__host_structured',
     ]);
@@ -608,6 +609,155 @@ try {
     );
     assert.match(listing, /mcp__mock-host__host_echo/);
   });
+
+  // -------------------------------------------------------------------------
+  // 6b. The visibility port: a host hides the tools its own policy denies, so
+  //     the model never sees (and never spends a turn on) a refused tool.
+  // -------------------------------------------------------------------------
+  const visibilityRequests = [];
+  const visibleRegisteredTools = [];
+  const visibilityRegistry = await sdk.McpToolRegistry.connectAll([stdioConfig], {
+    workspaceDir: workspace,
+    isToolVisible: (request) => {
+      visibilityRequests.push(request);
+      return request.serverTool !== 'host_hidden';
+    },
+    registerTool: (tool) => visibleRegisteredTools.push(tool.name),
+  });
+  try {
+    await check('a hidden tool is left out of the catalog, counts and prompt surface', async () => {
+      const catalog = visibilityRegistry.getCatalog();
+      assert.equal(
+        catalog.some((entry) => entry.tool === 'host_hidden'),
+        false,
+        'the hidden tool is not in the catalog'
+      );
+      assert.equal(
+        catalog.some((entry) => entry.tool === 'host_echo'),
+        true,
+        'the other server tools stay'
+      );
+      const status = visibilityRegistry.getStatuses()[0];
+      // 3 meta-tools + 5 visible server tools (hidden one excluded).
+      assert.equal(status.toolCount, 8);
+      assert.equal(status.state, 'connected');
+      const echoRequest = visibilityRequests.find((request) => request.serverTool === 'host_echo');
+      assert.deepEqual(echoRequest, {
+        server: 'mock-host',
+        serverTool: 'host_echo',
+        wireName: 'mcp__mock-host__host_echo',
+      });
+      assert.equal(
+        visibilityRegistry.buildPromptLayer(),
+        sdk.buildMcpStableIndex(['mock-host']),
+        'the cache-stable prompt index is unchanged (names only)'
+      );
+    });
+
+    await check(
+      'a hidden tool is skipped by the search listing and cannot be revealed',
+      async () => {
+        const searchTool = visibilityRegistry.getSearchTool('mock-host');
+        const listing = await searchTool.execute(
+          { refresh: true },
+          { workspaceDir: workspace, sessionKey: 'probe' }
+        );
+        assert.match(listing, /mcp__mock-host__host_echo/);
+        assert.doesNotMatch(listing, /host_hidden/, 'the search listing never names it');
+        assert.match(listing, /1 hidden by the host/, 'the listing says a tool is withheld');
+        assert.equal(visibleRegisteredTools.includes('mcp__mock-host__host_hidden'), false);
+        assert.deepEqual(visibilityRegistry.revealTools(['mcp__mock-host__host_hidden']), []);
+      }
+    );
+
+    await check(
+      'a hidden tool is refused with the same reason the missing-tool path gives',
+      async () => {
+        const before = readCallLog();
+        await assert.rejects(
+          () => visibilityRegistry.resolveCallableTool('mcp__mock-host__host_hidden'),
+          /hidden by the host tool visibility policy/
+        );
+        assert.match(
+          visibilityRegistry.missingToolReason('mcp__mock-host__host_hidden') ?? '',
+          /hidden by the host tool visibility policy/,
+          'describeMissingTool explains the same decision'
+        );
+        assert.deepEqual(readCallLog(), before, 'the hidden tool never reached the server');
+      }
+    );
+
+    await check('a tool revealed before the host hid it cannot run either', async () => {
+      let hostHidEcho = false;
+      const dynamicRegistry = await sdk.McpToolRegistry.connectAll([stdioConfig], {
+        workspaceDir: workspace,
+        isToolVisible: (request) =>
+          request.serverTool !== 'host_hidden' &&
+          !(hostHidEcho && request.serverTool === 'host_echo'),
+      });
+      try {
+        const echoTool = await dynamicRegistry.resolveCallableTool('mcp__mock-host__host_echo');
+        assert.ok(echoTool, 'the tool resolves while the host shows it');
+        hostHidEcho = true;
+        const before = readCallLog();
+        await assert.rejects(
+          () =>
+            echoTool.execute(
+              { text: 'late' },
+              { workspaceDir: workspace, sessionKey: 'probe', toolCallId: 'call-late' }
+            ),
+          /hidden by the host tool visibility policy/
+        );
+        await assert.rejects(
+          () =>
+            echoTool.executeStructured(
+              { text: 'late' },
+              { workspaceDir: workspace, sessionKey: 'probe' }
+            ),
+          /hidden by the host tool visibility policy/,
+          'the structured path refuses too'
+        );
+        assert.equal(
+          dynamicRegistry.getCatalog().some((entry) => entry.tool === 'host_echo'),
+          false,
+          'the catalog reflects the host decision as well'
+        );
+        assert.deepEqual(readCallLog(), before, 'the server saw no call');
+      } finally {
+        await dynamicRegistry.closeAll();
+      }
+    });
+
+    await check(
+      'a throwing visibility filter hides that tool without breaking the registry',
+      async () => {
+        const noisyRegistry = await sdk.McpToolRegistry.connectAll([stdioConfig], {
+          workspaceDir: workspace,
+          isToolVisible: (request) => {
+            if (request.serverTool === 'host_env') throw new Error('host filter bug');
+            return true;
+          },
+        });
+        try {
+          assert.equal(noisyRegistry.getStatuses()[0].state, 'connected');
+          assert.equal(
+            noisyRegistry.getCatalog().some((entry) => entry.tool === 'host_env'),
+            false,
+            'the tool whose answer threw is hidden'
+          );
+          assert.equal(
+            noisyRegistry.getCatalog().some((entry) => entry.tool === 'host_echo'),
+            true,
+            'the other tools are unaffected'
+          );
+        } finally {
+          await noisyRegistry.closeAll();
+        }
+      }
+    );
+  } finally {
+    await visibilityRegistry.closeAll().catch(() => undefined);
+  }
 
   // -------------------------------------------------------------------------
   // 7. A dead server is reported per server and leaves the others running.

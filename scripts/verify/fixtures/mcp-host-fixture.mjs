@@ -14,6 +14,8 @@
  * - `host_image` returns a text mirror plus a real `image` block, so the probe
  *   can prove the registry carries the base64 data and mimeType instead of a
  *   `[image: mime]` placeholder;
+ * - `host_hidden` is a real server tool the registry's host visibility filter
+ *   is expected to hide from every model-facing surface and refuse to resolve;
  * - every `tools/call` is appended to the file named by `MCP_HOST_CALL_LOG`
  *   (when set), so a denied call can be proven never to have reached the
  *   server instead of inferred from an error message.
@@ -50,6 +52,14 @@ const TOOLS = [
   {
     name: 'host_image',
     description: 'Return an image content block with a text mirror',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    // The registry's host visibility filter must hide this one from the
+    // catalog/search/resolve surface and refuse its call; the fixture records
+    // every call, so a refused tool is provably never reached.
+    name: 'host_hidden',
+    description: 'A server tool the host visibility filter hides',
     inputSchema: { type: 'object', properties: {} },
   },
 ];
@@ -144,6 +154,9 @@ function handle(line) {
             { type: 'image', data: HOST_FIXTURE_IMAGE_BASE64, mimeType: 'image/png' },
           ],
         });
+      }
+      if (name === 'host_hidden') {
+        return ok({ content: [{ type: 'text', text: 'hidden:reached' }] });
       }
       return fail(-32602, `unknown tool ${String(name)}`);
     }

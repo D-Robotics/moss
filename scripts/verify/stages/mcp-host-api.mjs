@@ -12,7 +12,7 @@ export const stage = {
   name: 'mcp-host-api',
   requires: ['build'],
   description:
-    'MCP host API: root exports, wire naming, prompt layer, per-server status, credential/workspace/approval/failure ports over fake stdio + http servers',
+    'MCP host API: root exports, wire naming, prompt layer, per-server status, credential/workspace/approval/failure/visibility ports over fake stdio + http servers',
   async run(context) {
     const result = await runProcess(
       process.execPath,
