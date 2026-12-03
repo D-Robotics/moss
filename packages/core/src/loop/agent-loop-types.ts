@@ -136,6 +136,7 @@ export interface AgentLoopExtensions {
     output: number;
     measure(messages: Message[], output: number): number;
     force?: boolean;
+    repairSignal?: AbortSignal;
   }) => Promise<import('../session/versioned-context.js').PreparedContextProjection>;
   assertContextRevision?(revision: number): void;
   registerToolInvocation?(

@@ -60,6 +60,7 @@ export interface ExecuteLlmTurnParams {
   lastMessageNeedsToolFollowUpLlm: (messages: Message[]) => boolean;
   suppressVisibleDeltas?: boolean;
   preserveSourceHistory?: boolean;
+  decisionRepair?: boolean;
   /** Per-call output cap. Overrides modelDef.maxTokens when recovery escalates. */
   maxTokens?: number;
 }
@@ -168,7 +169,7 @@ export async function executeLlmTurn(params: ExecuteLlmTurnParams): Promise<Exec
       apiKey,
       temperature,
       reasoning: effectiveReasoning,
-      maxLLMRetries,
+      maxLLMRetries: params.decisionRepair ? 0 : maxLLMRetries,
       topP,
       abortSignal,
       messagesForModel,
@@ -216,6 +217,7 @@ export async function executeLlmTurn(params: ExecuteLlmTurnParams): Promise<Exec
   } catch (llmError) {
     const errorText = describeError(llmError);
     if (
+      !params.decisionRepair &&
       !params.preserveSourceHistory &&
       isContextOverflowError(errorText) &&
       state.overflowState.level < 3 &&

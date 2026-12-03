@@ -260,7 +260,7 @@ async function runAgentTurn(
     await deps.runTurn(prompt, phase, { taskId: state.taskId, userGoal, judgeGoal }),
     deps.runTurn
   );
-  if (stopReason === 'task_intent_hold') {
+  if (stopReason === 'task_intent_hold' || stopReason === 'task_intent_unresolved') {
     await pauseForNewInput(deps, state.taskId);
     return 'hold';
   }

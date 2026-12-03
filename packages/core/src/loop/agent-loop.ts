@@ -51,6 +51,7 @@ import {
 } from './background-completion.js';
 import { isNudgeDisabled } from './nudges/disable.js';
 import { resolveModelOutputBudget } from './output-limit.js';
+import { abortable } from '@rdk-moss/foundation/utils/abort-signals.js';
 
 const defaultPendingToolAborts = new PendingToolAbortStore();
 export type {
@@ -301,6 +302,9 @@ export function runTurnEngine(
         ? state.outputTokenBudget
         : (maxOutputTokensParam ?? modelDef.maxTokens ?? 8192);
 
+    const publishTurnStop = (reason: string) =>
+      stream.push({ type: 'turn_transition', turn: state.turns, reason });
+
     try {
       // Grok TaskCompletionReminder parity: ensure lifecycle events queue
       // model-visible completions for background exec (coding UX).
@@ -336,6 +340,7 @@ export function runTurnEngine(
           // sub-agents (host-provided engine), once per run.
           if (
             params.bestOfNFix &&
+            !params.taskIntentTurn?.repair &&
             (params.toolStartGuard?.allowsPriorRecovery() ?? true) &&
             !state.bestOfNEscalated &&
             state.failingVerifyStreak &&
@@ -366,82 +371,86 @@ export function runTurnEngine(
             }
           }
 
-          if (getSteeringMessages) {
-            const steeringMessages = await getSteeringMessages();
-            if (steeringMessages.length > 0) state.pendingMessages.push(...steeringMessages);
-          }
-          if (maxTurns !== null && state.turns >= maxTurns) {
-            const needsToolFollow = lastMessageNeedsToolFollowUpLlm(currentMessages);
-            if (needsToolFollow && state.postLimitToolFollowUpsUsed < toolFollowupBypassCap) {
-              state.postLimitToolFollowUpsUsed += 1;
-            } else {
-              stream.push({
-                type: 'turn_transition',
-                turn: state.turns,
-                reason: needsToolFollow ? 'tool_followup_cap_reached' : 'max_turns_reached',
-              });
-              break outerLoop;
-            }
-          }
-          const budgetBreach = checkRunBudgetBreach({
-            budget,
-            tokensUsed: state.budgetTokensUsed,
-            toolCalls: state.toolExecutionMetrics.totalToolCalls,
-            turns: state.turns,
-            runStartMs,
-          });
-          if (budgetBreach) {
-            log.warn('run budget exceeded, stopping gracefully', {
-              reason: budgetBreach,
-              tokensUsed: state.budgetTokensUsed,
-              toolCalls: state.toolExecutionMetrics.totalToolCalls,
-              turns: state.turns,
-            });
-            stream.push({ type: 'turn_transition', turn: state.turns, reason: budgetBreach });
-            break outerLoop;
-          }
-
-          if (abortSignal.aborted) {
-            stream.push({ type: 'turn_transition', turn: state.turns, reason: 'aborted_by_user' });
-            break outerLoop;
-          }
-
-          // Sample after awaited host steering. This request's declarations and
-          // reminders share one snapshot; tool execution still resolves live.
-          await params.taskIntentTurn?.prepare();
-          const toolsForTurn = [...resolveToolsForRun()];
-
-          state.turns++;
-
-          if (state.lastTurnEndMs !== null) {
-            const silence = Date.now() - state.lastTurnEndMs;
-            state.interTurnSilenceMs.push(silence);
-            if (state.interTurnSilenceMs.length > INTER_TURN_SILENCE_WINDOW) {
-              state.interTurnSilenceMs.shift();
-            }
-          }
-          stream.push({
-            type: 'turn_start',
-            turn: state.turns,
-            ...(params.harnessAdapterReceipt
-              ? { harnessAdapter: params.harnessAdapterReceipt }
-              : {}),
-          });
-
-          if (state.pendingMessages.length > 0) {
-            for (const msg of state.pendingMessages) {
-              await appendMessage(sessionKey, msg);
-              currentMessages.push(msg);
-            }
-            state.pendingMessages = [];
-          }
-
-          const maxOut = activeOutputTokens();
-          const effectiveContextTokens = getEffectiveContextWindowTokens(contextTokens, maxOut);
-
+          const repair = params.taskIntentTurn?.beginRepairTurn(runId, abortSignal);
+          const repairSignal = repair && AbortSignal.any([abortSignal, repair.signal]);
+          const roundsBeforeTurn = repair?.roundCount;
+          const turnsBeforeThis = state.turns;
           let turnToolCalls: { id: string; name: string; input: Record<string, unknown> }[] = [];
           let textDraft: ReturnType<typeof createVersionedTextDraft> | undefined;
           try {
+            if (abortSignal.aborted) {
+              repair?.finishFailedTurn(runId, abortSignal);
+              publishTurnStop('aborted_by_user');
+              break outerLoop;
+            }
+            if (getSteeringMessages && !repair) {
+              const steeringMessages = await getSteeringMessages();
+              if (steeringMessages.length > 0) state.pendingMessages.push(...steeringMessages);
+            }
+            if (maxTurns !== null && state.turns >= maxTurns) {
+              const needsToolFollow = !repair && lastMessageNeedsToolFollowUpLlm(currentMessages);
+              if (needsToolFollow && state.postLimitToolFollowUpsUsed < toolFollowupBypassCap) {
+                state.postLimitToolFollowUpsUsed += 1;
+              } else {
+                publishTurnStop(
+                  needsToolFollow ? 'tool_followup_cap_reached' : 'max_turns_reached'
+                );
+                break outerLoop;
+              }
+            }
+            const budgetBreach = checkRunBudgetBreach({
+              budget,
+              tokensUsed: state.budgetTokensUsed,
+              toolCalls: state.toolExecutionMetrics.totalToolCalls,
+              turns: state.turns,
+              runStartMs,
+            });
+            if (budgetBreach) {
+              log.warn('run budget exceeded, stopping gracefully', {
+                reason: budgetBreach,
+                tokensUsed: state.budgetTokensUsed,
+                toolCalls: state.toolExecutionMetrics.totalToolCalls,
+                turns: state.turns,
+              });
+              publishTurnStop(budgetBreach);
+              break outerLoop;
+            }
+
+            // After steering, bind tools and the prompt to the same snapshot.
+            repair?.assertCurrent();
+            await abortable(params.taskIntentTurn?.prepare() ?? Promise.resolve(), repairSignal);
+            repair?.assertCurrent();
+            const toolsForTurn = [...resolveToolsForRun()];
+
+            state.turns++;
+
+            if (state.lastTurnEndMs !== null) {
+              const silence = Date.now() - state.lastTurnEndMs;
+              state.interTurnSilenceMs.push(silence);
+              if (state.interTurnSilenceMs.length > INTER_TURN_SILENCE_WINDOW) {
+                state.interTurnSilenceMs.shift();
+              }
+            }
+            stream.push({
+              type: 'turn_start',
+              turn: state.turns,
+              ...(params.harnessAdapterReceipt
+                ? { harnessAdapter: params.harnessAdapterReceipt }
+                : {}),
+            });
+
+            if (state.pendingMessages.length > 0) {
+              for (const msg of state.pendingMessages) {
+                await abortable(appendMessage(sessionKey, msg), repairSignal);
+                currentMessages.push(msg);
+              }
+              state.pendingMessages = [];
+            }
+
+            const maxOut = activeOutputTokens();
+            const effectiveContextTokens = getEffectiveContextWindowTokens(contextTokens, maxOut);
+
+            repair?.assertCurrent();
             refreshActiveSystemPrompt();
             const wire = params.prepareContextProjection
               ? prepareProjectionWire({
@@ -454,53 +463,64 @@ export function runTurnEngine(
               : undefined;
             const projection =
               wire && params.prepareContextProjection
-                ? await params.prepareContextProjection({
-                    window: Math.floor(contextTokens * Math.pow(0.85, projectionOverflowRetries)),
-                    output: maxOut,
-                    force: projectionOverflowRetries > 0,
-                    measure: (messages) => {
-                      const context = wire(messages);
-                      return estimatePromptUnitsForContextWindow({
-                        messages,
-                        systemPrompt: context.systemPrompt ?? '',
-                        charsPerTokenUnit: charsPerUnit,
-                        effectiveContextWindowTokens: effectiveContextTokens,
-                        includeThinking: shouldIncludeThinkingInBudget(messages, modelDef),
-                        toolsChars: JSON.stringify(context.tools ?? []).length,
-                      });
-                    },
-                  })
+                ? await abortable(
+                    params.prepareContextProjection({
+                      window: Math.floor(contextTokens * Math.pow(0.85, projectionOverflowRetries)),
+                      output: maxOut,
+                      force: projectionOverflowRetries > 0,
+                      repairSignal,
+                      measure: (messages) => {
+                        const context = wire(messages);
+                        return estimatePromptUnitsForContextWindow({
+                          messages,
+                          systemPrompt: context.systemPrompt ?? '',
+                          charsPerTokenUnit: charsPerUnit,
+                          effectiveContextWindowTokens: effectiveContextTokens,
+                          includeThinking: shouldIncludeThinkingInBudget(messages, modelDef),
+                          toolsChars: JSON.stringify(context.tools ?? []).length,
+                        });
+                      },
+                    }),
+                    repairSignal
+                  )
                 : undefined;
+            repair?.assertCurrent();
             const projectionRevision = projection?.revision;
             if (projectionRevision !== undefined)
               params.assertContextRevision?.(projectionRevision);
             const ctxResult: Awaited<ReturnType<typeof prepareTurnContext>> | undefined =
               projection && wire
                 ? undefined
-                : await prepareTurnContext({
-                    state,
-                    currentMessages,
-                    systemPrompt: activeSystemPrompt,
-                    systemPromptParts: activeSystemPromptParts,
-                    effectiveContextTokens,
-                    charsPerUnit,
-                    modelDef,
-                    getToolsForRun: () => toolsForTurn,
-                    sessionKey,
-                    runId,
-                    prepareCompaction,
-                    compactHooks,
-                    persistCurrentMessages,
-                    push: (e) => stream.push(e),
-                    abortSignal,
-                    pruningSettings,
-                    hardCapMessageCount: effectiveCaps.maxMessageCount,
-                    hardCapTotalTokens: effectiveCaps.maxTotalTokens,
-                    previousPrefixSnapshot,
-                    previousToolNames,
-                    prefixDebugEnabled,
-                    maxTurns: maxTurns ?? undefined,
-                  });
+                : await abortable(
+                    prepareTurnContext({
+                      state,
+                      currentMessages,
+                      systemPrompt: activeSystemPrompt,
+                      systemPromptParts: activeSystemPromptParts,
+                      effectiveContextTokens,
+                      charsPerUnit,
+                      modelDef,
+                      getToolsForRun: () => toolsForTurn,
+                      sessionKey,
+                      runId,
+                      prepareCompaction: repair
+                        ? (input) => prepareCompaction({ ...input, skipLlmCompaction: true })
+                        : prepareCompaction,
+                      compactHooks,
+                      persistCurrentMessages,
+                      push: (e) => stream.push(e),
+                      abortSignal: repairSignal ?? abortSignal,
+                      pruningSettings,
+                      hardCapMessageCount: effectiveCaps.maxMessageCount,
+                      hardCapTotalTokens: effectiveCaps.maxTotalTokens,
+                      previousPrefixSnapshot,
+                      previousToolNames,
+                      prefixDebugEnabled,
+                      maxTurns: maxTurns ?? undefined,
+                    }),
+                    repairSignal
+                  );
+            repair?.assertCurrent();
 
             if (ctxResult) {
               previousPrefixSnapshot = ctxResult.updatedSnapshots.previousPrefixSnapshot;
@@ -557,7 +577,8 @@ export function runTurnEngine(
               reasoning,
               maxLLMRetries,
               topP,
-              abortSignal,
+              decisionRepair: Boolean(repair),
+              abortSignal: repairSignal ?? abortSignal,
               maxTokens: projection?.output ?? activeOutputTokens(),
               messagesForModel: projection?.messages ?? ctxResult!.messagesForModel,
               toolsForRun: ctxResult?.toolsForRun ?? toolsForTurn,
@@ -582,6 +603,8 @@ export function runTurnEngine(
               state.turns--;
               continue;
             }
+
+            repair?.assertCurrent();
 
             // A completed generation no longer consumes the next generation’s recovery attempt.
             projectionOverflowRetries = 0;
@@ -679,7 +702,7 @@ export function runTurnEngine(
               break outerLoop;
             }
 
-            if (getSteeringMessages) {
+            if (getSteeringMessages && !params.taskIntentTurn?.repair) {
               const steeringMessages = await getSteeringMessages();
               if (steeringMessages.length > 0) state.pendingMessages.push(...steeringMessages);
             }
@@ -700,6 +723,23 @@ export function runTurnEngine(
               break;
             }
           } catch (turnErr) {
+            const activeRepair = params.taskIntentTurn?.repair;
+            if (activeRepair) {
+              if (repair === activeRepair && activeRepair.roundCount === roundsBeforeTurn) {
+                state.turns = turnsBeforeThis;
+              }
+              const stop = activeRepair.finishFailedTurn(runId, abortSignal);
+              if (stop === 'superseded') {
+                params.taskIntentTurn?.clearRepair();
+                state.hasMoreToolCalls = true;
+                continue;
+              }
+              if (stop) {
+                publishTurnStop(stop);
+                break outerLoop;
+              }
+              throw turnErr;
+            }
             if (
               params.prepareContextProjection &&
               !abortSignal.aborted &&
@@ -712,11 +752,7 @@ export function runTurnEngine(
               continue;
             }
             if (abortSignal.aborted) {
-              stream.push({
-                type: 'turn_transition',
-                turn: state.turns,
-                reason: 'aborted_by_user',
-              });
+              publishTurnStop('aborted_by_user');
               throw turnErr;
             }
 
@@ -921,6 +957,8 @@ export function runTurnEngine(
         totalToolCalls: state.toolExecutionMetrics.totalToolCalls,
         messages: currentMessages,
       });
+    } finally {
+      params.taskIntentTurn?.clearRepair();
     }
   })().catch((err) => {
     try {

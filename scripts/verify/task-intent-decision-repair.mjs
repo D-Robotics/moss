@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import os from 'node:os';
+import { mock } from 'node:test';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { distResolve } from './lib/dist-resolve.mjs';
@@ -30,14 +31,14 @@ const execute = (changes = [goal()]) => ({
   plan: ['Inspect the selected device'],
 });
 const call = (input) => [{ id: 'decision', name: 'turn_decision', input }];
-function fixture(entries = [], context) {
+function fixture(entries = [], context, validateDecision) {
   const inbox = SessionInbox.fromEntries(entries);
   const coordinator = new TaskIntentCoordinator(
     { read: () => inbox, mutate: (operation) => operation(inbox) },
     os.tmpdir(),
     context
   );
-  const turn = () => new TaskIntentTurn(coordinator, undefined, () => []);
+  const turn = () => new TaskIntentTurn(coordinator, undefined, () => [], validateDecision);
   return { inbox, coordinator, turn };
 }
 
@@ -116,8 +117,7 @@ turn = ambiguous.turn();
 await turn.prepare();
 const conflict = await turn.process(call(execute()), false);
 assert.match(conflict.retry, /messageId/);
-assert.match(conflict.retry, /restricted/);
-assert.match(conflict.retry, /editing/);
+assert.doesNotMatch(conflict.retry, /restricted|editing/);
 assert.throws(() => ambiguous.coordinator.assertCurrent());
 const explicit = await turn.process(call(execute([goal(request, 'editing')])), false);
 assert.ok(!explicit.retry && !explicit.halt, explicit.retry);
@@ -214,3 +214,199 @@ const invented = await turn.process(call(execute([goal('用户没有说过的授
 assert.ok(invented.retry);
 assert.throws(() => forged.coordinator.assertCurrent());
 console.log('PASS missing or fabricated author quotes still fail closed');
+
+const typed = fixture([], undefined, ({ disposition }) => {
+  if (disposition === 'answer') throw new Error('HOST_EXCEPTION_SENTINEL');
+});
+typed.coordinator.admit({ id: 'typed', text: 'Read the fixture first.' });
+turn = typed.turn();
+await turn.prepare();
+const verifyRejection = async (code, calls, truncated = false) => {
+  const result = await turn.process(calls, truncated);
+  assert.match(result.retry, new RegExp(`rejected \\(${code}\\)`));
+  assert.doesNotMatch(result.retry, /HOST_EXCEPTION_SENTINEL|RAW_ARGUMENT_SENTINEL/);
+  assert.equal(calls.length, 0);
+  assert.equal(typed.coordinator.receipt('typed').status, 'pending');
+  assert.equal(turn.prompt().match(/turn_decision rejected/g).length, 1);
+  assert.ok(turn.prompt().includes(result.retry));
+};
+await verifyRejection('truncated', [], true);
+await verifyRejection('missing', []);
+await verifyRejection('duplicate', [...call({}), ...call({})]);
+await verifyRejection('invalid_field', call({ disposition: 'RAW_ARGUMENT_SENTINEL' }));
+await verifyRejection('invalid_plan', call({ disposition: 'execute' }));
+await verifyRejection('action_conflict', [
+  ...call({ disposition: 'execute', plan: ['Read the fixture'] }),
+  { id: 'rogue', name: 'write_file', input: { body: 'RAW_ARGUMENT_SENTINEL' } },
+]);
+await verifyRejection('precondition_unmet', call({ disposition: 'answer', answer: 'fabricated' }));
+await verifyRejection(
+  'unknown',
+  call(
+    new Proxy(
+      {},
+      {
+        get: () => {
+          throw new Error('RAW_ARGUMENT_SENTINEL');
+        },
+      }
+    )
+  )
+);
+assert.equal((await turn.process(call({ disposition: 'cancel' }), false)).hold, true);
+assert.equal(typed.coordinator.read().disposition, 'cancel');
+console.log('PASS safe, current feedback for every rejection and a valid cancel following repair');
+
+const { TaskDecisionRepair } = await load('core/session/task-decision-repair.js');
+const { MossAgent } = await load('core/agent/moss-agent.js');
+const { InMemorySessionStore } = await load('core/session/session.js');
+const nextTick = () => new Promise((resolve) => setImmediate(resolve));
+const modelResponse = (...content) => ({ stopReason: 'end_turn', content });
+const pendingDecision = (input, id = 'decision') =>
+  modelResponse({
+    type: 'tool_use',
+    name: 'turn_decision',
+    id,
+    input,
+  });
+const model = (stream) => ({
+  id: 'repair-fixture',
+  displayName: 'repair fixture',
+  stream,
+  complete: stream,
+});
+const makeAgent = (stream) =>
+  new MossAgent({
+    llmProvider: model(stream),
+    sessionStore: new InMemorySessionStore(),
+    baseSystemPrompt: 'Use the per-turn decision.',
+    domainPrompt: false,
+    taskIntent: true,
+    verificationGate: false,
+  });
+const answer = pendingDecision({ disposition: 'answer', answer: 'repaired answer' });
+const hold = () => {
+  let release;
+  const result = new Promise((resolve) => {
+    release = resolve;
+  });
+  return { result, release };
+};
+
+{
+  let clock = 0;
+  const now = mock.method(performance, 'now', () => clock);
+  const repair = new TaskDecisionRepair(1, () => 1);
+  const request = repair.forRequest('boundary', new AbortController().signal);
+  try {
+    clock = 59_999;
+    request.dispatch(false);
+    repair.assertCurrent();
+    clock = 60_000;
+    assert.throws(() => request.dispatch(true), /timed out/);
+    assert.equal(repair.roundCount, 1);
+  } finally {
+    repair.dispose();
+    now.mock.restore();
+  }
+}
+
+{
+  const oldLimit = process.env.MOSS_LLM_FIRST_CHUNK_TIMEOUT_MS;
+  process.env.MOSS_LLM_FIRST_CHUNK_TIMEOUT_MS = '0';
+  let clock = 0;
+  const now = mock.method(performance, 'now', () => clock);
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const entered = hold();
+  const inFlight = hold();
+  let requests = 0;
+  let settled = false;
+  let repairSignal;
+  const session = 'hung-repair';
+  const agent = makeAgent((request) => {
+    if (++requests === 1)
+      return Promise.resolve(modelResponse({ type: 'text', text: 'bad declaration' }));
+    repairSignal = request.abortSignal;
+    entered.release();
+    return inFlight.result;
+  });
+  try {
+    const result = agent
+      .chat(session, 'Read the file', {
+        userInput: { id: 'hung' },
+        taskFlow: false,
+        maxTurns: 8,
+      })
+      .finally(() => {
+        settled = true;
+      });
+    await entered.result;
+    clock = 59_999;
+    mock.timers.tick(59_999);
+    await nextTick();
+    assert.equal(settled, false);
+    clock = 60_000;
+    mock.timers.tick(1);
+    assert.equal((await result).stopReason, 'task_intent_unresolved');
+    assert.equal(repairSignal.aborted, true);
+    inFlight.release(answer);
+    await nextTick();
+    assert.equal(agent.getTaskIntentReceipt(session, 'hung').status, 'pending');
+    assert.equal(requests, 2);
+  } finally {
+    inFlight.release(answer);
+    mock.timers.reset();
+    now.mock.restore();
+    if (oldLimit === undefined) delete process.env.MOSS_LLM_FIRST_CHUNK_TIMEOUT_MS;
+    else process.env.MOSS_LLM_FIRST_CHUNK_TIMEOUT_MS = oldLimit;
+    await agent.close();
+  }
+  console.log(
+    'PASS 60-second deadline aborts an uncooperative provider and fences its late decision'
+  );
+}
+
+for (const cancel of [false, true]) {
+  const entered = hold();
+  const inFlight = hold();
+  const caller = new AbortController();
+  const session = cancel ? 'user-cancel' : 'replacement';
+  const prompts = [];
+  const agent = makeAgent(async ({ systemPrompt }) => {
+    prompts.push(systemPrompt);
+    if (prompts.length === 1) return modelResponse({ type: 'text', text: 'no declaration' });
+    if (prompts.length === 2) {
+      entered.release();
+      return inFlight.result;
+    }
+    return modelResponse({ type: 'text', text: 'replacement also has no declaration' });
+  });
+  try {
+    const result = agent.chat(session, 'Old request', {
+      userInput: { id: 'old' },
+      taskFlow: false,
+      maxTurns: 3,
+      abortSignal: caller.signal,
+    });
+    await entered.result;
+    if (cancel) caller.abort();
+    else assert.ok(agent.steer(session, 'New request', { id: 'new' }));
+    const completed = await result;
+    inFlight.release(answer);
+    await nextTick();
+    assert.equal(completed.stopReason, cancel ? 'aborted_by_user' : 'max_turns_reached');
+    assert.equal(prompts.length, cancel ? 2 : 3);
+    assert.match(prompts[1], /rejected \(missing\)/);
+    if (!cancel) {
+      assert.doesNotMatch(prompts[2], /turn_decision rejected/);
+      assert.equal(agent.getTaskIntentReceipt(session, 'new').status, 'pending');
+    }
+    assert.equal(agent.getTaskIntentReceipt(session, 'old').status, 'pending');
+  } finally {
+    inFlight.release(answer);
+    await agent.close();
+  }
+}
+console.log(
+  'PASS steering supersedes a hanging repair and user cancellation does not open another request'
+);

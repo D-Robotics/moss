@@ -1,3 +1,4 @@
+import { TaskDecisionRejection } from './task-decision-rejection.js';
 import type {
   TaskIntentChange,
   TaskIntentSnapshot,
@@ -121,7 +122,7 @@ export function readTaskIntent(entries: readonly SessionInboxEntry[]): TaskInten
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('turn_decision must be an object');
+    throw new TaskDecisionRejection('invalid_field', 'turn_decision must be an object.');
   }
   return value as Record<string, unknown>;
 }
@@ -132,7 +133,10 @@ function strings(value: unknown, name: string, limit: number): string[] {
     value.length > limit ||
     !value.every((item) => typeof item === 'string' && item.trim() && item.length <= 4000)
   ) {
-    throw new Error(`Invalid ${name}`);
+    throw new TaskDecisionRejection(
+      name === 'messageIds' ? 'invalid_field' : 'invalid_plan',
+      `Invalid ${name}.`
+    );
   }
   return value as string[];
 }
@@ -149,7 +153,10 @@ export function parseTurnDecision(input: unknown): TurnDecision {
     !Array.isArray(value.changes) ||
     value.changes.length > 64
   ) {
-    throw new Error('Invalid turn_decision revision, sequence, disposition, or changes');
+    throw new TaskDecisionRejection(
+      'invalid_field',
+      'Invalid turn_decision revision, sequence, disposition, or changes.'
+    );
   }
   const problems: string[] = [];
   const changes = value.changes.map((raw, index): TaskIntentChange => {
@@ -175,7 +182,7 @@ export function parseTurnDecision(input: unknown): TurnDecision {
   });
   const rawCorrections = value.contextCorrections ?? [];
   if (!Array.isArray(rawCorrections) || rawCorrections.length > 16)
-    throw new Error('Invalid context corrections');
+    throw new TaskDecisionRejection('invalid_field', 'Invalid context corrections.');
   const contextCorrections = rawCorrections.map((raw) => {
     const item = record(raw);
     if (
@@ -186,23 +193,24 @@ export function parseTurnDecision(input: unknown): TurnDecision {
           (item[key] as string).length <= 4000
       )
     )
-      throw new Error('Invalid context correction source');
+      throw new TaskDecisionRejection('invalid_field', 'Invalid context correction source.');
     return {
       targetId: item.targetId as string,
       messageId: item.messageId as string,
       quote: item.quote as string,
     };
   });
+  if (problems.length) throw new TaskDecisionRejection('invalid_field', problems.join('. '));
   const plan = strings(value.plan, 'plan', 32);
   if (value.disposition === 'execute' && plan.length === 0) {
-    problems.push('execute requires a non-empty plan');
+    throw new TaskDecisionRejection('invalid_plan', 'execute requires a non-empty plan.');
   }
   if (value.disposition !== 'execute' && plan.length > 0) {
-    problems.push(
-      `Only execute may submit an executable plan; for ${value.disposition}, submit plan: [] and put the reply in answer`
+    throw new TaskDecisionRejection(
+      'invalid_plan',
+      `For ${value.disposition}, put the reply in answer.`
     );
   }
-  if (problems.length) throw new Error(problems.join('; '));
   return {
     baseRevision: value.baseRevision as number,
     inputSeq: value.inputSeq as number,
@@ -226,7 +234,10 @@ export function applyIntentChanges(
   for (const change of changes) {
     const source = inputs.find((entry) => entry.id === change.messageId);
     if (!source || !source.prompt.includes(change.quote)) {
-      throw new Error('Task changes must cite an exact quote from a pending user input');
+      throw new TaskDecisionRejection(
+        'invalid_field',
+        'Task changes must cite an exact quote from a pending user input.'
+      );
     }
     const citation = { messageId: change.messageId, quote: change.quote };
     if (change.field === 'constraints') {

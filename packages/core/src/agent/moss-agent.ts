@@ -438,6 +438,7 @@ export class MossAgent {
     instanceId: crypto.randomUUID(),
   };
   private readonly activeRunIds = new Map<string, Set<string>>();
+  private readonly activeIntentTurns = new Map<string, TaskIntentTurn>();
   private readonly taskIntentTaskIds = new Map<string, string>();
   /** Polling claims an entry only until its canonical append acknowledges it. */
   private readonly claimedSteers = new Map<string, Set<string>>();
@@ -923,21 +924,26 @@ export class MossAgent {
   private mutateInbox<T>(sessionKey: string, mutate: (inbox: SessionInbox) => T): T {
     const file = this.inboxFilePath(sessionKey);
     const store = this.versionedStore;
+    let result: T;
     if (store) {
-      const { inbox, result } = store.updateInbox(
+      const updated = store.updateInbox(
         sessionKey,
         mutate,
         file ? () => loadSessionInbox(file) : undefined
       );
-      this.rememberInbox(sessionKey, inbox);
-      return result;
+      this.rememberInbox(sessionKey, updated.inbox);
+      result = updated.result;
+    } else if (file) {
+      const updated = updateSessionInbox(file, mutate);
+      this.rememberInbox(sessionKey, updated.inbox);
+      result = updated.result;
+    } else {
+      result = mutate(this.inboxFor(sessionKey));
     }
-    if (file) {
-      const { inbox, result } = updateSessionInbox(file, mutate);
-      this.rememberInbox(sessionKey, inbox);
-      return result;
+    for (const runId of this.activeRunIds.get(sessionKey) ?? []) {
+      this.activeIntentTurns.get(runId)?.repair?.checkReplacement();
     }
-    return mutate(this.inboxFor(sessionKey));
+    return result;
   }
 
   admit(
@@ -2092,6 +2098,7 @@ ${result.stderr ?? ''}`.trim();
 
     const streamFn = createStreamFunctionFromLlmProvider({
       provider,
+      decisionRepair: () => intentTurn?.repair?.forRequest(runId, abortSignal),
       getToolChoice: (tools) =>
         (readOnlyIntentSurface || intentTurn?.isRepairingDecision) &&
         intentTurn?.needsDecision &&
@@ -2636,7 +2643,8 @@ ${result.stderr ?? ''}`.trim();
                 sessionKey,
                 minOutput: outputTokensPinned ? input.output : Math.min(input.output, 1024),
                 policyKey: this.contextPolicyKey(),
-                signal: abortSignal,
+                signal: input.repairSignal ?? abortSignal,
+                skipModelSummary: Boolean(input.repairSignal),
                 summarize: this.buildSummarizeFn(
                   { sessionKey, runId: `${runId}:compact` },
                   (usage) => versionedStore.recordSummaryUsage(sessionKey, runId, usage)
@@ -2645,6 +2653,7 @@ ${result.stderr ?? ''}`.trim();
                   ? { ephemeral: [{ role: 'user', timestamp: Date.now(), content: extraContext }] }
                   : {}),
               });
+              input.repairSignal?.throwIfAborted();
               contextGeneration = projection.revision;
               preparedProjection = projection;
               return projection;
@@ -2933,6 +2942,9 @@ ${result.stderr ?? ''}`.trim();
         observeIntent
       );
       this.noteRunStarted(sessionKey, run.params.runId);
+      if (run.params.taskIntentTurn) {
+        this.activeIntentTurns.set(run.params.runId, run.params.taskIntentTurn);
+      }
       miniStream = runAgentLoop(run.params);
       for await (const ev of this.adaptMiniStreamEvents(miniStream, run)) {
         yield ev;
@@ -2948,6 +2960,7 @@ ${result.stderr ?? ''}`.trim();
       }
     } finally {
       if (run) {
+        this.activeIntentTurns.delete(run.params.runId);
         this.noteRunFinished(sessionKey, run.params.runId);
         this.deferUnconsumedSteers(sessionKey, run.params.runId);
       }

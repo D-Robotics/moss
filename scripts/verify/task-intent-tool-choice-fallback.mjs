@@ -152,7 +152,7 @@ async function scenario(decide, maxTurns = 6) {
     const tools = (context.tools ?? []).map((tool) => tool.name);
     const frame = frameOf(context.systemPrompt);
     transcript.push({ tools, options: snapshot(options) });
-    if (options?.toolChoice === 'required') throw new Error(INCIDENT);
+    if (options?.toolChoice === 'required') throw rejection(400);
     if (tools.length === 1 && tools[0] === 'turn_decision') {
       yield* decide(frame, transcript);
       return;
@@ -317,9 +317,20 @@ async function scenario(decide, maxTurns = 6) {
   }, 3);
   assert.equal(run.receipt?.status !== 'committed', true, 'an invalid decision commits nothing');
   assert.deepEqual(run.starts, [], 'no business tool ran on an invalid decision');
-  assert.equal(run.result.stopReason, 'tool_followup_cap_reached');
+  assert.equal(run.result.stopReason, 'max_turns_reached');
   assert.deepEqual(run.validations, [], 'the host never validated an illegal decision');
   console.log('[tool-choice] ok an invalid 200 after the retry still fails the decision contract');
+}
+
+{
+  const run = await scenario(async function* () {
+    yield { type: 'done', reason: 'stop', usage: { input: 30, output: 0 } };
+  }, 10);
+  assert.equal(run.result.stopReason, 'task_intent_unresolved');
+  assert.equal(run.transcript.length, 7, 'one initial request plus six physical repairs');
+  assert.equal(run.receipt.status, 'pending');
+  assert.deepEqual(run.starts, []);
+  console.log('[tool-choice] ok three logical rounds bound the six physical repair requests');
 }
 
 // ─── B: a gateway that accepts `required` sees exactly one request ───────────

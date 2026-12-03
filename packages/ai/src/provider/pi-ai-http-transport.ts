@@ -41,6 +41,11 @@ export function acceptReportedModelId(value: unknown): string | undefined {
   return REPORTED_MODEL_ID.test(trimmed) ? trimmed : undefined;
 }
 
+type HttpStreamOptions = SimpleStreamOptions & {
+  decisionRepair?: boolean;
+  onDecisionRepairDispatch?: () => void;
+};
+
 export interface HttpTransportConfig {
   /** Human-facing provider label used in error messages (e.g. 'Anthropic'). */
   providerLabel: string;
@@ -556,7 +561,7 @@ async function* streamOpenAiChat(
   config: HttpTransportConfig,
   model: PiModel,
   context: PiContext,
-  options: SimpleStreamOptions | undefined,
+  options: HttpStreamOptions | undefined,
   extraBody: Record<string, unknown> | undefined
 ): AsyncGenerator<PiAiStreamEvent> {
   const signal = (options?.abortSignal ?? options?.signal) as AbortSignal | undefined;
@@ -604,12 +609,16 @@ async function* streamOpenAiChat(
       delete body.tool_choice;
     }
     try {
-      return await fetchWithConnectionContext(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal,
-      });
+      return await fetchWithConnectionContext(
+        endpoint,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+          signal,
+        },
+        options?.onDecisionRepairDispatch
+      );
     } catch (err) {
       enhanceOpenAIFetchError(config, err);
     }
@@ -618,6 +627,7 @@ async function* streamOpenAiChat(
     let response = await send(stream);
     let errorText = response.ok ? '' : await response.text();
     if (
+      !options?.decisionRepair &&
       responseFormat &&
       (response.status === 400 || response.status === 422) &&
       /response[ _]?format|json[ _]?schema|structured output/i.test(errorText)
@@ -639,7 +649,7 @@ async function* streamOpenAiChat(
   if (!res.ok) {
     const looksLikeStreamReject =
       res.status === 400 && /stream|stream_options|streaming/i.test(errorText);
-    if (!looksLikeStreamReject) {
+    if (options?.decisionRepair || !looksLikeStreamReject) {
       throw enhanceOpenAIHttpError(config, res.status, errorText);
     }
     const buffered = await sendCompatible(false);
@@ -903,7 +913,7 @@ async function* streamAnthropicMessages(
   config: HttpTransportConfig,
   model: PiModel,
   context: PiContext,
-  options: SimpleStreamOptions | undefined
+  options: HttpStreamOptions | undefined
 ): AsyncGenerator<PiAiStreamEvent> {
   const signal = (options?.abortSignal ?? options?.signal) as AbortSignal | undefined;
   const tools = context.tools ?? [];
@@ -938,7 +948,8 @@ async function* streamAnthropicMessages(
       },
       body: JSON.stringify(body),
       signal,
-    }
+    },
+    options?.onDecisionRepairDispatch
   );
 
   if (!res.ok) {
@@ -1093,14 +1104,14 @@ async function* streamAnthropicMessages(
  * permissive gateway convention).
  */
 export function createHttpStreamFunction(config: HttpTransportConfig): PiAiStreamFunction {
-  return (model, context, options) => {
+  const stream: PiAiStreamFunction = (model, context, options) => {
     const extraBody =
       options && 'extraBody' in options && isRecord(options.extraBody)
         ? (options.extraBody as Record<string, unknown>)
         : undefined;
     async function* run(): AsyncGenerator<PiAiStreamEvent> {
       const piContext = context as PiContext;
-      const piOptions = options as SimpleStreamOptions | undefined;
+      const piOptions = options as HttpStreamOptions | undefined;
       if (model.api === 'anthropic-messages') {
         yield* streamAnthropicMessages(config, model, piContext, piOptions);
       } else {
@@ -1109,4 +1120,6 @@ export function createHttpStreamFunction(config: HttpTransportConfig): PiAiStrea
     }
     return run();
   };
+  stream.tracksDecisionRepairDispatch = true;
+  return stream;
 }

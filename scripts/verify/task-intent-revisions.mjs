@@ -168,9 +168,14 @@ try {
   const dispatched = [];
   const validated = createAgent(
     (request, count) => {
-      if (count === 3) return response(text('Checked the requested architecture.'));
+      if (count === 4) return response(text('Checked the requested architecture.'));
+      if (count === 3) return response(toolCall('validate_action', 'validated-action-3'));
       if (count === 2) {
-        assert.match(JSON.stringify(request.messages), new RegExp(repair));
+        assert.match(request.systemPrompt, /precondition_unmet/);
+        assert.doesNotMatch(
+          request.systemPrompt + JSON.stringify(request.messages),
+          new RegExp(repair)
+        );
         const pending = validated.agent.getTaskIntent(session);
         assert.equal(pending.pending, true);
         assert.equal(pending.processedSeq, 0);
@@ -198,7 +203,7 @@ try {
             ],
           },
         },
-        toolCall('validate_action', `validated-action-${count}`)
+        ...(count === 1 ? [toolCall('validate_action', 'validated-action-1')] : [])
       );
     },
     {
@@ -233,8 +238,8 @@ try {
     maxTurns: 5,
   });
   assert.deepEqual(proposedQuotes, [hostInput, literal]);
-  assert.deepEqual(dispatched, ['validated-action-2']);
-  assert.equal(validated.provider.calls, 3);
+  assert.deepEqual(dispatched, ['validated-action-3']);
+  assert.equal(validated.provider.calls, 4);
   assert.equal(validatedResult.response, 'Checked the requested architecture.');
   console.log(
     'PASS host validation rejects the entire batch before commit and repairs the same pending input'
@@ -410,8 +415,8 @@ try {
     maxTurns: 5,
   });
   assert.equal(illegalStarts, 0);
-  assert.equal(invalid.provider.calls, 5, 'only the ordinary run budget limits protocol repair');
-  assert.equal(held.stopReason, 'budget_turns_reached');
+  assert.equal(invalid.provider.calls, 4, 'one original request and exactly three repairs');
+  assert.equal(held.stopReason, 'task_intent_unresolved');
   assert.doesNotMatch(held.response, /Execution is paused|could not be applied reliably/);
   console.log('PASS malformed decisions stay internal and respect the ordinary run budget');
 

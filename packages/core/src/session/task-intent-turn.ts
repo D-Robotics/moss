@@ -6,7 +6,12 @@ import {
 } from './context-claim-declaration.js';
 import type { TaskIntentSnapshot, TurnDecision } from '@rdk-moss/contracts/task-intent.js';
 import type { Tool } from '../tools/tool-types.js';
-import { isTaskExecutionSupersededError } from '../task/task-execution-guard.js';
+import { TaskDecisionRejection, taskDecisionRepairPrompt } from './task-decision-rejection.js';
+import { TaskDecisionRepair } from './task-decision-repair.js';
+import {
+  TaskExecutionSupersededError,
+  isTaskExecutionSupersededError,
+} from '../task/task-execution-guard.js';
 import type { ContentBlock } from '@rdk-moss/contracts/messages.js';
 import { type TaskIntentCoordinator, type TaskIntentBatch } from './task-intent-coordinator.js';
 import {
@@ -24,6 +29,7 @@ type Call = { id: string; name: string; input: Record<string, unknown> };
 export interface TaskIntentResponse {
   results: ContentBlock[];
   retry?: string;
+  superseded?: true;
   hold?: boolean;
   answer?: string;
 }
@@ -32,8 +38,8 @@ export interface TaskIntentResponse {
 export class TaskIntentTurn {
   private batch?: TaskIntentBatch;
   private binding?: TaskIntentSnapshot;
-  private attempts = 0;
-  private attemptSeq = -1;
+  repair?: TaskDecisionRepair;
+  private rejection?: TaskDecisionRejection;
   private readonly correctionAliases = new Map<string, string>();
   private wholeInputCitation?: { messageId: string; quote: string };
 
@@ -52,10 +58,25 @@ export class TaskIntentTurn {
     this.binding = this.batch.snapshot;
     this.correctionAliases.clear();
     this.wholeInputCitation = undefined;
-    if (this.attemptSeq !== this.batch.snapshot.inputSeq) {
-      this.attemptSeq = this.batch.snapshot.inputSeq;
-      this.attempts = 0;
+    if (this.repair && this.repair.inputSeq !== this.batch.snapshot.inputSeq) {
+      this.clearRepair();
     }
+  }
+
+  beginRepairTurn(runId: string, caller: AbortSignal): TaskDecisionRepair | undefined {
+    const repair = this.repair;
+    if (!caller.aborted && repair?.superseded) {
+      repair.record(runId, 'superseded');
+      this.clearRepair();
+      return undefined;
+    }
+    return repair;
+  }
+
+  clearRepair(): void {
+    this.repair?.dispose();
+    this.repair = undefined;
+    this.rejection = undefined;
   }
 
   get hasBoundTask(): boolean {
@@ -67,7 +88,7 @@ export class TaskIntentTurn {
   }
 
   get isRepairingDecision(): boolean {
-    return this.needsDecision && this.attempts > 0;
+    return this.needsDecision && this.repair !== undefined;
   }
 
   get isAnswerOnly(): boolean {
@@ -135,6 +156,13 @@ export class TaskIntentTurn {
   }
 
   prompt(readOnly = false, renderedInputId?: string): string {
+    const prompt = this.intentPrompt(readOnly, renderedInputId);
+    return this.rejection
+      ? `${prompt}\n${taskDecisionRepairPrompt(this.rejection, readOnly && !this.hasBoundTask)}`
+      : prompt;
+  }
+
+  private intentPrompt(readOnly: boolean, renderedInputId?: string): string {
     const batch = this.batch;
     if (!batch) return '';
     if (this.correctionTargets && (this.isAnswerOnly || (readOnly && !this.hasBoundTask))) {
@@ -232,7 +260,10 @@ export class TaskIntentTurn {
     const matches = batch.inputs.filter((entry) => entry.prompt.includes(quote));
     const latest = matches.at(-1);
     if (!latest) {
-      throw new Error(`${location}.quote must copy exact words from a pending user input`);
+      throw new TaskDecisionRejection(
+        'invalid_field',
+        `${location}.quote must copy exact words from a pending user input.`
+      );
     }
     if (
       !matches.every(
@@ -242,8 +273,9 @@ export class TaskIntentTurn {
           Boolean(entry.intent?.invalidateTask) === Boolean(latest.intent?.invalidateTask)
       )
     ) {
-      throw new Error(
-        `${location}.messageId is required: the quote matches different pending inputs ${JSON.stringify(matches.map(({ id }) => id))}. Choose the authorizing input ID; do not guess.`
+      throw new TaskDecisionRejection(
+        'invalid_field',
+        `${location}.messageId is required because the quote matches different pending inputs.`
       );
     }
     return latest.id;
@@ -371,8 +403,15 @@ export class TaskIntentTurn {
     return this.binding ? structuredClone(this.binding) : undefined;
   }
 
-  async process(calls: Call[], interrupted: boolean): Promise<TaskIntentResponse> {
+  async process(
+    calls: Call[],
+    interrupted: boolean,
+    abortSignal?: AbortSignal,
+    runId = 'unbound'
+  ): Promise<TaskIntentResponse> {
     const declarations = calls.filter((call) => call.name === TURN_DECISION_TOOL);
+    let committing = false;
+    let journaled = false;
     try {
       if (!this.needsDecision) {
         if (declarations.length > 0) throw new Error('No pending input requires turn_decision');
@@ -380,25 +419,49 @@ export class TaskIntentTurn {
         const hold = Boolean(this.correctionTargets && this.binding?.disposition !== 'execute');
         return { results: this.takeClaims(calls, interrupted, { readOnly: hold }), hold };
       }
-      if (interrupted || declarations.length !== 1) {
-        throw new Error('One complete turn_decision is required before any action or answer');
+      abortSignal?.throwIfAborted();
+      this.repair?.assertCurrent();
+      if (this.coordinator.read().inputSeq !== this.batch!.snapshot.inputSeq) {
+        throw new TaskExecutionSupersededError('A newer user input superseded this response');
       }
+      if (interrupted) throw new TaskDecisionRejection('truncated');
+      if (declarations.length === 0) throw new TaskDecisionRejection('missing');
+      if (declarations.length !== 1) throw new TaskDecisionRejection('duplicate');
       const input = declarations[0]!.input;
       const decision = this.parseDecision(input, this.batch!);
       if (
-        decision.disposition !== 'execute' &&
-        calls.some((call) => ![TURN_DECISION_TOOL, CONTEXT_CLAIMS_TOOL].includes(call.name))
+        (this.isRepairingDecision && calls.length !== declarations.length) ||
+        (decision.disposition !== 'execute' &&
+          calls.some((call) => ![TURN_DECISION_TOOL, CONTEXT_CLAIMS_TOOL].includes(call.name)))
       ) {
-        throw new Error('answer/clarify/cancel cannot include business tool calls');
+        throw new TaskDecisionRejection('action_conflict');
       }
-      const validation: unknown = this.validateDecision?.(structuredClone(decision));
-      if (validation !== undefined) {
-        void Promise.resolve(validation).catch(() => {});
-        throw new Error(
-          'Host task intent validation must finish synchronously without a return value'
-        );
+      if (this.validateDecision) {
+        try {
+          const validation: unknown = this.validateDecision(structuredClone(decision));
+          if (validation !== undefined) {
+            void Promise.resolve(validation).catch(() => {});
+            throw new Error('Task intent validation must be synchronous');
+          }
+        } catch {
+          throw new TaskDecisionRejection('precondition_unmet');
+        }
       }
-      this.binding = await this.coordinator.commit(this.batch!, decision);
+      const repair = this.repair;
+      committing = true;
+      this.binding = await this.coordinator.commit(
+        this.batch!,
+        decision,
+        () => {
+          abortSignal?.throwIfAborted();
+          repair?.assertCurrent();
+        },
+        () => {
+          journaled = true;
+          repair?.record(runId, 'recovered');
+          this.clearRepair();
+        }
+      );
       this.assertCurrent(decision.disposition !== 'execute');
       this.batch = { ...this.batch!, snapshot: this.binding, inputs: [] };
       const hold = decision.disposition !== 'execute';
@@ -434,19 +497,39 @@ export class TaskIntentTurn {
       };
     } catch (error) {
       const superseded = isTaskExecutionSupersededError(error);
-      const message = error instanceof Error ? error.message : 'Invalid turn_decision';
+      if (
+        abortSignal?.aborted ||
+        (!superseded &&
+          (journaled ||
+            this.repair?.signal.aborted ||
+            !this.needsDecision ||
+            (committing && !(error instanceof TaskDecisionRejection))))
+      )
+        throw error;
+
+      const rejection =
+        error instanceof TaskDecisionRejection ? error : new TaskDecisionRejection('unknown');
       const results: ContentBlock[] = calls.map((call) => ({
         type: 'tool_result',
         tool_use_id: call.id,
         is_error: true,
-        content: `Not executed: ${superseded ? 'superseded by user input' : 'task decision not committed'}. ${message}`,
+        content: superseded
+          ? 'Task decision superseded by newer input.'
+          : `Task decision not committed (${rejection.code}).`,
       }));
       calls.length = 0;
-      this.attempts++;
-      return {
-        results,
-        retry: `[Runtime] ${message}. No business action executed. Repair this internally and continue the original user request; do not ask the user to retry or describe this protocol error. Submit one corrected turn_decision. If answering still requires tools, including read-only search or lookup, use execute with a concrete plan; this does not grant tool permissions. Use answer for a complete final reply needing no further tools. For clarify, put a specific question about genuinely missing user information in answer and use plan: []; only execute accepts a non-empty plan. Use an empty changes array unless amending task fields. Each change requires value and an exact author quote; use the authorizing pending messageId when matching inputs differ. Never invent a quote or repeat an obsolete plan.`,
-      };
+      if (superseded) {
+        this.repair?.record(runId, 'superseded');
+        this.clearRepair();
+        return { results, superseded: true };
+      }
+      this.repair ??= new TaskDecisionRepair(
+        this.batch!.snapshot.inputSeq,
+        () => this.coordinator.read().inputSeq
+      );
+      this.repair.record(runId, rejection.code);
+      this.rejection = rejection;
+      return { results, retry: taskDecisionRepairPrompt(rejection) };
     }
   }
 }

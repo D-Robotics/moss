@@ -190,28 +190,25 @@ export async function processLlmResponse(
   const toolsForAssistantTurn = resolveToolsForRun();
   const intentResponse = await params.taskIntentTurn?.process(
     toolCalls,
-    isOutputLimitStopReason(streamStopReason)
+    isOutputLimitStopReason(streamStopReason),
+    abortSignal,
+    runId
   );
-  if (intentResponse?.retry) {
-    const assistant: Message = {
-      role: 'assistant',
-      content: assistantContent,
-      timestamp: Date.now(),
-    };
-    await appendMessage(sessionKey, assistant);
-    currentMessages.push(assistant);
-    if (intentResponse.results.length > 0) {
-      const results: Message = {
-        role: 'user',
-        content: intentResponse.results,
-        timestamp: Date.now(),
-      };
-      await appendMessage(sessionKey, results);
-      currentMessages.push(results);
-    }
-    state.pendingMessages = [buildCorrectionMessage(intentResponse.retry)];
-    state.hasMoreToolCalls = true;
+  if (intentResponse?.retry || intentResponse?.superseded) {
+    // The next request carries the current validator result in the runtime prompt.
+    // Rejected output was never published or executed, so it needs no transcript entry.
+    const repair = params.taskIntentTurn?.repair;
+    const exhausted = Boolean(repair?.exhausted);
+    state.hasMoreToolCalls = !exhausted;
     pushTurnEnd();
+    if (exhausted) {
+      abortSignal.throwIfAborted();
+      repair?.assertCurrent();
+      repair?.record(runId, 'rounds_exhausted');
+      state.taskIntentHalted = true;
+      push({ type: 'turn_transition', turn: state.turns, reason: 'task_intent_unresolved' });
+      return { control: 'break' };
+    }
     return { control: 'continue' };
   }
 
