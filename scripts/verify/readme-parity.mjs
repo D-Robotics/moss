@@ -17,6 +17,30 @@ const root = path.resolve(import.meta.dirname, '../..');
 const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
 const zh = read('README.md');
 const en = read('README.en.md');
+const maintainedDocs = [
+  'README.md',
+  'README.en.md',
+  'docs/README.md',
+  'docs/capabilities.md',
+  'docs/install.md',
+  'docs/cli-reference.md',
+  'docs/cli-commands.md',
+  'docs/safety.md',
+  'docs/rdk-board-deps.md',
+  'docs/capability-layer.md',
+  'docs/hooks.md',
+  'docs/sdk-host-integration.md',
+  'docs/tool-continuation.md',
+  'docs/sdk-durable-steering.md',
+  'docs/sdk-task-intent-revisions.md',
+  'docs/studio-sdk-task-acceptance.md',
+  'docs/superagent.md',
+  'docs/release-policy.md',
+  'docs/bench/device-bench.md',
+  'docs/design/ci-and-verify.md',
+  'docs/design/os-sandbox.md',
+  'docs/design/2026-12-01-package-layout.md',
+];
 const { builtinTools } = await import(
   pathToFileURL(path.join(root, 'packages/tools/dist/builtin.js')).href
 );
@@ -55,18 +79,19 @@ for (const [name, text] of [
 }
 ok('both stay within the product-page budget (120–260 lines)');
 
-// 3. Every relative link resolves.
-for (const [name, text] of [
-  ['README.md', zh],
-  ['README.en.md', en],
-]) {
+// 3. Every relative link in a maintained page resolves from that page.
+for (const name of maintainedDocs) {
+  const text = read(name);
   const targets = [...text.matchAll(/\]\(([^)#\s]+)(?:#[^)]*)?\)/g)].map((match) => match[1]);
-  for (const target of targets) {
-    if (/^https?:/.test(target) || target.startsWith('#') || target.startsWith('mailto:')) continue;
-    assert.ok(fs.existsSync(path.join(root, target)), `${name} links to missing ${target}`);
+  for (const rawTarget of targets) {
+    if (/^https?:/.test(rawTarget) || rawTarget.startsWith('#') || rawTarget.startsWith('mailto:'))
+      continue;
+    const target = decodeURIComponent(rawTarget.replace(/^<|>$/g, ''));
+    const resolved = path.resolve(path.dirname(path.join(root, name)), target);
+    assert.ok(fs.existsSync(resolved), `${name} links to missing ${rawTarget}`);
   }
 }
-ok('every relative link in both READMEs resolves');
+ok(`every relative link resolves in ${maintainedDocs.length} maintained pages`);
 
 // 4. The advertised capability counts match the built tool surface.
 const deviceCount = builtinTools.filter((tool) => tool.name.startsWith('device_')).length;
@@ -83,20 +108,21 @@ for (const [name, text] of [
 }
 ok(`tool counts match the build (${builtinTools.length} tools, ${deviceCount} device tools)`);
 
-// 5. The hero commands and the verification story are present in both.
+// 5. The quickstart, capability map and verification story are present in both.
 for (const required of [
   'moss goal',
   '--accept',
   'moss device',
-  'moss task status',
-  'moss loop',
-  'moss runs follow',
-  '/style',
+  'moss runs show latest',
+  'moss capabilities',
+  'docs/capabilities.md',
+  'docs/README.md',
+  'npm run examples',
 ]) {
   assert.ok(zh.includes(required), `zh README lost \`${required}\``);
   assert.ok(en.includes(required), `en README lost \`${required}\``);
 }
-ok('both READMEs keep the hero commands and the verified-run story');
+ok('both READMEs keep the quickstart, capability map and verified-run story');
 
 // 6. No internal ticket ids in a public page.
 for (const [name, text] of [
@@ -124,7 +150,7 @@ ok('the language switch links both ways');
     'moss loop',
     'moss remember',
     'moss plugins',
-    'follow` 实时跟随',
+    'follow 实时跟随',
     'moss runs summary',
     '--out <file\\|->',
     '--add-dir',
@@ -208,26 +234,22 @@ ok('CLI copy never cites internal ticket ids');
 }
 ok('the install page carries no internal ticket ids');
 
-// 11. B270: the probe-count claim in the quality section must be true — count
-//     the stage files the sentence points at instead of trusting a number.
+// 11. The product page points to the real gate and current support baseline.
+//     Do not require a hand-maintained probe-count marketing claim.
 {
-  const stageCount = fs
-    .readdirSync(path.join(root, 'scripts/verify/stages'))
-    .filter((name) => name.endsWith('.mjs')).length;
-  for (const [name, text, pattern] of [
-    ['README.md', zh, /\*\*(\d+)\+ 个可复跑的探针\/阶段\*\*/],
-    ['README.en.md', en, /\*\*(\d+)\+ re-runnable/],
+  const manifest = JSON.parse(read('package.json'));
+  const minimumNode = /(\d+\.\d+\.\d+)/.exec(manifest.engines.node)?.[1];
+  assert.ok(minimumNode, 'package.json does not declare a readable minimum Node version');
+  for (const [name, text] of [
+    ['README.md', zh],
+    ['README.en.md', en],
   ]) {
-    const match = pattern.exec(text);
-    assert.ok(match, `${name} lost its probe-count claim`);
-    const claimed = Number(match[1]);
-    assert.ok(
-      claimed <= stageCount,
-      `${name} claims ${claimed}+ probes but only ${stageCount} stage files exist`
-    );
+    assert.ok(text.includes('npm run verify'), `${name} lost the real verification gate`);
+    assert.ok(text.includes(minimumNode), `${name} lost the Node ${minimumNode} baseline`);
+    assert.ok(text.includes('docs/release-policy.md'), `${name} lost the release-evidence link`);
   }
+  ok(`the READMEs point to the real gate and Node ${minimumNode} support baseline`);
 }
-ok('the advertised probe count does not exceed the real stage count');
 
 // 12. B334: the command reference and the CLI must name the same commands.
 {
@@ -351,7 +373,24 @@ ok('the advertised probe count does not exceed the real stage count');
       );
     }
   }
-  ok(`prose states the ${count} examples the stage actually runs`);
+  ok(`example counts, when stated, match the ${count} examples in the stage`);
+}
+
+// 16. The documentation index links the capability map and marks archives.
+{
+  const index = read('docs/README.md');
+  for (const required of [
+    'capabilities.md',
+    'install.md',
+    'cli-reference.md',
+    'sdk-host-integration.md',
+    'release-policy.md',
+    'release-history.md',
+    '历史资料与阅读边界',
+  ]) {
+    assert.ok(index.includes(required), `docs/README.md lost ${required}`);
+  }
+  ok('the documentation index links current guides and labels historical records');
 }
 
 console.log(`[readme-parity] ${checks}/${checks} checks passed`);

@@ -33,7 +33,7 @@ stages.
 | `static`   | `prettier --check .`, `eslint .`, `tsc --noEmit` (run concurrently)                   | node_modules | 18.0s                        |
 | `build`    | `tsc -p tsconfig.build.json` (incremental; `--clean` for a full rebuild), build stamp | node_modules | 7.5s                         |
 | `smoke`    | `moss --version`, `--help`, `config --help` with a clean env, PTY startup (Unix)      | build        | 4.3s                         |
-| `examples` | `examples/headless-run.mjs`, `repl-host.mjs`, `custom-tool-approval.mjs` (offline)    | build        | 0.8s                         |
+| `examples` | Five offline `examples/*.mjs` contracts plus the uncapped-agent protocol probe        | build        | 0.8s                         |
 
 The stages are not a `for` loop: `cli.mjs` schedules them by `requires`, so
 independent work overlaps instead of adding up. `static` and `build` start
@@ -85,12 +85,11 @@ This section is part of the design, not a disclaimer hidden in a log.
   (still not exhaustive) evidence tier.
 - **No install e2e.** The documented `npm ci` + `npm install -g --install-links`
   path is not executed by any automated gate.
-- **No real terminals.** PTY startup is checked by `smoke` on Unix. The
-  interaction probe (`tui-interaction`: queue, transcript search and `/copy`
-  in a real PTY) is not part of the timed gate: its projection half is, its
-  PTY half runs with `VERIFY_TUI_PTY=1` (deep.yml sets it on the Linux and
-  macOS legs). tmux / screen / Terminal.app behavior is only covered by the
-  opt-in `npm run bench:tui-feel` path.
+- **Limited real-terminal coverage.** PTY startup is checked by `smoke` on Unix.
+  The `tui-interaction` projection half runs in the timed gate; its real-PTY half
+  (queue, transcript search and `/copy`) requires `VERIFY_TUI_PTY=1`, which the
+  deep Linux/macOS legs set. tmux / screen / Terminal.app behavior still needs
+  the opt-in `npm run bench:tui-feel` path.
 - **Windows** (deep workflow) runs the cross-platform subset the product
   promises there — static, build, CLI smoke and the embedding examples; the
   behavior probes still assume POSIX shells/PTYs in places, so they run on the

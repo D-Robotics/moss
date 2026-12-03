@@ -2,6 +2,32 @@
 
 Use the package-root API to configure deferred tools, run shell commands and acceptance through host connections, resolve the device target per call, hand MCP server configs to the host MCP API, and fork sessions at stable message boundaries.
 
+The public import path is `@rdk-moss/agent`. The internal workspace packages are bundled implementation details, not separate packages a host needs to install.
+
+## Choose an integration point
+
+| Host requirement                                              | Public API / contract                                                          |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Run an agent with a custom model and session store            | `MossAgent`, `createAgent`, `LLMProvider`, `SessionStore`                      |
+| Register host tools and control approval                      | `agent.tools.register`, `metadata.sideEffectClass`, `hooks.onBeforeToolExec`   |
+| Reveal deferred groups or execute shell through the host      | `deferredToolGroups`, `revealOnStart`, `CommandExecutionAdapter`               |
+| Run acceptance outside the local workspace                    | `AcceptanceExecutor`, `recordAcceptanceVerdict`                                |
+| Reach a per-account/per-run device                            | `DeviceTargetResolver`, `DeviceConnectionFactory`, `DeviceApprovalPolicy`      |
+| Connect MCP servers without reimplementing transports         | `McpToolRegistry`, `McpClient`, `McpServerConfig`                              |
+| Suspend a tool and resume after a later request               | `suspendToolCall`, `getPendingTool`, `resumePendingTool`                       |
+| Persist and answer a user question in a request/response host | `userQuestionMode: 'deferred'`, `getPendingUserQuestion`, `answerUserQuestion` |
+| Fork or inspect session history                               | `forkSession`, `listSessionMessages`, `loadSessionTree`                        |
+| Create a native task draft                                    | `createDraftTask`, `runTask`, `resumeTask`                                     |
+
+Build the repository and run the offline examples before integrating:
+
+```bash
+npm run build
+npm run examples
+```
+
+The examples use scripted providers, so they prove SDK wiring and persistence behavior without requiring a real model account.
+
 ## Configure deferred tools
 
 ```ts
@@ -12,7 +38,7 @@ const agent = createAgent({
   sessionStore,
   deferredToolGroups: {
     ...DEFAULT_DEFERRED_TOOL_GROUPS,
-    mesh: ['mesh_run', 'mesh_status'],
+    host: ['host_status'],
   },
   revealOnStart: ['task'],
   revealTaskGroupOnIntent: false,
@@ -286,3 +312,12 @@ const task = await createDraftTask(workspaceDir, goal, {
 ```
 
 The package root exports the existing task-store implementation. The draft enters the same task runtime used by `/goal`, `runTask`, and `resumeTask`.
+
+## Related protocols and examples
+
+- [Tool suspension and continuation](tool-continuation.md): durable pending tools and deferred user questions.
+- [Durable steering](sdk-durable-steering.md): delivery receipts and recovery for embedded steering.
+- [Task intent revisions](sdk-task-intent-revisions.md): user corrections, revision binding and versioned context.
+- [Task acceptance protocol](studio-sdk-task-acceptance.md): acceptance authority, persistence barriers and cancellation races.
+- [`examples/`](../examples/): offline runnable contracts for agent, custom approval, skills and continuation.
+- [Documentation index](README.md): current guides versus dated design and research records.

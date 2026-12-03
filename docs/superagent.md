@@ -1,5 +1,7 @@
 # Super-agent in Moss
 
+> Optional advanced subsystem. For ordinary single-task work, start with `moss goal`; Super-agent is for durable local ticket admission and isolated workers, not a replacement for the normal chat interface.
+
 Moss 0.29 adds an optional host for the actual [DeepSeek Super-agent prototype core](https://github.com/deepseek-ai/dsh-superagent-prototype/tree/6337fc823ce20251c8de8085948165c81aaa701e/src/core). The core owns requests, immutable mandates, tickets, assignments and local replies. Moss owns models, tools, permissions, sessions and verified Task Runtime execution. It is integrated into Moss, rather than installed as a plugin. DSH, Cordis, GitHub/Feishu adapters and Web UI are not included.
 
 ## Local CLI
@@ -73,4 +75,6 @@ Source adapters authenticate actors before calling `receive`; `human`/`actor` ar
 
 State lives in private `.moss/superagent/state.sqlite` (transactional domain rows, queued effects, local replies), with worktrees under `.moss/worktrees/superagent-<ticket-id>`. One scheduler owns the state; other connections may submit or inspect. Keep the database, WAL and SHM files together when backing up a live system, or stop all connections first. Do not copy API keys into policy files or requests. No automatic push, merge, reply transmission or cleanup of user work occurs.
 
-See the [implementation spec](specs/moss-superagent.md), [acceptance evidence](specs/moss-superagent-acceptance.md), [pinned provenance](specs/superagent-upstream.json) and [upstream license](../THIRD-PARTY-NOTICES.md).
+See the [implementation spec](specs/moss-superagent.md), [acceptance evidence](specs/moss-superagent-acceptance.md), [pinned provenance](specs/superagent-upstream.json) and [upstream license](../THIRD-PARTY-NOTICES.md). These linked specifications and acceptance files describe their recorded implementation round; use current `--help` and a fresh acceptance run when upgrading.
+
+Return to the [documentation index](README.md) or read the general [capability map](capabilities.md).

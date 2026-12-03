@@ -1,5 +1,7 @@
 # Hooks
 
+Hooks are an advanced extension point. They can execute local commands or send event payloads to an explicitly configured HTTP endpoint; install only project hooks you trust. For the security and data-egress implications, see [Safety and privacy](safety.md).
+
 Hooks run a shell command at lifecycle points so an installation can enforce
 rules the model cannot override. Configuration lives in the user config
 (`~/.config/moss/config.json`) or a project `.moss/config.json`:
@@ -137,4 +139,6 @@ stderr; with a PASS review on record the same run exits 0. Interactive sessions
 render the same veto and offer one continuation turn instead of exiting.
 
 For a CI-shaped gate that needs no agent run at all, use `moss review check`
-(exit 0 pass / 1 unresolved findings / 2 unreviewed) — see AGENTS.md.
+(exit 0 pass / 1 unresolved findings / 2 unreviewed) — see [the command details](cli-commands.md#artifacts-与-review).
+
+Return to the [documentation index](README.md).

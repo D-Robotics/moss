@@ -5,7 +5,7 @@
 ## 仓库身份
 
 Moss 是一个精简的跨平台 coding agent harness：TypeScript / ESM npm workspace（根 `package.json`
-发布单包 `@rdk-moss/agent`，bin 为 `dist/cli.js`；内部包在 `packages/`，私有并随主包打包），
+发布单包 `@rdk-moss/agent`，bin 为 `bin/moss.cjs`；内部包在 `packages/`，私有并随主包打包），
 Node ≥ 22.19.0，运行于 Linux / macOS / Windows。
 
 核心能力（也是唯一应当存在的范围）：agent loop、工具框架（`packages/tools/src/`）、上下文管理
@@ -16,22 +16,10 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 共享契约在 `packages/contracts/src/`（npm workspace 包 `@rdk-moss/contracts`，私有，随主包打包发布）；
 错误、日志、通用工具与安全分类在 `packages/foundation/src/`（`@rdk-moss/foundation`）。
 
-范围变更（2026-09-30 v0.14–v0.20 路线图冻结决策，见
-`docs/superpowers/plans/2026-09-30-moss-v014-v020-roadmap.md`；同日机器人闭环总指令为
-更高优先级的产品方向，两线共存）：
-
-- **解冻**：MCP 客户端（仅客户端；stdio + streamable HTTP 双传输、工具懒加载、
-  `packages/core/src/mcp/`，v0.16）与轻量 skills（SKILL.md 渐进披露、`packages/core/src/skills/`，v0.16）。
-- **翻案**：v0.17 起引入可选全屏 TUI（ink，严格圈禁 `src/cli/tui/` 动态 import，
-  无 TTY 或 `--no-tty` 回退 readline REPL；REPL 永久保留）。
-- **本次定向解冻（2026-11-02）**：可选 Super-agent 本地/SDK 接单、授权和工单协调；范围与验收以 `docs/specs/moss-superagent.md` 为准，不引入 DSH 或 Web UI。
-- **维持冻结**：memory（跨会话自动记忆）/ mesh / observability / orchestration /
-  web-ui / 插件市场。不要重新引入这些子系统。
-- **2026-11-04 owner 定向解冻**（原话"我觉得都可以做，没有不能做的"）：解除 memory
-  **写路径**（仅显式 `/remember` + diff 确认，不做自动写入）与 **orchestration**（先声明式/脚本式
-  编排，范围与验收见 `docs/specs/2026-11-04-moss-next-capabilities-brainstorm.md` §5.1）；允许
-  **本地**能力包（skills+commands+agents+hooks+MCP 的本地安装/信任/版本），仍不做托管
-  marketplace/registry；web-ui / mesh / observability 维持冻结。
+当前范围还包括：MCP 客户端（stdio + streamable HTTP、懒加载）、轻量 skills、可选全屏 TUI
+（无 TTY / `MOSS_NO_TUI=1` 时保留 REPL）、可选 Super-agent、显式 `/remember`（预览确认，不自动写记忆）、
+声明式 workflow 和本地能力包。web-ui / mesh / observability / 托管 marketplace 不在当前范围。
+历史冻结/解冻过程见 `docs/superpowers/plans/`，不要把旧路线图当作当前能力清单。
 
 ## 代码规范（必须遵守）
 
@@ -72,12 +60,10 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 
 - **minor**：新增导出、既有导出行为向后兼容扩展。
 - **major（0.x 期间 = 明确的破坏性变更说明）**：删除 / 重命名导出、参数或行为破坏。
-- 2026-11-04 起不再有 `test/sdk-contract.spec.mjs` 快照（全部 spec 已删除）；改公共面必须在提交说明
-  里显式列出，并保证 `examples/` 五个嵌入示例实跑通过（`npm run verify` 会跑）。
-- `examples/` 下五个嵌入示例是契约的活文档，发版前必须全绿。
-- **发布口径（2026-10-01 起）**：见 [`docs/release-policy.md`](docs/release-policy.md)——main 是滚动线，
-  版本号表示**当前能力级别**；tag 只在 `npm run verify` 全绿（static + build + smoke + examples）+ 该 commit 的 deep workflow 全绿后打，
-  tag 说明必须写清"跑了什么、没跑什么"；**不为从未验收的中间版本补打 tag**（v0.14.0–v0.20.0 永久不补）。
+- 不再有 `test/sdk-contract.spec.mjs` 快照；改公共面必须在提交说明里显式列出，并保证
+  `examples/` 的离线嵌入示例实跑通过。examples 是契约的活文档，发版前必须全绿。
+- **发布口径**：见 [`docs/release-policy.md`](docs/release-policy.md)。main 是滚动线；tag 要求该 commit
+  的 verify + deep workflow 全绿，说明写清跑了什么、没跑什么；不为未验收的中间版本补打 tag。
 
 ## 支持矩阵
 
@@ -85,7 +71,7 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
 | Node     | ≥ 22.19.0（快车道钉 22.19.0；deep 矩阵覆盖 22.19 三平台 + 24 Linux）                                                                                                                                        | CI `Fast gate` + `Deep verification`       |
 | 平台     | Linux / macOS / Windows（Windows 无 PTY smoke）                                                                                                                                                             | deep 矩阵（同一 verify 命令）              |
-| provider | deepseek / qwen / openai / anthropic / openai-compatible                                                                                                                                                    | 冒烟 + examples；真实 key 回归按需人工     |
+| provider | deepseek / qwen / openai / anthropic / openai-compatible / d-robotics                                                                                                                                       | 冒烟 + examples；真实 key 回归按需人工     |
 | 交互面   | TTY：全屏渲染器为默认（备用屏 + 鼠标 + 应用内滚动）；`MOSS_TUI_RENDERER=inline`、矮终端、dumb、tmux 鼠标关闭或 GNU screen 回退为 primary screen 内联形态；非 TTY / `MOSS_NO_TUI=1` / Windows：readline REPL | PTY smoke（macOS/Linux）+ `bench:tui-feel` |
 
 不在表内的组合（其他 Node 大版本、其他 provider 协议）未验证，不支持。
@@ -171,9 +157,8 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
   `device_sync` 把本地工作区（默认排除 build/install/log/.git/node_modules 等）按 路径+size 增量打成一条 tar 流上传到板端
   目录（`remote_dir` 必须是 ≥2 层的绝对路径；`delete_removed` 才镜像删除），然后 `device_exec` 在板端跑——
   与 cargo-device / torq 的 rsync+ssh 模型一致，不再逐文件上传。离线探针 `scripts/verify/device-workspace.mjs`。
-- RDK 手册知识（烧录、引脚、TROS / hobot_dnn API、规格）不写进提示或 skill，由 rdk-docs MCP 按需供给
-  （`moss mcp add rdk-docs npx -y rdk-docs-mcp@latest`）；提示里只留连接、探测、安全与验收契约。
-  落地计划见 `docs/superpowers/plans/2026-10-09-rdk-knowledge-via-mcp.md`。
+- RDK 手册知识由内置 rdk-docs MCP 按需供给（默认无需 `moss mcp add`；`MOSS_NO_RDK_DOCS=1` 可关闭），
+  不把烧录、引脚、TROS / hobot_dnn 等手册复制进提示或 skill；提示只留连接、探测、安全与验收契约。
 - 设备链路的能力证明必须打真实设备；进程内 ssh2 夹具随 spec 套件于 2026-11-04 删除，需要时从
   git 历史取回（参照 `scratch/real-device-verify.mjs` 的做法）。
 
@@ -186,17 +171,13 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
   `acceptance.jsonl`，加 Task OS 的 `task-events.jsonl`（生命周期时间线）、
   `task-failures.jsonl`、`task-repairs.jsonl`、`goals.jsonl`（跨运行的 goal 汇总，见 `moss task list`）——这是任务可复现、可追踪、可分析的数据基础。
 - **统一 Task Runtime（2026-09-30 Task OS 起）**：一切"完成机制"合一于一个事件驱动状态机
-  （`contracts/task-runtime.ts`：draft→…→verifying→diagnosing→repairing→reverifying→accepted/failed；
+  （`packages/contracts/src/task-runtime.ts`：draft→…→verifying→diagnosing→repairing→reverifying→accepted/failed；
   非法转移抛 `EXECUTION_STATE_INVALID`，PASS 只能来自 verdict provider，模型散文永远不是事件）。
-  - 引擎 `core/task/task-engine.ts`：runTask/resumeTask 驱动 plan→execute→verify→repair→accept；
-    命令验收与 robotics 验收统一为 VerdictProvider（命令裁决 > 契约裁决，`core/task/verdict.ts`，命令在 `acceptance-command.ts`）。
-  - `task_define` 新建任务即入状态机（task*created→plan_ready）；`task_acceptance` 落
-    verification_started/acceptance*\* 事件；`record_failure`/`record_repair`/`task_plan_update`
-    是一等公民工具；`record_evidence`/`device_deploy` 落 info 事件到 timeline。
-  - 四入口同一行为：`moss task run/resume/status/timeline`（headless，exit 0 仅当 accepted）、
-    REPL `/task`、SDK（`runTask` 等，semver 保护）、TUI（读同一份 `.moss/` 工件）。
-  - `runtime_state` 类工具不进审批（moss 自身 `.moss/` 记账）；危险类不变。
-  - 能力发现：`core/task/capability.ts` 按 goal 匹配 skills/内置工具/MCP，注入 planning 上下文。
+  - 引擎 `packages/core/src/task/task-engine.ts` 驱动 plan→execute→verify→repair→accept；
+    命令与契约统一为 VerdictProvider（命令优先），见同目录 `verdict.ts` / `acceptance-command.ts`。
+  - task/evidence/failure/repair 工具写同一 runtime；`runtime_state` 记账不进审批，危险类不变。
+    CLI `/task`、headless `moss task`、SDK 与 TUI 读同一份 `.moss/`；headless 仅 accepted 时 exit 0。
+  - 能力发现：`packages/core/src/task/capability.ts` 按 goal 匹配 skills 与 MCP，注入 planning 上下文。
 - Agent 不得以散文宣布任务成功；成功 = acceptance PASS + 背后 evidence。verify 子代理 scope 已带
   `record_evidence` / `task_acceptance`。
 - **验收命令不可用/超时不是失败**：退出码 126/127 或 spawn `ENOENT` 归为 `command_unavailable`，超时归为
@@ -206,12 +187,10 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
   终稿会被拦截一次并注入修正（跑 task_acceptance / 修复 / 诚实报 FAIL），之后放行——不无限劫持。
   runtime 已裁决过（engine 或上一 run 落过 accepted）时直接放行。
 - **审查失败以结构化记录为准**：验证完成门（Cursor 式"检查自己的改动"）在 run 内调用过审查工具时，读 `.moss/review.jsonl` 最新记录（与 `moss review check` 同一份 verdict/findings）而不是只靠结果散文——critical/important 计数与 record id 直接进修正文案；早于本次 run 的旧记录不会拦；散文正则只留给没有账本记录的子代理审查。`review_changes` 的结果即使被截断/改写，FAIL 也不会漏。
-- Robotics benchmark：`bench/tasks/device-*` 设备任务用 `requiresEnv`（无 MOSS_DEVICE_HOST 时跳过不判负）
-  与 `passEnv`（凭据从父进程透传，不进仓库）；真实样本：device-observe-evidence 与
-  device-deploy-verify（tier:hard）均已 1/1 PASS（deepseek-flash 驱动真机全链）。
-- Task OS benchmark：`bench/tasks/task-os-{a-coding,b-device,c-failure-repair}`；C 类是"故障→诊断→
-  修复→复验→验收"全链证明（oracle 必须先 FAIL 再修复）；产品指标聚合
-  `node scripts/task-os-metrics.mjs [run-dir...]`。
+- 设备 benchmark 在 `bench/tasks/device-*`，以 `requiresEnv` / `passEnv` 管理真机条件与凭据；
+  缺设备时跳过，不能把旧样本或模拟结果写成当前真机证据。
+- Task OS benchmark 在 `bench/tasks/task-os-*`；故障修复类的 oracle 必须先 FAIL 再修复。
+  指标聚合：`node scripts/task-os-metrics.mjs [run-dir...]`。
 
 ## Portability
 
@@ -223,10 +202,10 @@ Linux CI 不是 macOS。改 shell 片段、临时目录或 git 路径时按这�
 
 ## 验证约定（2026-11-04 起）
 
-- **仓库当前没有行为 spec 套件。** 504 个 `test/*.spec.mjs` 已由 owner 于 2026-11-04 删除（git 历史
-  `01a16fd7` 及更早仍保留）。不要假设 `npm test` / `test:filter` / `test:serial` 存在。
-- **唯一验证入口是 `scripts/verify/cli.mjs`。** `npm run verify` = static + build + smoke + 五个
-  examples；CI 的 `Fast gate`（`.github/workflows/ci.yml`）跑同一条命令，并用
+- **仓库当前没有行为 spec 套件。** 旧 `test/*.spec.mjs` 已于 2026-11-04 删除，只在 Git 历史保留。
+  不要假设 `npm test` / `test:filter` / `test:serial` 存在。
+- **唯一验证入口是 `scripts/verify/cli.mjs`。** `npm run verify` = static + build + smoke + 离线
+  examples 与已注册探针；CI 的 `Fast gate`（`.github/workflows/ci.yml`）跑同一条命令，并用
   `VERIFY_BUDGET_SECONDS=60` 强制 60s 预算。
 - **全平台 / Node 24 证据走 deep workflow**（`.github/workflows/deep.yml`）：夜跑、tag、手动触发，
   三平台 22.19 + Linux 24 跑同一门，`Deep gate` 聚合为单一状态。tag 发版必须 deep 全绿。

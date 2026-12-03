@@ -1,13 +1,20 @@
 # Opt-in OS sandbox for `exec`
 
-Status: **implemented as an opt-in slice (2026-11-05)**. Default stays **off**.
-`src/safety/os-sandbox.ts` + the two exec call sites, config
-`permissions.osSandbox`, env `MOSS_OS_SANDBOX=1`; verify stage `os-sandbox`
-(11 checks). macOS seatbelt is exercised for real on this host (outside-write
-blocked, workspace write allowed, `.git/hooks` denied); Linux bwrap argv and
-the missing-binary refusal are tested, but a positive bwrap run was not possible
-on macOS. Landlock fallback is not implemented: a missing bwrap refuses. This
-document's out-of-scope list is unchanged.
+Status: **implemented as an opt-in slice**. Default stays **off**. Current implementation:
+`packages/foundation/src/safety/os-sandbox.ts`, called by the local exec tools in
+`packages/tools/src/`; config `permissions.osSandbox`, env `MOSS_OS_SANDBOX=1`; executable
+probe `scripts/verify/os-sandbox.mjs`.
+
+- macOS uses `sandbox-exec` / seatbelt: workspace writes allowed, network denied, `/tmp` not
+  writable, `.git/hooks` and `.git/config` write-denied.
+- Linux uses `bwrap` from PATH: workspace bound writable, user/pid/net namespaces unshared.
+  There is **no Landlock fallback**; a missing `bwrap` refuses the command.
+- Native Windows has no backend and refuses local exec when the option is on.
+- The sandbox applies only in `workspace-write` / `read-only`; `full-access` does not enter it.
+  A missing/rejected backend never falls back to an unsandboxed retry.
+
+The discussion below preserves the original design and rejected alternatives. Where its proposal
+or failure table mentions a future Landlock fallback, the implemented behavior above wins.
 
 workspace-write confines Moss's own file tools. Shell commands run normally without an OS sandbox.
 Users who know Codex (Landlock / bubblewrap) or Claude

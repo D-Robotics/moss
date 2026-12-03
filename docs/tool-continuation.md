@@ -59,3 +59,6 @@ The contract and its formatting live in `packages/contracts/src/user-question.ts
 
 Run `node examples/tool-continuation.mjs` after building. It verifies suspension, restart,
 mismatched-continuation rejection, compaction protection, and absence of completed-tool replay.
+`npm run examples` includes this file in the offline examples stage.
+
+Related: [SDK host integration](sdk-host-integration.md#ask-the-user-in-a-requestresponse-host) · [Documentation index](README.md).
