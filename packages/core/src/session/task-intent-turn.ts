@@ -63,6 +63,16 @@ export class TaskIntentTurn {
     }
   }
 
+  beginRepairTurn(runId: string, caller: AbortSignal): TaskDecisionRepair | undefined {
+    const repair = this.repair;
+    if (!caller.aborted && repair?.superseded) {
+      repair.record(runId, 'superseded');
+      this.clearRepair();
+      return undefined;
+    }
+    return repair;
+  }
+
   clearRepair(): void {
     this.repair?.dispose();
     this.repair = undefined;

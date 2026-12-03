@@ -60,6 +60,23 @@ export class TaskDecisionRepair {
     }
   }
 
+  finishFailedTurn(runId: string, caller: AbortSignal) {
+    if (caller.aborted) {
+      this.record(runId, 'cancelled');
+      return 'aborted_by_user';
+    }
+    if (this.superseded) {
+      this.checkReplacement();
+      this.record(runId, 'superseded');
+      return 'superseded';
+    }
+    if (this.timedOut) {
+      this.record(runId, 'repair_timeout');
+      return 'task_intent_unresolved';
+    }
+    this.record(runId, 'provider_error');
+  }
+
   record(
     runId: string,
     outcome:

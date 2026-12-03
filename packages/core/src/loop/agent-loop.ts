@@ -302,6 +302,9 @@ export function runTurnEngine(
         ? state.outputTokenBudget
         : (maxOutputTokensParam ?? modelDef.maxTokens ?? 8192);
 
+    const publishTurnStop = (reason: string) =>
+      stream.push({ type: 'turn_transition', turn: state.turns, reason });
+
     try {
       // Grok TaskCompletionReminder parity: ensure lifecycle events queue
       // model-visible completions for background exec (coding UX).
@@ -368,50 +371,30 @@ export function runTurnEngine(
             }
           }
 
-          let repair = params.taskIntentTurn?.repair;
-          const roundsBeforeTurn = repair?.roundCount ?? 0;
-          let repairSignal = repair && AbortSignal.any([abortSignal, repair.signal]);
-          let turnStarted = false;
+          const repair = params.taskIntentTurn?.beginRepairTurn(runId, abortSignal);
+          const repairSignal = repair && AbortSignal.any([abortSignal, repair.signal]);
+          const roundsBeforeTurn = repair?.roundCount;
+          const turnsBeforeThis = state.turns;
           let turnToolCalls: { id: string; name: string; input: Record<string, unknown> }[] = [];
           let textDraft: ReturnType<typeof createVersionedTextDraft> | undefined;
           try {
             if (abortSignal.aborted) {
-              repair?.record(runId, 'cancelled');
-              stream.push({
-                type: 'turn_transition',
-                turn: state.turns,
-                reason: 'aborted_by_user',
-              });
+              repair?.finishFailedTurn(runId, abortSignal);
+              publishTurnStop('aborted_by_user');
               break outerLoop;
-            }
-
-            if (repair?.superseded) {
-              repair.record(runId, 'superseded');
-              params.taskIntentTurn?.clearRepair();
-              repair = undefined;
-              repairSignal = undefined;
             }
             if (getSteeringMessages && !repair) {
               const steeringMessages = await getSteeringMessages();
               if (steeringMessages.length > 0) state.pendingMessages.push(...steeringMessages);
             }
             if (maxTurns !== null && state.turns >= maxTurns) {
-              const needsToolFollow = lastMessageNeedsToolFollowUpLlm(currentMessages);
-              if (
-                !params.taskIntentTurn?.repair &&
-                needsToolFollow &&
-                state.postLimitToolFollowUpsUsed < toolFollowupBypassCap
-              ) {
+              const needsToolFollow = !repair && lastMessageNeedsToolFollowUpLlm(currentMessages);
+              if (needsToolFollow && state.postLimitToolFollowUpsUsed < toolFollowupBypassCap) {
                 state.postLimitToolFollowUpsUsed += 1;
               } else {
-                stream.push({
-                  type: 'turn_transition',
-                  turn: state.turns,
-                  reason:
-                    needsToolFollow && !params.taskIntentTurn?.repair
-                      ? 'tool_followup_cap_reached'
-                      : 'max_turns_reached',
-                });
+                publishTurnStop(
+                  needsToolFollow ? 'tool_followup_cap_reached' : 'max_turns_reached'
+                );
                 break outerLoop;
               }
             }
@@ -429,7 +412,7 @@ export function runTurnEngine(
                 toolCalls: state.toolExecutionMetrics.totalToolCalls,
                 turns: state.turns,
               });
-              stream.push({ type: 'turn_transition', turn: state.turns, reason: budgetBreach });
+              publishTurnStop(budgetBreach);
               break outerLoop;
             }
 
@@ -440,7 +423,6 @@ export function runTurnEngine(
             const toolsForTurn = [...resolveToolsForRun()];
 
             state.turns++;
-            turnStarted = true;
 
             if (state.lastTurnEndMs !== null) {
               const silence = Date.now() - state.lastTurnEndMs;
@@ -743,39 +725,19 @@ export function runTurnEngine(
           } catch (turnErr) {
             const activeRepair = params.taskIntentTurn?.repair;
             if (activeRepair) {
-              if (
-                turnStarted &&
-                repair === activeRepair &&
-                activeRepair.roundCount === roundsBeforeTurn
-              ) {
-                state.turns--;
+              if (repair === activeRepair && activeRepair.roundCount === roundsBeforeTurn) {
+                state.turns = turnsBeforeThis;
               }
-              activeRepair.checkReplacement();
-              if (abortSignal.aborted) {
-                activeRepair.record(runId, 'cancelled');
-                stream.push({
-                  type: 'turn_transition',
-                  turn: state.turns,
-                  reason: 'aborted_by_user',
-                });
-                break outerLoop;
-              }
-              if (activeRepair.superseded) {
-                activeRepair.record(runId, 'superseded');
+              const stop = activeRepair.finishFailedTurn(runId, abortSignal);
+              if (stop === 'superseded') {
                 params.taskIntentTurn?.clearRepair();
                 state.hasMoreToolCalls = true;
                 continue;
               }
-              if (activeRepair.timedOut) {
-                activeRepair.record(runId, 'repair_timeout');
-                stream.push({
-                  type: 'turn_transition',
-                  turn: state.turns,
-                  reason: 'task_intent_unresolved',
-                });
+              if (stop) {
+                publishTurnStop(stop);
                 break outerLoop;
               }
-              activeRepair.record(runId, 'provider_error');
               throw turnErr;
             }
             if (
@@ -790,11 +752,7 @@ export function runTurnEngine(
               continue;
             }
             if (abortSignal.aborted) {
-              stream.push({
-                type: 'turn_transition',
-                turn: state.turns,
-                reason: 'aborted_by_user',
-              });
+              publishTurnStop('aborted_by_user');
               throw turnErr;
             }
 
