@@ -369,6 +369,7 @@ export interface ProjectionInput {
   summarize: SummarizeFn;
   signal: AbortSignal;
   force?: boolean;
+  skipModelSummary?: boolean;
   ephemeral?: Message[];
   policyKey: string;
 }
@@ -602,6 +603,7 @@ export class VersionedContextPipeline {
       }
     }
     if (
+      !input.skipModelSummary &&
       boundary &&
       (!selected.legal || (input.force && (!isCompatible || boundary > candidate.throughOrdinal)))
     ) {
@@ -619,7 +621,7 @@ export class VersionedContextPipeline {
         if (input.force) throw error;
         if (!selected.legal) summaryFailure = { error };
       }
-    } else if (boundary && (retired || raw.tokens >= capacity * 0.5)) {
+    } else if (!input.skipModelSummary && boundary && (retired || raw.tokens >= capacity * 0.5)) {
       // The current source view already excludes superseded conclusions. A
       // retired checkpoint can rebuild off the reply path when this view fits.
       const backgroundKey = JSON.stringify([input.sessionKey, snapshot.revision, policy]);

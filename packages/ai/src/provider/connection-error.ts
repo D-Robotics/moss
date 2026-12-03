@@ -121,7 +121,8 @@ function classifyConnectionHint(
 
 export async function fetchWithConnectionContext(
   url: string,
-  init: RequestInit
+  init: RequestInit,
+  beforeDispatch?: () => void
 ): Promise<Response> {
   try {
     // O83: SDK/embedder paths too. With a proxy the dispatcher must exist before
@@ -129,6 +130,8 @@ export async function fetchWithConnectionContext(
     // requests and must not delay this one (B64: ~80ms of undici import).
     if (hasProxyConfigured()) await ensureKeepAliveDispatcherInstalled();
     else scheduleKeepAliveDispatcherInstalled();
+    init.signal?.throwIfAborted();
+    beforeDispatch?.();
     return await fetch(url, init);
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') throw err;

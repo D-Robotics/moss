@@ -47,6 +47,11 @@ export interface LLMRequestOptions {
   tools?: LLMToolDeclaration[];
   /** Request a tool call on this turn when the provider supports it. */
   toolChoice?: 'required';
+  /** Internal bounded turn_decision request. Only a tool-choice compatibility fallback is allowed. */
+  decisionRepair?: {
+    check: () => void;
+    dispatch: (fallback: boolean) => void;
+  };
   /** Constrain the response to one named JSON envelope instead of native tool syntax. */
   responseFormat?: { name: string; schema: LLMToolDeclaration['input_schema'] };
   maxTokens?: number;
@@ -88,6 +93,7 @@ export interface LLMProvider {
   readonly displayName: string;
 
   readonly capabilities?: LLMProviderCapabilities;
+  readonly tracksDecisionRepairDispatch?: boolean;
 
   complete(options: LLMRequestOptions): Promise<LLMResponse>;
 

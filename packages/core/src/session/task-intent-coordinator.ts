@@ -20,6 +20,7 @@ import { applyTaskRevision } from '../task/task-revision.js';
 import { appendTaskEvent, getTaskStateSnapshot } from '../task/task-store.js';
 import { listTaskRecords } from '../task-runtime/artifacts.js';
 import { type SessionInbox, type SessionInboxEntry } from './session-inbox.js';
+import { TaskDecisionRejection } from './task-decision-rejection.js';
 import { applyIntentChanges, emptyTaskIntent, readTaskIntent } from './task-intent-state.js';
 
 export interface TaskIntentBatch {
@@ -196,13 +197,21 @@ export class TaskIntentCoordinator {
     return this.context?.hasRecordedCorrection(targetId, text) ?? false;
   }
 
-  async commit(batch: TaskIntentBatch, decision: TurnDecision): Promise<TaskIntentSnapshot> {
+  async commit(
+    batch: TaskIntentBatch,
+    decision: TurnDecision,
+    beforeJournal?: () => void,
+    afterJournal?: () => void
+  ): Promise<TaskIntentSnapshot> {
     if (
       decision.baseRevision !== batch.snapshot.revision ||
       decision.inputSeq !== batch.snapshot.inputSeq ||
       JSON.stringify(decision.messageIds) !== JSON.stringify(batch.inputs.map((entry) => entry.id))
     ) {
-      throw new Error('turn_decision does not match the captured user input');
+      throw new TaskDecisionRejection(
+        'invalid_field',
+        'turn_decision does not match the captured user input.'
+      );
     }
     const state = applyIntentChanges(batch.snapshot.state, decision.changes, batch.inputs);
     if (!state.goal && batch.inputs.length > 0) {
@@ -210,14 +219,18 @@ export class TaskIntentCoordinator {
       state.sources.goal = [{ messageId: batch.inputs[0]!.id, quote: batch.inputs[0]!.prompt }];
     }
     const corrections = decision.contextCorrections ?? [];
-    if (corrections.length && !this.context) throw new Error('Context corrections are unavailable');
+    if (corrections.length && !this.context)
+      throw new TaskDecisionRejection('invalid_field', 'Context corrections are unavailable.');
     for (const correction of corrections) {
       if (
         !batch.inputs.some(
           (entry) => entry.id === correction.messageId && entry.prompt.includes(correction.quote)
         )
       ) {
-        throw new Error('Context corrections must cite an exact quote from pending user input');
+        throw new TaskDecisionRejection(
+          'invalid_field',
+          'Context corrections must cite an exact quote from pending user input.'
+        );
       }
     }
     const changed =
@@ -248,6 +261,7 @@ export class TaskIntentCoordinator {
       ) {
         throw new TaskExecutionSupersededError('A newer user input superseded this response');
       }
+      beforeJournal?.();
       for (const correction of corrections) {
         this.context?.correct({
           id: `intent:${correction.messageId}:${correction.targetId}`,
@@ -256,7 +270,10 @@ export class TaskIntentCoordinator {
         });
       }
       if (snapshot.planDependsOn!.length && !this.context?.claimsActive(snapshot.planDependsOn!)) {
-        throw new Error('The new plan depends on an invalidated or unknown claim');
+        throw new TaskDecisionRejection(
+          'invalid_plan',
+          'The new plan depends on an invalidated or unknown claim.'
+        );
       }
       const last = inbox.toEntries().find((entry) => entry.id === lastId)!;
       // Publish the recovery journal before any asynchronous task projection.
@@ -287,6 +304,7 @@ export class TaskIntentCoordinator {
           : {}),
       });
     });
+    afterJournal?.();
     await this.projectOrFail(lastId, decision.messageIds);
     return snapshot;
   }

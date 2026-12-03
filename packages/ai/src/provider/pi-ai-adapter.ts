@@ -142,11 +142,11 @@ function applyAnthropicSystemPromptPartsToPayload(
 export { PiAiFirstEventTimeoutError } from './pi-ai-watchdog.js';
 export type { PiAiModelInfo, PiAiStreamEvent } from './pi-ai-wire-format.js';
 
-export type PiAiStreamFunction = (
+export type PiAiStreamFunction = ((
   model: PiAiModelInfo,
   context: unknown,
   options?: Record<string, unknown>
-) => AsyncIterable<PiAiStreamEvent>;
+) => AsyncIterable<PiAiStreamEvent>) & { tracksDecisionRepairDispatch?: true };
 
 /** Signals that a gateway refused the *value* of tool_choice, not the request shape. */
 const TOOL_CHOICE_FIELD = /tool[ _-]?choice/i;
@@ -198,9 +198,9 @@ function rejectionMessage(err: unknown): string {
   return parts.join('\n');
 }
 
-function isToolChoiceUnsupportedRejection(err: unknown): boolean {
+function isToolChoiceUnsupportedRejection(err: unknown, requireTypedStatus = false): boolean {
   const message = rejectionMessage(err);
-  const status = statusFromError(err) ?? statusFromText(message);
+  const status = statusFromError(err) ?? (requireTypedStatus ? undefined : statusFromText(message));
   if (status !== 400 && status !== 422) return false;
   return TOOL_CHOICE_FIELD.test(message) && TOOL_CHOICE_UNSUPPORTED.test(message);
 }
@@ -221,6 +221,7 @@ interface PiAttemptResult {
   state: PiAttemptState;
   error: Error | null;
   timedOut: boolean;
+  dispatched: boolean;
 }
 
 export interface PiAiLLMProviderConfig {
@@ -236,6 +237,7 @@ export interface PiAiLLMProviderConfig {
 }
 
 export class PiAiLLMProvider implements LLMProvider {
+  readonly tracksDecisionRepairDispatch = true;
   readonly id: string;
   readonly displayName: string;
   readonly capabilities: NonNullable<LLMProvider['capabilities']>;
@@ -460,6 +462,12 @@ export class PiAiLLMProvider implements LLMProvider {
   ): Promise<PiAttemptResult> {
     const watchdog = startFirstEventWatchdog(options.abortSignal, this.model);
     const piOptions = this.buildPiOptions(options, watchdog.signal, omitToolChoice);
+    let dispatched = false;
+    const dispatch = () => {
+      watchdog.signal?.throwIfAborted();
+      options.decisionRepair?.dispatch(omitToolChoice);
+      dispatched = true;
+    };
     const trace =
       process.env.MOSS_TRACE_PI_AI_STREAM === '1' || process.env.MOSS_TRACE_PI_AI_STREAM === 'true';
     const state: PiAttemptState = {
@@ -473,6 +481,11 @@ export class PiAiLLMProvider implements LLMProvider {
     };
 
     try {
+      if (options.decisionRepair && this.streamFn.tracksDecisionRepairDispatch) {
+        piOptions.onDecisionRepairDispatch = dispatch;
+      } else if (options.decisionRepair) {
+        dispatch();
+      }
       for await (const event of this.streamFn(piModel, piContext, piOptions)) {
         watchdog.onActivity();
         if (trace) {
@@ -503,12 +516,13 @@ export class PiAiLLMProvider implements LLMProvider {
         state,
         error: translated instanceof Error ? translated : new Error(String(translated)),
         timedOut: translated instanceof PiAiFirstEventTimeoutError,
+        dispatched,
       };
     } finally {
       watchdog.dispose();
     }
 
-    return { state, error: null, timedOut: false };
+    return { state, error: null, timedOut: false, dispatched };
   }
 
   /**
@@ -532,7 +546,6 @@ export class PiAiLLMProvider implements LLMProvider {
     log.warn('provider rejected required tool_choice; retrying once without it', {
       model: this.model.id,
       provider: this.model.provider,
-      error: first.error?.message,
     });
     return this.runAttempt(options, piContext, piModel, true, onEvent);
   }
@@ -549,12 +562,16 @@ export class PiAiLLMProvider implements LLMProvider {
     // Only the `required` Moss raises for this run's logical request may be
     // relaxed. A requirement that exists only as an environment default never
     // reaches options.toolChoice, so it stays a hard requirement.
-    if (options.toolChoice !== 'required') return false;
+    if (
+      options.toolChoice !== 'required' ||
+      (options.decisionRepair && (!attempt.dispatched || options.responseFormat))
+    )
+      return false;
     const { state } = attempt;
     if (state.delivered || state.content.length > 0 || state.thinkingChunks.length > 0)
       return false;
     if (state.reportedUsage) return false;
-    return isToolChoiceUnsupportedRejection(attempt.error);
+    return isToolChoiceUnsupportedRejection(attempt.error, Boolean(options.decisionRepair));
   }
 
   private buildPiContext(options: LLMRequestOptions, convertedMessages: unknown[]): unknown {
@@ -631,6 +648,7 @@ export class PiAiLLMProvider implements LLMProvider {
           }
         : {}),
       ...(onPayload ? { onPayload } : {}),
+      ...(options.decisionRepair ? { decisionRepair: true, maxRetries: 0 } : {}),
       ...(extraBody ? { extraBody } : {}),
     };
   }

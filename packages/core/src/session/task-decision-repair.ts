@@ -1,0 +1,116 @@
+import { getRootLogger } from '@rdk-moss/foundation/logger.js';
+import { TaskExecutionSupersededError } from '../task/task-execution-guard.js';
+import type { TaskDecisionRejectionCode } from './task-decision-rejection.js';
+
+const log = getRootLogger().child('agent:task-intent-repair');
+const MAX_ROUNDS = 3;
+const MAX_REQUESTS = 2 * MAX_ROUNDS;
+const WINDOW_MS = 60_000;
+
+class TaskDecisionRepairTimeout extends Error {}
+
+export class TaskDecisionRepair {
+  private readonly deadline = performance.now() + WINDOW_MS;
+  private readonly controller = new AbortController();
+  private readonly timer = setTimeout(() => this.expire(), WINDOW_MS);
+  private rounds = 0;
+  private requests = 0;
+  private closed = false;
+
+  constructor(
+    readonly inputSeq: number,
+    private readonly readInputSeq: () => number
+  ) {
+    this.timer.unref();
+  }
+
+  get signal(): AbortSignal {
+    return this.controller.signal;
+  }
+
+  get roundCount(): number {
+    return this.rounds;
+  }
+
+  get superseded(): boolean {
+    return this.readInputSeq() !== this.inputSeq;
+  }
+
+  get timedOut(): boolean {
+    return (
+      this.signal.reason instanceof TaskDecisionRepairTimeout || performance.now() >= this.deadline
+    );
+  }
+
+  get exhausted(): boolean {
+    return this.rounds >= MAX_ROUNDS;
+  }
+
+  assertCurrent(): void {
+    this.checkReplacement();
+    if (this.timedOut) this.expire();
+    this.signal.throwIfAborted();
+    if (this.closed) throw new Error('Task decision repair is closed');
+  }
+
+  checkReplacement(): void {
+    if (this.superseded) {
+      this.controller.abort(new TaskExecutionSupersededError('Task decision repair superseded'));
+      this.dispose();
+    }
+  }
+
+  record(
+    runId: string,
+    outcome:
+      | TaskDecisionRejectionCode
+      | 'dispatched'
+      | 'fallback'
+      | 'repair_timeout'
+      | 'rounds_exhausted'
+      | 'superseded'
+      | 'cancelled'
+      | 'provider_error'
+      | 'recovered'
+  ): void {
+    log.info('task decision repair', {
+      runId,
+      inputSeq: this.inputSeq,
+      round: this.rounds,
+      requests: this.requests,
+      elapsedMs: Math.round(performance.now() - (this.deadline - WINDOW_MS)),
+      outcome,
+    });
+  }
+
+  forRequest(runId: string, abortSignal: AbortSignal) {
+    let attempts = 0;
+    const check = () => {
+      abortSignal.throwIfAborted();
+      this.assertCurrent();
+    };
+    const dispatch = (fallback: boolean) => {
+      check();
+      if (
+        this.requests >= MAX_REQUESTS ||
+        (fallback ? attempts !== 1 : attempts !== 0 || this.exhausted)
+      ) {
+        throw new Error('Task decision repair request limit reached');
+      }
+      if (!fallback) this.rounds++;
+      attempts++;
+      this.requests++;
+      this.record(runId, fallback ? 'fallback' : 'dispatched');
+    };
+    return { check, dispatch };
+  }
+
+  dispose(): void {
+    this.closed = true;
+    clearTimeout(this.timer);
+  }
+
+  private expire(): void {
+    this.controller.abort(new TaskDecisionRepairTimeout('Task decision repair timed out'));
+  }
+}

@@ -337,6 +337,7 @@ function flushForwardState(stream: AssistantMessageEventStream, state: ForwardSt
 
 export interface LlmProviderStreamAdapterOptions {
   provider: LLMProvider;
+  decisionRepair?: () => LLMRequestOptions['decisionRepair'];
   getToolChoice?: (tools: LLMRequestOptions['tools']) => LLMRequestOptions['toolChoice'];
   preferStructuredOutput?: () => boolean;
   onProviderEvent?: (event: LLMStreamEvent) => void;
@@ -386,6 +387,7 @@ export function createStreamFunctionFromLlmProvider(
         const piContext = context as PiContext;
         const tools = mapPiToolsToLlm(piContext.tools);
         const toolChoice = options.getToolChoice?.(tools);
+        const repair = options.decisionRepair?.();
         const envelopeTool =
           toolChoice &&
           options.preferStructuredOutput?.() &&
@@ -410,6 +412,7 @@ export function createStreamFunctionFromLlmProvider(
           tools,
           ...(toolChoice ? { toolChoice } : {}),
           ...(responseFormat ? { responseFormat } : {}),
+          ...(repair ? { decisionRepair: repair } : {}),
           maxTokens: streamOptions?.maxTokens,
           temperature: streamOptions?.temperature,
           abortSignal: streamOptions?.signal,
@@ -417,14 +420,24 @@ export function createStreamFunctionFromLlmProvider(
           ...(options.extraBody ? { extraBody: options.extraBody } : {}),
         };
         await options.onRequest?.(request);
+        if (repair) {
+          request.abortSignal?.throwIfAborted();
+          repair.check();
+          if (!options.provider.tracksDecisionRepairDispatch) repair.dispatch(false);
+        }
         const supportsStreaming =
           !responseFormat && options.provider.capabilities?.streaming !== false;
         const providerResponse = supportsStreaming
           ? await options.provider.stream(request, (event) => {
+              if (repair && request.abortSignal?.aborted) return;
               options.onProviderEvent?.(event);
               forwardProviderEvent(stream, event, forwardState);
             })
           : await options.provider.complete(request);
+        if (repair) {
+          request.abortSignal?.throwIfAborted();
+          repair.check();
+        }
         const response = envelopeTool
           ? unwrapToolEnvelope(providerResponse, envelopeTool.name)
           : providerResponse;

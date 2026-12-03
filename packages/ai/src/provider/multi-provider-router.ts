@@ -102,6 +102,10 @@ export class MultiProviderRouter implements LLMProvider {
     return true;
   }
 
+  get tracksDecisionRepairDispatch(): boolean {
+    return this.primary.tracksDecisionRepairDispatch === true;
+  }
+
   async complete(opts: LLMRequestOptions): Promise<LLMResponse> {
     return this.stream(opts, () => {});
   }
@@ -110,6 +114,7 @@ export class MultiProviderRouter implements LLMProvider {
     opts: LLMRequestOptions,
     onEvent: (e: LLMStreamEvent) => void
   ): Promise<LLMResponse> {
+    if (opts.decisionRepair) return this.primary.stream(opts, onEvent);
     let primaryErr: unknown;
     try {
       return await this.primary.stream(opts, onEvent);
