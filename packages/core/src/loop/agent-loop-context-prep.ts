@@ -7,7 +7,7 @@ import type { CompactHookRegistry } from './compact-hooks.js';
 import type { ContextPruningSettings, PruneResult } from '@rdk-moss/context/pruning.js';
 import type { AgentLoopMutableState } from './agent-loop-state.js';
 import type { AgentLoopCompactionOutcome } from './agent-loop-compaction.js';
-import type { AgentLoopLlmUsage } from './agent-loop-types.js';
+import type { AgentLoopDeps } from './agent-loop-types.js';
 import {
   estimateMessageChars,
   estimateMessageTokens,
@@ -214,22 +214,7 @@ export interface PrepareTurnContextParams {
   getToolsForRun: () => Tool[];
   sessionKey: string;
   runId: string;
-  prepareCompaction: (params: {
-    messages: Message[];
-    sessionKey: string;
-    runId: string;
-    forceCompaction?: boolean;
-    includeThinking?: boolean;
-    skipLlmCompaction?: boolean;
-    abortSignal?: AbortSignal;
-  }) => Promise<{
-    summary?: string;
-    summaryMessage?: Message;
-    messages?: Message[];
-    droppedMessages?: number;
-    checkpointOutline?: string[];
-    usage?: AgentLoopLlmUsage[];
-  }>;
+  prepareCompaction: AgentLoopDeps['prepareCompaction'];
   compactHooks?: CompactHookRegistry;
   persistCurrentMessages: (messages?: Message[]) => Promise<void>;
   push: (event: MiniAgentEvent) => void;
@@ -299,7 +284,7 @@ export async function prepareTurnContext(
     toolOrderChecks: 0,
     toolOrderChanges: 0,
   };
-  const pendingToolResultFollowUp = lastMessageEndsWithToolResult(currentMessages);
+  const pendingToolResultFollowUp = lastMessageNeedsToolFollowUpLlm(currentMessages);
   const includeThinkingInBudget = shouldIncludeThinkingInBudget(currentMessages, modelDef);
 
   let estPromptTokens = estimatePromptUnitsForContextWindow({
@@ -564,7 +549,7 @@ export async function prepareTurnContext(
   };
 }
 
-function lastMessageEndsWithToolResult(messages: Message[]): boolean {
+export function lastMessageNeedsToolFollowUpLlm(messages: Message[]): boolean {
   const last = messages[messages.length - 1];
   if (!last || last.role !== 'user') return false;
   const c = last.content;

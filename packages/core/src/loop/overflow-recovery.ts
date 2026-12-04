@@ -11,7 +11,7 @@ import { estimateMessagesChars, estimateMessagesTokens } from '@rdk-moss/context
 import { describeError } from '@rdk-moss/ai/provider/errors.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { runWithCompactionPrepareTimeout } from './compaction-timeout.js';
-import type { AgentLoopLlmUsage } from './agent-loop-types.js';
+import type { AgentLoopDeps } from './agent-loop-types.js';
 
 const log = getRootLogger().child('agent:overflow');
 
@@ -189,21 +189,7 @@ export interface OverflowRecoveryParams {
   currentMessages: Message[];
   sessionKey: string;
   runId: string;
-  prepareCompaction: (params: {
-    messages: Message[];
-    sessionKey: string;
-    runId: string;
-    forceCompaction?: boolean;
-    skipLlmCompaction?: boolean;
-    abortSignal?: AbortSignal;
-  }) => Promise<{
-    summary?: string;
-    summaryMessage?: Message;
-    messages?: Message[];
-    droppedMessages?: number;
-    checkpointOutline?: string[];
-    usage?: AgentLoopLlmUsage[];
-  }>;
+  prepareCompaction: AgentLoopDeps['prepareCompaction'];
   replaceMessages?: (sessionKey: string, messages: Message[]) => Promise<void>;
   compactHooks?: CompactHookRegistry;
   push: (event: MiniAgentEvent) => void;

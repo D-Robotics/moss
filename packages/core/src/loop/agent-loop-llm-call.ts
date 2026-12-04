@@ -17,7 +17,7 @@ import { totalPromptTokens } from '@rdk-moss/ai/llm/usage.js';
 import { runAgentLoopLlmTurn } from './agent-loop-stream-helpers.js';
 import { runOverflowRecovery } from './overflow-recovery.js';
 import type { LoopControlSignal } from './agent-loop-context-prep.js';
-import type { AgentLoopLlmUsage } from './agent-loop-types.js';
+import type { AgentLoopDeps } from './agent-loop-types.js';
 
 export interface ExecuteLlmTurnParams {
   state: AgentLoopMutableState;
@@ -39,22 +39,7 @@ export interface ExecuteLlmTurnParams {
   runStartMs: number;
   push: (event: MiniAgentEvent) => void;
   currentMessages: Message[];
-  prepareCompaction: (params: {
-    messages: Message[];
-    sessionKey: string;
-    runId: string;
-    forceCompaction?: boolean;
-    includeThinking?: boolean;
-    skipLlmCompaction?: boolean;
-    abortSignal?: AbortSignal;
-  }) => Promise<{
-    summary?: string;
-    summaryMessage?: Message;
-    messages?: Message[];
-    droppedMessages?: number;
-    checkpointOutline?: string[];
-    usage?: AgentLoopLlmUsage[];
-  }>;
+  prepareCompaction: AgentLoopDeps['prepareCompaction'];
   replaceMessages?: (sessionKey: string, messages: Message[]) => Promise<void>;
   compactHooks?: CompactHookRegistry;
   lastMessageNeedsToolFollowUpLlm: (messages: Message[]) => boolean;

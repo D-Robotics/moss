@@ -10,7 +10,7 @@ import {
   runWithCompactionPrepareTimeout,
 } from './compaction-timeout.js';
 import { notifyReadContextDropped } from '@rdk-moss/context/read-context-events.js';
-import type { AgentLoopLlmUsage } from './agent-loop-types.js';
+import type { AgentLoopDeps } from './agent-loop-types.js';
 
 /** Distinct tool names across tool_use blocks (summary quality signal). */
 function countDistinctToolNames(messages: Message[]): number {
@@ -32,25 +32,7 @@ function countDistinctToolNames(messages: Message[]): number {
   return names.size;
 }
 
-export interface AgentLoopPrepareCompaction {
-  (params: {
-    messages: Message[];
-    sessionKey: string;
-    runId: string;
-    forceCompaction?: boolean;
-    includeThinking?: boolean;
-    /** Retry path only: skip the LLM summarizer and use the local deterministic one. */
-    skipLlmCompaction?: boolean;
-    abortSignal?: AbortSignal;
-  }): Promise<{
-    summary?: string;
-    summaryMessage?: Message;
-    messages?: Message[];
-    droppedMessages?: number;
-    checkpointOutline?: string[];
-    usage?: AgentLoopLlmUsage[];
-  }>;
-}
+export type AgentLoopPrepareCompaction = AgentLoopDeps['prepareCompaction'];
 
 export interface AgentLoopCompactionOutcome {
   attempted: boolean;
@@ -61,7 +43,7 @@ export interface AgentLoopCompactionOutcome {
   degraded?: boolean;
 }
 
-interface CompactionCoreParams {
+interface CompactionInput {
   sessionKey: string;
   runId: string;
   currentMessages: Message[];
@@ -71,10 +53,11 @@ interface CompactionCoreParams {
   push: (event: MiniAgentEvent) => void;
   onWarn?: (message: string, meta: Record<string, unknown>) => void;
   abortSignal?: AbortSignal;
-
-  forceCompaction?: boolean;
-
   includeThinking?: boolean;
+}
+
+interface CompactionCoreParams extends CompactionInput {
+  forceCompaction?: boolean;
 
   hookReason: 'proactive' | 'overflow';
 
@@ -125,9 +108,8 @@ async function runCompactionCore(
     // as degraded so the transcript says the summary is not the LLM's.
     let degraded = false;
     const prepareStartedAt = Date.now();
-    let prep: Awaited<ReturnType<AgentLoopPrepareCompaction>>;
-    try {
-      prep = await runWithCompactionPrepareTimeout(
+    const prepare = (skipLlmCompaction?: true) =>
+      runWithCompactionPrepareTimeout(
         (prepareAbortSignal) =>
           prepareCompaction({
             messages: currentMessages,
@@ -135,10 +117,14 @@ async function runCompactionCore(
             runId,
             forceCompaction,
             includeThinking,
+            ...(skipLlmCompaction ? { skipLlmCompaction } : {}),
             abortSignal: prepareAbortSignal,
           }),
-        { abortSignal, label: errorLabel }
+        { abortSignal, label: skipLlmCompaction ? `${errorLabel}-deterministic` : errorLabel }
       );
+    let prep: Awaited<ReturnType<AgentLoopPrepareCompaction>>;
+    try {
+      prep = await prepare();
     } catch (error) {
       if (!isCompactionPrepareTimeout(error) || abortSignal?.aborted) throw error;
       const timeoutMs = resolveCompactionPrepareTimeoutMs();
@@ -151,19 +137,7 @@ async function runCompactionCore(
         sessionKey,
       });
       degraded = true;
-      prep = await runWithCompactionPrepareTimeout(
-        (prepareAbortSignal) =>
-          prepareCompaction({
-            messages: currentMessages,
-            sessionKey,
-            runId,
-            forceCompaction,
-            includeThinking,
-            skipLlmCompaction: true,
-            abortSignal: prepareAbortSignal,
-          }),
-        { abortSignal, label: `${errorLabel}-deterministic` }
-      );
+      prep = await prepare(true);
     }
 
     const checkpointOutline =
@@ -278,20 +252,12 @@ async function runCompactionCore(
   }
 }
 
-export async function runProactiveWindowCompaction(params: {
-  sessionKey: string;
-  runId: string;
-  currentMessages: Message[];
-  rawTotalChars: number;
-  promptUnitsForWindow: number;
-  prepareCompaction: AgentLoopPrepareCompaction;
-  compactHooks?: CompactHookRegistry;
-  persistCurrentMessages: (messages?: Message[]) => Promise<void>;
-  push: (event: MiniAgentEvent) => void;
-  onWarn?: (message: string, meta: Record<string, unknown>) => void;
-  abortSignal?: AbortSignal;
-  includeThinking?: boolean;
-}): Promise<AgentLoopCompactionOutcome> {
+export async function runProactiveWindowCompaction(
+  params: CompactionInput & {
+    rawTotalChars: number;
+    promptUnitsForWindow: number;
+  }
+): Promise<AgentLoopCompactionOutcome> {
   const { rawTotalChars, promptUnitsForWindow } = params;
   return runCompactionCore({
     ...params,
@@ -313,19 +279,11 @@ export async function runProactiveWindowCompaction(params: {
   });
 }
 
-export async function runPromptPruneCompaction(params: {
-  sessionKey: string;
-  runId: string;
-  currentMessages: Message[];
-  droppedMessagesForStats: Message[];
-  prepareCompaction: AgentLoopPrepareCompaction;
-  compactHooks?: CompactHookRegistry;
-  persistCurrentMessages: (messages?: Message[]) => Promise<void>;
-  push: (event: MiniAgentEvent) => void;
-  onWarn?: (message: string, meta: Record<string, unknown>) => void;
-  abortSignal?: AbortSignal;
-  includeThinking?: boolean;
-}): Promise<AgentLoopCompactionOutcome> {
+export async function runPromptPruneCompaction(
+  params: CompactionInput & {
+    droppedMessagesForStats: Message[];
+  }
+): Promise<AgentLoopCompactionOutcome> {
   const { droppedMessagesForStats } = params;
   return runCompactionCore({
     ...params,

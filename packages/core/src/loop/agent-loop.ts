@@ -42,6 +42,7 @@ import {
   resetIterationState,
 } from './agent-loop-state.js';
 import {
+  lastMessageNeedsToolFollowUpLlm,
   prepareProjectionWire,
   prepareTurnContext,
   shouldIncludeThinkingInBudget,
@@ -100,15 +101,7 @@ export function resolveEffectiveCaps(hardCaps?: AgentLoopHardCaps) {
   };
 }
 
-export function lastMessageNeedsToolFollowUpLlm(messages: Message[]): boolean {
-  const last = messages[messages.length - 1];
-  if (!last || last.role !== 'user') return false;
-  const c = last.content;
-  if (!Array.isArray(c)) return false;
-  return c.some(
-    (b) => b && typeof b === 'object' && (b as { type?: string }).type === 'tool_result'
-  );
-}
+export { lastMessageNeedsToolFollowUpLlm };
 
 /**
  * B240: every harness correction buys another model turn. Without a rule, that

@@ -1,12 +1,9 @@
 import type { StopReason } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { MiniAgentEvent } from './agent-events.js';
 import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
-import type { Tool, ToolContext } from '../tools/tool-types.js';
-import type { ToolHookRegistry } from '../tools/tool-hooks.js';
-import { MAX_CLAIM_RECOVERY_TURNS, type AgentLoopMutableState } from './agent-loop-state.js';
-import type { ToolLoopGuardState } from '../tools/tool-loop-guard.js';
+import { MAX_CLAIM_RECOVERY_TURNS } from './agent-loop-state.js';
 import type { LoopControlSignal } from './agent-loop-context-prep.js';
-import type { AgentLoopExtensions } from './agent-loop-types.js';
+import type { AgentLoopExtensions, AgentLoopToolInput } from './agent-loop-types.js';
 import {
   normalizeAssistantToolCalls,
   isThinkingOnlyAssistantTurn,
@@ -24,8 +21,10 @@ import {
   isOutputLimitStopReason,
   stitchTruncatedOutput,
 } from './output-limit.js';
-import { executeAgentLoopToolCalls } from './agent-loop-tool-execution.js';
-import type { PendingToolAbortStore } from './pending-tool-aborts.js';
+import {
+  executeAgentLoopToolCalls,
+  type ExecuteAgentLoopToolCallsParams,
+} from './agent-loop-tool-execution.js';
 import type { TaskIntentTurn } from '../session/task-intent-turn.js';
 import { validateToolInputObject } from '../tools/tool-pipeline.js';
 
@@ -48,7 +47,14 @@ function replaceAssistantVisibleText(content: ContentBlock[], text: string): voi
   content.splice(0, content.length, ...next);
 }
 
-export interface ProcessLlmResponseParams {
+export interface ProcessLlmResponseParams extends Omit<
+  ExecuteAgentLoopToolCallsParams,
+  | 'initialToolResults'
+  | 'assertExecutionCurrent'
+  | 'registerToolInvocation'
+  | 'turnIndex'
+  | 'metrics'
+> {
   taskIntentTurn?: TaskIntentTurn;
   assertContextCurrent?: () => void;
   registerToolInvocation?(
@@ -57,11 +63,7 @@ export interface ProcessLlmResponseParams {
     mutates: boolean,
     assertIntent: () => void
   ): () => void;
-  state: AgentLoopMutableState;
-  runId: string;
-  assistantContent: ContentBlock[];
   messageThinkingChunks: string[];
-  toolCalls: { id: string; name: string; input: Record<string, unknown> }[];
   turnTextParts: string[];
   streamStopReason: StopReason | undefined;
   /** Gateway-reported model for this turn, recorded on the assistant message. */
@@ -71,53 +73,13 @@ export interface ProcessLlmResponseParams {
   modelId?: string;
   maxTurns: number | null;
   maxOutputContinuations: number;
-  abortSignal: AbortSignal;
-  sessionKey: string;
-  currentMessages: Message[];
-
   assistantBuffer: Message[];
-  resolveToolsForRun: () => Tool[];
-  toolCtx: ToolContext;
-  toolHooks?: ToolHookRegistry;
-  toolTimeoutMs: number;
-  toolHeartbeatIntervalMs: number;
-  skipHeartbeatToolNames: Set<string>;
-  parallelSafeTools: Set<string>;
-  loadToolsMetaName?: string;
-  toolLoopGuard: ToolLoopGuardState;
-  maxToolCalls?: number;
-  toolStartGuard?: AgentLoopExtensions['toolStartGuard'];
-  runtimeJudge?: AgentLoopExtensions['runtimeJudge'];
-  prepareToolBatch?: import('./agent-loop-types.js').AgentLoopToolInput['prepareToolBatch'];
-  checkToolApproval?: (call: {
-    id: string;
-    name: string;
-    input: unknown;
-    abortSignal: AbortSignal;
-    tool?: Tool;
-  }) => Promise<{
-    approved: boolean;
-    decision: string;
-    updatedInput?: Record<string, unknown>;
-  } | null>;
-  guardAssistantOutput?: (request: {
-    sessionKey: string;
-    runId: string;
-    turn: number;
-    response: string;
-    stopReason?: string;
-  }) => Promise<
-    { approved: true; response?: string } | { approved: false; reason: string; response?: string }
-  >;
+  prepareToolBatch?: AgentLoopToolInput['prepareToolBatch'];
+  guardAssistantOutput?: AgentLoopExtensions['guardAssistantOutput'];
   completionGate?: AgentLoopExtensions['completionGate'];
   delayedVisibleDeltas?: boolean;
   settleTextDraft?: (accepted: boolean) => void;
-  toolAbortSignalFor?: (toolCallId: string) => AbortSignal | undefined;
-  enrichToolContext?: (baseCtx: ToolContext, sessionKey: string) => ToolContext;
-  appendMessage: (sessionKey: string, msg: Message) => Promise<void>;
-  push: (event: MiniAgentEvent) => void;
   buildCorrectionMessage: (systemText: string) => Message;
-  pendingToolAborts: PendingToolAbortStore;
 }
 
 export interface ProcessLlmResponseResult {
