@@ -4,10 +4,14 @@ import type { OverflowRecoveryState } from './overflow-recovery.js';
 import { createOverflowRecoveryState } from './overflow-recovery.js';
 import type { AgentLoopToolExecutionMetrics } from './agent-loop-tool-execution.js';
 
+export const MAX_CLAIM_RECOVERY_TURNS = 2;
+
 export interface AgentLoopMutableState {
   /** Product services the engine calls; fixed for the run. */
   readonly ports: LoopPorts;
   taskIntentHalted?: boolean;
+  claimRecovery?: Message[];
+  claimRecoveryTurns: number;
   suspendedTool?: import('../tools/tool-suspension.js').SuspendedToolCall;
   taskWaitTimeout?: import('../tools/task-observation.js').ToolWaitTimeout;
   turns: number;
@@ -65,6 +69,7 @@ export function createInitialLoopState(ports: LoopPorts): AgentLoopMutableState 
   return {
     ports,
     turns: 0,
+    claimRecoveryTurns: 0,
     compactionRetries: 0,
     outputContinuationCount: 0,
     carriedAssistantText: '',

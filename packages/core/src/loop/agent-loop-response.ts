@@ -3,7 +3,7 @@ import type { MiniAgentEvent } from './agent-events.js';
 import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import type { Tool, ToolContext } from '../tools/tool-types.js';
 import type { ToolHookRegistry } from '../tools/tool-hooks.js';
-import type { AgentLoopMutableState } from './agent-loop-state.js';
+import { MAX_CLAIM_RECOVERY_TURNS, type AgentLoopMutableState } from './agent-loop-state.js';
 import type { ToolLoopGuardState } from '../tools/tool-loop-guard.js';
 import type { LoopControlSignal } from './agent-loop-context-prep.js';
 import type { AgentLoopExtensions } from './agent-loop-types.js';
@@ -185,6 +185,7 @@ export async function processLlmResponse(
     state.lastTurnEndMs = Date.now();
   };
   const retrySuperseded = (instruction: string): ProcessLlmResponseResult => {
+    state.claimRecovery = undefined;
     state.finalText = '';
     state.hasMoreToolCalls = true;
     state.pendingMessages = [buildCorrectionMessage(instruction)];
@@ -210,6 +211,7 @@ export async function processLlmResponse(
     )
   );
   if (intentResponse?.retry || intentResponse?.superseded) {
+    if (intentResponse.superseded) state.claimRecovery = undefined;
     const repair = params.taskIntentTurn?.repair;
     const exhausted = Boolean(repair?.exhausted);
     state.hasMoreToolCalls = !exhausted;
@@ -223,6 +225,45 @@ export async function processLlmResponse(
       return { control: 'break' };
     }
     return { control: 'continue' };
+  }
+
+  const claim = intentResponse?.claim;
+  if (claim === 'recorded' || intentResponse?.hold) {
+    state.claimRecovery = undefined;
+  } else if (claim) {
+    const { id, name, message } = claim;
+    const timestamp = Date.now();
+    state.claimRecovery = [
+      {
+        role: 'assistant',
+        timestamp,
+        content: [{ type: 'tool_use', id, name, input: { claims: [] } }],
+      },
+      {
+        role: 'user',
+        timestamp,
+        content: [{ type: 'tool_result', tool_use_id: id, is_error: true, content: message }],
+      },
+    ];
+  }
+  const results = intentResponse?.results ?? [];
+  const recoveringClaim = Boolean(state.claimRecovery);
+  if (recoveringClaim) {
+    state.finalText = '';
+    state.carriedAssistantText = '';
+    turnTextParts.length = 0;
+    replaceAssistantVisibleText(assistantContent, '');
+    if (state.claimRecoveryTurns >= MAX_CLAIM_RECOVERY_TURNS) {
+      for (const { id } of toolCalls.splice(0)) {
+        results.push({
+          type: 'tool_result',
+          tool_use_id: id,
+          is_error: true,
+          outcome: 'suppressed',
+          content: 'Not executed: context claim recovery did not complete.',
+        });
+      }
+    }
   }
 
   const plainReply = intentResponse?.plainReply;
@@ -268,7 +309,7 @@ export async function processLlmResponse(
     ...(outputLimited ? { outputLimit: 'truncated' as const } : {}),
   };
 
-  if (!hasThinkingOnly) {
+  if (!hasThinkingOnly && (!recoveringClaim || assistantContent.length)) {
     assistantBuffer.push(assistantMsg);
   }
 
@@ -284,7 +325,7 @@ export async function processLlmResponse(
   if (!delayedVisibleDeltas && !state.carriedAssistantText) {
     visibleAssistantText = visibleAssistantText.trimStart();
   }
-  if (guardAssistantOutput && !hasThinkingOnly) {
+  if (guardAssistantOutput && !hasThinkingOnly && !recoveringClaim) {
     let decision:
       | { approved: true; response?: string }
       | { approved: false; reason: string; response?: string };
@@ -325,7 +366,8 @@ export async function processLlmResponse(
     plainReply !== 'pending' &&
     !state.hasMoreToolCalls &&
     !outputLimited &&
-    !continueAfterIntentResults;
+    !continueAfterIntentResults &&
+    !recoveringClaim;
   if (!state.hasMoreToolCalls && stitchedAssistantText.trim()) {
     state.finalText = stitchedAssistantText;
   }
@@ -399,11 +441,11 @@ export async function processLlmResponse(
     if (!state.ports.taskGuard.isSuperseded(error)) throw error;
     if (plainReply && assistantBuffer.at(-1) === assistantMsg) assistantBuffer.pop();
     await flushBuffered();
-    const results: Message = {
+    const supersededResults: Message = {
       role: 'user',
       timestamp: Date.now(),
       content: [
-        ...(intentResponse?.results ?? []),
+        ...results,
         ...toolCalls.map(
           (call): ContentBlock => ({
             type: 'tool_result',
@@ -416,14 +458,15 @@ export async function processLlmResponse(
         ),
       ],
     };
-    if (Array.isArray(results.content) && results.content.length) await persistMessage(results);
+    if (Array.isArray(supersededResults.content) && supersededResults.content.length)
+      await persistMessage(supersededResults);
     return retrySuperseded(
       '[Runtime] A newer user input superseded the response. Process the latest pending input before continuing.'
     );
   }
-  if (toolCalls.length === 0 && intentResponse?.results.length) {
+  if (toolCalls.length === 0 && results.length) {
     await flushBuffered();
-    await persistMessage({ role: 'user', content: intentResponse.results, timestamp: Date.now() });
+    await persistMessage({ role: 'user', content: results, timestamp: Date.now() });
     try {
       params.taskIntentTurn?.assertCurrent(true);
     } catch (error) {
@@ -433,7 +476,7 @@ export async function processLlmResponse(
       );
     }
   }
-  params.settleTextDraft?.(!outputLimited && !hasThinkingOnly);
+  params.settleTextDraft?.(!outputLimited && !hasThinkingOnly && !recoveringClaim);
   if (delayedVisibleDeltas && !hasThinkingOnly) {
     pushGuardedMessageDeltas(push, visibleAssistantText);
   }
@@ -443,6 +486,12 @@ export async function processLlmResponse(
     text: stitchedAssistantText.trim() ? stitchedAssistantText : visibleAssistantText,
     ...(streamStopReason ? { stopReason: streamStopReason } : {}),
   });
+
+  if (recoveringClaim && !toolCalls.length) {
+    state.hasMoreToolCalls = true;
+    pushTurnEnd();
+    return { control: 'continue' };
+  }
 
   if (continueAfterIntentResults) {
     state.finalText = '';

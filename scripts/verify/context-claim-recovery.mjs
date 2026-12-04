@@ -16,13 +16,15 @@ const [
   { TaskIntentCoordinator },
   { TaskIntentTurn },
   { MossAgent },
-  { resolveToolFollowupBypassCap },
+  { VersionedContextPipeline },
+  { estimatePromptUnitsForContextWindow },
 ] = await Promise.all([
   load('core/session/versioned-session-store.js'),
   load('core/session/task-intent-coordinator.js'),
   load('core/session/task-intent-turn.js'),
   load('core/agent/moss-agent.js'),
-  load('utils/max-agent-turns.js'),
+  load('core/session/versioned-context.js'),
+  load('context/tokens.js'),
 ]);
 const call = (name, id, input = {}) => ({ name, id, input });
 const claim = (sourceIds, dependsOn = [], text = 'Observed fixture fact') => ({
@@ -220,9 +222,13 @@ async function guardBoundaries(workspace) {
 }
 
 async function loopRecovery(workspace, mode = 'repaired') {
-  const repeatInvalid = mode === 'bounded';
+  const capped = ['bounded', 'unlimited', 'interleaved', 'no-progress', 'run-budget'].includes(
+    mode
+  );
+  const interrupted = ['interleaved', 'no-progress'].includes(mode);
   const cancelled = mode === 'cancelled';
-  const visibleClaim = mode === 'visible-claim';
+  const cancelledRecovery = mode === 'cancelled-recovery';
+  const visibleClaim = capped || mode === 'visible-claim';
   const claimOnly = mode === 'claim-only';
   const completionChecks = [];
   const controller = new AbortController();
@@ -232,7 +238,7 @@ async function loopRecovery(workspace, mode = 'repaired') {
   let reads = 0;
   let writes = 0;
   let sourceId;
-  const maxTurns = repeatInvalid ? 3 : 7;
+  const maxTurns = mode === 'bounded' ? 3 : capped ? 'unlimited' : 7;
   const events = [];
   const agent = new MossAgent({
     llmProvider: {
@@ -241,10 +247,7 @@ async function loopRecovery(workspace, mode = 'repaired') {
       capabilities: { streaming: false },
       async complete(request) {
         requests++;
-        assert.ok(
-          requests <= maxTurns + resolveToolFollowupBypassCap(maxTurns),
-          'rejection must consume the existing turn budget'
-        );
+        assert.ok(requests <= 6, 'the fixture must never enter an unbounded recovery loop');
         if (requests === 1)
           return response(
             toolCall('turn_decision', 'decide', {
@@ -253,7 +256,7 @@ async function loopRecovery(workspace, mode = 'repaired') {
             })
           );
         if (requests === 2) return response(toolCall('read_fixture', 'read-once'));
-        if (repeatInvalid || requests === 3) {
+        if (requests === 3 || (capped && !interrupted)) {
           if (cancelled) controller.abort();
           return response(
             ...(visibleClaim ? [{ type: 'text', text: 'claim fixture narration' }] : []),
@@ -274,6 +277,27 @@ async function loopRecovery(workspace, mode = 'repaired') {
             'the next model request must receive the rejected claim receipt'
           );
           assert.equal(results.find((block) => block.tool_use_id === 'invalid-3').is_error, true);
+          assert.deepEqual(
+            request.messages
+              .flatMap((message) => (Array.isArray(message.content) ? message.content : []))
+              .find((block) => block.type === 'tool_use' && block.id === 'invalid-3').input,
+            { claims: [] },
+            'the provider sees pairing data, not the rejected declaration'
+          );
+          if (cancelledRecovery) {
+            controller.abort();
+            return response(toolCall('write_fixture', 'cancelled-action'));
+          }
+          if (mode === 'steered') {
+            assert.ok(agent.steer(key, 'Answer this new request only.', { id: 'replacement' }));
+            return response(toolCall('write_fixture', 'stale-action'));
+          }
+          if (mode === 'no-progress')
+            return response(
+              { type: 'text', text: 'claim fixture narration' },
+              toolCall('context_claims', 'empty-repair', { claims: [] })
+            );
+          if (mode === 'interleaved') return response(toolCall('read_more', 'interleaved-read'));
           if (!claimOnly)
             assert.equal(results.find((block) => block.tool_use_id === 'blocked-3').is_error, true);
           sourceId = store
@@ -288,6 +312,25 @@ async function loopRecovery(workspace, mode = 'repaired') {
           );
         }
         if (requests === 5) {
+          if (mode === 'steered') {
+            assert.doesNotMatch(JSON.stringify(request.messages), /context_claim_rejected/);
+            return response(
+              toolCall('turn_decision', 'replaced', {
+                disposition: 'answer',
+                answer: 'Answered the new request.',
+              })
+            );
+          }
+          if (mode === 'interleaved') {
+            assert.match(JSON.stringify(request.messages), /interleaved-read/);
+            assert.match(JSON.stringify(request.messages), /context_claim_rejected/);
+            return response(
+              { type: 'text', text: 'claim fixture narration' },
+              toolCall('write_fixture', 'blocked-at-limit')
+            );
+          }
+          if (mode === 'no-progress')
+            return response({ type: 'text', text: 'claim fixture narration' });
           assert.doesNotMatch(
             JSON.stringify(request.messages),
             /context_claim_rejected/,
@@ -311,6 +354,7 @@ async function loopRecovery(workspace, mode = 'repaired') {
     taskIntent: true,
     contextTokens: 131_072,
     maxLLMRetries: 0,
+    ...(mode === 'run-budget' ? { budget: { maxTurns: 3 } } : {}),
     ...(visibleClaim
       ? {
           completionGate: async ({ response: answer }) => {
@@ -322,17 +366,17 @@ async function loopRecovery(workspace, mode = 'repaired') {
         }
       : {}),
   });
-  for (const name of ['read_fixture', 'write_fixture'])
+  for (const name of ['read_fixture', 'read_more', 'write_fixture'])
     agent.tools.register({
       name,
       description: name,
       inputSchema: { type: 'object', properties: {} },
       metadata: {
-        sideEffectClass: name === 'read_fixture' ? 'readonly' : 'local_write',
+        sideEffectClass: name === 'write_fixture' ? 'local_write' : 'readonly',
         requiresApproval: false,
       },
       async execute() {
-        if (name === 'read_fixture') {
+        if (name !== 'write_fixture') {
           reads++;
           return 'fixture-observation';
         }
@@ -344,13 +388,19 @@ async function loopRecovery(workspace, mode = 'repaired') {
     for await (const event of agent.streamChat(
       key,
       'Read the fixture and act on current evidence.',
-      { taskFlow: false, userInput: { id: key }, maxTurns, abortSignal: controller.signal }
+      {
+        taskFlow: false,
+        userInput: { id: key },
+        maxTurns,
+        abortSignal: controller.signal,
+        streamVersionedDrafts: capped,
+      }
     ))
       events.push(event);
-    if (cancelled) {
+    if (cancelled || cancelledRecovery) {
       const failure = events.findLast((event) => event.type === 'error');
       assert.equal(failure?.errorDetails?.message, controller.signal.reason.message);
-      assert.equal(requests, 3, 'cancellation must prevent any recovery model call');
+      assert.equal(requests, cancelledRecovery ? 4 : 3, 'no model calls may follow cancellation');
       assert.equal(reads, 1);
       assert.equal(writes, 0);
       assert.equal(store.snapshot(key).claims.length, 0);
@@ -364,14 +414,41 @@ async function loopRecovery(workspace, mode = 'repaired') {
     );
     const result = events.findLast((event) => event.type === 'done')?.result;
     assert.ok(result, 'the original run must settle');
-    assert.equal(reads, 1, 'completed tools must not replay');
-    assert.equal(writes, repeatInvalid ? 0 : 1);
-    if (repeatInvalid) {
-      assert.ok(
-        ['max_turns_reached', 'tool_followup_cap_reached'].includes(result.stopReason),
-        result.stopReason
+    assert.equal(reads, mode === 'interleaved' ? 2 : 1, 'completed tools must not replay');
+    if (mode === 'steered') {
+      assert.equal(requests, 5);
+      assert.equal(writes, 0);
+      assert.equal(result.response, 'Answered the new request.');
+      console.log('PASS new input supersedes pending claim recovery');
+      return;
+    }
+    assert.equal(writes, capped ? 0 : 1);
+    if (capped) {
+      const budgetStop = mode === 'bounded' || mode === 'run-budget';
+      assert.equal(requests, budgetStop ? 3 : 5);
+      assert.equal(
+        result.stopReason,
+        mode === 'bounded'
+          ? 'max_turns_reached'
+          : mode === 'run-budget'
+            ? 'budget_turns_reached'
+            : 'task_intent_unresolved'
       );
+      assert.match(result.response, /could not verify the evidence|没能确认完成任务所需的依据/);
+      assert.doesNotMatch(
+        JSON.stringify(result),
+        /claim fixture narration|context_claim_rejected|blocked-at-limit/
+      );
+      assert.doesNotMatch(
+        JSON.stringify(events.filter((event) => event.type !== 'text_draft_delta')),
+        /claim fixture narration|context_claim_rejected/
+      );
+      assert.ok(!events.some((event) => event.type === 'text_draft_end' && event.accepted));
+      assert.deepEqual(completionChecks, []);
       assert.equal(store.snapshot(key).claims.length, 0);
+      assert.doesNotMatch(JSON.stringify(store.snapshot(key).messages), /claim fixture narration/);
+      if (mode === 'interleaved')
+        assert.match(JSON.stringify(store.snapshot(key).messages), /blocked-at-limit/);
     } else {
       assert.equal(result.response, 'Recorded the evidence and completed the fixture action.');
       assert.equal(result.stopReason, 'end_turn');
@@ -389,12 +466,69 @@ async function loopRecovery(workspace, mode = 'repaired') {
       }
     }
     console.log(
-      repeatInvalid
-        ? 'PASS repeated invalid claims stop within the existing turn budget'
+      capped
+        ? `PASS ${mode}: recovery stops with a verified empty draft and a runtime failure message`
         : `PASS ${mode}: same run repairs evidence, preserves tool receipts and executes once`
     );
   } finally {
     await agent.close();
+    store.close();
+  }
+}
+
+async function nearFullWindow(workspace) {
+  const store = new VersionedSessionStore(path.join(workspace, 'near-full.sqlite'));
+  try {
+    const key = 'near-full';
+    const pipeline = new VersionedContextPipeline(store);
+    await store.appendMessage(key, { role: 'user', content: 'Check test record. '.repeat(300) });
+    await store.appendMessage(key, {
+      role: 'assistant',
+      content: [
+        toolCall('context_claims', 'large-claim', {
+          claims: Array.from({ length: 4 }, (_, i) =>
+            claim(['missing'], [], `Fixture record ${i} `.repeat(80))
+          ),
+        }),
+      ],
+    });
+    const receipt = {
+      type: 'tool_result',
+      tool_use_id: 'large-claim',
+      content: '{"error":"context_claim_rejected","reason":"missing_source","ids":["missing"]}',
+      is_error: true,
+    };
+    await store.appendMessage(key, { role: 'user', content: [receipt] });
+    const ephemeral = [
+      {
+        role: 'assistant',
+        timestamp: 0,
+        content: [toolCall('context_claims', 'large-claim', { claims: [] })],
+      },
+      { role: 'user', timestamp: 0, content: [receipt] },
+    ];
+    const projection = await pipeline.prepare({
+      sessionKey: key,
+      window: 4096,
+      output: 2048,
+      minOutput: 2048,
+      force: true,
+      signal: new AbortController().signal,
+      policyKey: 'claim-recovery-fixture',
+      summarize: async () => '[]',
+      ephemeral,
+      measure: (messages) =>
+        estimatePromptUnitsForContextWindow({
+          messages,
+          systemPrompt: 'Use available evidence.',
+          charsPerTokenUnit: 4,
+        }),
+    });
+    assert.equal(projection.output, 2048);
+    assert.deepEqual(projection.messages.slice(-2), ephemeral);
+    assert.doesNotMatch(JSON.stringify(projection.messages), /Fixture record/);
+    console.log('PASS near-full 4K window retains the compact error pair and 2K output');
+  } finally {
     store.close();
   }
 }
@@ -407,8 +541,18 @@ try {
   await loopRecovery(workspace);
   await loopRecovery(workspace, 'visible-claim');
   await loopRecovery(workspace, 'claim-only');
-  await loopRecovery(workspace, 'bounded');
-  await loopRecovery(workspace, 'cancelled');
+  for (const mode of [
+    'bounded',
+    'unlimited',
+    'interleaved',
+    'no-progress',
+    'run-budget',
+    'cancelled',
+    'cancelled-recovery',
+    'steered',
+  ])
+    await loopRecovery(workspace, mode);
+  await nearFullWindow(workspace);
 } finally {
   await fs.rm(workspace, { recursive: true, force: true });
 }

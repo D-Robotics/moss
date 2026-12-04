@@ -34,6 +34,7 @@ export interface TaskIntentResponse {
   hold?: boolean;
   answer?: string;
   plainReply?: 'answered' | 'pending';
+  claim?: 'recorded' | { id: string; name: string; message: string };
 }
 
 /** One instance per run. Captured bindings must never be refreshed by old callbacks. */
@@ -354,10 +355,13 @@ export class TaskIntentTurn {
     calls: Call[],
     interrupted: boolean,
     options: { readOnly?: boolean; corrected?: boolean } = {}
-  ): ContentBlock[] {
+  ): Pick<TaskIntentResponse, 'results' | 'claim'> {
     const claimCalls = calls.filter((call) => call.name === CONTEXT_CLAIMS_TOOL);
-    if (!claimCalls.length) return [];
+    const first = claimCalls[0];
+    if (!first) return { results: [] };
+    let claim: TaskIntentResponse['claim'];
     const reject = (message: string): ContentBlock[] => {
+      if (!options.readOnly) claim = { id: first.id, name: first.name, message };
       const results: ContentBlock[] = claimCalls.map((call) => ({
         type: 'tool_result',
         tool_use_id: call.id,
@@ -390,13 +394,13 @@ export class TaskIntentTurn {
       } else {
         if (interrupted || claimCalls.length !== 1 || !this.correctionTargets)
           throw new Error('A single complete context_claims declaration is required');
-        const call = claimCalls[0]!;
         const claims = this.coordinator.publishClaims(
           this.binding,
-          parseClaimDrafts(call.input.claims)
+          parseClaimDrafts(first.input.claims)
         );
+        if (claims.length) claim = 'recorded';
         results = [
-          { type: 'tool_result', tool_use_id: call.id, content: JSON.stringify({ claims }) },
+          { type: 'tool_result', tool_use_id: first.id, content: JSON.stringify({ claims }) },
         ];
       }
     } catch (error) {
@@ -405,7 +409,7 @@ export class TaskIntentTurn {
           JSON.stringify({
             error: 'context_claim_rejected',
             reason: error.reason,
-            ids: error.ids,
+            ids: error.ids.slice(0, 3),
           })
         );
       } else {
@@ -415,7 +419,7 @@ export class TaskIntentTurn {
       }
     }
     for (const call of claimCalls) calls.splice(calls.indexOf(call), 1);
-    return results;
+    return { results, claim };
   }
 
   assertCurrent(allowHold = false): void {
@@ -452,7 +456,7 @@ export class TaskIntentTurn {
         if (declarations.length > 0) throw new Error('No pending input requires turn_decision');
         this.assertCurrent(calls.every((call) => call.name === CONTEXT_CLAIMS_TOOL));
         const hold = Boolean(this.correctionTargets && this.binding?.disposition !== 'execute');
-        return { results: this.takeClaims(calls, interrupted, { readOnly: hold }), hold };
+        return { ...this.takeClaims(calls, interrupted, { readOnly: hold }), hold };
       }
       abortSignal?.throwIfAborted();
       this.repair?.assertCurrent();
@@ -500,27 +504,26 @@ export class TaskIntentTurn {
       this.assertCurrent(decision.disposition !== 'execute');
       this.batch = { ...this.batch!, snapshot: this.binding, inputs: [] };
       const hold = decision.disposition !== 'execute';
-      const results: ContentBlock[] = [
-        ...this.takeClaims(calls, interrupted, {
-          readOnly: hold,
-          corrected: Boolean(decision.contextCorrections?.length),
+      const { results, claim } = this.takeClaims(calls, interrupted, {
+        readOnly: hold,
+        corrected: Boolean(decision.contextCorrections?.length),
+      });
+      results.push({
+        type: 'tool_result',
+        tool_use_id: declarations[0]!.id,
+        content: JSON.stringify({
+          committed: true,
+          revision: this.binding.revision,
+          planId: this.binding.planId,
         }),
-        {
-          type: 'tool_result',
-          tool_use_id: declarations[0]!.id,
-          content: JSON.stringify({
-            committed: true,
-            revision: this.binding.revision,
-            planId: this.binding.planId,
-          }),
-        },
-      ];
+      });
       for (let index = calls.length - 1; index >= 0; index--) {
         if (calls[index]!.name === TURN_DECISION_TOOL) calls.splice(index, 1);
       }
       const answer = input.answer;
       return {
         results,
+        claim,
         hold,
         ...(this.correctionTargets &&
         hold &&

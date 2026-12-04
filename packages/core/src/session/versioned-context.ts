@@ -142,43 +142,6 @@ export function contextSourceView(snapshot: VersionedContextSnapshot): ContextSo
   });
 }
 
-/** Deliver the latest rejected declaration once, without treating its diagnostics as evidence. */
-function pendingClaimRejectionMessages(snapshot: VersionedContextSnapshot): Message[] {
-  let index = snapshot.messages.length - 1;
-  for (; index >= 0; index--) {
-    const candidate = snapshot.messages[index]!;
-    if (candidate.message.role === 'assistant' || trustedUser(candidate)) break;
-  }
-  const source = snapshot.messages[index];
-  if (!source || source.message.role !== 'assistant' || typeof source.message.content === 'string')
-    return [];
-  const calls = source.message.content.filter(
-    (block) => block.type === 'tool_use' && block.name === CONTEXT_CLAIMS_TOOL
-  );
-  const ids = new Set(calls.map((block) => (block.type === 'tool_use' ? block.id : '')));
-  const results = snapshot.messages
-    .slice(index + 1)
-    .flatMap(({ message }) =>
-      typeof message.content === 'string'
-        ? []
-        : message.content.filter(
-            (block) =>
-              block.type === 'tool_result' && block.is_error === true && ids.has(block.tool_use_id)
-          )
-    );
-  if (!results.length) return [];
-  const rejected = new Set(
-    results.map((block) => (block.type === 'tool_result' ? block.tool_use_id : ''))
-  );
-  return [
-    {
-      ...asMessage(source),
-      content: calls.filter((block) => block.type === 'tool_use' && rejected.has(block.id)),
-    },
-    { role: 'user', timestamp: snapshot.messages.at(-1)!.ordinal, content: results },
-  ];
-}
-
 /** Visible historical text after correction, with original source identities. */
 export function projectContextHandoff(snapshot: VersionedContextSnapshot) {
   return contextSourceView(snapshot).flatMap((source) => {
@@ -498,13 +461,7 @@ export class VersionedContextPipeline {
       Math.max(input.minOutput, Math.min(2048, Math.floor(input.window / 8)))
     );
     const stages: string[] = [];
-    const claimRejections = pendingClaimRejectionMessages(snapshot);
-    const complete = (rows: Message[]) => [
-      ...corrections,
-      ...rows,
-      ...claimRejections,
-      ...(input.ephemeral ?? []),
-    ];
+    const complete = (rows: Message[]) => [...corrections, ...rows, ...(input.ephemeral ?? [])];
     const fit = (messages: Message[]) => {
       const tokens = input.measure(messages, input.output);
       if (tokens + input.output + margin <= input.window)
