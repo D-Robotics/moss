@@ -37,9 +37,26 @@ interface InboxPort {
 function pendingInputs(inbox: SessionInbox): SessionInboxEntry[] {
   return inbox
     .toEntries()
-    .filter((entry) =>
-      entry.intent ? ['pending', 'failed'].includes(entry.intent.status) : false
-    );
+    .filter(({ intent }) => intent?.status === 'pending' || intent?.status === 'failed');
+}
+
+function finishInputs(
+  inbox: SessionInbox,
+  ids: string[],
+  lastId: string | undefined,
+  snapshot: TaskIntentSnapshot,
+  status: TaskIntentReceipt['status']
+): void {
+  for (const { id, intent, metadata } of inbox.toEntries()) {
+    if (!ids.includes(id) || !intent) continue;
+    inbox.setIntent(id, {
+      ...intent,
+      status,
+      revision: snapshot.revision,
+      ...(id === lastId ? { snapshot } : {}),
+    });
+    if (metadata?.intentOnly) inbox.promote(id);
+  }
 }
 
 function sameFields(a: TaskIntentSnapshot['state'], b: TaskIntentSnapshot['state']): boolean {
@@ -182,6 +199,36 @@ export class TaskIntentCoordinator {
     }
   }
 
+  private assertBatchCurrent(inbox: SessionInbox, batch: TaskIntentBatch): TaskIntentSnapshot {
+    const current = readTaskIntent(inbox.toEntries());
+    if (
+      current.revision !== batch.snapshot.revision ||
+      current.inputSeq !== batch.snapshot.inputSeq ||
+      current.processedSeq !== batch.snapshot.processedSeq ||
+      JSON.stringify(pendingInputs(inbox).map((entry) => entry.id)) !==
+        JSON.stringify(batch.inputs.map((entry) => entry.id))
+    ) {
+      throw new TaskExecutionSupersededError('A newer user input superseded this response');
+    }
+    return current;
+  }
+
+  settleReply(batch: TaskIntentBatch, retainPending: boolean): TaskIntentSnapshot {
+    if (retainPending) return this.assertBatchCurrent(this.port.read(), batch);
+    return this.port.mutate((inbox) => {
+      const current = this.assertBatchCurrent(inbox, batch);
+      const snapshot: TaskIntentSnapshot = {
+        ...current,
+        processedSeq: current.inputSeq,
+        pending: false,
+        disposition: 'answer',
+      };
+      const ids = batch.inputs.map(({ id }) => id);
+      finishInputs(inbox, ids, ids.at(-1), snapshot, 'replied');
+      return snapshot;
+    });
+  }
+
   publishClaims(
     binding: TaskIntentSnapshot | undefined,
     drafts: ContextClaimDraft[]
@@ -251,16 +298,7 @@ export class TaskIntentCoordinator {
     const lastId = batch.inputs.at(-1)?.id;
     if (!lastId) throw new Error('No pending user input to commit');
     this.port.mutate((inbox) => {
-      const current = readTaskIntent(inbox.toEntries());
-      if (
-        current.revision !== batch.snapshot.revision ||
-        current.inputSeq !== decision.inputSeq ||
-        current.processedSeq !== batch.snapshot.processedSeq ||
-        JSON.stringify(pendingInputs(inbox).map((entry) => entry.id)) !==
-          JSON.stringify(decision.messageIds)
-      ) {
-        throw new TaskExecutionSupersededError('A newer user input superseded this response');
-      }
+      this.assertBatchCurrent(inbox, batch);
       beforeJournal?.();
       for (const correction of corrections) {
         this.context?.correct({
@@ -403,17 +441,7 @@ export class TaskIntentCoordinator {
         );
       }
     }
-    this.port.mutate((inbox) => {
-      for (const item of inbox.toEntries()) {
-        if (!messageIds.includes(item.id) || !item.intent) continue;
-        inbox.setIntent(item.id, {
-          ...item.intent,
-          status: snapshot.disposition === 'clarify' ? 'needs_clarification' : 'committed',
-          revision: snapshot.revision,
-          ...(item.id === lastId ? { snapshot } : {}),
-        });
-        if (item.metadata?.intentOnly) inbox.promote(item.id);
-      }
-    });
+    const status = snapshot.disposition === 'clarify' ? 'needs_clarification' : 'committed';
+    this.port.mutate((inbox) => finishInputs(inbox, messageIds, lastId, snapshot, status));
   }
 }

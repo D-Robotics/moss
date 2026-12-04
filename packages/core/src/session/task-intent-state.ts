@@ -12,7 +12,7 @@ export function validatePersistedTaskIntent(input: unknown): void {
   const value = record(input);
   const integer = (item: unknown): boolean => Number.isSafeInteger(item) && Number(item) >= 0;
   if (
-    !['pending', 'projecting', 'committed', 'needs_clarification', 'failed'].includes(
+    !['pending', 'projecting', 'replied', 'committed', 'needs_clarification', 'failed'].includes(
       String(value.status)
     ) ||
     (value.invalidateTask !== undefined && typeof value.invalidateTask !== 'boolean') ||

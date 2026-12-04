@@ -53,7 +53,7 @@ export interface TurnDecision {
 }
 
 export interface TaskIntentReceipt {
-  status: 'pending' | 'committed' | 'needs_clarification' | 'failed';
+  status: 'pending' | 'replied' | 'committed' | 'needs_clarification' | 'failed';
   revision?: number;
 }
 

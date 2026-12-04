@@ -157,7 +157,7 @@ async function scenario(decide, maxTurns = 6) {
       yield* decide(frame, transcript);
       return;
     }
-    yield { type: 'text_delta', delta: '是的，1 + 1 = 2。' };
+    yield { type: 'text_delta', delta: '{"turn_decision":null}' };
     yield { type: 'done', reason: 'stop', usage: { input: 20, output: 6 } };
   };
   const provider = makeProvider(streamFn);
@@ -250,8 +250,8 @@ async function scenario(decide, maxTurns = 6) {
   assert.match(String(run.result.response), /2/, 'the final reply carries the answer');
   assert.doesNotMatch(
     String(run.result.response),
-    /是的/,
-    'the staged text from the first attempt is not published as the answer'
+    /turn_decision/,
+    'the initial protocol payload is not published as the answer'
   );
   assert.equal(run.receipt?.status, 'committed', 'the decision was committed once');
   assert.equal(run.intent?.revision, 1, 'the intent revision advanced exactly once');
@@ -285,21 +285,16 @@ async function scenario(decide, maxTurns = 6) {
     yield { type: 'done', reason: 'stop', usage: { input: 30, output: 8 } };
   }, 3).catch((error) => ({ error }));
   assert(run.error === undefined, 'the run itself still completes');
-  assert.equal(run.receipt?.status !== 'committed', true, 'plain text commits no decision');
+  assert.equal(run.receipt?.status, 'replied', 'plain text receives a reply-only receipt');
   assert.deepEqual(run.starts, [], 'no business tool ran before a decision');
-  assert.equal(
-    run.result.stopReason,
-    'max_turns_reached',
-    'the existing turn budget still applies'
-  );
+  assert.equal(run.result.stopReason, 'end_turn');
+  assert.equal(run.result.response, '1 + 1 = 2');
   assert.equal(
     run.transcript.filter((item) => item.tools.length === 1).length,
-    4,
-    'each repair turn is retried once and nothing more'
+    2,
+    'the only repair request is retried once'
   );
-  console.log(
-    '[tool-choice] ok text-only 200 after the retry commits nothing and exhausts the budget'
-  );
+  console.log('[tool-choice] ok a complete text-only reply after the retry settles the user input');
 }
 
 {
