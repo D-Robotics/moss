@@ -424,7 +424,7 @@ export function runTurnEngine(
               break outerLoop;
             }
             if (state.claimRecovery && state.claimRecoveryTurns >= MAX_CLAIM_RECOVERY_TURNS) {
-              publishTurnStop('task_intent_unresolved');
+              publishTurnStop('budget_context_claim_recovery_reached');
               break outerLoop;
             }
 

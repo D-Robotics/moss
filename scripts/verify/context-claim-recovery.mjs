@@ -222,10 +222,16 @@ async function guardBoundaries(workspace) {
 }
 
 async function loopRecovery(workspace, mode = 'repaired') {
-  const capped = ['bounded', 'unlimited', 'interleaved', 'no-progress', 'run-budget'].includes(
-    mode
-  );
-  const interrupted = ['interleaved', 'no-progress'].includes(mode);
+  const capped = [
+    'bounded',
+    'unlimited',
+    'interleaved',
+    'no-progress',
+    'run-budget',
+    'run-shared',
+  ].includes(mode);
+  const interrupted = ['interleaved', 'no-progress', 'run-shared'].includes(mode);
+  const repairedOnLastTry = mode === 'last-try-repaired';
   const cancelled = mode === 'cancelled';
   const cancelledRecovery = mode === 'cancelled-recovery';
   const visibleClaim = capped || mode === 'visible-claim';
@@ -247,7 +253,10 @@ async function loopRecovery(workspace, mode = 'repaired') {
       capabilities: { streaming: false },
       async complete(request) {
         requests++;
-        assert.ok(requests <= 6, 'the fixture must never enter an unbounded recovery loop');
+        assert.ok(
+          requests <= (repairedOnLastTry ? 7 : 6),
+          'the fixture must never enter an unbounded recovery loop'
+        );
         if (requests === 1)
           return response(
             toolCall('turn_decision', 'decide', {
@@ -256,7 +265,11 @@ async function loopRecovery(workspace, mode = 'repaired') {
             })
           );
         if (requests === 2) return response(toolCall('read_fixture', 'read-once'));
-        if (requests === 3 || (capped && !interrupted)) {
+        if (
+          requests === 3 ||
+          (capped && !interrupted) ||
+          (mode === 'run-shared' && requests >= 5)
+        ) {
           if (cancelled) controller.abort();
           return response(
             ...(visibleClaim ? [{ type: 'text', text: 'claim fixture narration' }] : []),
@@ -297,7 +310,8 @@ async function loopRecovery(workspace, mode = 'repaired') {
               { type: 'text', text: 'claim fixture narration' },
               toolCall('context_claims', 'empty-repair', { claims: [] })
             );
-          if (mode === 'interleaved') return response(toolCall('read_more', 'interleaved-read'));
+          if (mode === 'interleaved' || repairedOnLastTry)
+            return response(toolCall('read_more', 'interleaved-read'));
           if (!claimOnly)
             assert.equal(results.find((block) => block.tool_use_id === 'blocked-3').is_error, true);
           sourceId = store
@@ -321,6 +335,19 @@ async function loopRecovery(workspace, mode = 'repaired') {
               })
             );
           }
+          if (repairedOnLastTry) {
+            assert.match(JSON.stringify(request.messages), /interleaved-read/);
+            sourceId = store
+              .snapshot(key)
+              .messages.find(
+                (item) =>
+                  item.origin === 'tool' &&
+                  JSON.stringify(item.message).includes('interleaved-read')
+              ).id;
+            return response(
+              toolCall('context_claims', 'valid-claim', { claims: [claim([sourceId])] })
+            );
+          }
           if (mode === 'interleaved') {
             assert.match(JSON.stringify(request.messages), /interleaved-read/);
             assert.match(JSON.stringify(request.messages), /context_claim_rejected/);
@@ -339,7 +366,9 @@ async function loopRecovery(workspace, mode = 'repaired') {
           assert.equal(store.snapshot(key).claims.length, 1);
           return response(toolCall('write_fixture', 'authorized-action'));
         }
-        assert.equal(requests, 6);
+        if (repairedOnLastTry && requests === 6)
+          return response(toolCall('write_fixture', 'authorized-action'));
+        assert.equal(requests, repairedOnLastTry ? 7 : 6);
         return response({
           type: 'text',
           text: 'Recorded the evidence and completed the fixture action.',
@@ -414,7 +443,11 @@ async function loopRecovery(workspace, mode = 'repaired') {
     );
     const result = events.findLast((event) => event.type === 'done')?.result;
     assert.ok(result, 'the original run must settle');
-    assert.equal(reads, mode === 'interleaved' ? 2 : 1, 'completed tools must not replay');
+    assert.equal(
+      reads,
+      mode === 'interleaved' || repairedOnLastTry ? 2 : 1,
+      'completed tools must not replay'
+    );
     if (mode === 'steered') {
       assert.equal(requests, 5);
       assert.equal(writes, 0);
@@ -425,14 +458,14 @@ async function loopRecovery(workspace, mode = 'repaired') {
     assert.equal(writes, capped ? 0 : 1);
     if (capped) {
       const budgetStop = mode === 'bounded' || mode === 'run-budget';
-      assert.equal(requests, budgetStop ? 3 : 5);
+      assert.equal(requests, budgetStop ? 3 : mode === 'run-shared' ? 6 : 5);
       assert.equal(
         result.stopReason,
         mode === 'bounded'
           ? 'max_turns_reached'
           : mode === 'run-budget'
             ? 'budget_turns_reached'
-            : 'task_intent_unresolved'
+            : 'budget_context_claim_recovery_reached'
       );
       assert.match(result.response, /could not verify the evidence|没能确认完成任务所需的依据/);
       assert.doesNotMatch(
@@ -445,7 +478,7 @@ async function loopRecovery(workspace, mode = 'repaired') {
       );
       assert.ok(!events.some((event) => event.type === 'text_draft_end' && event.accepted));
       assert.deepEqual(completionChecks, []);
-      assert.equal(store.snapshot(key).claims.length, 0);
+      assert.equal(store.snapshot(key).claims.length, mode === 'run-shared' ? 1 : 0);
       assert.doesNotMatch(JSON.stringify(store.snapshot(key).messages), /claim fixture narration/);
       if (mode === 'interleaved')
         assert.match(JSON.stringify(store.snapshot(key).messages), /blocked-at-limit/);
@@ -545,7 +578,9 @@ try {
     'bounded',
     'unlimited',
     'interleaved',
+    'last-try-repaired',
     'no-progress',
+    'run-shared',
     'run-budget',
     'cancelled',
     'cancelled-recovery',
