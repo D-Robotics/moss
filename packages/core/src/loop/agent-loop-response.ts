@@ -317,7 +317,15 @@ export async function processLlmResponse(
     visibleAssistantText
   );
   state.hasMoreToolCalls = toolCalls.length > 0;
-  const canComplete = plainReply !== 'pending' && !state.hasMoreToolCalls && !outputLimited;
+  const continueAfterIntentResults = Boolean(
+    intentResponse?.results.length && !intentResponse.hold && !state.hasMoreToolCalls
+  );
+  // These receipts still need a model turn, even when rejected calls left visible text.
+  const canComplete =
+    plainReply !== 'pending' &&
+    !state.hasMoreToolCalls &&
+    !outputLimited &&
+    !continueAfterIntentResults;
   if (!state.hasMoreToolCalls && stitchedAssistantText.trim()) {
     state.finalText = stitchedAssistantText;
   }
@@ -436,7 +444,7 @@ export async function processLlmResponse(
     ...(streamStopReason ? { stopReason: streamStopReason } : {}),
   });
 
-  if (intentResponse?.results.length && !intentResponse.hold && toolCalls.length === 0) {
+  if (continueAfterIntentResults) {
     state.finalText = '';
     state.hasMoreToolCalls = true;
     state.pendingMessages = [

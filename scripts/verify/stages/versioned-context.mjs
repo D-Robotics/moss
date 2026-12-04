@@ -15,6 +15,14 @@ export const stage = {
     if (probe.timedOut || probe.status !== 0)
       return { ok: false, detail: `${probe.stdout}${probe.stderr}` };
     console.log(probe.stdout.trim());
+    const claims = await captureProcess(
+      process.execPath,
+      [path.join(context.root, 'scripts/verify/context-claim-recovery.mjs')],
+      { cwd: context.root, env: { ...process.env, MOSS_NO_RDK_DOCS: '1' }, timeoutMs: 20_000 }
+    );
+    if (claims.timedOut || claims.status !== 0)
+      return { ok: false, detail: `${claims.stdout}${claims.stderr}` };
+    console.log(claims.stdout.trim());
     const result = await captureProcess(
       process.execPath,
       [path.join(context.root, 'scripts/verify/versioned-context.mjs')],

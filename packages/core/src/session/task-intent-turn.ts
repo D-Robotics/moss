@@ -2,6 +2,7 @@ import { TURN_DECISION_TOOL } from '@rdk-moss/contracts/task-intent.js';
 import {
   claimDraftSchema,
   CONTEXT_CLAIMS_TOOL,
+  ContextClaimRejection,
   parseClaimDrafts,
 } from './context-claim-declaration.js';
 import type { TaskIntentSnapshot, TurnDecision } from '@rdk-moss/contracts/task-intent.js';
@@ -356,13 +357,29 @@ export class TaskIntentTurn {
   ): ContentBlock[] {
     const claimCalls = calls.filter((call) => call.name === CONTEXT_CLAIMS_TOOL);
     if (!claimCalls.length) return [];
-    const reject = (message: string): ContentBlock[] =>
-      claimCalls.map((call) => ({
+    const reject = (message: string): ContentBlock[] => {
+      const results: ContentBlock[] = claimCalls.map((call) => ({
         type: 'tool_result',
         tool_use_id: call.id,
         is_error: true,
         content: message,
       }));
+      // Other calls may rely on any rejected claim, including one rejected after a correction.
+      // Keep the committed decision receipt; the next model turn chooses actions again.
+      for (const call of calls.filter(
+        (call) => call.name !== CONTEXT_CLAIMS_TOOL && call.name !== TURN_DECISION_TOOL
+      )) {
+        results.push({
+          type: 'tool_result',
+          tool_use_id: call.id,
+          is_error: true,
+          outcome: 'suppressed',
+          content: 'Not executed: a context claim in this response was rejected.',
+        });
+        calls.splice(calls.indexOf(call), 1);
+      }
+      return results;
+    };
 
     let results: ContentBlock[];
     try {
@@ -383,9 +400,19 @@ export class TaskIntentTurn {
         ];
       }
     } catch (error) {
-      if (!options.readOnly || isTaskExecutionSupersededError(error)) throw error;
-      // A claim is optional in a read-only answer. Its rejection does not roll back the receipt.
-      results = reject(error instanceof Error ? error.message : 'Invalid context claim');
+      if (error instanceof ContextClaimRejection) {
+        results = reject(
+          JSON.stringify({
+            error: 'context_claim_rejected',
+            reason: error.reason,
+            ids: error.ids,
+          })
+        );
+      } else {
+        if (!options.readOnly || isTaskExecutionSupersededError(error)) throw error;
+        // A claim is optional in a read-only answer. Its rejection does not roll back the receipt.
+        results = reject(error instanceof Error ? error.message : 'Invalid context claim');
+      }
     }
     for (const call of claimCalls) calls.splice(calls.indexOf(call), 1);
     return results;
