@@ -1,6 +1,6 @@
 # User corrections and task revisions
 
-Enable `taskIntent: true` on `MossAgent` to reconcile real user input in the existing model response. This feature does not call a second classifier. It requires native structured tool calls; providers must expose `turn_decision` alongside ordinary tools.
+Enable `taskIntent: true` on `MossAgent` to reconcile real user input in the existing model response. Providers expose `turn_decision` alongside ordinary tools for task changes and action plans.
 
 ```ts
 const agent = new MossAgent({ ...config, taskIntent: true });
@@ -16,7 +16,14 @@ agent.steer(sessionKey, correction, { id: stableCorrectionId, taskId });
 
 The model proposes field-level changes and a plan through `turn_decision` in its normal response. Runtime checks input identity, exact source quotations, schema and the captured revision before committing. Unmentioned fields survive. This validates protocol and provenance, not the semantic correctness of an interpretation. Missing user information should produce `clarify`.
 
-`answer` finishes the turn with a complete reply that needs no further tools.
+A complete final text response can answer the current input without a decision.
+For an ordinary input batch, Moss records a `replied` inbox receipt, preserves the
+task state and plan, and grants no execution authorization. A batch with a
+task-bound input, steer, or explicit invalidation stays pending until a valid
+decision resolves it. A standalone text reply can still be delivered with
+`task_intent_hold` for that batch.
+
+A valid `answer` decision may carry a complete reply and context corrections.
 `execute` continues the turn with a concrete plan whenever tools are still needed,
 including read-only searches, documentation lookups and file reads. This selects
 continuation and does not grant permissions or bypass tool approval. A promise to
@@ -29,10 +36,10 @@ decision must follow host-specific rules. The synchronous callback receives a
 copy of the parsed `TurnDecision` with any runtime-bound fields filled in. Return
 without a value to continue to the SDK's commit checks. Throw an error with
 model-facing repair guidance to reject the decision and every business call in
-the response. The input stays pending while the same run repairs the declaration
-internally. Protocol failures do not pause the task or ask the user to retry;
-the ordinary run budget and cancellation still bound this work. Use a short error
-message suitable for the model with sensitive details omitted.
+the response. Rejected decision arguments never qualify as reply text. If the
+model supplies no independent final reply, Moss repairs the pending declaration
+in the same run. Use a short error message suitable for the model with sensitive
+details omitted.
 
 In versioned sessions, the runtime owns the captured revision, sequence and input
 IDs. It also binds exact repeated input citations to the latest identical input

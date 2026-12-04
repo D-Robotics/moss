@@ -108,7 +108,7 @@ export class SessionInbox {
           e.promotedSeq !== undefined &&
           e.id !== latestIntent &&
           !e.metadata?.intentTombstone &&
-          (!e.intent || ['committed', 'needs_clarification'].includes(e.intent.status))
+          (!e.intent || ['replied', 'committed', 'needs_clarification'].includes(e.intent.status))
       );
       if (idx === -1) break;
       const entry = this.entries[idx]!;

@@ -188,11 +188,21 @@ export async function processLlmResponse(
   };
 
   const toolsForAssistantTurn = resolveToolsForRun();
+  const replyText =
+    params.taskIntentTurn?.needsDecision && streamStopReason === 'stop'
+      ? buildVisibleAssistantText({
+          textParts: [stripThinkingTagsKeepVisible(turnTextParts.join(''))],
+        })
+      : '';
   const intentResponse = await params.taskIntentTurn?.process(
     toolCalls,
     isOutputLimitStopReason(streamStopReason),
     abortSignal,
-    runId
+    runId,
+    Boolean(
+      replyText &&
+      !/^(?:```(?:json)?\s*)?\{\s*"(?:turn_decision|context_claims)"\s*:/.test(replyText)
+    )
   );
   if (intentResponse?.retry || intentResponse?.superseded) {
     // The next request carries the current validator result in the runtime prompt.
@@ -210,6 +220,12 @@ export async function processLlmResponse(
       return { control: 'break' };
     }
     return { control: 'continue' };
+  }
+
+  if (intentResponse?.plainReply) {
+    for (let index = assistantContent.length - 1; index >= 0; index--) {
+      if (assistantContent[index]?.type === 'tool_use') assistantContent.splice(index, 1);
+    }
   }
 
   if (toolCalls.length > 0) {
@@ -311,6 +327,7 @@ export async function processLlmResponse(
 
   if (
     completionGate &&
+    intentResponse?.plainReply !== 'pending' &&
     !params.toolStartGuard?.superseded() &&
     !outputLimited &&
     !state.hasMoreToolCalls &&
@@ -358,6 +375,7 @@ export async function processLlmResponse(
 
   if (
     params.runtimeJudge?.needsSteeringBeforeCompletion() &&
+    intentResponse?.plainReply !== 'pending' &&
     !state.hasMoreToolCalls &&
     !outputLimited &&
     delayedVisibleDeltas
@@ -370,7 +388,13 @@ export async function processLlmResponse(
     return { control: 'continue' };
   }
 
-  if (params.runtimeJudge && !state.hasMoreToolCalls && !outputLimited && state.finalText.trim()) {
+  if (
+    params.runtimeJudge &&
+    intentResponse?.plainReply !== 'pending' &&
+    !state.hasMoreToolCalls &&
+    !outputLimited &&
+    state.finalText.trim()
+  ) {
     const verified = params.runtimeJudge.verifiedAnswer(state.finalText);
     if (verified !== state.finalText) {
       state.finalText = verified;
@@ -382,9 +406,20 @@ export async function processLlmResponse(
 
   try {
     params.assertContextCurrent?.();
-    params.taskIntentTurn?.assertCurrent(toolCalls.length === 0);
+    if (intentResponse?.plainReply) {
+      abortSignal.throwIfAborted();
+      if (stitchedAssistantText.trim()) {
+        params.taskIntentTurn!.settlePlainReply(intentResponse.plainReply);
+      }
+    } else {
+      params.taskIntentTurn?.assertCurrent(toolCalls.length === 0);
+    }
   } catch (error) {
     if (!state.ports.taskGuard.isSuperseded(error)) throw error;
+    if (intentResponse?.plainReply) {
+      const bufferedIndex = assistantBuffer.lastIndexOf(assistantMsg);
+      if (bufferedIndex >= 0) assistantBuffer.splice(bufferedIndex, 1);
+    }
     while (assistantBuffer.length > 0) {
       const message = assistantBuffer.shift()!;
       await appendMessage(sessionKey, message);
@@ -588,7 +623,7 @@ export async function processLlmResponse(
       pushTurnEnd();
       state.lastTurnEndMs = Date.now();
       state.pendingMessages = [];
-      if (intentResponse?.hold) {
+      if (intentResponse?.hold || intentResponse?.plainReply === 'pending') {
         state.taskIntentHalted = true;
         push({ type: 'turn_transition', turn: state.turns, reason: 'task_intent_hold' });
         return { control: 'break' };

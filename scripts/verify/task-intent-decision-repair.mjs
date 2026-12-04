@@ -285,6 +285,7 @@ const makeAgent = (stream) =>
     verificationGate: false,
   });
 const answer = pendingDecision({ disposition: 'answer', answer: 'repaired answer' });
+const noDecision = modelResponse({ type: 'text', text: '{"turn_decision":null}' });
 const hold = () => {
   let release;
   const result = new Promise((resolve) => {
@@ -324,8 +325,7 @@ const hold = () => {
   let repairSignal;
   const session = 'hung-repair';
   const agent = makeAgent((request) => {
-    if (++requests === 1)
-      return Promise.resolve(modelResponse({ type: 'text', text: 'bad declaration' }));
+    if (++requests === 1) return Promise.resolve(noDecision);
     repairSignal = request.abortSignal;
     entered.release();
     return inFlight.result;
@@ -374,12 +374,12 @@ for (const cancel of [false, true]) {
   const prompts = [];
   const agent = makeAgent(async ({ systemPrompt }) => {
     prompts.push(systemPrompt);
-    if (prompts.length === 1) return modelResponse({ type: 'text', text: 'no declaration' });
+    if (prompts.length === 1) return noDecision;
     if (prompts.length === 2) {
       entered.release();
       return inFlight.result;
     }
-    return modelResponse({ type: 'text', text: 'replacement also has no declaration' });
+    return noDecision;
   });
   try {
     const result = agent.chat(session, 'Old request', {
@@ -410,3 +410,113 @@ for (const cancel of [false, true]) {
 console.log(
   'PASS steering supersedes a hanging repair and user cancellation does not open another request'
 );
+
+{
+  const session = 'plain-reply';
+  const prompts = [];
+  const agent = makeAgent(async ({ systemPrompt }) => {
+    prompts.push(systemPrompt);
+    return modelResponse({
+      type: 'text',
+      text: prompts.length === 1 ? '有内置示例图。' : '可以继续。',
+    });
+  });
+  try {
+    const initial = await agent.chat(session, '你不是内置了示例图吗？', {
+      userInput: { id: 'example' },
+      taskFlow: false,
+    });
+    assert.equal(initial.response, '有内置示例图。');
+    assert.equal(initial.stopReason, 'end_turn');
+    assert.equal(prompts.length, 1);
+    assert.equal(agent.getTaskIntentReceipt(session, 'example').status, 'replied');
+    const snapshot = agent.getTaskIntent(session);
+    assert.equal(snapshot.processedSeq, snapshot.inputSeq);
+    assert.equal(snapshot.revision, 0);
+    assert.equal(snapshot.state.goal, '');
+    const next = await agent.chat(session, '继续', {
+      userInput: { id: 'follow-up' },
+      taskFlow: false,
+    });
+    assert.equal(next.response, '可以继续。');
+    assert.equal(prompts.length, 2);
+    assert.doesNotMatch(prompts[1], /"id":"example"|turn_decision rejected/);
+  } finally {
+    await agent.close();
+  }
+}
+
+{
+  const session = 'independent-text';
+  let requests = 0;
+  const agent = makeAgent(async () => {
+    requests++;
+    return modelResponse(
+      { type: 'text', text: '已看到。' },
+      {
+        type: 'tool_use',
+        name: 'turn_decision',
+        id: 'invalid',
+        input: {
+          disposition: 'answer',
+          answer: '未验证的载荷',
+          contextCorrections: [{ targetId: 'unknown' }],
+        },
+      }
+    );
+  });
+  try {
+    const result = await agent.chat(session, '更正上一条', {
+      userInput: { id: 'correction' },
+      taskFlow: false,
+    });
+    assert.equal(result.response, '已看到。');
+    assert.equal(result.stopReason, 'end_turn');
+    assert.equal(requests, 1);
+    assert.equal(agent.getTaskIntentReceipt(session, 'correction').status, 'replied');
+    assert.equal(agent.getTaskIntent(session).revision, 0);
+    assert.deepEqual(result.toolCalls, []);
+  } finally {
+    await agent.close();
+  }
+}
+
+{
+  const session = 'plain-steer';
+  const entered = hold();
+  const oldResponse = hold();
+  let requests = 0;
+  const agent = makeAgent(async () => {
+    if (++requests === 1) {
+      entered.release();
+      return oldResponse.result;
+    }
+    return modelResponse({ type: 'text', text: '收到，只看日志。' });
+  });
+  try {
+    const running = agent.chat(session, '重启设备', {
+      userInput: { id: 'restart' },
+      taskFlow: false,
+    });
+    await entered.result;
+    assert.ok(agent.steer(session, '别重启，只看日志', { id: 'logs' }));
+    oldResponse.release(
+      modelResponse(
+        { type: 'text', text: '这条旧回复不应展示' },
+        { type: 'tool_use', name: 'device_restart', input: {}, id: 'old-tool' }
+      )
+    );
+    const result = await running;
+    assert.equal(result.response, '收到，只看日志。');
+    assert.equal(result.stopReason, 'task_intent_hold');
+    assert.equal(requests, 2);
+    assert.deepEqual(result.toolCalls, []);
+    assert.equal(agent.getTaskIntentReceipt(session, 'restart').status, 'pending');
+    assert.equal(agent.getTaskIntentReceipt(session, 'logs').status, 'pending');
+    assert.equal(agent.getTaskIntent(session).processedSeq, 0);
+  } finally {
+    oldResponse.release(noDecision);
+    await agent.close();
+  }
+}
+console.log('PASS plain chat, rejected payload, settled same-session follow-up and mixed steer');

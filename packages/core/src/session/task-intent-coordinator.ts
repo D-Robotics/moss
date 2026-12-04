@@ -182,6 +182,44 @@ export class TaskIntentCoordinator {
     }
   }
 
+  private assertBatchCurrent(inbox: SessionInbox, batch: TaskIntentBatch): TaskIntentSnapshot {
+    const current = readTaskIntent(inbox.toEntries());
+    if (
+      current.revision !== batch.snapshot.revision ||
+      current.inputSeq !== batch.snapshot.inputSeq ||
+      current.processedSeq !== batch.snapshot.processedSeq ||
+      JSON.stringify(pendingInputs(inbox).map((entry) => entry.id)) !==
+        JSON.stringify(batch.inputs.map((entry) => entry.id))
+    ) {
+      throw new TaskExecutionSupersededError('A newer user input superseded this response');
+    }
+    return current;
+  }
+
+  settleReply(batch: TaskIntentBatch, retainPending: boolean): TaskIntentSnapshot {
+    return this.port.mutate((inbox) => {
+      const current = this.assertBatchCurrent(inbox, batch);
+      if (retainPending) return current;
+
+      const snapshot: TaskIntentSnapshot = {
+        ...current,
+        processedSeq: current.inputSeq,
+        pending: false,
+        disposition: 'answer',
+      };
+      const lastId = batch.inputs.at(-1)?.id;
+      for (const input of batch.inputs) {
+        inbox.setIntent(input.id, {
+          ...input.intent,
+          status: 'replied',
+          ...(input.id === lastId ? { snapshot } : {}),
+        });
+        if (input.metadata?.intentOnly) inbox.promote(input.id);
+      }
+      return snapshot;
+    });
+  }
+
   publishClaims(
     binding: TaskIntentSnapshot | undefined,
     drafts: ContextClaimDraft[]
@@ -251,16 +289,7 @@ export class TaskIntentCoordinator {
     const lastId = batch.inputs.at(-1)?.id;
     if (!lastId) throw new Error('No pending user input to commit');
     this.port.mutate((inbox) => {
-      const current = readTaskIntent(inbox.toEntries());
-      if (
-        current.revision !== batch.snapshot.revision ||
-        current.inputSeq !== decision.inputSeq ||
-        current.processedSeq !== batch.snapshot.processedSeq ||
-        JSON.stringify(pendingInputs(inbox).map((entry) => entry.id)) !==
-          JSON.stringify(decision.messageIds)
-      ) {
-        throw new TaskExecutionSupersededError('A newer user input superseded this response');
-      }
+      this.assertBatchCurrent(inbox, batch);
       beforeJournal?.();
       for (const correction of corrections) {
         this.context?.correct({
