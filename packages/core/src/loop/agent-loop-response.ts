@@ -1,12 +1,9 @@
 import type { StopReason } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { MiniAgentEvent } from './agent-events.js';
 import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
-import type { Tool, ToolContext } from '../tools/tool-types.js';
-import type { ToolHookRegistry } from '../tools/tool-hooks.js';
-import type { AgentLoopMutableState } from './agent-loop-state.js';
-import type { ToolLoopGuardState } from '../tools/tool-loop-guard.js';
+import { MAX_CLAIM_RECOVERY_TURNS } from './agent-loop-state.js';
 import type { LoopControlSignal } from './agent-loop-context-prep.js';
-import type { AgentLoopExtensions } from './agent-loop-types.js';
+import type { AgentLoopExtensions, AgentLoopToolInput } from './agent-loop-types.js';
 import {
   normalizeAssistantToolCalls,
   isThinkingOnlyAssistantTurn,
@@ -24,8 +21,10 @@ import {
   isOutputLimitStopReason,
   stitchTruncatedOutput,
 } from './output-limit.js';
-import { executeAgentLoopToolCalls } from './agent-loop-tool-execution.js';
-import type { PendingToolAbortStore } from './pending-tool-aborts.js';
+import {
+  executeAgentLoopToolCalls,
+  type ExecuteAgentLoopToolCallsParams,
+} from './agent-loop-tool-execution.js';
 import type { TaskIntentTurn } from '../session/task-intent-turn.js';
 import { validateToolInputObject } from '../tools/tool-pipeline.js';
 
@@ -48,7 +47,14 @@ function replaceAssistantVisibleText(content: ContentBlock[], text: string): voi
   content.splice(0, content.length, ...next);
 }
 
-export interface ProcessLlmResponseParams {
+export interface ProcessLlmResponseParams extends Omit<
+  ExecuteAgentLoopToolCallsParams,
+  | 'initialToolResults'
+  | 'assertExecutionCurrent'
+  | 'registerToolInvocation'
+  | 'turnIndex'
+  | 'metrics'
+> {
   taskIntentTurn?: TaskIntentTurn;
   assertContextCurrent?: () => void;
   registerToolInvocation?(
@@ -57,11 +63,7 @@ export interface ProcessLlmResponseParams {
     mutates: boolean,
     assertIntent: () => void
   ): () => void;
-  state: AgentLoopMutableState;
-  runId: string;
-  assistantContent: ContentBlock[];
   messageThinkingChunks: string[];
-  toolCalls: { id: string; name: string; input: Record<string, unknown> }[];
   turnTextParts: string[];
   streamStopReason: StopReason | undefined;
   /** Gateway-reported model for this turn, recorded on the assistant message. */
@@ -71,53 +73,13 @@ export interface ProcessLlmResponseParams {
   modelId?: string;
   maxTurns: number | null;
   maxOutputContinuations: number;
-  abortSignal: AbortSignal;
-  sessionKey: string;
-  currentMessages: Message[];
-
   assistantBuffer: Message[];
-  resolveToolsForRun: () => Tool[];
-  toolCtx: ToolContext;
-  toolHooks?: ToolHookRegistry;
-  toolTimeoutMs: number;
-  toolHeartbeatIntervalMs: number;
-  skipHeartbeatToolNames: Set<string>;
-  parallelSafeTools: Set<string>;
-  loadToolsMetaName?: string;
-  toolLoopGuard: ToolLoopGuardState;
-  maxToolCalls?: number;
-  toolStartGuard?: AgentLoopExtensions['toolStartGuard'];
-  runtimeJudge?: AgentLoopExtensions['runtimeJudge'];
-  prepareToolBatch?: import('./agent-loop-types.js').AgentLoopToolInput['prepareToolBatch'];
-  checkToolApproval?: (call: {
-    id: string;
-    name: string;
-    input: unknown;
-    abortSignal: AbortSignal;
-    tool?: Tool;
-  }) => Promise<{
-    approved: boolean;
-    decision: string;
-    updatedInput?: Record<string, unknown>;
-  } | null>;
-  guardAssistantOutput?: (request: {
-    sessionKey: string;
-    runId: string;
-    turn: number;
-    response: string;
-    stopReason?: string;
-  }) => Promise<
-    { approved: true; response?: string } | { approved: false; reason: string; response?: string }
-  >;
+  prepareToolBatch?: AgentLoopToolInput['prepareToolBatch'];
+  guardAssistantOutput?: AgentLoopExtensions['guardAssistantOutput'];
   completionGate?: AgentLoopExtensions['completionGate'];
   delayedVisibleDeltas?: boolean;
   settleTextDraft?: (accepted: boolean) => void;
-  toolAbortSignalFor?: (toolCallId: string) => AbortSignal | undefined;
-  enrichToolContext?: (baseCtx: ToolContext, sessionKey: string) => ToolContext;
-  appendMessage: (sessionKey: string, msg: Message) => Promise<void>;
-  push: (event: MiniAgentEvent) => void;
   buildCorrectionMessage: (systemText: string) => Message;
-  pendingToolAborts: PendingToolAbortStore;
 }
 
 export interface ProcessLlmResponseResult {
@@ -185,6 +147,7 @@ export async function processLlmResponse(
     state.lastTurnEndMs = Date.now();
   };
   const retrySuperseded = (instruction: string): ProcessLlmResponseResult => {
+    state.claimRecovery = undefined;
     state.finalText = '';
     state.hasMoreToolCalls = true;
     state.pendingMessages = [buildCorrectionMessage(instruction)];
@@ -210,6 +173,7 @@ export async function processLlmResponse(
     )
   );
   if (intentResponse?.retry || intentResponse?.superseded) {
+    if (intentResponse.superseded) state.claimRecovery = undefined;
     const repair = params.taskIntentTurn?.repair;
     const exhausted = Boolean(repair?.exhausted);
     state.hasMoreToolCalls = !exhausted;
@@ -223,6 +187,45 @@ export async function processLlmResponse(
       return { control: 'break' };
     }
     return { control: 'continue' };
+  }
+
+  const claim = intentResponse?.claim;
+  if (claim === 'recorded' || intentResponse?.hold) {
+    state.claimRecovery = undefined;
+  } else if (claim) {
+    const { id, name, message } = claim;
+    const timestamp = Date.now();
+    state.claimRecovery = [
+      {
+        role: 'assistant',
+        timestamp,
+        content: [{ type: 'tool_use', id, name, input: { claims: [] } }],
+      },
+      {
+        role: 'user',
+        timestamp,
+        content: [{ type: 'tool_result', tool_use_id: id, is_error: true, content: message }],
+      },
+    ];
+  }
+  const results = intentResponse?.results ?? [];
+  const recoveringClaim = Boolean(state.claimRecovery);
+  if (recoveringClaim) {
+    state.finalText = '';
+    state.carriedAssistantText = '';
+    turnTextParts.length = 0;
+    replaceAssistantVisibleText(assistantContent, '');
+    if (state.claimRecoveryTurns >= MAX_CLAIM_RECOVERY_TURNS) {
+      for (const { id } of toolCalls.splice(0)) {
+        results.push({
+          type: 'tool_result',
+          tool_use_id: id,
+          is_error: true,
+          outcome: 'suppressed',
+          content: 'Not executed: context claim recovery did not complete.',
+        });
+      }
+    }
   }
 
   const plainReply = intentResponse?.plainReply;
@@ -268,7 +271,7 @@ export async function processLlmResponse(
     ...(outputLimited ? { outputLimit: 'truncated' as const } : {}),
   };
 
-  if (!hasThinkingOnly) {
+  if (!hasThinkingOnly && (!recoveringClaim || assistantContent.length)) {
     assistantBuffer.push(assistantMsg);
   }
 
@@ -284,7 +287,7 @@ export async function processLlmResponse(
   if (!delayedVisibleDeltas && !state.carriedAssistantText) {
     visibleAssistantText = visibleAssistantText.trimStart();
   }
-  if (guardAssistantOutput && !hasThinkingOnly) {
+  if (guardAssistantOutput && !hasThinkingOnly && !recoveringClaim) {
     let decision:
       | { approved: true; response?: string }
       | { approved: false; reason: string; response?: string };
@@ -317,7 +320,16 @@ export async function processLlmResponse(
     visibleAssistantText
   );
   state.hasMoreToolCalls = toolCalls.length > 0;
-  const canComplete = plainReply !== 'pending' && !state.hasMoreToolCalls && !outputLimited;
+  const continueAfterIntentResults = Boolean(
+    intentResponse?.results.length && !intentResponse.hold && !state.hasMoreToolCalls
+  );
+  // These receipts still need a model turn, even when rejected calls left visible text.
+  const canComplete =
+    plainReply !== 'pending' &&
+    !state.hasMoreToolCalls &&
+    !outputLimited &&
+    !continueAfterIntentResults &&
+    !recoveringClaim;
   if (!state.hasMoreToolCalls && stitchedAssistantText.trim()) {
     state.finalText = stitchedAssistantText;
   }
@@ -391,11 +403,11 @@ export async function processLlmResponse(
     if (!state.ports.taskGuard.isSuperseded(error)) throw error;
     if (plainReply && assistantBuffer.at(-1) === assistantMsg) assistantBuffer.pop();
     await flushBuffered();
-    const results: Message = {
+    const supersededResults: Message = {
       role: 'user',
       timestamp: Date.now(),
       content: [
-        ...(intentResponse?.results ?? []),
+        ...results,
         ...toolCalls.map(
           (call): ContentBlock => ({
             type: 'tool_result',
@@ -408,14 +420,15 @@ export async function processLlmResponse(
         ),
       ],
     };
-    if (Array.isArray(results.content) && results.content.length) await persistMessage(results);
+    if (Array.isArray(supersededResults.content) && supersededResults.content.length)
+      await persistMessage(supersededResults);
     return retrySuperseded(
       '[Runtime] A newer user input superseded the response. Process the latest pending input before continuing.'
     );
   }
-  if (toolCalls.length === 0 && intentResponse?.results.length) {
+  if (toolCalls.length === 0 && results.length) {
     await flushBuffered();
-    await persistMessage({ role: 'user', content: intentResponse.results, timestamp: Date.now() });
+    await persistMessage({ role: 'user', content: results, timestamp: Date.now() });
     try {
       params.taskIntentTurn?.assertCurrent(true);
     } catch (error) {
@@ -425,7 +438,7 @@ export async function processLlmResponse(
       );
     }
   }
-  params.settleTextDraft?.(!outputLimited && !hasThinkingOnly);
+  params.settleTextDraft?.(!outputLimited && !hasThinkingOnly && !recoveringClaim);
   if (delayedVisibleDeltas && !hasThinkingOnly) {
     pushGuardedMessageDeltas(push, visibleAssistantText);
   }
@@ -436,7 +449,13 @@ export async function processLlmResponse(
     ...(streamStopReason ? { stopReason: streamStopReason } : {}),
   });
 
-  if (intentResponse?.results.length && !intentResponse.hold && toolCalls.length === 0) {
+  if (recoveringClaim && !toolCalls.length) {
+    state.hasMoreToolCalls = true;
+    pushTurnEnd();
+    return { control: 'continue' };
+  }
+
+  if (continueAfterIntentResults) {
     state.finalText = '';
     state.hasMoreToolCalls = true;
     state.pendingMessages = [

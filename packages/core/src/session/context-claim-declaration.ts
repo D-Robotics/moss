@@ -1,4 +1,21 @@
 import type { ContextClaimDraft } from '@rdk-moss/contracts/versioned-context.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
+
+/** A rejected model citation, distinct from a concurrent context change or storage failure. */
+export class ContextClaimRejection extends MossError {
+  constructor(
+    readonly reason: 'missing_source' | 'invalidated_source' | 'inactive_dependency',
+    readonly ids: string[]
+  ) {
+    super({
+      code: ErrorCode.EXECUTION_REVISION_CONFLICT,
+      message: 'Claim refers to a missing or invalidated source',
+      source: 'runtime',
+      recoverable: true,
+    });
+    this.name = 'ContextClaimRejection';
+  }
+}
 
 export const CONTEXT_CLAIMS_TOOL = 'context_claims';
 

@@ -17,6 +17,7 @@ import type {
 import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 import type { LLMMessage } from '@rdk-moss/ai/llm/llm-provider.js';
 import { redactJsonLine } from './redact-json-line.js';
+import { ContextClaimRejection } from './context-claim-declaration.js';
 import type {
   SessionDeliverySnapshot,
   SessionMeta,
@@ -774,28 +775,24 @@ export class VersionedSessionStore implements SessionStore {
     );
     const insert = this.db.prepare('INSERT INTO claims(session,id,ordinal,body) VALUES(?,?,?,?)');
     return drafts.map((draft) => {
-      if (
-        draft.dependsOn.some((id) => !active.has(id)) ||
-        draft.sourceIds.some((id) => {
-          const source = sources.get(id);
-          return (
-            !source ||
-            (source.origin !== 'user' &&
-              source.origin !== 'tool' &&
-              corrections.some(
-                (correction) =>
-                  source.ordinal >= correction.fromOrdinal &&
-                  (source.ordinal <= correction.throughOrdinal ||
-                    (source.generatedRevision !== undefined &&
-                      source.generatedRevision < correction.revision))
-              ))
-          );
-        })
-      )
-        throw new MossError({
-          code: ErrorCode.EXECUTION_REVISION_CONFLICT,
-          message: 'Claim refers to a missing or invalidated source',
-        });
+      const inactive = draft.dependsOn.filter((id) => !active.has(id));
+      if (inactive.length) throw new ContextClaimRejection('inactive_dependency', inactive);
+      for (const id of draft.sourceIds) {
+        const source = sources.get(id);
+        if (!source) throw new ContextClaimRejection('missing_source', [id]);
+        if (
+          source.origin !== 'user' &&
+          source.origin !== 'tool' &&
+          corrections.some(
+            (correction) =>
+              source.ordinal >= correction.fromOrdinal &&
+              (source.ordinal <= correction.throughOrdinal ||
+                (source.generatedRevision !== undefined &&
+                  source.generatedRevision < correction.revision))
+          )
+        )
+          throw new ContextClaimRejection('invalidated_source', [id]);
+      }
       const ordinal = this.lastOrdinal(key) + 1;
       const claim: ContextClaim = { ...draft, id: randomUUID(), ordinal, status: 'active' };
       insert.run(key, claim.id, ordinal, redactJsonLine(claim));

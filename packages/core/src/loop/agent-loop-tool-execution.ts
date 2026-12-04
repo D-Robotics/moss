@@ -7,7 +7,7 @@ import type { ExecuteToolCallDeps } from '../tools/execute-tool-call.js';
 import { maybeSuppressRedundantWebFetchAfterOpenUrl } from '../tools/open-url-web-fetch-guard.js';
 import type { PendingToolAbortStore } from './pending-tool-aborts.js';
 import type { AgentLoopMutableState } from './agent-loop-state.js';
-import type { LoopPorts } from './agent-loop-types.js';
+import type { AgentLoopToolInput, LoopPorts } from './agent-loop-types.js';
 import type { Message, ContentBlock } from '@rdk-moss/contracts/messages.js';
 import type { Tool, ToolContext, ToolResultOutcome } from '../tools/tool-types.js';
 import type { ToolHookRegistry } from '../tools/tool-hooks.js';
@@ -71,18 +71,7 @@ export interface ExecuteAgentLoopToolCallsParams {
   toolTimeoutMs: number;
   toolHeartbeatIntervalMs: number;
   skipHeartbeatToolNames: Set<string>;
-  checkToolApproval?: (call: {
-    id: string;
-    name: string;
-    input: unknown;
-    abortSignal: AbortSignal;
-    tool?: Tool;
-  }) => Promise<{
-    approved: boolean;
-    decision: string;
-    reason?: string;
-    updatedInput?: Record<string, unknown>;
-  } | null>;
+  checkToolApproval?: AgentLoopToolInput['checkToolApproval'];
   toolStartGuard?: ExecuteToolCallDeps['toolStartGuard'];
   runtimeJudge?: RuntimeJudgeRun;
   buildCorrectionMessage?: (text: string) => Message;

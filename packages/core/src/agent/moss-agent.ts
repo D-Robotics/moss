@@ -2649,9 +2649,12 @@ ${result.stderr ?? ''}`.trim();
                   { sessionKey, runId: `${runId}:compact` },
                   (usage) => versionedStore.recordSummaryUsage(sessionKey, runId, usage)
                 ),
-                ...(extraContext
-                  ? { ephemeral: [{ role: 'user', timestamp: Date.now(), content: extraContext }] }
-                  : {}),
+                ephemeral: [
+                  ...(input.ephemeral ?? []),
+                  ...(extraContext
+                    ? [{ role: 'user' as const, timestamp: Date.now(), content: extraContext }]
+                    : []),
+                ],
               });
               input.repairSignal?.throwIfAborted();
               contextGeneration = projection.revision;

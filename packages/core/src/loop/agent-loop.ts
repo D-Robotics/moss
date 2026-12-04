@@ -36,8 +36,13 @@ import {
 } from '@rdk-moss/ai/llm/prompt-prefix-cache.js';
 import { createToolLoopGuardState } from '../tools/tool-loop-guard.js';
 import type { AgentLoopHardCaps, TurnEngineParams } from './agent-loop-types.js';
-import { createInitialLoopState, resetIterationState } from './agent-loop-state.js';
 import {
+  createInitialLoopState,
+  MAX_CLAIM_RECOVERY_TURNS,
+  resetIterationState,
+} from './agent-loop-state.js';
+import {
+  lastMessageNeedsToolFollowUpLlm,
   prepareProjectionWire,
   prepareTurnContext,
   shouldIncludeThinkingInBudget,
@@ -96,15 +101,7 @@ export function resolveEffectiveCaps(hardCaps?: AgentLoopHardCaps) {
   };
 }
 
-export function lastMessageNeedsToolFollowUpLlm(messages: Message[]): boolean {
-  const last = messages[messages.length - 1];
-  if (!last || last.role !== 'user') return false;
-  const c = last.content;
-  if (!Array.isArray(c)) return false;
-  return c.some(
-    (b) => b && typeof b === 'object' && (b as { type?: string }).type === 'tool_result'
-  );
-}
+export { lastMessageNeedsToolFollowUpLlm };
 
 /**
  * B240: every harness correction buys another model turn. Without a rule, that
@@ -302,8 +299,15 @@ export function runTurnEngine(
         ? state.outputTokenBudget
         : (maxOutputTokensParam ?? modelDef.maxTokens ?? 8192);
 
-    const publishTurnStop = (reason: string) =>
+    const publishTurnStop = (reason: string) => {
+      if (state.claimRecovery && reason !== 'aborted_by_user') {
+        state.finalText = uiText(
+          'I could not verify the evidence needed to finish.',
+          '没能确认完成任务所需的依据。'
+        );
+      }
       stream.push({ type: 'turn_transition', turn: state.turns, reason });
+    };
 
     try {
       // Grok TaskCompletionReminder parity: ensure lifecycle events queue
@@ -385,10 +389,14 @@ export function runTurnEngine(
             }
             if (getSteeringMessages && !repair) {
               const steeringMessages = await getSteeringMessages();
-              if (steeringMessages.length > 0) state.pendingMessages.push(...steeringMessages);
+              if (steeringMessages.length > 0) {
+                state.claimRecovery = undefined;
+                state.pendingMessages.push(...steeringMessages);
+              }
             }
             if (maxTurns !== null && state.turns >= maxTurns) {
-              const needsToolFollow = !repair && lastMessageNeedsToolFollowUpLlm(currentMessages);
+              const needsToolFollow =
+                !repair && !state.claimRecovery && lastMessageNeedsToolFollowUpLlm(currentMessages);
               if (needsToolFollow && state.postLimitToolFollowUpsUsed < toolFollowupBypassCap) {
                 state.postLimitToolFollowUpsUsed += 1;
               } else {
@@ -413,6 +421,10 @@ export function runTurnEngine(
                 turns: state.turns,
               });
               publishTurnStop(budgetBreach);
+              break outerLoop;
+            }
+            if (state.claimRecovery && state.claimRecoveryTurns >= MAX_CLAIM_RECOVERY_TURNS) {
+              publishTurnStop('budget_context_claim_recovery_reached');
               break outerLoop;
             }
 
@@ -469,6 +481,7 @@ export function runTurnEngine(
                       output: maxOut,
                       force: projectionOverflowRetries > 0,
                       repairSignal,
+                      ephemeral: state.claimRecovery,
                       measure: (messages) => {
                         const context = wire(messages);
                         return estimatePromptUnitsForContextWindow({
@@ -551,6 +564,7 @@ export function runTurnEngine(
               projectionRevision !== undefined &&
               params.assertContextRevision &&
               !bufferOutput &&
+              !state.claimRecovery &&
               !state.carriedAssistantText &&
               (!intent ||
                 (!intent.needsDecision && intent.bindingSnapshot()?.disposition === 'execute'))
@@ -565,6 +579,7 @@ export function runTurnEngine(
                 abortSignal
               );
             }
+            if (state.claimRecovery) state.claimRecoveryTurns++;
             const llmResult = await executeLlmTurn({
               reasoningBudget: params.reasoningBudget,
               modelTiers: params.modelTiers,
@@ -704,7 +719,10 @@ export function runTurnEngine(
 
             if (getSteeringMessages && !params.taskIntentTurn?.repair) {
               const steeringMessages = await getSteeringMessages();
-              if (steeringMessages.length > 0) state.pendingMessages.push(...steeringMessages);
+              if (steeringMessages.length > 0) {
+                state.claimRecovery = undefined;
+                state.pendingMessages.push(...steeringMessages);
+              }
             }
 
             if (responseResult.control === 'continue') {
