@@ -36,29 +36,15 @@ const GUARDED_DELTA_CHUNK = 96;
 const MAX_COMPLETION_GATE_ATTEMPTS = 2;
 
 function pushGuardedMessageDeltas(push: (event: MiniAgentEvent) => void, text: string): void {
-  if (!text) return;
   for (let i = 0; i < text.length; i += GUARDED_DELTA_CHUNK) {
-    const delta = text.slice(i, i + GUARDED_DELTA_CHUNK);
-    if (delta) push({ type: 'message_delta', delta });
+    push({ type: 'message_delta', delta: text.slice(i, i + GUARDED_DELTA_CHUNK) });
   }
 }
 
 function replaceAssistantVisibleText(content: ContentBlock[], text: string): void {
-  const next: ContentBlock[] = [];
-  let inserted = false;
-  for (const block of content) {
-    if (block.type !== 'text') {
-      next.push(block);
-      continue;
-    }
-    if (!inserted) {
-      if (text) next.push({ ...block, text });
-      inserted = true;
-    }
-  }
-  if (!inserted && text) {
-    next.unshift({ type: 'text', text });
-  }
+  const first = content.findIndex((block) => block.type === 'text');
+  const next: ContentBlock[] = content.filter((block) => block.type !== 'text');
+  if (text) next.splice(Math.max(0, first), 0, { ...content[first], type: 'text', text });
   content.splice(0, content.length, ...next);
 }
 
@@ -178,6 +164,17 @@ export async function processLlmResponse(
     pendingToolAborts,
   } = params;
   const toolCalls = [...generatedToolCalls];
+  const outputLimited = isOutputLimitStopReason(streamStopReason);
+  const persistMessage = async (message: Message) => {
+    await appendMessage(sessionKey, message);
+    currentMessages.push(message);
+  };
+  const flushBuffered = async () => {
+    while (assistantBuffer.length) {
+      await persistMessage(assistantBuffer[0]!);
+      assistantBuffer.shift();
+    }
+  };
   const pushTurnEnd = (stopReason: StopReason | undefined = streamStopReason) => {
     push({
       type: 'turn_end',
@@ -185,6 +182,14 @@ export async function processLlmResponse(
       ...(stopReason ? { stopReason } : {}),
       totalToolCalls: state.toolExecutionMetrics.totalToolCalls,
     });
+    state.lastTurnEndMs = Date.now();
+  };
+  const retrySuperseded = (instruction: string): ProcessLlmResponseResult => {
+    state.finalText = '';
+    state.hasMoreToolCalls = true;
+    state.pendingMessages = [buildCorrectionMessage(instruction)];
+    pushTurnEnd();
+    return { control: 'continue' };
   };
 
   const toolsForAssistantTurn = resolveToolsForRun();
@@ -196,7 +201,7 @@ export async function processLlmResponse(
       : '';
   const intentResponse = await params.taskIntentTurn?.process(
     toolCalls,
-    isOutputLimitStopReason(streamStopReason),
+    outputLimited,
     abortSignal,
     runId,
     Boolean(
@@ -205,8 +210,6 @@ export async function processLlmResponse(
     )
   );
   if (intentResponse?.retry || intentResponse?.superseded) {
-    // The next request carries the current validator result in the runtime prompt.
-    // Rejected output was never published or executed, so it needs no transcript entry.
     const repair = params.taskIntentTurn?.repair;
     const exhausted = Boolean(repair?.exhausted);
     state.hasMoreToolCalls = !exhausted;
@@ -222,7 +225,10 @@ export async function processLlmResponse(
     return { control: 'continue' };
   }
 
-  if (intentResponse?.plainReply) {
+  const plainReply = intentResponse?.plainReply;
+  const truncatedToolCall = outputLimited && toolCalls.length > 0;
+  if (plainReply || truncatedToolCall) {
+    toolCalls.length = 0;
     for (let index = assistantContent.length - 1; index >= 0; index--) {
       if (assistantContent[index]?.type === 'tool_use') assistantContent.splice(index, 1);
     }
@@ -235,16 +241,6 @@ export async function processLlmResponse(
       toolsForRun: toolsForAssistantTurn,
       sessionKey,
     });
-  }
-
-  const outputLimited = isOutputLimitStopReason(streamStopReason);
-  let truncatedToolCall = false;
-  if (outputLimited && toolCalls.length > 0) {
-    truncatedToolCall = true;
-    toolCalls.length = 0;
-    for (let i = assistantContent.length - 1; i >= 0; i--) {
-      if (assistantContent[i]?.type === 'tool_use') assistantContent.splice(i, 1);
-    }
   }
 
   if (intentResponse?.answer && !turnTextParts.some((part) => part.trim())) {
@@ -321,16 +317,15 @@ export async function processLlmResponse(
     visibleAssistantText
   );
   state.hasMoreToolCalls = toolCalls.length > 0;
+  const canComplete = plainReply !== 'pending' && !state.hasMoreToolCalls && !outputLimited;
   if (!state.hasMoreToolCalls && stitchedAssistantText.trim()) {
     state.finalText = stitchedAssistantText;
   }
 
   if (
     completionGate &&
-    intentResponse?.plainReply !== 'pending' &&
+    canComplete &&
     !params.toolStartGuard?.superseded() &&
-    !outputLimited &&
-    !state.hasMoreToolCalls &&
     state.finalText.trim().length > 0 &&
     !abortSignal.aborted
   ) {
@@ -353,8 +348,7 @@ export async function processLlmResponse(
     if (!decision.ok && state.completionGateAttempts < retryLimit) {
       state.completionGateAttempts += 1;
       state.finalText = '';
-      const bufferedIndex = assistantBuffer.lastIndexOf(assistantMsg);
-      if (bufferedIndex >= 0) assistantBuffer.splice(bufferedIndex, 1);
+      if (assistantBuffer.at(-1) === assistantMsg) assistantBuffer.pop();
       state.pendingMessages = [
         buildCorrectionMessage(
           decision.correction ??
@@ -362,39 +356,20 @@ export async function processLlmResponse(
         ),
       ];
       pushTurnEnd();
-      state.lastTurnEndMs = Date.now();
       return { control: 'continue' };
     }
-    if (decision.ok) {
-      state.completionGateAttempts = 0;
-    } else {
-      state.completionGateAttempts = 0;
-      throw new Error(`Completion rejected: ${decision.reason}`);
-    }
+    state.completionGateAttempts = 0;
+    if (!decision.ok) throw new Error(`Completion rejected: ${decision.reason}`);
   }
 
-  if (
-    params.runtimeJudge?.needsSteeringBeforeCompletion() &&
-    intentResponse?.plainReply !== 'pending' &&
-    !state.hasMoreToolCalls &&
-    !outputLimited &&
-    delayedVisibleDeltas
-  ) {
-    const bufferedIndex = assistantBuffer.lastIndexOf(assistantMsg);
-    if (bufferedIndex >= 0) assistantBuffer.splice(bufferedIndex, 1);
+  if (canComplete && delayedVisibleDeltas && params.runtimeJudge?.needsSteeringBeforeCompletion()) {
+    if (assistantBuffer.at(-1) === assistantMsg) assistantBuffer.pop();
     state.finalText = '';
     pushTurnEnd();
-    state.lastTurnEndMs = Date.now();
     return { control: 'continue' };
   }
 
-  if (
-    params.runtimeJudge &&
-    intentResponse?.plainReply !== 'pending' &&
-    !state.hasMoreToolCalls &&
-    !outputLimited &&
-    state.finalText.trim()
-  ) {
+  if (canComplete && params.runtimeJudge && state.finalText.trim()) {
     const verified = params.runtimeJudge.verifiedAnswer(state.finalText);
     if (verified !== state.finalText) {
       state.finalText = verified;
@@ -406,25 +381,16 @@ export async function processLlmResponse(
 
   try {
     params.assertContextCurrent?.();
-    if (intentResponse?.plainReply) {
+    if (plainReply) {
       abortSignal.throwIfAborted();
-      if (stitchedAssistantText.trim()) {
-        params.taskIntentTurn!.settlePlainReply(intentResponse.plainReply);
-      }
+      if (stitchedAssistantText.trim()) params.taskIntentTurn!.settlePlainReply(plainReply);
     } else {
       params.taskIntentTurn?.assertCurrent(toolCalls.length === 0);
     }
   } catch (error) {
     if (!state.ports.taskGuard.isSuperseded(error)) throw error;
-    if (intentResponse?.plainReply) {
-      const bufferedIndex = assistantBuffer.lastIndexOf(assistantMsg);
-      if (bufferedIndex >= 0) assistantBuffer.splice(bufferedIndex, 1);
-    }
-    while (assistantBuffer.length > 0) {
-      const message = assistantBuffer.shift()!;
-      await appendMessage(sessionKey, message);
-      currentMessages.push(message);
-    }
+    if (plainReply && assistantBuffer.at(-1) === assistantMsg) assistantBuffer.pop();
+    await flushBuffered();
     const results: Message = {
       role: 'user',
       timestamp: Date.now(),
@@ -442,46 +408,21 @@ export async function processLlmResponse(
         ),
       ],
     };
-    if (Array.isArray(results.content) && results.content.length > 0) {
-      await appendMessage(sessionKey, results);
-      currentMessages.push(results);
-    }
-    state.finalText = '';
-    state.hasMoreToolCalls = true;
-    state.pendingMessages = [
-      buildCorrectionMessage(
-        '[Runtime] A newer user input superseded the response. Process the latest pending input before continuing.'
-      ),
-    ];
-    pushTurnEnd();
-    return { control: 'continue' };
+    if (Array.isArray(results.content) && results.content.length) await persistMessage(results);
+    return retrySuperseded(
+      '[Runtime] A newer user input superseded the response. Process the latest pending input before continuing.'
+    );
   }
   if (toolCalls.length === 0 && intentResponse?.results.length) {
-    while (assistantBuffer.length > 0) {
-      const message = assistantBuffer.shift()!;
-      await appendMessage(sessionKey, message);
-      currentMessages.push(message);
-    }
-    const results: Message = {
-      role: 'user',
-      content: intentResponse.results,
-      timestamp: Date.now(),
-    };
-    await appendMessage(sessionKey, results);
-    currentMessages.push(results);
+    await flushBuffered();
+    await persistMessage({ role: 'user', content: intentResponse.results, timestamp: Date.now() });
     try {
       params.taskIntentTurn?.assertCurrent(true);
     } catch (error) {
       if (!state.ports.taskGuard.isSuperseded(error)) throw error;
-      state.finalText = '';
-      state.hasMoreToolCalls = true;
-      state.pendingMessages = [
-        buildCorrectionMessage(
-          '[Runtime] A newer user input arrived before publication. Process it before answering.'
-        ),
-      ];
-      pushTurnEnd();
-      return { control: 'continue' };
+      return retrySuperseded(
+        '[Runtime] A newer user input arrived before publication. Process it before answering.'
+      );
     }
   }
   params.settleTextDraft?.(!outputLimited && !hasThinkingOnly);
@@ -536,7 +477,6 @@ export async function processLlmResponse(
       // O13: the retry must change the request, not just repeat it with a nudge.
       state.reasoningOverrideNextTurn = postLlmAction.reasoningOverride;
       pushTurnEnd();
-      state.lastTurnEndMs = Date.now();
       return { control: 'continue' };
 
     case 'thinking_only_complete':
@@ -569,7 +509,6 @@ export async function processLlmResponse(
         attempt: state.outputContinuationCount,
         maxAttempts: maxOutputContinuations,
       });
-      state.lastTurnEndMs = Date.now();
       return { control: 'continue' };
     }
 
@@ -577,10 +516,7 @@ export async function processLlmResponse(
       state.outputLimitHalted = true;
       state.carriedAssistantText = '';
       if (stitchedAssistantText.trim()) state.finalText = stitchedAssistantText;
-      // turn_end records max_tokens on the assistant message. The following
-      // transition is what makes the run a non-success (output_limit); it
-      // must stay after turn_end or the adapter would keep max_tokens and
-      // headless output would report success.
+      // Keep the output_limit transition after turn_end so it wins in the adapter.
       pushTurnEnd('length');
       push({
         type: 'output_continuation',
@@ -589,17 +525,12 @@ export async function processLlmResponse(
         exhausted: true,
       });
       push({ type: 'turn_transition', turn: state.turns, reason: 'output_limit' });
-      state.lastTurnEndMs = Date.now();
       state.pendingMessages = [];
       return { control: 'break' };
     }
 
     case 'empty_retry':
-      // Empty response is a "didn't answer" failure. Inject a correction that
-      // asks for an actual answer — not a steering message. Steering guidance
-      // like "be concise" is meaningless when there is nothing to be concise
-      // about, and prioritizing it over the correction would risk another
-      // empty turn.
+      // Ask for an answer without using the prioritized steering channel.
       state.emptyResponseRetryAttempts += 1;
       state.pendingMessages = [
         buildCorrectionMessage(
@@ -607,7 +538,6 @@ export async function processLlmResponse(
         ),
       ];
       pushTurnEnd();
-      state.lastTurnEndMs = Date.now();
       return { control: 'continue' };
 
     case 'empty_complete':
@@ -615,13 +545,7 @@ export async function processLlmResponse(
 
     case 'complete':
       state.carriedAssistantText = '';
-      // The model emitted end_turn with a visible answer and no tool calls.
-      // That is the canonical "task complete" signal — the loop must stop
-      // here. Injecting guidance at this point forces a second LLM turn whose
-      // only content is the model acknowledging it ("Understood, I'll be
-      // concise"), which wastes a round-trip on every single-turn answer.
       pushTurnEnd();
-      state.lastTurnEndMs = Date.now();
       state.pendingMessages = [];
       if (intentResponse?.hold || intentResponse?.plainReply === 'pending') {
         state.taskIntentHalted = true;
@@ -635,12 +559,7 @@ export async function processLlmResponse(
       break;
   }
 
-  while (assistantBuffer.length > 0) {
-    const msg = assistantBuffer[0]!;
-    await appendMessage(sessionKey, msg);
-    currentMessages.push(msg);
-    assistantBuffer.shift();
-  }
+  await flushBuffered();
   const intentGuard = params.taskIntentTurn?.executionGuard();
   let supersededPreparation: unknown;
   const assertExecutionCurrent = () => {
@@ -720,7 +639,6 @@ export async function processLlmResponse(
   });
 
   pushTurnEnd();
-  state.lastTurnEndMs = Date.now();
   state.pendingMessages = toolExecution.pendingMessages;
 
   if (state.taskAcceptanceCommitted || state.suspendedTool || state.taskWaitTimeout) {
