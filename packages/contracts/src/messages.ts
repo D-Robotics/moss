@@ -57,6 +57,9 @@ export interface ContentBlock {
 
   outcome?: ToolResultOutcome;
 
+  /** A runner's result, independent of log text or presentation. */
+  verification?: 'passed' | 'failed' | 'blocked';
+
   durationMs?: number;
 
   aborted?: { by: 'user' | 'timeout' };

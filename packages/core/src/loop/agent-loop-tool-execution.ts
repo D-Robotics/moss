@@ -284,6 +284,7 @@ function recordToolOutcome(
       })
     );
   }
+  const verification = outcome.kind === 'completed' ? outcome.verification : undefined;
   const durationMs = outcome.kind === 'completed' ? outcome.durationMs : 0;
   let structuredContent = rawStructuredContent;
   let structuredContentTruncated: number | undefined;
@@ -398,6 +399,7 @@ function recordToolOutcome(
     isError,
     args: call.input,
     outcome: toolOutcome,
+    ...(verification ? { verification } : {}),
     durationMs,
     content: truncatedResult,
     ...(outcome.kind === 'completed' && outcome.aborted ? { aborted: outcome.aborted } : {}),
@@ -412,6 +414,7 @@ function recordToolOutcome(
     content: truncatedResult,
     is_error: isError,
     outcome: toolOutcome,
+    ...(verification ? { verification } : {}),
     durationMs,
     ...(outcome.kind === 'completed' && outcome.aborted ? { aborted: outcome.aborted } : {}),
     ...(structuredContent ? { structuredContent } : {}),

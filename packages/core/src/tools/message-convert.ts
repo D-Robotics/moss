@@ -214,6 +214,7 @@ export type ExecuteToolCallOutcome =
       isError: boolean;
       durationMs: number;
       outcome?: ToolResultOutcome;
+      verification?: ToolResult['verification'];
       aborted?: { by: 'user' | 'timeout' };
       structuredContent?: ToolContentBlock[];
       error?: ToolResult['error'];

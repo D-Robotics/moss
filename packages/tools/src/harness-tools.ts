@@ -64,7 +64,11 @@ export const runTestsTool: Tool = {
   },
   async executeStructured(input, ctx) {
     const { text, status } = await runTests(input, ctx);
-    return { content: [{ type: 'text', text }], isError: status !== 'passed' };
+    return {
+      content: [{ type: 'text', text }],
+      isError: status !== 'passed',
+      verification: status,
+    };
   },
 };
 

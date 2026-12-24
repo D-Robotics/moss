@@ -82,6 +82,146 @@ function check(name, fn) {
   }
 }
 
+const { resolveRunOutcome } = await import(
+  pathToFileURL(path.join(root, 'dist/cli/run-outcome.js')).href
+);
+function receipt(name, command, outcome = 'ok') {
+  const entry = call(name, { command });
+  Object.assign(entry.result.content[0], { outcome, is_error: outcome === 'error' });
+  return entry;
+}
+const testRun = (status = 'ok', command = 'node test.js') => receipt('run_tests', command, status);
+function assess(...steps) {
+  const tracker = completionModule.createRunCompletionTracker();
+  for (const { use, result } of steps) {
+    const { id, name, input } = use.content[0];
+    const block = result.content[0];
+    const ref = { toolName: name, toolCallId: id };
+    completionModule.noteRunCompletionEvent(tracker, { ...ref, type: 'tool_start', input });
+    completionModule.noteRunCompletionEvent(tracker, {
+      ...ref,
+      type: 'tool_end',
+      result: block.content,
+      isError: !!block.is_error,
+      outcome: block.outcome,
+      verification: block.verification,
+    });
+  }
+  return {
+    gate: evaluateVerificationCompletionGate({
+      response: 'Report written.',
+      messages: messages(...steps),
+    }),
+    finish: (props = {}) => resolveRunOutcome({ tracker, finalText: 'Report written.', ...props }),
+    tracker,
+  };
+}
+check('one real verification after the edit needs no second model answer', () => {
+  for (const entry of [testRun(), exec('node test.js'), exec('cd src && node ./foo.test.mjs')]) {
+    const r = assess(writeFile(), entry);
+    assert.equal(r.gate.ok, true);
+    assert.equal(r.finish().exitCode, 0);
+  }
+});
+check('missing, blocked and replayed results cannot verify an edit', () => {
+  for (const status of ['blocked', 'suppressed', 'denied', 'replayed']) {
+    assert.equal(assess(writeFile(), receipt('exec', 'npm test', status)).gate.ok, false);
+  }
+  assert.equal(
+    evaluateVerificationCompletionGate({
+      response: 'Done.',
+      messages: [...messages(writeFile()), exec('npm test').use],
+    }).ok,
+    false
+  );
+});
+check('failed tests survive a report, readback, and unrelated checks', () => {
+  for (const entry of [testRun('error'), receipt('exec', 'node test.js', 'error')]) {
+    const r = assess(entry, writeFile(), readFile(), testRun('ok', 'node other.test.js'));
+    assert.equal(r.gate.ok, false);
+    assert.equal(r.finish().status, 'verify_failed');
+    assert.equal(r.finish().exitCode, 9);
+    assert.equal(assess(writeFile(), readFile(), entry).finish().exitCode, 9);
+    assert.equal(assess(writeFile(), entry, testRun('replayed')).finish().exitCode, 9);
+    completionModule.noteGoalVerifyResult(r.tracker, {
+      command: 'custom-accept',
+      passed: true,
+      exitCode: 0,
+    });
+    assert.equal(r.finish().exitCode, 0);
+  }
+});
+check('a real repair clears failure across run_tests and exec, not before the last edit', () => {
+  const fixed = assess(testRun('error'), writeFile(), exec('node test.js'));
+  assert.equal(fixed.gate.ok, true);
+  assert.equal(fixed.finish().exitCode, 0);
+  const stale = assess(testRun(), writeFile());
+  assert.equal(stale.gate.ok, false);
+  assert.equal(stale.finish({ finalText: 'All tests passed.' }).exitCode, 9);
+  assert.equal(assess(testRun('error')).finish().exitCode, 0, 'read-only diagnosis');
+  assert.equal(assess(writeFile(), readFile()).finish().exitCode, 0, 'ordinary document');
+});
+check('printing a command, starting a background job or masking a failure is not a pass', () => {
+  for (const step of [
+    exec('echo "npm test"'),
+    exec('node test.js || true'),
+    receipt('exec_background', 'npm test'),
+  ]) {
+    const r = assess(writeFile(), step);
+    assert.equal(r.gate.ok, false);
+    assert.equal(r.finish({ finalText: 'All tests passed.' }).exitCode, 9);
+  }
+});
+const freshGate = createVerificationCompletionGate();
+const nextSession = await freshGate({
+  sessionKey: 'same',
+  runId: 'next',
+  turn: 1,
+  totalToolCalls: 0,
+  toolCallsByName: {},
+  response: 'OK',
+  messages: messages(writeFile(), testRun('error')),
+});
+check('a previous run does not cause a new verification retry', () =>
+  assert.equal(nextSession.ok, true)
+);
+
+check('shell writes expire checks, foreground chains need a real exit', () => {
+  const r = assess(writeFile(), testRun(), exec('sed -i s/old/new/ a.ts'));
+  assert.equal(r.gate.ok, false);
+  assert.equal(r.finish({ finalText: 'All tests passed.' }).exitCode, 9);
+  const valid = assess(writeFile(), exec('npm test && npm run lint'));
+  assert.equal(valid.finish({ finalText: 'All tests passed.' }).exitCode, 0);
+  for (const command of ['tsc', 'npm run build']) {
+    const red = assess(writeFile(), receipt('exec', command, 'error'), readFile());
+    assert.equal(red.finish().exitCode, 9);
+    assert.equal(red.gate.ok, false);
+  }
+});
+check(
+  'equivalent test paths clear a failure, a launch failure can be retried on a real file',
+  () => {
+    const fixed = assess(testRun('error', 'node ./test.js'), writeFile(), testRun());
+    assert.equal(fixed.finish().exitCode, 0);
+    const py = call('run_tests', { file: 'test.py' });
+    Object.assign(py.result.content[0], { is_error: true, verification: 'failed' });
+    assert.equal(assess(py, writeFile(), exec('pytest test.py')).finish().exitCode, 0);
+    const missing = call('run_tests', { file: 'missing.js' });
+    Object.assign(missing.result.content[0], { is_error: true, verification: 'blocked' });
+    assert.equal(assess(writeFile(), missing).finish().exitCode, 9);
+    assert.equal(assess(writeFile(), missing, testRun()).finish().exitCode, 0);
+  }
+);
+check(
+  'a failed unrelated command chain is not a verification, a failed test chain can recover',
+  () => {
+    const test = 'npm test && npm run lint';
+    const error = (cmd) => receipt('exec', cmd, 'error');
+    assert.equal(assess(error('cd missing && ls'), writeFile(), testRun()).finish().exitCode, 0);
+    assert.equal(assess(writeFile(), error(test)).finish().exitCode, 9);
+    assert.equal(assess(error(test), writeFile(), exec(test)).finish().exitCode, 0);
+  }
+);
 check('edit with no check afterwards is held', () => {
   const decision = evaluateVerificationCompletionGate({
     response: 'Done — the file was written successfully.',
@@ -414,7 +554,9 @@ console.log('[verification-gate] no-change directive ok');
 
 // B356: a plain `node test.js` exec run is a real test run for the gate.
 {
-  const { checksForCommand } = completionModule;
+  const { checksForCommand } = await import(
+    pathToFileURL(path.join(root, 'packages/core/dist/loop-hooks/verification-evidence.js')).href
+  );
   assert.ok(checksForCommand('cd /tmp/ws && node test.js').includes('test'));
   assert.ok(checksForCommand('node --test').includes('test'));
   assert.ok(checksForCommand('npm test').includes('test'));

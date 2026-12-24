@@ -1,6 +1,6 @@
 import type { MossAsyncTaskRegistry } from '@rdk-moss/contracts';
 import type { ToolContentBlock, ToolResultOutcome } from '@rdk-moss/contracts/messages.js';
-import type { Message } from '@rdk-moss/contracts/messages.js';
+import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import type { TaskObservationPolicy, ToolWaitProgress } from './task-observation.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from '../task/acceptance-command.js';
 import type { CommandExecutionAdapter } from '@rdk-moss/contracts/execution.js';
@@ -413,6 +413,7 @@ export interface ToolResult {
   isError?: boolean;
 
   outcome?: ToolResultOutcome;
+  verification?: ContentBlock['verification'];
 
   durationMs?: number;
 
@@ -431,6 +432,7 @@ export interface ToolResult {
 }
 
 export interface StructuredToolResult {
+  verification?: ToolResult['verification'];
   content: ToolContentBlock[];
   isError?: boolean;
 }

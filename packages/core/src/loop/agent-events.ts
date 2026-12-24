@@ -44,6 +44,7 @@ type MiniAgentEventPayload =
       content?: string;
       args?: unknown;
       outcome?: ToolResultOutcome;
+      verification?: ToolResult['verification'];
       durationMs?: number;
       aborted?: { by: 'user' | 'timeout' };
       structuredContent?: ToolContentBlock[];

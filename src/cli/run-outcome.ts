@@ -15,6 +15,7 @@
  *   VERIFY_CMD hard failure (exit ExitCode.INCOMPLETE=9 so scripts can tell
  *   it from success; last line still「未验证」/ Unverified — not Completed / verify_failed)
  */
+import type { VerificationCheck } from '@rdk-moss/core/loop-hooks/verification-evidence.js';
 import { ExitCode } from './exit-codes.js';
 import {
   createRunCompletionTracker,
@@ -25,7 +26,6 @@ import {
   requestExpectsFileChanges,
   type RunCompletionTracker,
   type SafetyBlock,
-  type VerificationCheck,
 } from './run-completion.js';
 import {
   protectedPathModReason,
@@ -104,6 +104,7 @@ export interface ResolveRunOutcomeInput {
 }
 
 const CHECK_LABEL: Record<VerificationCheck, string> = {
+  build: 'build',
   check: 'npm run check',
   format: 'format:check',
   lint: 'lint',
@@ -340,9 +341,15 @@ export function resolveRunOutcome(input: ResolveRunOutcomeInput): RunOutcome {
     reasonsZh.push('没有改动任何文件');
   }
 
+  if (!status && tracker.wroteFiles && tracker.verification.failed) {
+    status = 'verify_failed';
+    reasonsEn.push('a verification failed and has not passed since');
+    reasonsZh.push('有验证失败，尚未复测通过');
+  }
+
   if (unverifiedClaims.length > 0 && status !== 'verify_failed') {
     const labels = unverifiedClaims.map((c) => CHECK_LABEL[c]).join(', ');
-    const failedRun = unverifiedClaims.some((c) => tracker.checks.get(c));
+    const failedRun = unverifiedClaims.some((c) => tracker.verification.checks.has(c));
     // Soft: no VERIFY_CMD hard failure — show「未验证」; exit is non-0 (O109).
     if (!status) status = 'unverified';
     reasonsEn.push(

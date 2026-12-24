@@ -616,6 +616,7 @@ async function executeOneToolCallInner(
     let reachedExecute = false;
     let aborted: { by: 'user' | 'timeout' } | undefined;
     let structuredBlocks: ToolContentBlock[] | undefined;
+    let verification: import('./tool-types.js').ToolResult['verification'];
     let toolError: MossError | undefined;
     let waitTimeout: ToolWaitTimeout | undefined;
     let observationStarted = false;
@@ -650,6 +651,7 @@ async function executeOneToolCallInner(
       let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
       let heartbeatHandle: ReturnType<typeof setInterval> | null = null;
       let attemptErrFlag = false;
+      verification = undefined;
       let attemptText = '';
       let attemptTimeout = false;
       let attemptError: MossError | undefined;
@@ -825,6 +827,7 @@ async function executeOneToolCallInner(
                 rpcSignal
               );
               structuredBlocks = structured.content;
+              verification = structured.verification;
               return {
                 text: textFromStructuredContent(structured.content),
                 isError: structured.isError || structuralError,
@@ -1080,6 +1083,7 @@ async function executeOneToolCallInner(
         ? { outcome: 'blocked' as const }
         : {}),
       ...(aborted ? { aborted } : {}),
+      ...(verification && !aborted ? { verification } : {}),
       ...(!postHookModified && text === textBeforePostHooks && !aborted && structuredBlocks
         ? { structuredContent: structuredBlocks }
         : {}),

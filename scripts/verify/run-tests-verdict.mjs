@@ -156,11 +156,11 @@ ok('no-runner and not-started guards are unchanged');
     const receipts = [];
     const runner = createAgentTurnRunner(agent, 'probe', {
       onEvent(event) {
-        if (event.type === 'tool_end') receipts.push(event.isError);
+        if (event.type === 'tool_end') receipts.push([event.isError, event.verification]);
       },
     });
     await runner('run tests', 'executing', { taskId });
-    assert.deepEqual(receipts, [false]);
+    assert.deepEqual(receipts, [[false, 'passed']]);
   } finally {
     await agent.close();
   }
@@ -185,6 +185,8 @@ ok('no-runner and not-started guards are unchanged');
     assert.equal(errors, expected ? 0 : 1, JSON.stringify(input));
     return text;
   };
+  await checkReceipt({ command: 'echo "npm test"' }, false);
+  await checkReceipt({ command: 'node forged-green.mjs || true' }, false);
   await checkReceipt({ command: 'node forged-green.mjs' }, false);
   await checkReceipt({ command: 'node forged-red.mjs' }, true);
   await checkReceipt({ file: 'skipped.mjs' }, false);

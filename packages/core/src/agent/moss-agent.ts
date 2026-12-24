@@ -2899,6 +2899,7 @@ ${result.stderr ?? ''}`.trim();
           content: resultContent,
           isError: miniEvent.isError,
           ...(miniEvent.outcome ? { outcome: miniEvent.outcome } : {}),
+          ...(miniEvent.verification ? { verification: miniEvent.verification } : {}),
           ...(miniEvent.durationMs !== undefined ? { durationMs: miniEvent.durationMs } : {}),
           ...(miniEvent.aborted ? { aborted: miniEvent.aborted } : {}),
           ...(miniEvent.structuredContent && { structuredContent: miniEvent.structuredContent }),

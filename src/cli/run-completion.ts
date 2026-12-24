@@ -1,25 +1,11 @@
-/**
- * O98: no false success at the end of a headless run.
- *
- * O14 run2 ended with "All checks are green" although `format:check` never
- * ran and `npm run check` was red; kimi-k3 r2 changed zero files and still
- * exited 0. This module is the single place that decides whether a run is
- * really finished:
- *
- *  - {@link createRunCompletionTracker} / {@link noteRunCompletionEvent}
- *    record which verification commands actually ran (and whether they passed)
- *    and whether any file was written, from the agent event stream.
- *  - {@link findUnverifiedCheckClaims} lists success claims in the final
- *    answer that no run in this session backs up.
- *  - {@link assessRunCompletion} turns that into a verdict with a reason, the
- *    step it got stuck on, and the exit code.
- *  - {@link formatIncompleteLine} renders the mandatory last line
- *    (`未完成：…`[+`；卡在：…` when known] / `Incomplete: …`[+`; stuck at: …`]).
- *
- * O99 (progress) must import the stable bilingual outcome from
- * {@link ./run-outcome.js} (`resolveRunOutcome` / `formatOutcomeLine`) rather
- * than calling these helpers directly.
- */
+/** Per-run event history. Final status and exit codes live in run-outcome. */
+import {
+  VerificationEvidence,
+  checksForCommand,
+  executed,
+  isMutation,
+  type VerificationCheck,
+} from '@rdk-moss/core/loop-hooks/verification-evidence.js';
 import type { MossAgentEvent } from '@rdk-moss/core';
 import { listBackgroundProcessSnapshots } from '@rdk-moss/core/tools/background-process-registry.js';
 import {
@@ -28,19 +14,11 @@ import {
   isSurgicalEditTool,
 } from '@rdk-moss/core/tools/tool-classes.js';
 import { parseProtectedPathModMarker } from '@rdk-moss/foundation/safety/protected-path-snapshot.js';
-import { ExitCode } from './exit-codes.js';
 import path from 'node:path';
 import { canonicalPath } from '@rdk-moss/foundation/safety/shell-write-detect.js';
 import { rawMutationPaths } from '@rdk-moss/core/tools/tool-loop-guard.js';
 import type { AcceptanceFailureKind } from '@rdk-moss/core/task/acceptance-command.js';
 import { stripNegatedActionClauses } from '@rdk-moss/foundation/utils/request-intent.js';
-
-export type VerificationCheck = 'format' | 'lint' | 'typecheck' | 'test' | 'check';
-
-export interface CheckRun {
-  command: string;
-  passed: boolean;
-}
 
 export interface GoalVerifyResult {
   command: string;
@@ -52,8 +30,7 @@ export interface GoalVerifyResult {
 }
 
 export interface RunCompletionTracker {
-  /** Latest run of each check kind in this run (later runs overwrite earlier ones). */
-  checks: Map<VerificationCheck, CheckRun>;
+  verification: VerificationEvidence;
   /** True once a file-writing tool (or a write-like exec) succeeded. */
   wroteFiles: boolean;
   /** Last failed tool step, e.g. `exec: npm run check`. */
@@ -135,69 +112,12 @@ export interface SafetyBlock {
   pathKey?: string;
 }
 
-export type RunCompletionStatus = 'complete' | 'incomplete';
-
-export interface RunCompletionVerdict {
-  status: RunCompletionStatus;
-  /** Human reasons (already localized); empty when complete. */
-  reasons: string[];
-  /** Where the run got stuck, when known. */
-  stuckAt?: string;
-  /** Claims in the final answer that were not backed by a real passing run. */
-  unverifiedClaims: VerificationCheck[];
-  /** 0 when complete, otherwise non-zero (existing error code or {@link ExitCode.INCOMPLETE}). */
-  exitCode: number;
-}
-
-export interface AssessRunCompletionInput {
-  tracker: RunCompletionTracker;
-  /** Final assistant answer. */
-  finalText: string;
-  /** Original user request; used to decide whether file changes were expected. */
-  request?: string;
-  /** The run already ended in error (max turns, budget, provider error …). */
-  runError?: string;
-  /** Exit code already chosen for that error. */
-  errorExitCode?: number;
-  zh?: boolean;
-}
-
 function writesLocalFiles(toolName: string): boolean {
   // delete_file is a host-only legacy name with no built-in declaration.
   return toolName === 'delete_file' || isFileMutationTool(toolName);
 }
-const WRITE_LIKE_EXEC =
-  /(?:\bnode\s+-e\b|\bsed\s+-i|\bperl\s+-[a-z]*i|>>?\s*[^\s&|]|\btee\b|\bgit\s+(?:apply|am|checkout|restore|mv|rm)\b|\bpatch\b|\b(?:mv|cp|rm|touch|mkdir)\s|\bprettier\b[^|;&]*--write|\beslint\b[^|;&]*--fix|\bnpm\s+run\s+(?:format|lint:fix)\b(?!:check))/;
-
-/** Map a shell command to the verification checks it really runs. */
-export function checksForCommand(command: string): VerificationCheck[] {
-  const out = new Set<VerificationCheck>();
-  if (/\bnpm\s+run\s+(?:check|verify)\b(?![:\w-])/.test(command)) {
-    out.add('check');
-    out.add('format');
-    out.add('lint');
-    out.add('typecheck');
-  }
-  if (/\bnpm\s+run\s+verify\b/.test(command)) out.add('test');
-  if (/\bnpm\s+run\s+format:check\b|\bprettier\b[^|;&]*--check\b/.test(command)) out.add('format');
-  if (/\bnpm\s+run\s+lint\b(?!:fix)|\beslint\b(?![^|;&]*--fix)/.test(command)) out.add('lint');
-  if (/\bnpm\s+run\s+typecheck\b|\btsc\b[^|;&]*--noEmit\b/.test(command)) out.add('typecheck');
-  if (
-    /\b(?:npm\s+(?:run\s+)?test(?::\w+)?|npm\s+t|yarn\s+test|pnpm\s+test|node\s+--test|pytest|vitest|jest|mocha|go\s+test|cargo\s+test|make\s+test)\b/.test(
-      command
-    ) ||
-    /\bnode\s+\S*\.spec\.[cm]?js\b/.test(command) ||
-    // B356: small projects (and bench fixtures) run `node test.js` — a plain
-    // test file, not `--test`. It is still a real test run for the gate.
-    /\bnode\s+[^|;&\s]*test[^|;&\s]*\.[cm]?js\b/.test(command)
-  ) {
-    out.add('test');
-  }
-  return [...out];
-}
-
 export function createRunCompletionTracker(): RunCompletionTracker {
-  return { checks: new Map(), wroteFiles: false, pending: new Map() };
+  return { verification: new VerificationEvidence(), wroteFiles: false, pending: new Map() };
 }
 
 function describeStep(toolName: string, input: Record<string, unknown>): string {
@@ -389,7 +309,11 @@ export function noteRunCompletionEvent(tracker: RunCompletionTracker, event: Mos
   tracker.pending.delete(event.toolCallId);
   const input = started?.input ?? {};
   const toolName = started?.toolName ?? event.toolName;
-  const failed = event.isError || (isExecLikeTool(toolName) && execFailed(event.result));
+  const failed =
+    event.isError ||
+    !!event.aborted ||
+    event.outcome === 'error' ||
+    (!event.outcome && isExecLikeTool(toolName) && execFailed(event.result));
   // O121: every safety / approval refusal goes into the block record.
   const block = classifySafetyBlock(toolName, input, event.result, event.outcome);
   if (block?.kind === 'loop-guard') {
@@ -423,15 +347,15 @@ export function noteRunCompletionEvent(tracker: RunCompletionTracker, event: Mos
     }
   }
 
-  if (writesLocalFiles(toolName) && !failed) tracker.wroteFiles = true;
-  if (toolName === 'run_tests')
-    tracker.checks.set('test', { command: 'run_tests', passed: !failed });
-  if (isExecLikeTool(toolName) && typeof input.command === 'string') {
-    const command = input.command;
-    if (!failed && WRITE_LIKE_EXEC.test(command)) tracker.wroteFiles = true;
-    for (const check of checksForCommand(command)) {
-      tracker.checks.set(check, { command, passed: !failed });
-    }
+  if (started && executed(event.outcome) && !block) {
+    const call = {
+      name: toolName,
+      input,
+      isError: failed,
+      ...(event.verification ? { verification: event.verification } : {}),
+    };
+    tracker.verification.observe(call);
+    if (!failed && isMutation(call)) tracker.wroteFiles = true;
   }
 
   // O152 F9b: structured L3 result from the tool (never truncated). The text
@@ -520,14 +444,9 @@ export function noteGoalVerifyResult(
   const step = `VERIFY_CMD: ${result.command.replace(/\s+/g, ' ').trim().slice(0, 120)}`;
   tracker.lastStep = step;
   if (!result.passed) tracker.lastFailedStep = step;
-  for (const check of checksForCommand(result.command)) {
-    tracker.checks.set(check, { command: result.command, passed: result.passed });
-  }
-  // A bare `npm run check`-style verify still covers the umbrella "check" claim
-  // even when checksForCommand finds nothing (e.g. custom scripts).
-  if (!checksForCommand(result.command).length) {
-    tracker.checks.set('check', { command: result.command, passed: result.passed });
-  }
+  const kinds = checksForCommand(result.command);
+  if (!kinds.length) kinds.push('check');
+  for (const check of kinds) tracker.verification.checks.set(check, result.passed);
 }
 
 const CLAIM_PATTERNS: Array<{ re: RegExp; requires: VerificationCheck[] }> = [
@@ -575,21 +494,12 @@ export function findUnverifiedCheckClaims(
       // Questions / explanations / conditionals are not claims that checks passed.
       if (CLAIM_NON_ASSERTIVE.test(sentence)) continue;
       for (const check of requires) {
-        const run = tracker.checks.get(check);
-        if (!run || !run.passed) missing.add(check);
+        if (!tracker.verification.checks.get(check)) missing.add(check);
       }
     }
   }
   return [...missing];
 }
-
-const CHECK_LABEL: Record<VerificationCheck, string> = {
-  check: 'npm run check',
-  format: 'format:check',
-  lint: 'lint',
-  typecheck: 'typecheck',
-  test: 'test',
-};
 
 const EXPECTS_CHANGES =
   /(?:修复|修好|修一下|修掉|改好|修改|实现|改成|改为|改掉|新增|添加|增加|补上|补一|重构|删掉|删除|\bfix(?:es)?\b|\bimplement\b|\brefactor\b|\bchange\b|\bupdate\b|\bedit\b|\bwrite\s+(?:a\s+)?(?:test|file|function)|\badd\s+(?:a\s+|an\s+)?(?:test|option|flag|function|file|check|support))/i;
@@ -623,63 +533,4 @@ export function requestExpectsFileChanges(request: string): boolean {
   // A negated directive such as “不要修改文件” is not a request to edit.
   const scrubbed = stripNegatedActionClauses(text.replace(SOFT_ZH_CHANGE_NON_IMPERATIVE, ' '));
   return EXPECTS_CHANGES.test(scrubbed);
-}
-
-/** Decide whether the run is complete; never upgrades an error run to success. */
-export function assessRunCompletion(input: AssessRunCompletionInput): RunCompletionVerdict {
-  const zh = input.zh ?? false;
-  const { tracker } = input;
-  const reasons: string[] = [];
-  const unverifiedClaims = findUnverifiedCheckClaims(input.finalText, tracker);
-
-  if (input.runError) reasons.push(input.runError);
-  if (unverifiedClaims.length > 0) {
-    const labels = unverifiedClaims.map((c) => CHECK_LABEL[c]).join(', ');
-    const failedRun = unverifiedClaims.some((c) => tracker.checks.get(c));
-    reasons.push(
-      zh
-        ? `收尾声称检查已通过，但本次运行${failedRun ? '中这些检查未通过或' : ''}未实际跑过：${labels}`
-        : `final answer claims checks passed, but this run did not actually pass: ${labels}`
-    );
-  }
-  if (input.request && requestExpectsFileChanges(input.request) && !tracker.wroteFiles) {
-    reasons.push(zh ? '没有改动任何文件' : 'no files were modified');
-  }
-
-  if (reasons.length === 0) {
-    return { status: 'complete', reasons, unverifiedClaims, exitCode: ExitCode.SUCCESS };
-  }
-  const stuckAt =
-    tracker.lastFailedStep ??
-    (unverifiedClaims.length > 0
-      ? zh
-        ? `验证（未运行 ${unverifiedClaims.map((c) => CHECK_LABEL[c]).join(', ')}）`
-        : `verification (did not run ${unverifiedClaims.map((c) => CHECK_LABEL[c]).join(', ')})`
-      : tracker.lastStep);
-  const exitCode =
-    input.errorExitCode && input.errorExitCode !== 0 ? input.errorExitCode : ExitCode.INCOMPLETE;
-  return {
-    status: 'incomplete',
-    reasons,
-    ...(stuckAt ? { stuckAt } : {}),
-    unverifiedClaims,
-    exitCode,
-  };
-}
-
-/** The mandatory last line for an incomplete run; '' when complete. */
-export function formatIncompleteLine(
-  verdict: RunCompletionVerdict,
-  opts: { zh?: boolean } = {}
-): string {
-  if (verdict.status === 'complete') return '';
-  const reason = verdict.reasons
-    .join(opts.zh ? '；' : '; ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  // O111: omit 「卡在：…」 when stuckAt is not set — no placeholder.
-  const stuck = verdict.stuckAt?.replace(/\s+/g, ' ').trim() || undefined;
-  const base = opts.zh ? `未完成：${reason}` : `Incomplete: ${reason}`;
-  if (!stuck) return base;
-  return opts.zh ? `${base}；卡在：${stuck}` : `${base}; stuck at: ${stuck}`;
 }

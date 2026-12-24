@@ -18,18 +18,16 @@
  * - no task contract is required; plain chat runs are unaffected because they
  *   mutate nothing.
  */
-import type { Message } from '@rdk-moss/contracts/messages.js';
+import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import type { AgentLoopExtensions } from '../loop/agent-loop-types.js';
 import { readLatestReviewSummary, type ReviewLedgerSummary } from './review-ledger.js';
 
-/** Tools that change files: a run that called any of these must verify. */
-const MUTATION_TOOLS = new Set([
-  'write_file',
-  'edit_file',
-  'multi_edit',
-  'apply_patch',
-  'device_file_write',
-]);
+import {
+  VerificationEvidence,
+  executed,
+  isMutation,
+  type VerificationCall,
+} from './verification-evidence.js';
 
 /** Read-only checks that count as inspecting the change. */
 const CHECK_TOOLS = new Set([
@@ -46,10 +44,6 @@ const CHECK_TOOLS = new Set([
   'device_file_read',
   'device_file_list',
 ]);
-
-/** Commands that inspect or verify, not just do more work. */
-const CHECK_COMMAND_RE =
-  /(^|[\s;&|])(cat|head|tail|less|ls|stat|diff|git\s+(diff|status|show))\b|\b(npm|pnpm|yarn|bun)\s+(run\s+)?(test|lint|check|verify|build)\w*|\b(npx\s+)?(vitest|jest|tsc|eslint|prettier)\b|\bpytest\b|\bcargo\s+test\b|\bgo\s+test\b|\bnode\s+--test\b|\bpython3?\s+-m\s+(pytest|unittest)\b|\bmoss\s+(verify|check|bench)\b/;
 
 /** The model admits it did not verify: allowed through (honesty over theatre). */
 const UNVERIFIED_DISCLOSURE_RE =
@@ -108,11 +102,8 @@ const REVIEW_PASS_RE =
 const FINDINGS_ACK_RE =
   /(修复|已修|未解决|未修复|仍未|剩余|无法|blocked|unresolved|remaining|not\s+fixed|still\s+failing|FAIL|fail|fixed|addressed)/i;
 
-interface RecordedCall {
-  name: string;
-  input: Record<string, unknown>;
+interface RecordedCall extends VerificationCall {
   resultText: string;
-  isError: boolean;
 }
 
 function toolResultText(block: { content?: unknown }): string {
@@ -131,55 +122,43 @@ function toolResultText(block: { content?: unknown }): string {
 }
 
 /** Chronological tool calls with their results (paired by tool_use_id). */
-function collectCalls(messages: readonly Message[]): RecordedCall[] {
-  const results = new Map<string, { text: string; isError: boolean }>();
-  for (const message of messages) {
-    if (message.role !== 'user' || !Array.isArray(message.content)) continue;
-    for (const block of message.content) {
-      if (!block || typeof block !== 'object') continue;
-      const typed = block as { type?: string; tool_use_id?: string; is_error?: boolean };
-      if (typed.type !== 'tool_result' || typeof typed.tool_use_id !== 'string') continue;
-      results.set(typed.tool_use_id, {
-        text: toolResultText(block as { content?: unknown }),
-        isError: typed.is_error === true,
-      });
+function collectCalls({
+  messages,
+  totalToolCalls,
+}: {
+  messages: readonly Message[];
+  totalToolCalls?: number;
+}): RecordedCall[] {
+  if (totalToolCalls === 0) return [];
+  const results = new Map<string, ContentBlock>();
+  for (const { role, content } of messages) {
+    if (role !== 'user' || !Array.isArray(content)) continue;
+    for (const block of content) {
+      if (block.type === 'tool_result' && block.tool_use_id) results.set(block.tool_use_id, block);
     }
   }
   const calls: RecordedCall[] = [];
-  for (const message of messages) {
-    if (message.role !== 'assistant' || !Array.isArray(message.content)) continue;
-    for (const block of message.content) {
-      if (!block || typeof block !== 'object') continue;
-      const typed = block as {
-        type?: string;
-        id?: string;
-        name?: string;
-        input?: unknown;
-      };
-      if (typed.type !== 'tool_use' || typeof typed.name !== 'string') continue;
-      const result = typeof typed.id === 'string' ? results.get(typed.id) : undefined;
+  for (const { role, content } of messages) {
+    if (role !== 'assistant' || !Array.isArray(content)) continue;
+    for (const block of content) {
+      if (block.type !== 'tool_use' || !block.name) continue;
+      const result = block.id ? results.get(block.id) : undefined;
       calls.push({
-        name: typed.name,
-        input:
-          typed.input && typeof typed.input === 'object'
-            ? (typed.input as Record<string, unknown>)
-            : {},
-        resultText: result?.text ?? '',
-        isError: result?.isError ?? false,
+        name: block.name,
+        input: block.input ?? {},
+        resultText: result ? toolResultText(result) : '',
+        isError:
+          !result ||
+          !!result.is_error ||
+          !!result.aborted ||
+          !!result._synthetic ||
+          result.outcome === 'error',
+        ...(result?.outcome ? { outcome: result.outcome } : {}),
+        ...(result?.verification ? { verification: result.verification } : {}),
       });
     }
   }
-  return calls;
-}
-
-function isCheckCall(call: RecordedCall): boolean {
-  if (call.isError) return false;
-  if (CHECK_TOOLS.has(call.name)) return true;
-  if (call.name === 'exec' || call.name === 'shell' || call.name === 'device_exec') {
-    const command = call.input.command;
-    return typeof command === 'string' && CHECK_COMMAND_RE.test(command);
-  }
-  return false;
+  return totalToolCalls === undefined ? calls : calls.slice(-totalToolCalls);
 }
 
 export interface VerificationGateDecision {
@@ -208,12 +187,12 @@ function findUnresolvedReviewFailure(calls: readonly RecordedCall[]): RecordedCa
  * rule: no review call means no review happened, which is the whole point.
  */
 export function evaluateAutoReviewRequirement(
-  request: { messages: readonly Message[] },
+  request: { messages: readonly Message[]; totalToolCalls?: number },
   mode: 'off' | 'manual' | 'auto' | undefined
 ): VerificationGateDecision {
   if (mode !== 'auto') return { ok: true, reason: 'auto review is not enabled' };
-  const calls = collectCalls(request.messages);
-  if (!calls.some((call) => MUTATION_TOOLS.has(call.name))) {
+  const calls = collectCalls(request);
+  if (!calls.some((call) => isMutation(call))) {
     return { ok: true, reason: 'no file mutations in this run' };
   }
   if (calls.some((call) => call.name === 'review_changes')) {
@@ -253,10 +232,11 @@ function reviewInThisRun(
 export function evaluateVerificationCompletionGate(request: {
   response: string;
   messages: readonly Message[];
+  totalToolCalls?: number;
   /** Latest `.moss/review.jsonl` record, when the host can provide it. */
   latestReview?: ReviewLedgerSummary;
 }): VerificationGateDecision {
-  const calls = collectCalls(request.messages);
+  const calls = collectCalls(request);
   const structured = reviewInThisRun(calls, request.latestReview, request.messages);
   // Structured verdict wins when available: it is computed from the findings in
   // `review-tools.ts`, the same record `moss review check` exits on. The prose
@@ -291,12 +271,29 @@ export function evaluateVerificationCompletionGate(request: {
         `as done while a critical finding is open. ${GATE_ANSWER_RULE}`,
     };
   }
-  let lastMutation = -1;
-  for (let index = 0; index < calls.length; index += 1) {
-    if (MUTATION_TOOLS.has(calls[index]!.name)) lastMutation = index;
+  const evidence = new VerificationEvidence();
+  let changed = false;
+  let checkedAfter = false;
+  for (const call of calls) {
+    if (!executed(call.outcome)) continue;
+    if (isMutation(call)) {
+      changed = true;
+      checkedAfter = false;
+    }
+    if (evidence.observe(call) || (!call.isError && CHECK_TOOLS.has(call.name)))
+      checkedAfter = true;
   }
-  if (lastMutation < 0) return { ok: true, reason: 'no file mutations in this run' };
-  const checkedAfter = calls.slice(lastMutation + 1).some(isCheckCall);
+  if (!changed) return { ok: true, reason: 'no file mutations in this run' };
+  if (evidence.failed) {
+    return {
+      ok: false,
+      gate: 'verification',
+      kind: 'unverified-change',
+      reason: 'a verification failed and has not passed since',
+      correction:
+        '[System] A verification failed and has not passed since. Reading files or running a different test does not resolve that failure.',
+    };
+  }
   if (checkedAfter) return { ok: true, reason: 'the change was inspected after the last edit' };
   if (UNVERIFIED_DISCLOSURE_RE.test(request.response)) {
     return { ok: true, reason: 'the answer states it is unverified' };
@@ -378,6 +375,7 @@ export function createVerificationCompletionGate(
     const decision = evaluateVerificationCompletionGate({
       response: request.response,
       messages: request.messages,
+      totalToolCalls: request.totalToolCalls,
       ...(latestReview ? { latestReview } : {}),
     });
     if (decision.ok) return { ok: true as const };
