@@ -94,7 +94,10 @@ export function builtinRdkDocsServerConfig(
     name: RDK_DOCS_SERVER_NAME,
     transport: 'stdio',
     command: 'npx',
-    cwd: rdkDocsNpxCwd(),
+    // Reading the server index should not create a launch directory.
+    get cwd() {
+      return rdkDocsNpxCwd();
+    },
     // --package=<value> keeps a user-supplied spec/path in one argv token.
     // --ignore-scripts prevents package lifecycle hooks; the selected MCP bin
     // still executes, so package overrides must be treated as executable code.
@@ -106,8 +109,6 @@ export function builtinRdkDocsServerConfig(
     startupEnvOnly: true,
     connectTimeoutMs: RDK_DOCS_LAZY_CONNECT_TIMEOUT_MS,
     requestTimeoutMs: RDK_DOCS_REQUEST_TIMEOUT_MS,
-    // The search tool is registered immediately. The process starts on the
-    // first rdk-docs call, or from the one background warm after session start.
     deferStart: true,
   };
 }

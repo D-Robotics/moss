@@ -93,11 +93,27 @@ try {
 await check(
   'deferred search, resources, and prompts start through their public tools',
   async () => {
-    const registry = McpToolRegistry.connectInBackground([{ ...config, deferStart: true }]);
+    let handshakes = 0;
+    const registry = McpToolRegistry.connectInBackground([{ ...config, deferStart: true }], {
+      resolveCredentials() {
+        handshakes++;
+        return {};
+      },
+    });
     try {
       const tools = Object.fromEntries(registry.getTools().map((tool) => [tool.name, tool]));
       const context = { workspaceDir: ws, sessionKey: 'mcp-deferred-probe' };
-      assert.match(await tools['mcp__mock__search'].execute({}, context), /mock_echo/);
+      assert.equal(registry.getStatuses()[0].state, 'deferred');
+      const [search, direct, resource] = await Promise.all([
+        tools['mcp__mock__search'].execute({}, context),
+        registry.resolveCallableTool('mcp__mock__mock_echo'),
+        registry.readResourceText('mock', 'mock://doc/one'),
+      ]);
+      assert.match(search, /mock_echo/);
+      assert.equal(direct?.name, 'mcp__mock__mock_echo');
+      assert.equal(resource.text, 'mock resource content');
+      assert.equal(registry.getStatuses()[0].state, 'connected');
+      assert.equal(handshakes, 1);
       assert.match(await tools['mcp__mock__resources'].execute({}, context), /mock:\/\/doc\/one/);
       assert.match(await tools['mcp__mock__prompts'].execute({}, context), /greet/);
     } finally {
@@ -105,6 +121,85 @@ await check(
     }
   }
 );
+
+await check('the builtin can be disabled or replaced by an ordinary user server', async () => {
+  const { effectiveMcpConfigs, formatMcpStatusLine } = await import(
+    pathToFileURL(path.join(root, 'dist/cli/rdk-docs-mcp.js')).href
+  );
+  const configDir = path.join(home, 'config');
+  const options = { configDir, workspaceDir: ws, env: {}, loadOptions: { projectServers: false } };
+  assert.deepEqual(effectiveMcpConfigs({ ...options, rdkDocs: false }), []);
+  assert.deepEqual(effectiveMcpConfigs({ ...options, env: { MOSS_NO_RDK_DOCS: '1' } }), []);
+  const [builtin] = effectiveMcpConfigs(options);
+  assert.equal(builtin.deferStart, true);
+  assert.match(
+    formatMcpStatusLine({ name: builtin.name, state: 'deferred' }),
+    /starts on first use|首次使用时启动/
+  );
+  fs.mkdirSync(configDir);
+  fs.writeFileSync(
+    path.join(configDir, 'mcp.json'),
+    JSON.stringify({ mcpServers: { 'rdk-docs': server } })
+  );
+  const overrides = effectiveMcpConfigs(options);
+  assert.equal(overrides.length, 1);
+  assert.equal(overrides[0].command, process.execPath);
+  assert.notEqual(overrides[0].deferStart, true);
+});
+
+await check('CLI only starts builtin rdk-docs on use, including when waiting at exit', async () => {
+  // Substitute a local stdio server for npx. Keep CLI config, timers, calls and
+  // shutdown intact, including the first-use trigger on a resource mention.
+  const script = path.join(home, 'local-mcp.mjs');
+  const log = path.join(home, 'mcp-starts');
+  const registry = pathToFileURL(path.join(root, 'packages/core/dist/mcp/registry.js')).href;
+  fs.writeFileSync(
+    script,
+    `
+    import { McpToolRegistry } from ${JSON.stringify(registry)};
+    import fs from 'node:fs';
+    const connect = McpToolRegistry.connectInBackground;
+    McpToolRegistry.connectInBackground = (configs, opts) => {
+      const docs = configs.find(config => config.name === 'rdk-docs');
+      if (docs?.command !== 'npx') throw Error('Missing builtin server');
+      docs.command = process.execPath;
+      docs.args = [${JSON.stringify(fixture)}];
+      fs.appendFileSync(${JSON.stringify(log)}, 'registered\\n');
+      return connect(configs, { ...opts, onStatusChange(status) {
+        if (status.name === 'rdk-docs') fs.appendFileSync(${JSON.stringify(log)}, status.state + '\\n');
+        opts.onStatusChange?.(status);
+      } });
+    };
+  `
+  );
+  const run = async (message, wait) => {
+    fs.writeFileSync(log, '');
+    const result = await captureProcess(
+      process.execPath,
+      ['--import', pathToFileURL(script).href, cli, '--mock', '-p', message],
+      {
+        cwd: ws,
+        env: {
+          HOME: home,
+          USERPROFILE: home,
+          PATH: process.env.PATH,
+          SystemRoot: process.env.SystemRoot,
+          MOSS_NO_TUI: '1',
+          MOSS_WAIT_MCP_STARTUP: wait,
+          MOSS_JEV_ENABLED: '0',
+        },
+        timeoutMs: 30_000,
+      }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return fs.readFileSync(log, 'utf8').trim().split('\n');
+  };
+  assert.deepEqual(await run('hello', '0'), ['registered']);
+  assert.deepEqual(await run('hello', '1'), ['registered']);
+  assert.equal(fs.existsSync(path.join(home, '.moss', 'cache', 'npx')), false);
+  assert.deepEqual(await run('read @rdk-docs:mock://doc/one', '0'), ['registered', 'connected']);
+  assert.equal(fs.existsSync(path.join(home, '.moss', 'cache', 'npx')), true);
+});
 
 await check('streamable HTTP uses pi-mcp for initialize, tools, and close', async () => {
   const server = http.createServer(async (request, response) => {

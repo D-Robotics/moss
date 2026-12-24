@@ -122,13 +122,7 @@ import { VersionedSessionStore } from '@rdk-moss/core/session/versioned-session-
 import { taskIntentRequested } from '@rdk-moss/core/session/context-engine.js';
 import { registerFileBasedTools } from '@rdk-moss/tools/file-based-tools.js';
 import { sanitizeSecrets } from '@rdk-moss/foundation/safety/secret-sanitizer.js';
-import {
-  effectiveMcpConfigs,
-  formatMcpStartupLine,
-  formatMcpStatusLine,
-  readRdkDocsFlag,
-  shouldEagerWarmRdkDocs,
-} from './rdk-docs-mcp.js';
+import { effectiveMcpConfigs, formatMcpStartupLine, formatMcpStatusLine } from './rdk-docs-mcp.js';
 import { McpToolRegistry, buildMcpStableIndex } from '@rdk-moss/core/mcp/registry.js';
 import { RDK_DOCS_SERVER_NAME, rdkDocsKnowledgeLayer } from '@rdk-moss/core/mcp/rdk-docs.js';
 import { CONFIGURED_DEVICE_PROMPT } from '@rdk-moss/device/device-probe-prompt.js';
@@ -1068,12 +1062,8 @@ export async function runCli(): Promise<void> {
     }
   }
   startupTiming.mark('agent');
-  // v0.16 MCP client: connect servers declared in `.moss/mcp.json` /
-  // `<configDir>/mcp.json` (credentials only via ${ENV_VAR} expansion).
-  // User servers stay zero-config = zero overhead. rdk-docs is the one builtin:
-  // on by default (no device required), connected in the background so startup
-  // does not wait on npx. A failure is one line, not a crashed CLI. No cache,
-  // no bundled manual. MOSS_NO_RDK_DOCS=1 or rdkDocs:false skips it.
+  // User-configured servers connect in the background. The builtin rdk-docs
+  // publishes its entry points immediately and starts only on first use.
   let mcpRegistry: McpToolRegistry | null = null;
   // TUI boot paints the current registry snapshot. Notices start only after
   // that paint, so a server still connecting is not also announced as failed.
@@ -1081,11 +1071,7 @@ export async function runCli(): Promise<void> {
   let syncRdkDocsSkills = (): void => {};
   const refreshMcpPromptLayer = (): void => {
     if (!mcpRegistry) return;
-    // Knowledge only. The server index is a stable layer from config names,
-    // so a connect that adds a tool count cannot rewrite the cached prefix.
-    // MossAgent re-reads the layer arrays before each model call. The MCP index
-    // lives in the dynamic suffix so a late connect does not rewrite the cached
-    // prefix; its id keeps the slot stable across connects.
+    // Keep changing connection state out of the stable server index.
     promptLayers.set({
       id: 'cli:mcp',
       stability: 'dynamic',
@@ -1098,7 +1084,7 @@ export async function runCli(): Promise<void> {
     workspaceDir: workspace,
     configDir,
     env: process.env,
-    rdkDocs: readRdkDocsFlag(loadedConfig.config.rdkDocs),
+    rdkDocs: loadedConfig.config.rdkDocs,
     onWarning: (warning) => console.error(warning),
     loadOptions: projectCapabilities.mcp,
   });
@@ -1132,23 +1118,6 @@ export async function runCli(): Promise<void> {
         },
       });
       for (const searchTool of mcpRegistry.getTools()) agent.tools.register(searchTool);
-      // setTimeout(0) still starts npx immediately each session. It does not
-      // wait for the first question. The timer is unref'd so a failed warm
-      // does not hold the process open by itself.
-      // O87: under HTTPS_PROXY/HTTP_PROXY, skip the eager warm so npx registry
-      // CONNECTs do not contend with the first model request on a narrow
-      // reverse tunnel (board: MCP-on FAIL / MOSS_NO_RDK_DOCS=1 PASS).
-      // First rdk-docs tool call still starts the server.
-      const warming = mcpRegistry;
-      if (shouldEagerWarmRdkDocs(process.env)) {
-        const warmTimer = setTimeout(() => {
-          warming.startDeferred(RDK_DOCS_SERVER_NAME);
-        }, 0);
-        if (typeof warmTimer.unref === 'function') warmTimer.unref();
-      }
-      // Lazy-loading budget: the system prompt gets one index line per server,
-      // never the tool list itself. The rdk-docs usage pointer sits on that
-      // server's line; a failed connect gets only the unavailable sentence.
       refreshMcpPromptLayer();
     } catch (err) {
       console.error(
@@ -1177,20 +1146,7 @@ export async function runCli(): Promise<void> {
     );
   }
   startupTiming.mark('mcp');
-  // One source for both `/mcp` views: the registry's live statuses (a `deferred`
-  // server has not connected yet and would read as noise in a list).
-  const listMcpServerStatuses = () =>
-    mcpRegistry
-      ? mcpRegistry
-          .getStatuses()
-          .filter((s) => s.state !== 'deferred')
-          .map((s) => ({
-            name: s.name,
-            state: s.state,
-            ...(s.toolCount !== undefined ? { toolCount: s.toolCount } : {}),
-            ...(s.error ? { error: s.error } : {}),
-          }))
-      : [];
+  const listMcpServerStatuses = () => mcpRegistry?.getStatuses() ?? [];
   agent.config.resolveMissingTool = (name, signal) =>
     mcpRegistry?.resolveCallableTool(name, signal) ?? Promise.resolve(undefined);
   agent.config.describeMissingTool = (name) => mcpRegistry?.missingToolReason(name);
@@ -2006,14 +1962,9 @@ export async function runCli(): Promise<void> {
       if (sessionStore instanceof VersionedSessionStore) sessionStore.close();
       await (await import('@rdk-moss/device/device-registry.js')).disconnectAllDevices();
     } finally {
-      // Shut MCP server connections (stdio children) down after the agent is
-      // done — closeAll absorbs per-server errors internally.
-      // `moss -p` can reach here before the deferred stdio spawn has run.
-      // close() then marks the transport closed, and the child never starts.
-      // MOSS_WAIT_MCP_STARTUP=1 (the safe-child-env spec) waits for that
-      // attempt first. Default shutdown does not.
+      // Waiting for an in-flight connection must not start unused servers.
       if (envBeforeDotenv.MOSS_WAIT_MCP_STARTUP === '1') {
-        await mcpRegistry?.waitForConnections();
+        await mcpRegistry?.waitForConnections({ startDeferred: false });
       }
       await mcpRegistry?.closeAll();
       // SessionEnd lifecycle hook: fires exactly once at CLI shutdown.

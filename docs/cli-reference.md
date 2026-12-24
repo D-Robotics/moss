@@ -47,7 +47,9 @@ moss capabilities
 | `moss mcp add` / `list` / `remove` / `test`                              | 管理 stdio 或 streamable HTTP MCP 服务器并做真实连接检查                          |
 | `moss mcp add <name> <command> [args…]`                                  | 注册 stdio MCP；HTTP 形式与 `--header` 见 `moss mcp --help`                       |
 
-`moss mcp list --json` 输出 `moss_mcp_list.v1`；`moss device list --json` 输出 `moss_devices_list.v1`。Moss 默认按需连接内置 rdk-docs MCP；可用 `MOSS_NO_RDK_DOCS=1` 或 `rdkDocs: false` 关闭。
+`moss mcp list --json` 输出 `moss_mcp_list.v1`；`moss device list --json` 输出 `moss_devices_list.v1`。
+
+内置 rdk-docs MCP 在首次调用工具、读取资源或查询提示词时启动。普通对话、查看 `/mcp` 和退出都不会启动它。用 `moss mcp test rdk-docs` 可主动检查连接。设置 `MOSS_NO_RDK_DOCS=1` 或 `rdkDocs: false` 可关闭内置服务。同名的用户配置仍按用户服务器的方式连接。
 
 ## 扩展、规则与会话
 

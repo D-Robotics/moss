@@ -541,8 +541,8 @@ export class McpToolRegistry {
     entry.ready = this.initialize(entry);
   }
 
-  async waitForConnections(): Promise<void> {
-    for (const entry of this.entries) this.ensureStarted(entry);
+  async waitForConnections({ startDeferred = true } = {}): Promise<void> {
+    if (startDeferred) this.startDeferred();
     await Promise.all(this.entries.map((entry) => entry.ready));
   }
 

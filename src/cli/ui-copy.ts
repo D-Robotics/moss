@@ -645,6 +645,7 @@ export const ZH: Readonly<Record<string, string>> = {
 
   // ── /mcp status (rdk-docs-mcp.ts formatMcpStatusLine) ──────────────────
   '● {name} — connected': '● {name} — 已连接',
+  '○ {name} — starts on first use': '○ {name} — 首次使用时启动',
   '○ {name} — connecting': '○ {name} — 连接中',
   '○ {name} — failed: {reason}': '○ {name} — 失败：{reason}',
   'connection failed': '连接失败',

@@ -1,9 +1,8 @@
 /**
  * When the built-in rdk-docs server is part of a session.
  *
- * Default is on, including workspaces with no device. The CLI connects it in
- * the background (`McpToolRegistry.connectInBackground`) so startup does not
- * wait on npx. Opt out with MOSS_NO_RDK_DOCS=1 or `rdkDocs: false` (either
+ * Enabled by default, even without a device. Connect on first use.
+ * Opt out with MOSS_NO_RDK_DOCS=1 or `rdkDocs: false` (either
  * wins). A loaded mcp.json entry of the same name replaces the builtin. An
  * untrusted project entry is not loaded, so Moss still injects its own.
  */
@@ -17,19 +16,12 @@ import { ErrorCode, throwMoss } from '@rdk-moss/foundation/errors.js';
 import { tui } from './ui-copy.js';
 import { loadMcpConfigs, type LoadMcpConfigOptions } from './mcp-config.js';
 
-export interface RdkDocsConfigValue {
+interface RdkDocsConfigValue {
   enabled?: boolean;
   package?: string;
 }
 
-export interface RdkDocsEnableInput {
-  env: NodeJS.ProcessEnv;
-  /** Merged config `rdkDocs.enabled` (or the legacy boolean form). */
-  rdkDocs: boolean | undefined;
-  workspaceDir: string;
-}
-
-export function readRdkDocsFlag(value: unknown): boolean | undefined {
+function readRdkDocsFlag(value: unknown): boolean | undefined {
   if (value === true || value === false) return value;
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
   const enabled = (value as RdkDocsConfigValue).enabled;
@@ -40,12 +32,14 @@ export function readRdkDocsFlag(value: unknown): boolean | undefined {
  * Resolve the executable package spec. Env is useful for a one-off checkout;
  * config is persistent. The value is one argv token, never a command string.
  */
-export function resolveRdkDocsPackage(value: unknown, env: NodeJS.ProcessEnv): string {
+function resolveRdkDocsPackage(value: unknown, env: NodeJS.ProcessEnv): string {
   const configPackage =
     typeof value === 'object' && value !== null && !Array.isArray(value)
       ? (value as RdkDocsConfigValue).package
       : undefined;
-  const candidate = (env.MOSS_RDK_DOCS_PACKAGE ?? configPackage ?? '').trim();
+  const candidate = (
+    env.MOSS_RDK_DOCS_PACKAGE ?? (typeof configPackage === 'string' ? configPackage : '')
+  ).trim();
   if (!candidate) return DEFAULT_RDK_DOCS_MCP_PACKAGE;
   if (
     candidate.length > 2_048 ||
@@ -63,13 +57,7 @@ export function resolveRdkDocsPackage(value: unknown, env: NodeJS.ProcessEnv): s
   return candidate;
 }
 
-/** Positive opt-out. Env wins so one session can disable a saved `rdkDocs: true`. */
-/**
- * B291: the MCP list `moss mcp list` shows, including the builtin rdk-docs when
- * it auto-connects. `/capabilities` used to read the raw files and therefore
- * reported 0 servers while `mcp list` reported the builtin — one session, two
- * numbers. Both surfaces now call this.
- */
+/** CLI startup, capabilities, list and test share the same server definitions. */
 export function effectiveMcpConfigs(input: {
   workspaceDir: string;
   configDir: string;
@@ -89,65 +77,23 @@ export function effectiveMcpConfigs(input: {
     input.onWarning,
     input.loadOptions
   );
-  if (rdkDocsOptOut(env, rdkDocs)) return loaded;
-  if (rdkDocsAutoConnectEnabled({ env, rdkDocs, workspaceDir: input.workspaceDir })) {
-    return withBuiltinRdkDocs(loaded, true, resolveRdkDocsPackage(input.rdkDocs, env));
-  }
-  return loaded;
-}
-
-export function rdkDocsOptOut(env: NodeJS.ProcessEnv, rdkDocs: boolean | undefined): boolean {
   const raw = (env.MOSS_NO_RDK_DOCS ?? '').trim().toLowerCase();
-  if (raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on') return true;
-  return rdkDocs === false;
+  if (
+    ['1', 'true', 'yes', 'on'].includes(raw) ||
+    rdkDocs === false ||
+    loaded.some((config) => config.name === RDK_DOCS_SERVER_NAME)
+  )
+    return loaded;
+  return [builtinRdkDocsServerConfig(resolveRdkDocsPackage(input.rdkDocs, env)), ...loaded];
 }
 
-/**
- * O87 / board H3: on a narrow reverse-tunnel HTTPS_PROXY path, eager rdk-docs
- * npx warm (registry CONNECTs) contends with the first model request and can
- * leave CONNECT-without-answer + truncated 网关原文：). Skip the warm when a
- * proxy env is set; the first rdk-docs tool call still starts the server.
- * Board lock: /workspace/ux/board-o67-o70-baseline.md (NO_RDK_DOCS=1 PASS /
- * MCP-on FAIL on the same tunnel).
- */
-export function shouldEagerWarmRdkDocs(env: NodeJS.ProcessEnv = process.env): boolean {
-  return !Boolean(env.HTTPS_PROXY || env.HTTP_PROXY || env.https_proxy || env.http_proxy);
-}
-
-/**
- * Whether this session should connect the builtin server.
- * On unless MOSS_NO_RDK_DOCS or `rdkDocs: false`. A device target is not required.
- * `workspaceDir` stays on the input so callers and tests keep one shape.
- */
-export function rdkDocsAutoConnectEnabled(input: RdkDocsEnableInput): boolean {
-  return !rdkDocsOptOut(input.env, input.rdkDocs);
-}
-
-/**
- * Prepend the builtin server unless it is disabled or the caller already has
- * a loaded entry of the same name (that entry replaces the builtin entirely).
- * Project entries are loaded only after workspace trust, so the builtin is
- * the Moss-origin server, not a name match against a project file.
- */
-export function withBuiltinRdkDocs(
-  configs: readonly McpServerConfig[],
-  enabled: boolean,
-  packageSpec = DEFAULT_RDK_DOCS_MCP_PACKAGE
-): McpServerConfig[] {
-  if (!enabled) return [...configs];
-  if (configs.some((config) => config.name === RDK_DOCS_SERVER_NAME)) return [...configs];
-  return [builtinRdkDocsServerConfig(packageSpec), ...configs];
-}
-
-/**
- * One status line for `/mcp` and TUI notices. States are connecting,
- * connected, or failed with the registry's reason. This is the only wording
- * those surfaces should use.
- */
+/** One status line for /mcp and TUI notices. */
 export function formatMcpStatusLine(
   status: { name: string; state: string; toolCount?: number; error?: string },
   toolsLabel?: string
 ): string {
+  if (status.state === 'deferred')
+    return tui('○ {name} — starts on first use', { name: status.name });
   const countLabel =
     toolsLabel !== undefined
       ? toolsLabel
@@ -180,10 +126,4 @@ export function formatMcpStartupLine(
 ): string | undefined {
   if (status.state === 'connected' && detail === 'quiet') return undefined;
   return formatMcpStatusLine(status);
-}
-
-export function rdkDocsInactiveNotice(zh: boolean): string {
-  return zh
-    ? 'rdk-docs 内置服务器本次未连接。退出开关是 MOSS_NO_RDK_DOCS=1 或配置 "rdkDocs": false。'
-    : 'rdk-docs builtin is off this session. Opt out with MOSS_NO_RDK_DOCS=1 or "rdkDocs": false.';
 }

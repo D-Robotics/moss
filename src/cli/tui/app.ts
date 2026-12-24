@@ -1151,9 +1151,9 @@ export function TuiAppRoot({
         appendRow(store, 'detail', tui('context: {parts}', { parts: parts.join(' · ') }));
       }
     }
-    // One status line per server — the same wording as /mcp. Counts and a
-    // separate failure warning described the same servers twice.
+    // /mcp also lists deferred servers, which have no startup event.
     for (const server of liveMcpServers ?? []) {
+      if (server.state === 'deferred') continue;
       appendRow(store, 'system', formatMcpStatusLine(server));
     }
     // B137: the first screen answers "what happened last, what now" — same

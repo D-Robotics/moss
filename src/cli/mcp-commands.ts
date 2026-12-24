@@ -9,17 +9,7 @@ import path from 'node:path';
 import { McpClient } from '@rdk-moss/core/mcp/pi-client.js';
 import type { McpServerConfig } from '@rdk-moss/contracts/mcp.js';
 import { isZhLocale } from './cli-locale.js';
-import { loadMcpConfigs } from './mcp-config.js';
-import {
-  effectiveMcpConfigs,
-  rdkDocsAutoConnectEnabled,
-  rdkDocsInactiveNotice,
-  rdkDocsOptOut,
-  readRdkDocsFlag,
-  resolveRdkDocsPackage,
-  withBuiltinRdkDocs,
-} from './rdk-docs-mcp.js';
-import { RDK_DOCS_SERVER_NAME } from '@rdk-moss/core/mcp/rdk-docs.js';
+import { effectiveMcpConfigs } from './rdk-docs-mcp.js';
 
 const SERVER_NAME_RE = /^[a-z0-9][a-z0-9._-]*$/i;
 
@@ -240,34 +230,16 @@ export async function runMcpCommand(argv: string[], ctx: McpCommandContext): Pro
     return 0;
   }
 
-  const env = ctx.env ?? process.env;
-  const rdkDocs = readRdkDocsFlag(ctx.rdkDocs);
-  const enableInput = { env, rdkDocs, workspaceDir: ctx.workspaceDir };
-  const effectiveConfigs = (purpose: 'session' | 'test', testName?: string): McpServerConfig[] => {
-    // `moss mcp test rdk-docs` health-checks the builtin even when auto-connect
-    // is off; every other view comes from the shared resolver (B291).
-    if (purpose === 'test' && testName === RDK_DOCS_SERVER_NAME && !rdkDocsOptOut(env, rdkDocs)) {
-      const builtin = withBuiltinRdkDocs(
-        loadMcpConfigs(ctx.workspaceDir, ctx.configDir, env),
-        true,
-        resolveRdkDocsPackage(ctx.rdkDocs, env)
-      );
-      return builtin;
-    }
-    return effectiveMcpConfigs({
+  const effectiveConfigs = () =>
+    effectiveMcpConfigs({
       workspaceDir: ctx.workspaceDir,
       configDir: ctx.configDir,
-      env,
+      env: ctx.env ?? process.env,
       rdkDocs: ctx.rdkDocs,
     });
-  };
 
   if (sub === 'list') {
-    const merged = effectiveConfigs('session');
-    const showInactive =
-      !rdkDocsOptOut(env, rdkDocs) &&
-      !rdkDocsAutoConnectEnabled(enableInput) &&
-      !merged.some((config) => config.name === RDK_DOCS_SERVER_NAME);
+    const merged = effectiveConfigs();
     if (ctx.json === true) {
       // Only routing fields: server env blocks can carry tokens and must not be
       // echoed into CI logs by a list command.
@@ -281,7 +253,7 @@ export async function runMcpCommand(argv: string[], ctx: McpCommandContext): Pro
               ? { url: config.url ?? '' }
               : { command: config.command ?? '' }),
           })),
-          inactive: showInactive ? [{ name: RDK_DOCS_SERVER_NAME, reason: 'inactive' }] : [],
+          inactive: [],
         })
       );
       return 0;
@@ -292,7 +264,6 @@ export async function runMcpCommand(argv: string[], ctx: McpCommandContext): Pro
           ? '未配置 MCP 服务器。添加一个：moss mcp add <name> <command...>'
           : 'No MCP servers configured. Add one: moss mcp add <name> <command...>'
       );
-      if (showInactive) out(rdkDocsInactiveNotice(zh));
       return 0;
     }
     for (const config of merged) {
@@ -304,7 +275,6 @@ export async function runMcpCommand(argv: string[], ctx: McpCommandContext): Pro
         ? `\n共 ${merged.length} 个服务器。moss mcp test <name> 可立即检测。`
         : `\n${merged.length} server(s). moss mcp test <name> checks one now.`
     );
-    if (showInactive) out(rdkDocsInactiveNotice(zh));
     return 0;
   }
 
@@ -337,7 +307,7 @@ export async function runMcpCommand(argv: string[], ctx: McpCommandContext): Pro
       err(zh ? 'moss mcp test: 需要服务器名。' : 'moss mcp test: a server name is required.');
       return 2;
     }
-    const merged = effectiveConfigs('test', name);
+    const merged = effectiveConfigs();
     const config: McpServerConfig | undefined = merged.find((c) => c.name === name);
     if (!config) {
       err(
