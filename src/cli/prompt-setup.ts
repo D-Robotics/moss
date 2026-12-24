@@ -51,7 +51,8 @@ export interface CliPromptSetupInput {
 export interface CliPromptSetup {
   promptLayers: PromptAssembler;
   capabilityRegistry: CapabilityRegistry;
-  trackTouchedInput: (input: unknown) => void;
+  /** True when a new path may activate scoped rules or skills. */
+  trackTouchedInput: (input: unknown) => boolean;
   /** Scan one user message for `@rule:<name>` requests (REPL turns after argv). */
   noteUserText: (text: string) => void;
   /** Workspace-relative paths seen so far (tool inputs + initial message tokens). */
@@ -272,8 +273,8 @@ export async function createCliPromptSetup(input: CliPromptSetupInput): Promise<
   // Rules activate when a tool touches a matching path. Tracking happens on tool
   // results (reads included) so the layer is ready for the next model call; the
   // prompt parts are re-read every turn, so an in-place table update is enough.
-  const trackTouchedInput = (input: unknown): void => {
-    if (!input || typeof input !== 'object') return;
+  const trackTouchedInput = (input: unknown): boolean => {
+    if (!input || typeof input !== 'object') return false;
     const record = input as Record<string, unknown>;
     const raw: string[] = [];
     for (const key of ['path', 'file', 'destination']) {
@@ -299,7 +300,7 @@ export async function createCliPromptSetup(input: CliPromptSetupInput): Promise<
         changed = true;
       }
     }
-    if (!changed) return;
+    if (!changed) return false;
     refreshScopedRules();
     if (promptLayersDebugEnabled()) {
       const active = selectActiveRules(scopedRules, [...touchedPaths]).map((rule) => rule.id);
@@ -307,6 +308,7 @@ export async function createCliPromptSetup(input: CliPromptSetupInput): Promise<
         `[prompt] paths touched: ${[...touchedPaths].join(', ')} → rules: ${active.join(', ') || '(none)'}`
       );
     }
+    return true;
   };
 
   if (promptLayersDebugEnabled()) console.error(`[prompt]\n${promptLayers.formatReport()}`);

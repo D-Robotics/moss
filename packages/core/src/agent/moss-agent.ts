@@ -2010,17 +2010,12 @@ ${result.stderr ?? ''}`.trim();
         readOnlyIntentSurface = true;
         return [];
       }
-      if (
-        !this.config.deferredToolGroups &&
-        !deferred.isRevealed('background') &&
-        hasRunningBackgroundProcess(sessionKey)
-      ) {
-        deferred.reveal('background');
-      }
       const eligible = [...this.tools.getAll(), ...(options?.ephemeralTools ?? [])].filter(
         eligibleForRun
       );
-      const tools = deferred.select(eligible).map(slimTinyWindowTool);
+      const tools = deferred
+        .select(eligible, hasRunningBackgroundProcess(sessionKey))
+        .map(slimTinyWindowTool);
       const claimTool = intentTurn?.claimTool();
       const hostFiltersTools = options?.toolFilter;
       readOnlyIntentSurface = Boolean(

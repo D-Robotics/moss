@@ -159,6 +159,11 @@ try {
   ok('a rule requested in the message joins the prompt');
 
   const untouched = await setupMod.createCliPromptSetup({ workspace: dir, initialText: 'hello' });
+  assert.equal(untouched.trackTouchedInput({ command: 'pwd' }), false);
+  assert.equal(untouched.trackTouchedInput({ path: 'fixture/one.ts' }), true);
+  assert.equal(untouched.trackTouchedInput({ file: 'fixture/one.ts' }), false);
+  assert.equal(untouched.trackTouchedInput({ edits: [{ path: 'fixture/two.ts' }] }), true);
+
   assert.equal(
     untouched.promptLayers.specs().some((spec) => spec.id === 'project:rules:requested'),
     false

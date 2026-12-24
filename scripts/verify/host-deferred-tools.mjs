@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_DEFERRED_TOOL_GROUPS,
   DeferredToolOffer,
   InMemorySessionStore,
   createAgent,
@@ -167,6 +168,9 @@ for (const [group, members] of Object.entries(optional)) {
   const target = members[0];
   const client = createAgent({
     sessionStore: new InMemorySessionStore(),
+    ...(group === 'media'
+      ? { deferredToolGroups: { ...DEFAULT_DEFERRED_TOOL_GROUPS, mesh: ['mesh_run'] } }
+      : {}),
     contextTokens: 32_000,
     llmProvider: {
       ...provider,

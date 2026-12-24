@@ -53,14 +53,14 @@ export function bundledRdkDocsSkill(): SkillManifest {
 }
 
 /**
- * Add the bundled skill only while the server is connected, and only when the
+ * Add the bundled skill only when the server is configured, and only when the
  * user has not already provided a skill of the same name (theirs wins).
  */
 export function includeBundledRdkDocsSkill(
   skills: readonly SkillManifest[],
-  connected: boolean
+  configured: boolean
 ): SkillManifest[] {
-  if (!connected) return [...skills];
+  if (!configured) return [...skills];
   if (skills.some((skill) => skill.name === RDK_DOCS_SKILL_NAME)) return [...skills];
   return [...skills, bundledRdkDocsSkill()];
 }

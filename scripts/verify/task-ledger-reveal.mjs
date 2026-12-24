@@ -62,6 +62,15 @@ for (const name of TASK) assert.equal(offer.isOffered(name), true);
 assert.equal(offer.isRevealed('subagent'), false);
 ok('revealing task does not reveal sub-agent tools, and the note teaches the contract');
 
+const restricted = new deferred.DeferredToolOffer();
+assert.doesNotMatch(
+  restricted.reveal('subagent', (name) => name === 'subagent_status'),
+  /create_subagent|fan_out_subagents/
+);
+assert.doesNotMatch(
+  restricted.reveal('task', (name) => name === 'task_define'),
+  /task_acceptance|record_evidence/
+);
 const unknown = new deferred.DeferredToolOffer().reveal('nope');
 assert.match(unknown, /unknown tool group "nope"/);
 assert.match(unknown, /subagent, task/);

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
-import type { Tool } from './tool-types.js';
 import path from 'node:path';
+import type { Tool } from './tool-types.js';
 import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 
 export const TOOL_SEARCH_NAME = 'tool_search';
@@ -128,10 +128,14 @@ export class DeferredToolOffer {
   }
 
   /** Project only eligible tools. Never advertise disabled or absent capabilities. */
-  select(eligible: Tool[]): Tool[] {
+  select(eligible: Tool[], runningJob = false): Tool[] {
     const allowed = new Set(eligible.map((tool) => tool.name));
-    if (!allowed.has(TOOL_SEARCH_NAME) && this.groups === DEFAULT_DEFERRED_TOOL_GROUPS) {
-      for (const group of Object.keys(ON_DEMAND_TOOLS)) this.revealed.add(group);
+    // An SDK host may extend the defaults. Match members, never object identity.
+    for (const [group, defaults] of Object.entries(ON_DEMAND_TOOLS)) {
+      if (allowed.has(TOOL_SEARCH_NAME) && !(runningJob && group === 'background')) continue;
+      const names = this.toolsFor(group);
+      if (names.length && names.every((name) => (defaults as readonly string[]).includes(name)))
+        this.revealed.add(group);
     }
     const available: Record<string, readonly string[]> = {};
     for (const [group, names] of Object.entries(this.groups)) {
@@ -188,11 +192,9 @@ export class DeferredToolOffer {
     }
     this.revealed.add(group);
     const guidance =
-      group === 'task'
+      group === 'task' && TASK_DEFERRED_TOOLS.every((name) => names.includes(name))
         ? 'task_define takes a goal plus machine-checkable acceptance criteria; record_evidence records Expected/Observed/Result for each criterion, and task_acceptance evaluates the latest evidence (no evidence means not done).'
-        : group === 'subagent'
-          ? 'Empty sub-agent output is failure. One task uses create_subagent; two or more use fan_out_subagents.'
-          : '';
+        : '';
     return [
       `Loaded ${group} tools: ${names.join(', ')}.`,
       'Their schemas are on the tool list for the next model call.',
@@ -249,7 +251,9 @@ export function createToolSearchTool(
         lean.length <= 120
           ? lean
           : 'Load a group for this run. Not for tools already declared.' +
-            (groups.media?.includes('read_pdf') ? ' Media reads images and PDFs.' : ''),
+            (groups.media?.includes('read_pdf') && groups.media.includes('read_image')
+              ? ' Media reads images and PDFs.'
+              : ''),
     },
     inputSchema: {
       type: 'object',

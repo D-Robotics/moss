@@ -593,32 +593,23 @@ export async function runCli(): Promise<void> {
   // or volatile suffix) and its origin spelled out; the registry owns the two
   // arrays the agent takes, and updates them in place so a mode switch or a late
   // MCP handshake reaches existing runs and sub-agents.
-  const {
-    promptLayers,
-    capabilityRegistry,
-    trackTouchedInput: trackTouchedInputBase,
-    noteUserText,
-    touchedPaths,
-  } = await createCliPromptSetup({
-    workspace,
-    ...(additionalDirectories.length > 0 ? { additionalDirectories } : {}),
-    ...(configDir ? { configDir } : {}),
-    initialText: process.argv.join(' '),
-    // git status/log in the env layer is a subprocess chain; the TUI must not
-    // wait on it to paint (headless keeps the first-prompt snapshot).
-    ...(tuiBootWanted ? { deferEnvironmentLayer: true } : {}),
-    onEnvironmentLayerReady: () => startupTiming.mark('env'),
-  });
+  const { promptLayers, capabilityRegistry, trackTouchedInput, noteUserText, touchedPaths } =
+    await createCliPromptSetup({
+      workspace,
+      ...(additionalDirectories.length > 0 ? { additionalDirectories } : {}),
+      ...(configDir ? { configDir } : {}),
+      initialText: process.argv.join(' '),
+      // git status/log in the env layer is a subprocess chain; the TUI must not
+      // wait on it to paint (headless keeps the first-prompt snapshot).
+      ...(tuiBootWanted ? { deferEnvironmentLayer: true } : {}),
+      onEnvironmentLayerReady: () => startupTiming.mark('env'),
+    });
   // Prompt assembly (system prompt layers, AGENTS.md, rules, soul) is the last
   // piece before the agent is built; a separate mark keeps it out of `config`.
   startupTiming.mark('prompt');
   // Skills whose `globs` match a touched path enter the catalog; the skills
   // block below installs the real refresh and this hook forwards to it.
   let refreshSkillActivation = (): void => {};
-  const trackTouchedInput = (input: unknown): void => {
-    trackTouchedInputBase(input);
-    refreshSkillActivation();
-  };
   if (promptLayersDebugEnabled()) console.error(`[prompt]\n${promptLayers.formatReport()}`);
 
   const projectCapabilities = await resolveProjectCapabilities({
@@ -794,7 +785,8 @@ export async function runCli(): Promise<void> {
     }),
     onBeforeToolExec,
     onToolResult: (call, result) => {
-      trackTouchedInput(call.input);
+      // Only a new path or changed usage can change the catalog.
+      if (trackTouchedInput(call.input) || call.name === 'skill') refreshSkillActivation();
       configuredHooks.onToolResult?.(call, result);
     },
     onInputGuardrail: async (request) => {
@@ -1068,7 +1060,6 @@ export async function runCli(): Promise<void> {
   // TUI boot paints the current registry snapshot. Notices start only after
   // that paint, so a server still connecting is not also announced as failed.
   let announceMcpStatus = !useTui;
-  let syncRdkDocsSkills = (): void => {};
   const refreshMcpPromptLayer = (): void => {
     if (!mcpRegistry) return;
     // Keep changing connection state out of the stable server index.
@@ -1198,94 +1189,80 @@ export async function runCli(): Promise<void> {
         emitSkillNotice(`[skill] ${issue.message} (${issue.file})`);
       },
     });
-    const baseSkills = skillSnapshot.skills;
-    const sessionSkills = [...baseSkills];
-    const emptySkillsLayer = buildEmptySkillsHintLayer(skillSnapshot.dirs);
-    const rdkDocsConfigured = mcpConfigs.some((config) => config.name === RDK_DOCS_SERVER_NAME);
-    syncRdkDocsSkills = () => {
-      // Register once from config, not from the handshake. Swapping the skill
-      // tool in when rdk-docs connects changes the tool list mid-session.
-      const next = includeBundledRdkDocsSkill(baseSkills, rdkDocsConfigured);
-      sessionSkills.splice(0, sessionSkills.length, ...next);
-      // Core registers the `skill` tool from this port and re-reads the list on
-      // every call, so a late rdk-docs connect or a new install needs no re-register.
-      // The agent re-reads this port every turn; the catalog layer is refreshed
-      // through `refreshSkillActivation` when a tool touches a matching path.
-      // The CLI renders its own layer (see below), so the port is what core uses
-      // for the `skill` tool's name resolution.
-      refreshSkillActivation = (): void => {
-        const budget = skillCatalogBudget(agent.config.contextTokens);
-        agent.setSkillCatalog({
-          manifests: () => selectActiveSkills(sessionSkills, touchedPaths()),
-          ...('budgetChars' in budget ? { budgetChars: budget.budgetChars } : {}),
-        });
-        if (sessionSkills.length === 0) return;
-        const active = selectActiveSkills(sessionSkills, touchedPaths());
-        // `disable-model-invocation` skills stay resolvable by the `skill` tool
-        // (so a wrong model call gets an explicit refusal) but never enter the
-        // catalog the model reads; renderModelCatalog applies that filter.
-        // B10: entries this workspace actually loaded rank first, so a budget
-        // cut drops the least-recently-used skill, not the alphabetically first.
-        const catalog = renderModelCatalog(active, {
-          ...skillCatalogBudget(agent.config.contextTokens),
-          usage: loadSkillUsage(workspace),
-        });
-        const note =
-          catalog.stats.skills > 0
-            ? `skills ${String(catalog.stats.skills)}, ${String(catalog.stats.renderedChars)}/${String(
-                catalog.stats.uncappedChars
-              )} chars, omitted ${String(catalog.stats.omitted)}, strategy ${catalog.stats.strategy}`
-            : undefined;
-        promptLayers.set({
-          id: 'cli:skills',
-          stability: 'dynamic',
-          origin: 'tooling',
-          text: catalog.text ?? '',
-          ...(note ? { note } : {}),
-        });
-        if (promptLayersDebugEnabled()) {
-          const activated = active
-            .filter((skill) => skill.globs.length > 0)
-            .map((skill) => skill.name);
-          console.error(
-            `[skills] paths touched: ${touchedPaths().join(', ') || '(none)'} → glob-activated: ${
-              activated.join(', ') || '(none)'
-            }`
-          );
-        }
-      };
-      refreshSkillActivation();
-      sessionContextInfo.skills = sessionSkills.length;
-      loadedSkills.splice(
-        0,
-        loadedSkills.length,
-        ...sessionSkills.map((skill) => {
-          const scope = skill.scope === 'workspace' ? ('workspace' as const) : ('user' as const);
-          const alias = skillSlashName(skill.name);
-          return {
-            name: skill.name,
-            description: skill.description,
-            scope,
-            issues: skill.issues.length,
-            file: skill.file,
-            manual: !skill.modelInvocable,
-            ...(alias.toLowerCase() !== skill.name.toLowerCase() ? { slashAlias: alias } : {}),
-          };
-        })
-      );
-      if (sessionSkills.length === 0) {
-        promptLayers.set({
-          id: 'cli:skills',
-          stability: 'dynamic',
-          origin: 'tooling',
-          text: emptySkillsLayer,
-        });
+    // Discovery follows configuration. A later MCP handshake changes no skills.
+    const sessionSkills = includeBundledRdkDocsSkill(
+      skillSnapshot.skills,
+      mcpConfigs.some((config) => config.name === RDK_DOCS_SERVER_NAME)
+    );
+    const activeSkills = () => selectActiveSkills(sessionSkills, touchedPaths());
+    agent.setSkillCatalog({
+      manifests: activeSkills,
+      ...skillCatalogBudget(agent.config.contextTokens),
+    });
+    refreshSkillActivation = (): void => {
+      if (!sessionSkills.length) return;
+      const active = activeSkills();
+      // `disable-model-invocation` skills stay resolvable by the `skill` tool
+      // (so a wrong model call gets an explicit refusal) but never enter the
+      // catalog the model reads; renderModelCatalog applies that filter.
+      // B10: entries this workspace actually loaded rank first, so a budget
+      // cut drops the least-recently-used skill, not the alphabetically first.
+      const catalog = renderModelCatalog(active, {
+        ...skillCatalogBudget(agent.config.contextTokens),
+        usage: loadSkillUsage(workspace),
+      });
+      const note =
+        catalog.stats.skills > 0
+          ? `skills ${String(catalog.stats.skills)}, ${String(catalog.stats.renderedChars)}/${String(
+              catalog.stats.uncappedChars
+            )} chars, omitted ${String(catalog.stats.omitted)}, strategy ${catalog.stats.strategy}`
+          : undefined;
+      promptLayers.set({
+        id: 'cli:skills',
+        stability: 'dynamic',
+        origin: 'tooling',
+        text: catalog.text ?? '',
+        ...(note ? { note } : {}),
+      });
+      if (promptLayersDebugEnabled()) {
+        const activated = active
+          .filter((skill) => skill.globs.length > 0)
+          .map((skill) => skill.name);
+        console.error(
+          `[skills] paths touched: ${touchedPaths().join(', ') || '(none)'} → glob-activated: ${
+            activated.join(', ') || '(none)'
+          }`
+        );
       }
-      // The startup reports print before skills load; this is the first table
-      // that includes the catalog, so print it here when the debug flag is on.
-      if (promptLayersDebugEnabled()) console.error(`[prompt]\n${promptLayers.formatReport()}`);
     };
-    syncRdkDocsSkills();
+    refreshSkillActivation();
+    sessionContextInfo.skills = sessionSkills.length;
+    loadedSkills.push(
+      ...sessionSkills.map((skill) => {
+        const scope = skill.scope === 'workspace' ? ('workspace' as const) : ('user' as const);
+        const alias = skillSlashName(skill.name);
+        return {
+          name: skill.name,
+          description: skill.description,
+          scope,
+          issues: skill.issues.length,
+          file: skill.file,
+          manual: !skill.modelInvocable,
+          ...(alias.toLowerCase() !== skill.name.toLowerCase() ? { slashAlias: alias } : {}),
+        };
+      })
+    );
+    if (sessionSkills.length === 0) {
+      promptLayers.set({
+        id: 'cli:skills',
+        stability: 'dynamic',
+        origin: 'tooling',
+        text: buildEmptySkillsHintLayer(skillSnapshot.dirs),
+      });
+    }
+    // The startup reports print before skills load; this is the first table
+    // that includes the catalog, so print it here when the debug flag is on.
+    if (promptLayersDebugEnabled()) console.error(`[prompt]\n${promptLayers.formatReport()}`);
   }
   // Answers model-identity questions from the gateway and tracks later context-window probes.
   agent.tools.replace(
