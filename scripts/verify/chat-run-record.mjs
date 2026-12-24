@@ -26,6 +26,137 @@ const ok = (name) => {
   console.log(`[chat-run-record] ok ${name}`);
 };
 
+// Interactive replay of the real CLI with an offline provider. The first
+// response must arrive before EOF. A rejected line cannot poison the next run.
+{
+  const { spawnProcess } = await load('packages/foundation/dist/utils/run-process.js');
+  const { createInterface } = await import('node:readline');
+  const { once } = await import('node:events');
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'moss-resident-')));
+  await fs.mkdir(path.join(dir, '.moss'));
+  await fs.writeFile(
+    path.join(dir, '.moss', 'config.json'),
+    JSON.stringify({
+      guardrails: { input: { blockPatterns: ['reject-me'] } },
+      hooks: { Stop: [{ command: 'node stop.cjs' }] },
+    })
+  );
+  await fs.writeFile(
+    path.join(dir, 'stop.cjs'),
+    `const fs = require('node:fs');
+    if (fs.existsSync('veto')) process.exit(2);
+    if (fs.existsSync('pause')) {
+      const timer = setInterval(() => { if (!fs.existsSync('pause')) clearInterval(timer) }, 10);
+    }`
+  );
+  const child = spawnProcess(
+    process.execPath,
+    [
+      path.join(root, 'dist/cli.js'),
+      '-p',
+      '--mock',
+      '--trust-workspace',
+      '--input-format',
+      'stream-json',
+      '--output-format',
+      'stream-json',
+      '--max-turns',
+      '1',
+    ],
+    {
+      cwd: dir,
+      stdio: 'pipe',
+      env: {
+        PATH: process.env.PATH,
+        HOME: dir,
+        MOSS_CONFIG_DIR: path.join(dir, 'config'),
+        MOSS_NO_RDK_DOCS: '1',
+        MOSS_NO_TUI: '1',
+        MOSS_JEV_ENABLED: '0',
+        MOSS_LANG: 'en',
+      },
+    }
+  );
+  const timeout = setTimeout(() => child.kill(), 30000);
+  const closed = once(child, 'close');
+  let errors = '';
+  child.stderr.on('data', (chunk) => {
+    errors += chunk;
+  });
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const next = async () => {
+    const line = await lines.next();
+    assert.ok(!line.done, errors);
+    return JSON.parse(line.value);
+  };
+  try {
+    const ready = await next();
+    assert.equal(ready.type, 'ready');
+    assert.ok(ready.session_id);
+    const prompt = JSON.stringify({ prompt: '你好，Moss' });
+    const bytes = Buffer.from(prompt + '\n');
+    child.stdin.write(bytes.subarray(0, 13));
+    child.stdin.write(bytes.subarray(13));
+    async function request(id, code, expectResult = !code) {
+      const output = [];
+      for (;;) {
+        const event = await next();
+        if (event.type === 'request_end') {
+          assert.equal(event.request_id, id);
+          assert.equal(event.exit_code, code);
+          break;
+        }
+        if (code === 11 && event.type === 'result') {
+          child.kill('SIGINT');
+          await fs.unlink(path.join(dir, 'pause'));
+        }
+        output.push(event);
+      }
+      const results = output.filter((e) => e.type === 'result');
+      if (expectResult) {
+        assert.equal(results.length, 1);
+        assert.equal(results[0].session_id, ready.session_id);
+        assert.equal(results[0].is_error, false);
+      } else assert.equal(results.length, 0);
+    }
+    await request(1, 0);
+    assert.equal((await listRunRecords(dir)).length, 1);
+    await fs.writeFile(path.join(dir, 'veto'), '');
+    child.stdin.write(bytes);
+    await request(2, 9, true); // The model succeeded but Stop vetoed completion.
+    await fs.unlink(path.join(dir, 'veto'));
+    child.stdin.write('{"prompt":"reject-me"}\n');
+    await request(3, 9);
+    const interrupt = process.platform !== 'win32';
+    if (interrupt) {
+      await fs.writeFile(path.join(dir, 'pause'), '');
+      child.stdin.write(bytes);
+      await request(4, 11, true);
+    }
+    let id = interrupt ? 4 : 3;
+    child.stdin.end('{"prompt":"x","cwd":"/"}\n{broken\n' + prompt + '\r\n' + prompt);
+    await request(++id, 2);
+    await request(++id, 2);
+    await request(++id, 0);
+    await request(++id, 2);
+    assert.equal((await closed)[0], 9, errors);
+    const records = await listRunRecords(dir);
+    assert.deepEqual(
+      records.map((r) => r.exitCode).sort((a, b) => a - b),
+      interrupt ? [0, 0, 9, 9, 11] : [0, 0, 9, 9]
+    );
+    assert.doesNotMatch(errors, /MaxListenersExceededWarning/);
+  } finally {
+    clearTimeout(timeout);
+    child.kill();
+    await closed;
+    await fs.rm(dir, { force: true, recursive: true });
+  }
+  ok(
+    'resident requests stream before EOF, isolate errors, preserve a session and reject torn input'
+  );
+}
+
 const base = {
   runId: 'chat_abc',
   status: 'completed',

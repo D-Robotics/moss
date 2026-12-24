@@ -22,6 +22,18 @@ echo "列出目录" | moss -p --output-format json
 
 Headless chat 可能以 `unverified` 或其他未完成状态结束。只有任务验收通过才代表对应 goal 完成，不能把一次正常模型回复等同于任务验收。
 
+### 常驻 headless 会话
+
+```bash
+printf '%s\n' '{"prompt":"分析当前改动"}' '{"prompt":"列出仍需验证的地方"}' | moss -p --input-format stream-json --output-format stream-json
+```
+
+进程固定使用启动时的工作区、配置和会话，后续请求能看到之前的对话。不同用户或独立任务请使用独立进程和会话。每次请求单独计算 `--max-turns`，沿用原有的审批、完成门和运行账本。
+
+- 读取首行 `{"type":"ready","session_id":"…"}` 后发送请求。每行只能有一个非空字符串字段 `prompt`，以 UTF-8 编码、换行结束，行长上限 10 MiB。不接受斜杠命令和命令行提示词。
+- 请求依次执行。每次读取原有事件流，直到 `{"type":"request_end","request_id":1,"exit_code":0}`。序号从 1 开始，包含格式错误的行。务必等到这个事件再判断结果，Stop 钩子仍可否决先前的 `result`。只有成功的 `result` 和终态码 0 同时出现才能视为请求成功。
+- 关闭标准输入结束会话。错误行和末尾缺换行的片段不执行，返回 2。后续请求可继续，进程最终保留首个非零退出码。缺失终态视为请求未完成。
+
 ## goal 与 task
 
 ```bash

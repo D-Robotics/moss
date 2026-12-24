@@ -29,6 +29,7 @@ import {
   type HeadlessJsonWriter,
 } from './print.js';
 import { createCliSessionKey } from './session.js';
+import type { LoadedCliConfigFile } from './config-types.js';
 import { loadCliConfigFile } from './config-file.js';
 import { hookEventZhName } from './hook-event-names.js';
 import { configuredBaseUrl, pricingOverridesFromConfig } from './model-pricing.js';
@@ -73,6 +74,7 @@ export function formatOneshotStillRunningBackgroundNotice(
 }
 
 export interface RunOneShotOptions {
+  residentConfig?: LoadedCliConfigFile;
   sessionKey?: string;
   /** Original user text for shadow intent classification. */
   userIntentText?: string;
@@ -171,7 +173,9 @@ export async function runOneShot(
 
   let pricingOverrides: ReturnType<typeof pricingOverridesFromConfig> | undefined;
   try {
-    pricingOverrides = pricingOverridesFromConfig(loadCliConfigFile().config.pricing);
+    pricingOverrides = pricingOverridesFromConfig(
+      (options.residentConfig ?? loadCliConfigFile()).config.pricing
+    );
   } catch {
     pricingOverrides = undefined;
   }
@@ -389,7 +393,7 @@ export async function runOneShot(
   // not keep monitoring after process exit.
   try {
     const idle = await waitForBackgroundProcessesIdle(1_500);
-    await new Promise((r) => setTimeout(r, 25));
+    if (!options.residentConfig) await new Promise((r) => setTimeout(r, 25));
     const running = idle
       ? []
       : listBackgroundProcessSnapshots().filter((p) => p.status === 'running');
@@ -505,6 +509,12 @@ export async function runOneShot(
       ? { runError: finalResult.error ?? String(finalResult.subtype) }
       : {}),
     ...(typeof process.exitCode === 'number' ? { errorExitCode: process.exitCode } : {}),
+    ...(options.residentConfig && options.abortSignal?.aborted
+      ? { runError: 'Run cancelled by user.', errorExitCode: ExitCode.USER_ABORTED }
+      : {}),
+    ...(options.residentConfig && !finalResult && !inputBlockedReason
+      ? { runError: 'Missing result' }
+      : {}),
     ...(stopResult.blocked
       ? { blocked: true, ...(stopResult.reason ? { blockedReason: stopResult.reason } : {}) }
       : {}),
@@ -535,6 +545,7 @@ export async function runOneShot(
       process.exitCode = ExitCode.INCOMPLETE;
     }
     if (options.headless && stopResult.blocked) process.exitCode = ExitCode.INCOMPLETE;
+    if (options.residentConfig && outcome.exitCode) process.exitCode = outcome.exitCode;
   }
 
   // B129 follow-up: headless `moss -p` runs join the unified ledger. Interactive
@@ -590,6 +601,7 @@ export async function runOneShot(
         })
       );
     } catch (err) {
+      if (options.residentConfig && !process.exitCode) process.exitCode = ExitCode.SESSION;
       process.stderr.write(`[moss] could not write the run ledger: ${errorMessage(err)}\n`);
     }
   }

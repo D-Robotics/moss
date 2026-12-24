@@ -32,6 +32,7 @@ import { PromptAssembler, promptLayersDebugEnabled } from '@rdk-moss/core/prompt
 import { CapabilityRegistry } from '@rdk-moss/core/capabilities/registry.js';
 
 export interface CliPromptSetupInput {
+  liveGitStatus?: boolean;
   workspace: string;
   /** `--add-dir` roots, disclosed to the model by the environment layer. */
   additionalDirectories?: readonly string[];
@@ -86,6 +87,7 @@ export async function createCliPromptSetup(input: CliPromptSetupInput): Promise<
   // first and installs the layer when it lands; headless waits so the very first
   // prompt already carries the snapshot.
   const envLayerPromise = buildEnvironmentContextLayer(workspace, {
+    includeGit: !input.liveGitStatus,
     ...(input.additionalDirectories && input.additionalDirectories.length > 0
       ? { additionalDirectories: input.additionalDirectories }
       : {}),

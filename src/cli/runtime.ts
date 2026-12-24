@@ -594,6 +594,7 @@ export async function runCli(): Promise<void> {
       workspace,
       ...(additionalDirectories.length > 0 ? { additionalDirectories } : {}),
       ...(configDir ? { configDir } : {}),
+      liveGitStatus: Boolean(parsedArgs.inputFormat),
       initialText: process.argv.join(' '),
       // git status/log in the env layer is a subprocess chain; the TUI must not
       // wait on it to paint (headless keeps the first-prompt snapshot).
@@ -1461,16 +1462,33 @@ export async function runCli(): Promise<void> {
     // The TUI keeps collecting: its first render is what the feel benchmark
     // measures, so the line is finished at `composer` below.
     if (!useTui) startupTiming.finish();
+    const submitPrompt = async (message: string) => {
+      // D4 parity: `@server:uri` attaches an MCP resource before the first
+      // turn, so the model gets the text instead of spending a tool call.
+      const mcpMention = await expandMcpResourceMentions(message, {
+        read: mcpRegistry ? (server, uri) => mcpRegistry.readResourceText(server, uri) : undefined,
+      });
+      for (const line of mcpMention.notes) console.error(line);
+      await runOneShotWithCliCancellation(agent, message, {
+        sessionKey: session.sessionKey,
+        userIntentText: message,
+        ...(parsedArgs.inputFormat ? { residentConfig: loadedConfig } : {}),
+        ...(!parsedArgs.inputFormat && process.env.MOSS_RUN_ID
+          ? { runId: process.env.MOSS_RUN_ID }
+          : {}),
+        outputFormat: parsedArgs.print ? parsedArgs.outputFormat : 'text',
+        headless: parsedArgs.print || parsedArgs.maxTurns !== undefined,
+        cwd: workspace,
+        ...(mcpMention.extraContext ? { extraContext: mcpMention.extraContext } : {}),
+      });
+    };
+    if (parsedArgs.inputFormat) {
+      const { runResident } = await import('./resident.js');
+      await runResident(session.sessionKey, submitPrompt);
+      return;
+    }
     if (oneShotMessage) {
-      // Slash-command dispatch in oneshot mode. Previously a prompt like
-      // `moss "/review"` or `moss "/skills"` was sent verbatim to the LLM,
-      // which either hallucinated a command table or cascaded into a failed
-      // tool loop — because oneshot skipped the TUI/REPL command dispatcher.
-      // Now: if the prompt starts with `/`, try the registry first. Commands
-      // that produce a review/analysis prompt (e.g. /review) call submitPrompt
-      // and we run THAT prompt through runOneShot. Commands that handle
-      // themselves (e.g. /help, /skills printing) just print and exit. An
-      // unknown `/foo` gets a did-you-mean hint instead of burning an LLM call.
+      // Registry commands may submit a prompt or handle the request locally.
       if (isSlashCommandInput(oneShotMessage)) {
         let pendingPrompt: string | null = null;
         const oneshotCmdCtx: RegistryCommandContext = {
@@ -1547,21 +1565,7 @@ export async function runCli(): Promise<void> {
           mossLine('[moss] sending "{text}" to the model...', { text: oneShotMessage })
         );
       }
-      // D4 parity: `@server:uri` attaches an MCP resource before the first
-      // turn, so the model gets the text instead of spending a tool call.
-      const mcpMention = await expandMcpResourceMentions(oneShotMessage, {
-        read: mcpRegistry ? (server, uri) => mcpRegistry.readResourceText(server, uri) : undefined,
-      });
-      for (const line of mcpMention.notes) console.error(line);
-      await runOneShotWithCliCancellation(agent, oneShotMessage, {
-        sessionKey: session.sessionKey,
-        userIntentText: oneShotMessage,
-        ...(process.env.MOSS_RUN_ID ? { runId: process.env.MOSS_RUN_ID } : {}),
-        outputFormat: parsedArgs.print ? parsedArgs.outputFormat : 'text',
-        headless: parsedArgs.print || parsedArgs.maxTurns !== undefined,
-        cwd: workspace,
-        ...(mcpMention.extraContext ? { extraContext: mcpMention.extraContext } : {}),
-      });
+      await submitPrompt(oneShotMessage);
       return;
     }
 
