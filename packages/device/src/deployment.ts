@@ -40,6 +40,7 @@ function newDeploymentId(): string {
 }
 
 export interface RunDeploymentOptions {
+  onStart?: (record: DeploymentRecord) => Promise<void>;
   signal?: AbortSignal;
 }
 
@@ -57,6 +58,7 @@ export async function runDeployment(
     startedAt: Date.now(),
     steps: [],
   };
+  await options.onStart?.(record);
   const timeoutMs = plan.timeoutMs ?? 60_000;
 
   const step = (log: DeploymentStepLog): void => {
@@ -229,7 +231,9 @@ export async function appendDeploymentRecord(
   ensureMossRuntimeGitignore(workspaceDir);
   const dir = path.join(workspaceDir, '.moss');
   await fs.mkdir(dir, { recursive: true });
-  await fs.appendFile(path.join(dir, 'deployments.jsonl'), `${JSON.stringify(record)}\n`, 'utf8');
+  await fs.appendFile(path.join(dir, 'deployments.jsonl'), `${JSON.stringify(record)}\n`, {
+    flush: true,
+  });
 }
 
 export async function listDeploymentRecords(
@@ -239,12 +243,16 @@ export async function listDeploymentRecords(
   try {
     const raw = await fs.readFile(path.join(workspaceDir, '.moss', 'deployments.jsonl'), 'utf8');
     const lines = raw.split('\n').filter((line) => line.trim() !== '');
-    return lines
-      .slice(-limit)
-      .map((line) => JSON.parse(line) as DeploymentRecord)
-      .reverse();
-  } catch {
-    return [];
+    const records = new Map<string, DeploymentRecord>();
+    for (const line of lines) {
+      const record = JSON.parse(line) as DeploymentRecord;
+      // Keep first insertion order: a late completion cannot restore an older deployment.
+      records.set(record.deploymentId, record);
+    }
+    return [...records.values()].slice(-limit).reverse();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw err;
   }
 }
 

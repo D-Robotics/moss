@@ -18,6 +18,8 @@ export interface AcceptanceCriterion {
   expected: string;
   /** Default true. Optional criteria may miss without failing acceptance. */
   required?: boolean;
+  /** Targeted tasks default to device measurements. Local criteria opt out explicitly. */
+  scope?: 'device' | 'local';
   description?: string;
 }
 
@@ -89,14 +91,6 @@ export function evaluateAcceptance(
   const taskEvidence = evidence.filter(
     (record) => record.taskId === task.taskId && (record.taskRevision ?? 0) === (task.revision ?? 0)
   );
-  const latestByMetric = new Map<string, EvidenceRecord>();
-  for (const record of taskEvidence) {
-    const existing = latestByMetric.get(record.metric);
-    if (!existing || record.timestamp >= existing.timestamp) {
-      latestByMetric.set(record.metric, record);
-    }
-  }
-
   const criteriaResults: CriterionVerdict[] = task.acceptanceCriteria.map((criterion) => {
     const required = criterion.required !== false;
     const base = {
@@ -105,10 +99,37 @@ export function evaluateAcceptance(
       required,
       ...(criterion.description ? { description: criterion.description } : {}),
     };
-    const record = latestByMetric.get(criterion.metric);
-    if (!record) {
-      return { ...base, result: 'no-evidence' as CriterionCheckResult };
+    const device =
+      criterion.scope === 'device' || (task.targetDeviceId && criterion.scope !== 'local');
+    let record: EvidenceRecord | undefined;
+    for (const row of taskEvidence) {
+      if (row.metric !== criterion.metric) continue;
+      if (
+        device &&
+        (!task.targetDeviceId || row.deviceId !== task.targetDeviceId || !row.deviceExecution)
+      )
+        continue;
+      if (criterion.scope === 'local' && row.deviceId) continue;
+      if (!record || row.timestamp >= record.timestamp) record = row;
     }
+    if (!record)
+      return {
+        ...base,
+        result: 'no-evidence' as const,
+        ...(device
+          ? { explanation: 'Run device_exec with task_id and metric on the target device.' }
+          : {}),
+      };
+    if (
+      record.deviceExecution &&
+      (record.deviceExecution.exitCode !== 0 || record.deviceExecution.timedOut !== false)
+    )
+      return {
+        ...base,
+        result: 'fail' as const,
+        evidenceId: record.evidenceId,
+        explanation: 'device measurement command failed',
+      };
     const evaluation = evaluateExpectation(criterion.expected, record.observed);
     const recordedEvaluation =
       record.automaticResult ??

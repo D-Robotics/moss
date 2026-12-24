@@ -13,6 +13,7 @@ import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { getDeviceConnection } from '@rdk-moss/device/device-registry.js';
 import {
   appendDeploymentRecord,
+  listDeploymentRecords,
   formatDeploymentRecord,
   runDeployment,
 } from '@rdk-moss/device/deployment.js';
@@ -60,7 +61,8 @@ import {
 } from '@rdk-moss/device/observation.js';
 import { EXEC_DEFAULT_TIMEOUT_MS, looksBinary, safePath } from './tool-helpers.js';
 import { createDeviceExecutionAdapter, formatCommandResult } from './execution-adapter.js';
-import { findLatestLiveTaskSnapshot, tryAppendTaskEvent } from '@rdk-moss/core/task/task-store.js';
+import { tryAppendTaskEvent } from '@rdk-moss/core/task/task-store.js';
+import { evidenceTask, recordDeviceMeasurement } from './evidence-tools.js';
 
 interface ResolvedDevice {
   conn: DeviceConnection;
@@ -91,6 +93,8 @@ async function connectDefaultDevice(
     const conn = factory
       ? await factory(target, { toolName, workspaceDir: ctx.workspaceDir })
       : await getDeviceConnection(target);
+    if (conn.target.deviceId !== target.deviceId)
+      return 'Error: connection does not match the requested device.';
     return { conn, target, endpoint: formatDeviceTarget(target) };
   } catch (err) {
     return `Error: ${toolName}: ${errorMessage(err)}`;
@@ -167,6 +171,12 @@ export const deviceExecTool: Tool = {
     type: 'object',
     properties: {
       command: { type: 'string', description: 'Shell command to execute on the device' },
+      task_id: { type: 'string', description: 'Task to measure on its target device.' },
+      metric: {
+        type: 'string',
+        description:
+          'With task_id, record stdout as the value of this device criterion. Use a command printing just the measurement.',
+      },
       persistent: {
         type: 'boolean',
         description:
@@ -217,8 +227,25 @@ export const deviceExecTool: Tool = {
         ? requestedTimeout
         : EXEC_DEFAULT_TIMEOUT_MS;
     const conn = resolved.conn;
+    const metric = String(input.metric ?? '').trim();
+    const deviceId = conn.target.deviceId;
+    const task = await evidenceTask(ctx, input.task_id, deviceId);
+    if (typeof task === 'string') return task;
+    const criterion = task?.acceptanceCriteria.find(
+      (c) => c.metric === metric && c.scope !== 'local'
+    );
+    if (metric && (ctx.taskContracts === 'deny' || !criterion || task?.targetDeviceId !== deviceId))
+      return 'Error: device_exec: measurement requires a target task_id and a device metric.';
+    const deployment = metric
+      ? (await listDeploymentRecords(ctx.workspaceDir, Number.MAX_SAFE_INTEGER)).find(
+          (d) => d.deviceId === deviceId
+        )
+      : undefined;
+    if (deployment && deployment.status !== 'running' && deployment.status !== 'uploaded')
+      return 'Error: device_exec: target deployment is not ready for measurements.';
+    let result;
     try {
-      const result = await createDeviceExecutionAdapter(conn, {
+      result = await createDeviceExecutionAdapter(conn, {
         persistent: input.persistent !== false,
       }).execute({
         command,
@@ -226,6 +253,10 @@ export const deviceExecTool: Tool = {
         timeoutMs,
         ...(ctx.abortSignal ? { signal: ctx.abortSignal } : {}),
       });
+      if (conn.target.deviceId !== deviceId) {
+        result = undefined;
+        return 'Error: device_exec: device changed during measurement.';
+      }
       return formatCommandResult(result, {
         command,
         workspaceDir: ctx.workspaceDir,
@@ -234,6 +265,25 @@ export const deviceExecTool: Tool = {
       });
     } catch (err) {
       return `Command failed (device ${resolved.endpoint}): ${errorMessage(err)}`;
+    } finally {
+      if (metric && task && criterion) {
+        const observed = result?.stdout.trim();
+        await recordDeviceMeasurement(ctx, {
+          taskId: task.taskId,
+          taskRevision: task.revision ?? 0,
+          deviceId,
+          metric,
+          expected: criterion.expected,
+          observed:
+            observed && observed.length <= 80000 && !looksBinary(observed) ? observed : undefined,
+          deviceExecution: {
+            deploymentId: deployment?.deploymentId ?? null,
+            exitCode: result?.exitCode ?? null,
+            timedOut: result?.timedOut ?? false,
+          },
+          details: command,
+        });
+      }
     }
   },
 };
@@ -553,7 +603,7 @@ export const deviceDeployTool: Tool = {
       },
       task_id: {
         type: 'string',
-        description: 'Task this deployment belongs to (default: latest live task)',
+        description: 'Task this deployment belongs to (default: bound task)',
       },
       reason: {
         type: 'string',
@@ -599,6 +649,8 @@ export const deviceDeployTool: Tool = {
     ) {
       return `Command blocked: ${deployRisk.reason}`;
     }
+    const task = await evidenceTask(ctx, input.task_id, resolved.conn.target.deviceId);
+    if (typeof task === 'string') return task;
     const record = await runDeployment(
       resolved.conn,
       {
@@ -610,23 +662,16 @@ export const deviceDeployTool: Tool = {
         ...(input.health_expect ? { healthExpect: String(input.health_expect) } : {}),
         ...(input.timeout_ms ? { timeoutMs: Number(input.timeout_ms) } : {}),
       },
-      ctx.abortSignal ? { signal: ctx.abortSignal } : {}
+      {
+        ...(ctx.abortSignal ? { signal: ctx.abortSignal } : {}),
+        // Invalidate the previous measurements before the first remote side effect.
+        onStart: async (pending) => {
+          if (task) pending.taskId = task.taskId;
+          await appendDeploymentRecord(ctx.workspaceDir, pending);
+        },
+      }
     );
-    // Task OS M4: deployments are timeline-visible events of the task they
-    // serve (explicit task_id, or the latest live task in the workspace). The
-    // association rides on the record itself so every consumer (TUI detail,
-    // history, /deployments) sees the same ownership, not just the timeline.
-    const owningTaskId =
-      typeof input.task_id === 'string' && input.task_id.trim()
-        ? input.task_id.trim()
-        : (await findLatestLiveTaskSnapshot(ctx.workspaceDir))?.taskId;
-    if (owningTaskId) record.taskId = owningTaskId;
-    try {
-      await appendDeploymentRecord(ctx.workspaceDir, record);
-    } catch {
-      // Persistence failure must not mask the deployment outcome; the record
-      // is still returned to the model in full.
-    }
+    await appendDeploymentRecord(ctx.workspaceDir, record);
     if (record.taskId) {
       await tryAppendTaskEvent(ctx.workspaceDir, record.taskId, 'deployment_recorded', {
         deploymentId: record.deploymentId,

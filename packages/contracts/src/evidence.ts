@@ -27,6 +27,8 @@ export interface EvidenceRecord {
   /** Assigned by the task runtime when the observation is recorded. */
   taskRevision?: number;
   deviceId?: string;
+  /** Host receipt for the command whose stdout was measured. Absent on manual notes. */
+  deviceExecution?: { deploymentId: string | null; exitCode: number | null; timedOut: boolean };
   /** Where the observation came from: 'device_exec', 'device_deploy', 'run_tests', 'human', … */
   source: string;
   /** What was measured, e.g. 'camera_fps', 'process_alive:app', 'topic_hz:/cmd_vel'. */

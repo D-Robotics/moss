@@ -4,7 +4,7 @@ import type {
   EvidenceStoreSummary,
 } from '@rdk-moss/contracts/evidence.js';
 import { evaluateExpectation } from '@rdk-moss/contracts/evidence.js';
-import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
+import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import {
   appendEvidenceRecord,
   listEvidenceRecords,
@@ -23,28 +23,40 @@ function newEvidenceId(): string {
   return `ev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/**
- * `task_acceptance` already defaults to the latest contract when task_id is
- * omitted. Evidence did not: a real PASS recorded without task_id counted in
- * the evidence store but was invisible to acceptance, which answered
- * "[NO EVIDENCE]" for the metric the model had just measured. Attribute the
- * same way, and only for a metric the latest contract actually asks about.
- */
-async function implicitTaskId(workspaceDir: string, metric: string): Promise<string> {
-  const tasks = await listTaskRecords(workspaceDir).catch(() => []);
-  if (tasks.length === 0) return '';
-  const latest = tasks.reduce((best, task) => (task.updatedAt >= best.updatedAt ? task : best));
-  return latest.acceptanceCriteria.some((criterion) => criterion.metric === metric)
-    ? latest.taskId
-    : '';
+export async function evidenceTask(ctx: ToolContext, requested: unknown, deviceId?: string) {
+  const id = String(requested ?? '').trim();
+  if (ctx.taskId && id && id !== ctx.taskId) return 'Error: task_id conflicts with the bound task.';
+  const taskId = ctx.taskId || id;
+  if (!taskId) return;
+  const task = (await listTaskRecords(ctx.workspaceDir, Number.MAX_SAFE_INTEGER)).find(
+    (t) => t.taskId === taskId
+  );
+  if (!task || (deviceId && task.targetDeviceId && deviceId !== task.targetDeviceId))
+    return 'Error: unknown task or device mismatch.';
+  return task;
 }
 
-/**
- * record_evidence (robotics closed loop P0-8): the structured sink for every
- * success/failure claim. "Agent said success" is not task success — a claim
- * reduces to evidence records with an evaluated expectation, persisted to
- * workspace .moss/evidence.jsonl for acceptance and later analysis.
- */
+export async function recordDeviceMeasurement(
+  ctx: ToolContext,
+  input: Omit<EvidenceRecord, 'source' | 'result' | 'timestamp' | 'evidenceId'>
+) {
+  const { deviceExecution, observed, expected } = input;
+  const result =
+    deviceExecution?.exitCode === 0 &&
+    !deviceExecution.timedOut &&
+    observed !== undefined &&
+    expected
+      ? evaluateExpectation(expected, observed).result
+      : 'fail';
+  await appendEvidenceRecord(ctx.workspaceDir, {
+    ...input,
+    evidenceId: newEvidenceId(),
+    source: 'device_exec',
+    result,
+    automaticResult: result,
+    timestamp: Date.now(),
+  });
+}
 
 export function summarizeEvidence(records: EvidenceRecord[]): EvidenceStoreSummary {
   const summary: EvidenceStoreSummary = {
@@ -150,18 +162,14 @@ export const recordEvidenceTool: Tool = {
     if (!metric) return 'Error: record_evidence: metric is required.';
     if (!source) return 'Error: record_evidence: source is required.';
 
-    const requestedTaskId = input.task_id ? String(input.task_id).trim() : '';
-    let taskId = requestedTaskId;
-    let unknownTask = false;
-    let knownTaskIds: string[] = [];
-    if (requestedTaskId) {
-      const known = await listTaskRecords(ctx.workspaceDir).catch(() => []);
-      knownTaskIds = known.map((task) => task.taskId);
-      unknownTask = !knownTaskIds.includes(requestedTaskId);
-    } else {
-      taskId = await implicitTaskId(ctx.workspaceDir, metric);
-    }
-
+    const task = await evidenceTask(ctx, input.task_id);
+    if (typeof task === 'string') return task;
+    const taskId = task?.taskId;
+    if (
+      task?.targetDeviceId &&
+      task.acceptanceCriteria.some((c) => c.metric === metric && c.scope !== 'local')
+    )
+      return 'Error: record_evidence: use device_exec with task_id and metric for target measurements.';
     const observed =
       input.observed === undefined || input.observed === null
         ? undefined
@@ -221,7 +229,7 @@ export const recordEvidenceTool: Tool = {
       ...(explicitResult !== undefined ? { explicitResult } : {}),
       ...(automaticResult !== undefined ? { automaticResult } : {}),
       ...(input.device_id ? { deviceId: String(input.device_id) } : {}),
-      ...(taskId ? { taskId } : {}),
+      ...(taskId ? { taskId, taskRevision: task?.revision ?? 0 } : {}),
       ...(input.details ? { details: String(input.details) } : {}),
     };
     try {
@@ -238,18 +246,8 @@ export const recordEvidenceTool: Tool = {
       }).catch(() => undefined);
     }
     const summary = summarizeEvidence(await listEvidenceRecords(ctx.workspaceDir));
-    const attribution =
-      taskId && !requestedTaskId
-        ? `\n  task: ${taskId} (latest contract; task_id omitted)`
-        : unknownTask
-          ? `\n  task: ${taskId} — no task contract has this id, so this row will not count toward task_acceptance` +
-            (knownTaskIds.length
-              ? ` (known ids: ${knownTaskIds.slice(-3).join(', ')}). Record it again with the right id.`
-              : ' (no contract defined yet — call task_define first).')
-          : '';
     return (
       formatRecord(record, explanation) +
-      attribution +
       `\n  workspace evidence: ${summary.passed} pass / ${summary.failed} fail / ${summary.inconclusive} inconclusive of ${summary.total}`
     );
   },

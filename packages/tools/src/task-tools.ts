@@ -48,7 +48,11 @@ function parseCriteria(raw: unknown): AcceptanceCriterion[] | string {
     if (typeof candidate.expected !== 'string' || !candidate.expected.trim()) {
       return `criterion "${candidate.metric}" needs an expectation expression (e.g. ">=30").`;
     }
+    const scope = candidate.scope;
+    if (scope !== undefined && scope !== 'local' && scope !== 'device')
+      return 'scope must be local or device.';
     criteria.push({
+      ...(scope ? { scope } : {}),
       metric: candidate.metric.trim(),
       expected: candidate.expected.trim(),
       ...(candidate.required === false ? { required: false } : {}),
@@ -94,6 +98,12 @@ export const taskDefineTool: Tool = {
             expected: { type: 'string' },
             required: { type: 'boolean' },
             description: { type: 'string' },
+            scope: {
+              type: 'string',
+              enum: ['device', 'local'],
+              description:
+                'Targeted tasks default to device_exec measurements; use local for host checks.',
+            },
           },
           required: ['metric', 'expected'],
         },
@@ -121,8 +131,11 @@ export const taskDefineTool: Tool = {
     let status: TaskContractStatus = 'active';
     let createdAt = now;
     let existingTask: TaskContract | undefined;
-    if (input.task_id && typeof input.task_id === 'string') {
-      taskId = input.task_id;
+    const requested = String(input.task_id ?? '').trim();
+    if (ctx.taskId && requested && requested !== ctx.taskId)
+      return 'Error: task_define: conflicting task_id.';
+    if (ctx.taskId || requested) {
+      taskId = ctx.taskId || requested;
       const existing = (await listTaskRecords(ctx.workspaceDir, Number.MAX_SAFE_INTEGER)).find(
         (t) => t.taskId === taskId
       );
@@ -146,6 +159,25 @@ export const taskDefineTool: Tool = {
       taskId = newTaskId();
     }
 
+    const targetDeviceId = String(input.target_device ?? existingTask?.targetDeviceId ?? '').trim();
+    if (existingTask?.targetDeviceId && existingTask.targetDeviceId !== targetDeviceId)
+      return 'Error: task_define: target changes require a task revision.';
+    if (criteria.some((c) => c.scope === 'device') && !targetDeviceId)
+      return 'Error: task_define: device checks require target_device.';
+    if (
+      existingTask?.targetDeviceId &&
+      existingTask.acceptanceCriteria.some(
+        (old) =>
+          old.scope !== 'local' &&
+          !criteria.some(
+            (c) =>
+              c.metric === old.metric &&
+              c.scope !== 'local' &&
+              (old.required === false || c.required !== false)
+          )
+      )
+    )
+      return 'Error: task_define: removing device checks requires a task revision.';
     const task: TaskContract = {
       ...existingTask,
       taskId,
@@ -155,7 +187,7 @@ export const taskDefineTool: Tool = {
       createdAt,
       updatedAt: now,
       ...(stringList(input.constraints) ? { constraints: stringList(input.constraints) } : {}),
-      ...(input.target_device ? { targetDeviceId: String(input.target_device) } : {}),
+      ...(targetDeviceId ? { targetDeviceId } : {}),
       ...(stringList(input.verification_plan)
         ? { verificationPlan: stringList(input.verification_plan) }
         : {}),
@@ -165,7 +197,7 @@ export const taskDefineTool: Tool = {
     // Task OS: an agent-created task enters the unified state machine here —
     // without these events the whole robotics P0 path (task_define driven by
     // the agent, not the engine) would be invisible to the runtime/TUI.
-    if (!(input.task_id && typeof input.task_id === 'string')) {
+    if (!existingTask) {
       await appendTaskEvent(ctx.workspaceDir, taskId, 'task_created', { goal: task.goal });
       await appendTaskEvent(ctx.workspaceDir, taskId, 'plan_ready', {
         detail: 'contract defined by agent',
@@ -177,9 +209,11 @@ export const taskDefineTool: Tool = {
     return (
       `Task contract ${task.taskId} (${task.status}):\n` +
       `goal: ${task.goal}\n` +
-      (task.targetDeviceId ? `target device: ${task.targetDeviceId}\n` : '') +
+      (task.targetDeviceId
+        ? `target device: ${task.targetDeviceId}; use device_exec with task_id and metric, printing the value on stdout.\n`
+        : '') +
       `acceptance criteria (${task.acceptanceCriteria.length}):\n${rows.join('\n')}\n` +
-      `A passing run_tests / acceptance command records tests_pass, build_ok, or typecheck_ok when a criterion uses that exact name (task_id="${task.taskId}"). Use record_evidence for every other metric, then gate completion with task_acceptance.`
+      `Use record_evidence for local metrics with task_id="${task.taskId}", then gate completion with task_acceptance.`
     );
   },
 };

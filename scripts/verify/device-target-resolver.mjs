@@ -678,6 +678,157 @@ try {
   ok(
     'createAgent deviceApprovalPolicy is threaded to the gate; without it the agent loop is refused as before'
   );
+  const { taskDefineTool, taskAcceptanceTool } = await load('packages/tools/dist/task-tools.js');
+  const { recordEvidenceTool } = await load('packages/tools/dist/evidence-tools.js');
+  const { listTaskRecords, listEvidenceRecords } = await load(
+    'packages/core/dist/task-runtime/artifacts.js'
+  );
+  const { appendDeploymentRecord } = await load('packages/device/dist/deployment.js');
+  const { acceptanceAlreadySatisfied } = await load('packages/core/dist/task/verdict.js');
+  const { evaluateAcceptance } = await load('packages/contracts/dist/task.js');
+  const metric = { metric: 'camera_fps', expected: '>=30' };
+  const local = { metric: 'build_ok', expected: '==true', scope: 'local' };
+  const define = async (name, criteria, device = ACCT_A) => {
+    const workspaceDir = path.join(workspace, name);
+    await fs.mkdir(workspaceDir);
+    const params = {
+      goal: name,
+      acceptance_criteria: criteria,
+      ...(device ? { target_device: device.deviceId } : {}),
+    };
+    await taskDefineTool.execute(params, { workspaceDir });
+    const [task] = await listTaskRecords(workspaceDir);
+    return { workspaceDir, task, params, task_id: task.taskId };
+  };
+  const measured = async ({ workspaceDir, task_id }, device, stdout, extra = {}) => {
+    const { conn } = fakeConnection(device, 'probe');
+    conn.exec = async () => ({ stdout, stderr: '', exitCode: 0, timedOut: false, ...extra });
+    return deviceExecTool.execute(
+      { command: 'sample-fps', task_id, metric: metric.metric },
+      ctx(
+        () => device,
+        () => conn,
+        workspaceDir
+      )
+    );
+  };
+  const ready = ({ workspaceDir, task_id }) => acceptanceAlreadySatisfied(workspaceDir, task_id);
+  const manual = ({ workspaceDir, task_id }, device) =>
+    recordEvidenceTool.execute(
+      {
+        ...metric,
+        task_id,
+        observed: '31',
+        source: 'device_exec',
+        device_id: device?.deviceId,
+        deviceExecution: { deploymentId: null, exitCode: 0 },
+      },
+      { workspaceDir }
+    );
+  const targetTask = await define('target', [metric]);
+  for (const device of [ACCT_B, undefined, ACCT_A]) {
+    await manual(targetTask, device);
+    assert.equal(
+      await ready(targetTask),
+      false,
+      'typing a source or device does not prove device execution'
+    );
+  }
+  assert.match(await measured(targetTask, ACCT_B, '31'), /Error:/);
+  assert.equal(await ready(targetTask), false);
+  await measured(targetTask, ACCT_A, '31');
+  assert.equal(await ready(targetTask), true);
+  const [receipt] = await listEvidenceRecords(targetTask.workspaceDir);
+  const altered = (overrides) => ({ ...receipt, timestamp: receipt.timestamp + 1, ...overrides });
+  for (const other of [
+    { deviceId: ACCT_B.deviceId },
+    { deviceId: undefined },
+    { taskRevision: 1 },
+  ]) {
+    assert.equal(evaluateAcceptance(targetTask.task, [altered(other)]).verdict, 'fail');
+    assert.equal(
+      evaluateAcceptance(targetTask.task, [receipt, altered({ ...other, observed: '29' })]).verdict,
+      'pass'
+    );
+    assert.equal(
+      evaluateAcceptance(targetTask.task, [{ ...receipt, observed: '29' }, altered(other)]).verdict,
+      'fail'
+    );
+  }
+  await measured(targetTask, ACCT_A, '31', { exitCode: 1 });
+  assert.equal(await ready(targetTask), false, 'nonzero exit supersedes an older PASS');
+  await measured(targetTask, ACCT_A, '31');
+  assert.equal(await ready(targetTask), true);
+  await measured(targetTask, ACCT_A, '31', { timedOut: true });
+  assert.equal(await ready(targetTask), false, 'timeout cannot satisfy an observation');
+  await measured(targetTask, ACCT_A, '31');
+  const offline = fakeConnection(ACCT_A, 'disconnected');
+  offline.conn.exec = async () => {
+    throw new Error('lost connection');
+  };
+  await deviceExecTool.execute(
+    { command: 'sample-fps', metric: metric.metric },
+    {
+      ...ctx(
+        () => ACCT_A,
+        () => offline.conn,
+        targetTask.workspaceDir
+      ),
+      taskId: targetTask.task_id,
+    }
+  );
+  assert.equal(
+    await ready(targetTask),
+    false,
+    'a failed transport invalidates a prior measurement'
+  );
+  await measured(targetTask, ACCT_A, '31');
+  const redefine = (changes) =>
+    taskDefineTool.execute(
+      { ...targetTask.params, task_id: targetTask.task_id, ...changes },
+      targetTask
+    );
+  assert.match(await redefine({ target_device: ACCT_B.deviceId }), /Error:/);
+  assert.match(await redefine({ acceptance_criteria: [{ ...metric, scope: 'local' }] }), /Error:/);
+  ok('only the task target and revision contribute genuine execution receipts before latest-wins');
+  const deploy = (device, deploymentId, status = 'running') =>
+    appendDeploymentRecord(targetTask.workspaceDir, {
+      deviceId: device.deviceId,
+      deploymentId,
+      status,
+      startedAt: Date.now(),
+      steps: [],
+    });
+  await deploy(ACCT_B, 'other');
+  assert.equal(await ready(targetTask), true);
+  await deploy(ACCT_A, 'first');
+  assert.equal(await ready(targetTask), false);
+  await measured(targetTask, ACCT_A, '31');
+  assert.equal(await ready(targetTask), true);
+  await deploy(ACCT_A, 'second', 'failed');
+  assert.equal(await ready(targetTask), false);
+  await deploy(ACCT_A, 'late', 'pending');
+  await deploy(ACCT_A, 'third');
+  assert.equal(await ready(targetTask), false);
+  await measured(targetTask, ACCT_A, '31');
+  await deploy(ACCT_A, 'late');
+  assert.match(
+    await taskAcceptanceTool.execute({ task_id: targetTask.task_id }, targetTask),
+    /PASS/
+  );
+  ok('a new or failed deployment invalidates receipts for that device only');
+  const mixed = await define('mixed', [metric, local]);
+  await measured(mixed, ACCT_A, '31');
+  assert.equal(await ready(mixed), false);
+  await recordEvidenceTool.execute(
+    { ...local, observed: 'true', source: 'run_tests', task_id: mixed.task_id },
+    mixed
+  );
+  assert.equal(await ready(mixed), true);
+  const laptop = await define('local', [metric], null);
+  await manual(laptop);
+  assert.equal(await ready(laptop), true);
+  ok('explicit local checks work in mixed contracts and ordinary unbound tasks still pass');
 } finally {
   configureDefaultDeviceTarget(null);
   await fs.rm(workspace, { recursive: true, force: true });

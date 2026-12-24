@@ -57,6 +57,8 @@ async function evidence(fixture, taskRevision) {
     taskId: fixture.taskId,
     ...(taskRevision === undefined ? {} : { taskRevision }),
     source: 'executable-probe',
+    deviceId: 'x5',
+    deviceExecution: { deploymentId: null, exitCode: 0, timedOut: false },
     metric: 'observed',
     observed: true,
     expected: '== true',
@@ -90,16 +92,21 @@ try {
   checks++;
 
   const task = await activeTask('revised');
-  for (let index = 0; index < 51; index++) {
-    await artifacts.appendTaskRecord(task.workspaceDir, {
+  // Only the position beyond the 50-task view matters for this fixture.
+  const later = Array.from({ length: 51 }, (_, index) =>
+    JSON.stringify({
       taskId: `later-task-${index}`,
       goal: 'An unrelated later task',
       status: 'draft',
       acceptanceCriteria: [],
       createdAt: Date.now(),
       updatedAt: Date.now(),
-    });
-  }
+    })
+  );
+  await fs.appendFile(
+    path.join(task.workspaceDir, '.moss', 'tasks.jsonl'),
+    later.join('\n') + '\n'
+  );
   await evidence(task);
   assert.equal(await verdicts.acceptanceAlreadySatisfied(task.workspaceDir, task.taskId), true);
   const change = {

@@ -18,11 +18,7 @@ import type {
 } from '@rdk-moss/contracts/task.js';
 import { evaluateAcceptance, latestAcceptanceVerdict } from '@rdk-moss/contracts/task.js';
 import type { MossAgentEvent } from '../agent/moss-agent-types.js';
-import {
-  loadTaskArtifacts,
-  listLatestTaskEvidenceRecords,
-  type TaskArtifacts,
-} from './artifacts.js';
+import { loadTaskArtifacts, listTaskEvidenceRecords, type TaskArtifacts } from './artifacts.js';
 import { listTaskStateSnapshots } from '../task/task-store.js';
 import type { TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
 import { uiText } from '@rdk-moss/foundation/utils/ui-language.js';
@@ -348,7 +344,7 @@ export class TaskRuntime {
       const artifacts = await loadTaskArtifacts(this.workspaceDir);
       const [snapshots, criterionEvidence] = await Promise.all([
         listTaskStateSnapshots(this.workspaceDir),
-        listLatestTaskEvidenceRecords(
+        listTaskEvidenceRecords(
           this.workspaceDir,
           artifacts.tasks.map((task) => task.taskId)
         ),
