@@ -40,7 +40,13 @@ for (const name of TASK) {
   assert.equal(deferred.isDeferredToolName(name), true, `${name} is deferred`);
   assert.equal(deferred.deferredGroupFor(name), 'task');
 }
-assert.deepEqual([...deferred.deferredToolGroupNames()].sort(), ['subagent', 'task']);
+assert.deepEqual([...deferred.deferredToolGroupNames()].sort(), [
+  'background',
+  'media',
+  'subagent',
+  'task',
+  'web',
+]);
 ok('the six Task OS tools are one deferred group');
 
 // ── 2. Offer state and reveal note ────────────────────────────────────────

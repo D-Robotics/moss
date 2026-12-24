@@ -543,8 +543,11 @@ import { applyPatchTool } from './patch-tool.js';
 import { todoWriteTool } from './todo-tool.js';
 import { askUserQuestionTool } from './ask-user-question.js';
 import { exitPlanTool } from './plan-gate.js';
-import { createToolSearchTool, toolSearchTool } from './tool-search.js';
-import type { DeferredToolGroups } from '@rdk-moss/core/tools/deferred-tool-offer.js';
+import {
+  createToolSearchTool,
+  normalizeDeferredToolGroups,
+  type DeferredToolGroups,
+} from '@rdk-moss/core/tools/deferred-tool-offer.js';
 import { installToolOutputDeclarations } from '@rdk-moss/core/tools/tool-output-declarations.js';
 import { installToolClassifications } from '@rdk-moss/core/tools/tool-classes.js';
 
@@ -562,6 +565,7 @@ function isWindowsMissingCommand(stderr: string): boolean {
 // - tool.name fields use snake_case (e.g., 'edit_file', 'web_fetch')
 // This convention is relied upon by tool classification logic (e.g., classifyTool in onboarding.ts).
 // Maintain consistency when adding new tools.
+const toolSearchTool = createToolSearchTool();
 export const builtinTools: Tool[] = [
   readFileTool,
   readImageTool,
@@ -611,7 +615,9 @@ export function registerBuiltinTools(agent: {
     // Registration is for SDK hosts and transcripts; visibility is the model's
     // surface, and the two axes are deliberately separate.
     agent.tools.register(
-      tool === toolSearchTool ? createToolSearchTool(agent.config?.deferredToolGroups) : tool
+      tool === toolSearchTool && agent.config?.deferredToolGroups
+        ? createToolSearchTool(normalizeDeferredToolGroups(agent.config.deferredToolGroups))
+        : tool
     );
   }
 }

@@ -13,10 +13,7 @@ import { buildEnvironmentContextLayer } from '@rdk-moss/context/environment.js';
 import { buildRuntimeCapabilitiesPrompt } from '@rdk-moss/context/runtime-capabilities.js';
 import { MossAgent, TOOL_RESULT_HANDLING_SECTION } from '@rdk-moss/core/agent/moss-agent.js';
 import { resolveSoulIdentity } from '@rdk-moss/core/agent/soul.js';
-import {
-  renderToolPromptContributions,
-  toolVisibleForRun,
-} from '@rdk-moss/core/agent/session-tool-offer.js';
+import { renderToolPromptContributions } from '@rdk-moss/core/agent/session-tool-offer.js';
 import { InMemorySessionStore } from '@rdk-moss/core/session/session.js';
 import { buildProviderToolDeclarations } from '@rdk-moss/core/loop/agent-loop-context-prep.js';
 import {
@@ -181,7 +178,6 @@ export async function buildFreshSessionContextReport(
       stream: reportOnly,
     },
     sessionStore: new InMemorySessionStore(),
-    ...(options.taskFlow ? { revealOnStart: ['task'] } : {}),
     model,
     workspaceDir: options.workspaceDir,
     baseSystemPrompt: identity,
@@ -214,13 +210,12 @@ export async function buildFreshSessionContextReport(
   }
 
   const userQuestions = options.userQuestions ?? options.taskFlow === false;
-  const offered = agent.offeredTools().filter((tool) =>
-    toolVisibleForRun(tool, {
-      ...(options.taskFlow === undefined ? {} : { taskFlow: options.taskFlow }),
-      deviceConfigured,
-      userQuestions,
-    })
-  );
+  const offered = agent.offeredTools({
+    ...(options.taskFlow === undefined ? {} : { taskFlow: options.taskFlow }),
+    deviceConfigured,
+    userQuestions,
+    contextWindowTokens: contextTokens,
+  });
   const contributions = renderToolPromptContributions(offered);
   const runtime = buildRuntimeCapabilitiesPrompt({ tools: agent.tools.getAll() });
   const stableLayers = [agents, answerLanguage, mcpLayer, runtime].filter(

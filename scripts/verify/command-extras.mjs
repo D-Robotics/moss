@@ -376,11 +376,13 @@ try {
         /Fast fresh-news|Verified current-news|brief-answer mode|Focused read-only repository/
       );
     }
-    for (const name of ['read_file', 'device_probe', 'tool_search', 'exec_logs', 'web_search']) {
+    for (const name of ['read_file', 'device_probe', 'tool_search', 'exec', 'edit_file']) {
       assert.ok(baseOffer.tools.includes(name), name);
     }
     assert.ok(!baseOffer.tools.includes('create_subagent'));
-    assert.ok(!baseOffer.tools.includes('exec_background'));
+    for (const name of ['exec_background', 'exec_logs', 'web_search', 'read_pdf']) {
+      assert.ok(!baseOffer.tools.includes(name), name);
+    }
     assert.deepEqual(
       (await offer('只读，指出仓库入口，不要列目录')).tools,
       baseOffer.tools.filter((name) => name !== 'list_directory')

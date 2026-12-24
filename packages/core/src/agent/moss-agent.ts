@@ -15,6 +15,7 @@ import { buildExperienceBlock, experienceEnabled } from '../experience/experienc
 const log = getRootLogger().child('agent');
 import { ToolRegistry } from '../tools/tool-registry.js';
 import {
+  hasRunningBackgroundProcess,
   stopAllBackgroundProcesses,
   waitForBackgroundProcesses,
 } from '../tools/background-process-registry.js';
@@ -562,17 +563,31 @@ export class MossAgent {
     return this.gatewayReportedModel;
   }
 
-  /**
-   * Tools the next turn would offer the model, by the same rules the loop uses
-   * for deferral and hiding (run-specific narrowing such as plan mode or a
-   * skill's allowed-tools applies per turn and is not reflected here). Lets a
-   * host report what the tool surface costs without re-deriving the rules.
-   */
-  offeredTools(): ReturnType<typeof filterToolsForRun> {
-    return filterToolsForRun(
-      this.tools.getAll(),
-      (tool) => this.deferredTools.isOffered(tool.name) && tool.metadata?.hiddenFromModel !== true
+  /** Estimate a fresh offer, before any skill activations or model requests. */
+  offeredTools(
+    options: {
+      taskFlow?: boolean;
+      userQuestions?: boolean;
+      deviceConfigured?: boolean;
+      contextWindowTokens?: number;
+    } = {}
+  ): Tool[] {
+    const tiny = tinyWindowToolSurfaceEnabled({
+      effectiveContextTokens: options.contextWindowTokens ?? this.config.contextTokens ?? 0,
+    });
+    const eligible = this.tools.getAll().filter(
+      (tool) =>
+        (!tiny || toolAllowedOnTinyWindow(tool.name)) &&
+        toolVisibleForRun(tool, {
+          ...options,
+          deviceTargetResolver: this.config.deviceTargetResolver,
+          planMode: this.config.planModeActive?.() === true,
+        })
     );
+    const deferred = this.deferredTools.forRun();
+    if (options.taskFlow && deferred.groupNames().includes('task')) deferred.reveal('task');
+    const tools = deferred.select(eligible);
+    return tiny ? tools.map(slimTool) : tools;
   }
 
   /**
@@ -1611,6 +1626,7 @@ ${result.stderr ?? ''}`.trim();
     // B66/B67: a window too small for the standard surface also drops the
     // sub-agent catalog, which advertises tools this run will not offer.
     const tinyToolSurface = tinyWindowToolSurfaceEnabled({ effectiveContextTokens });
+    const slimTinyWindowTool = (tool: Tool) => (tinyToolSurface ? slimTool(tool) : tool);
     const temperature = options?.temperature ?? this.config.temperature;
     const topP = options?.topP ?? this.config.topP;
     const runId = options?.runId ?? crypto.randomUUID();
@@ -1904,14 +1920,14 @@ ${result.stderr ?? ''}`.trim();
     if (options?.taskFlow !== false) this.taskLedgerSessions.add(sessionKey);
     const ledgerVisible = this.taskLedgerSessions.has(sessionKey);
     const workspaceDir = path.resolve(this.config.workspaceDir ?? process.cwd());
-    // Tool groups stay available after discovery. Ordinary prose must not reveal a group.
+    const deferred = this.deferredTools.forRun();
     if (
       (options?.taskFlow === true ||
         (this.config.revealTaskGroupOnIntent !== false &&
           (messageRequestsTaskLedger(userMessage) || workspaceHasTaskLedger(workspaceDir)))) &&
-      this.deferredTools.groupNames().includes('task')
+      deferred.groupNames().includes('task')
     ) {
-      this.deferredTools.reveal('task');
+      deferred.reveal('task');
     }
     const hostDescribeMissingTool = this.config.describeMissingTool;
     let toolWorkspaceDir = workspaceDir;
@@ -1975,8 +1991,7 @@ ${result.stderr ?? ''}`.trim();
     // B66: a window too small for the standard surface gets a core tool set, or
     // the very first request exceeds the provider context limit.
     const skillRun = new SkillRun();
-    const visibleForRun = (tool: Tool): boolean =>
-      this.deferredTools.isOffered(tool.name) &&
+    const eligibleForRun = (tool: Tool): boolean =>
       (!tinyToolSurface || toolAllowedOnTinyWindow(tool.name)) &&
       // D11: a skill that declared allowed-tools/disallowed-tools narrows this
       // run; the filter runs per turn, so it applies right after the load.
@@ -1989,33 +2004,23 @@ ${result.stderr ?? ''}`.trim();
         planMode: this.config.planModeActive?.() === true,
       }) &&
       (options?.toolFilter?.(tool) ?? true);
-    // B72: on a tiny window the five declarations are a quarter of the prompt;
-    // their long descriptions enumerate tools this surface does not offer.
-    const slimTinyWindowTool = (tool: Tool): Tool => {
-      if (!tinyToolSurface) return tool;
-      const slim = tinyWindowToolDescription(tool.name, tool.description);
-      const schema = tinyWindowToolSchema(tool.name, tool.inputSchema);
-      // The wire prefers `metadata.leanDescription` on any window <=64k (all tiny
-      // windows qualify), so set both: `description` stays the host-facing text.
-      // Precedent for spending fewer declaration bytes on constrained surfaces:
-      // Cursor's reduced-prompt tier (compactShellDescription) and Claude's
-      // ToolSearch. Trimming the *schema* by window is Moss's own extension.
-      return {
-        ...tool,
-        description: slim,
-        ...(schema ? { inputSchema: schema as typeof tool.inputSchema } : {}),
-        metadata: { ...(tool.metadata ?? {}), leanDescription: slim },
-      };
-    };
+    const visibleForRun = (tool: Tool) => deferred.isOffered(tool.name) && eligibleForRun(tool);
     const resolveRunTools = (): ReturnType<typeof filterToolsForRun> => {
       if (intentTurn?.isAnswerOnly) {
         readOnlyIntentSurface = true;
         return [];
       }
-      const tools = filterToolsForRun(
-        [...this.tools.getAll(), ...(options?.ephemeralTools ?? [])],
-        visibleForRun
-      ).map(slimTinyWindowTool);
+      if (
+        !this.config.deferredToolGroups &&
+        !deferred.isRevealed('background') &&
+        hasRunningBackgroundProcess(sessionKey)
+      ) {
+        deferred.reveal('background');
+      }
+      const eligible = [...this.tools.getAll(), ...(options?.ephemeralTools ?? [])].filter(
+        eligibleForRun
+      );
+      const tools = deferred.select(eligible).map(slimTinyWindowTool);
       const claimTool = intentTurn?.claimTool();
       const hostFiltersTools = options?.toolFilter;
       readOnlyIntentSurface = Boolean(
@@ -2069,18 +2074,27 @@ ${result.stderr ?? ''}`.trim();
       return tool ? slimTinyWindowTool(tool) : undefined;
     };
 
+    const eligibleName = (name: string) => {
+      const tool = this.tools.get(name) ?? options?.ephemeralTools?.find((t) => t.name === name);
+      return !!tool && eligibleForRun(tool);
+    };
     const toolCtx: ToolContext = {
       ...skillRun.context(enrichedRun),
       contextWindowTokens: effectiveContextTokens,
       supportsImages: this.config.supportsImages !== false,
       userQuestionMode,
       resolveMissingTool: resolveMissingToolForRun,
-      revealDeferredTools: (group) => this.deferredTools.reveal(group),
+      revealDeferredTools: (group, query) => deferred.reveal(group, eligibleName, query),
       describeMissingTool: (name) => {
         // A deferred tool is real but not in this turn's list. "Unknown tool"
         // sent the model looking for another name instead of loading the group.
-        const group = this.deferredTools.groupFor(name);
-        if (group && !this.deferredTools.isRevealed(group)) {
+        const group = deferred.groupFor(name);
+        if (
+          group &&
+          !deferred.isRevealed(group) &&
+          eligibleName(name) &&
+          eligibleName(TOOL_SEARCH_NAME)
+        ) {
           return (
             `Tool ${name} is registered but its "${group}" group is not loaded yet. ` +
             `Call ${TOOL_SEARCH_NAME} with {"group":"${group}"} first; its schema appears on the next model call.`
@@ -3013,4 +3027,20 @@ ${result.stderr ?? ''}`.trim();
       await stream.return(undefined);
     }
   }
+}
+
+function slimTool(tool: Tool): Tool {
+  const slim = tinyWindowToolDescription(tool.name, tool.description);
+  const schema = tinyWindowToolSchema(tool.name, tool.inputSchema);
+  // The wire prefers `metadata.leanDescription` on any window <=64k (all tiny
+  // windows qualify), so set both: `description` stays the host-facing text.
+  // Precedent for spending fewer declaration bytes on constrained surfaces:
+  // Cursor's reduced-prompt tier (compactShellDescription) and Claude's
+  // ToolSearch. Trimming the *schema* by window is Moss's own extension.
+  return {
+    ...tool,
+    description: slim,
+    ...(schema ? { inputSchema: schema as typeof tool.inputSchema } : {}),
+    metadata: { ...(tool.metadata ?? {}), leanDescription: slim },
+  };
 }

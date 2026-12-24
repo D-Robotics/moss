@@ -236,7 +236,7 @@ export interface ToolContext {
    * Reveal a deferred tool group (for example `subagent`) so the next model
    * call includes those schemas. Returns the note to show the model.
    */
-  revealDeferredTools?: (group: string) => string;
+  revealDeferredTools?: (group: string, query?: string) => string;
   /** When set, replaces the generic "Unknown tool" line (failed MCP server). */
   describeMissingTool?: (name: string) => string | undefined;
   /** Resolve a model-requested expert id through the host-trusted per-agent registry. */

@@ -4,13 +4,8 @@
  * Every tool declaration is paid on every request. On a 4k window (Ollama's
  * default for many local models) the full/lean surface alone is ~4.3k estimated
  * prompt tokens -- more than the whole window -- so the first turn dies on a
- * gateway context-length error before the model can do anything. Below the
- * threshold the run gets a core surface (read, search, edit, run, plan) and no
- * other builtin/MCP declarations; `tool_search` stays so a run that needs
- * something else can still reveal it, paying for that declaration only then.
- *
- * Reference: Cursor / Claude Code both ship reduced tool sets for constrained
- * contexts rather than failing the turn.
+ * gateway context-length error. Tiny windows keep five core tools. Discovery
+ * is off because expanded groups would exceed the same budget.
  */
 
 /** Windows at or below which the minimal surface turns on by itself. */

@@ -45,13 +45,15 @@ const agent = createAgent({
 });
 ```
 
-`deferredToolGroups` replaces the default map. Spread `DEFAULT_DEFERRED_TOOL_GROUPS` when the host also needs the default `subagent` and `task` groups. Tools omitted from the map are offered directly.
+`deferredToolGroups` replaces the default map. The defaults are `subagent`, `task`, `web`, `media` (images and PDFs) and `background` (job control). Spread `DEFAULT_DEFERRED_TOOL_GROUPS` to extend them. Tools omitted from the map are offered directly.
 
-Moss normalizes group names and tool names once for deferral, `tool_search`, query matching, and missing-tool guidance. A tool cannot belong to two groups. An unknown startup group is a configuration error.
+Moss normalizes group names and tool names for deferral, `tool_search`, query matching, and missing-tool guidance. A tool cannot belong to two groups. An unknown startup group is a configuration error.
 
-`revealOnStart` reveals each listed group before the first model call. Reveal is sticky for the agent. `revealTaskGroupOnIntent: false` disables automatic reveal from an initial `/goal` or `/task` command and an existing task ledger. Explicit `taskFlow: true` still reveals the `task` group when that group exists.
+`revealOnStart` reveals each listed group before the first model call. **Migration.** A group loaded by `tool_search` now stays open only for the current run. To offer a group on every run, add it to `revealOnStart`. To offer all eligible tools immediately, pass `deferredToolGroups: {}`. Only eligible group members appear in the search index. With default groups, a host or skill scope allowing a web, media or job tool without `tool_search` gets that allowed tool directly. A running local job also makes its controls available in its session.
 
-`messageRequestsTaskLedger(text)` recognizes a leading `/goal` or `/task` command. A sentence about a task, an example of a command or an acceptance criterion does not reveal the group. Use `taskFlow: true` for a host-selected task turn. Ordinary requests can still discover the tools with `tool_search`.
+`revealTaskGroupOnIntent: false` disables automatic reveal from an initial `/goal` or `/task` command and an existing task ledger. Explicit `taskFlow: true` still reveals the `task` group when that group exists.
+
+`messageRequestsTaskLedger(text)` recognizes a leading `/goal` or `/task` command. A sentence about a task, an example of a command or an acceptance criterion does not reveal the group. Use `taskFlow: true` for a host-selected task turn. `taskFlow: false` excludes ledger tools from discovery in a fresh chat. Leaving it unset allows discovery.
 
 ## Replace a skill catalog
 

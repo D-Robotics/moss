@@ -1,12 +1,7 @@
 import fs from 'node:fs';
+import type { Tool } from './tool-types.js';
 import path from 'node:path';
 import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
-
-/**
- * Sub-agent tools stay registered (callers and tests still reach them) but
- * are omitted from the model tool list until `tool_search` reveals the group.
- * Revealing is sticky for the agent so the tool list does not flap.
- */
 
 export const TOOL_SEARCH_NAME = 'tool_search';
 
@@ -37,9 +32,17 @@ export const TASK_DEFERRED_TOOLS = [
 
 export type DeferredToolGroups = Readonly<Record<string, readonly string[]>>;
 
+// These tools stay direct when a narrow host or skill scope omits discovery.
+const ON_DEMAND_TOOLS = {
+  web: ['web_search', 'web_fetch'],
+  media: ['read_image', 'read_pdf'],
+  background: ['exec_logs', 'exec_wait', 'exec_input', 'exec_stop'],
+} as const;
+
 export const DEFAULT_DEFERRED_TOOL_GROUPS = {
   subagent: SUBAGENT_DEFERRED_TOOLS,
   task: TASK_DEFERRED_TOOLS,
+  ...ON_DEMAND_TOOLS,
 } satisfies DeferredToolGroups;
 
 function invalidGroups(message: string): MossError {
@@ -119,12 +122,38 @@ export class DeferredToolOffer {
     }
   }
 
+  /** A load changes this run only. Startup reveals are copied into each run. */
+  forRun(): DeferredToolOffer {
+    return new DeferredToolOffer(this.groups, { revealOnStart: [...this.revealed] });
+  }
+
+  /** Project only eligible tools. Never advertise disabled or absent capabilities. */
+  select(eligible: Tool[]): Tool[] {
+    const allowed = new Set(eligible.map((tool) => tool.name));
+    if (!allowed.has(TOOL_SEARCH_NAME) && this.groups === DEFAULT_DEFERRED_TOOL_GROUPS) {
+      for (const group of Object.keys(ON_DEMAND_TOOLS)) this.revealed.add(group);
+    }
+    const available: Record<string, readonly string[]> = {};
+    for (const [group, names] of Object.entries(this.groups)) {
+      const members = names.filter((name) => allowed.has(name));
+      if (members.length) available[group] = members;
+    }
+    const result: Tool[] = [];
+    for (const tool of eligible) {
+      if (!this.isOffered(tool.name)) continue;
+      if (tool.name === TOOL_SEARCH_NAME && tool.execute === search) {
+        if (Object.keys(available).length) result.push(createToolSearchTool(available));
+      } else result.push(tool);
+    }
+    return result;
+  }
+
   groupNames(): readonly string[] {
     return Object.keys(this.groups);
   }
 
   toolsFor(group: string): readonly string[] {
-    return this.groups[group] ?? [];
+    return Object.hasOwn(this.groups, group) ? this.groups[group]! : [];
   }
 
   groupFor(name: string): string | null {
@@ -141,10 +170,21 @@ export class DeferredToolOffer {
   }
 
   /** Reveal one group. Returns the model-facing note. */
-  reveal(group: string): string {
-    const names = this.groups[group];
-    if (!names) {
-      return `Error: unknown tool group "${group}". Groups: ${this.groupNames().join(', ')}.`;
+  reveal(group: string, allowed?: (name: string) => boolean, query?: string): string {
+    if (!group && query) {
+      group =
+        this.groupNames().find(
+          (key) =>
+            query.includes(key.toLowerCase()) ||
+            this.toolsFor(key).some((name) => query.includes(name.toLowerCase()))
+        ) ?? '';
+    }
+    const names = this.toolsFor(group).filter((name) => !allowed || allowed(name));
+    if (!names.length) {
+      const groups = this.groupNames().filter(
+        (key) => !allowed || this.toolsFor(key).some(allowed)
+      );
+      return `Error: unknown tool group "${group}". Groups: ${groups.join(', ')}.`;
     }
     this.revealed.add(group);
     const guidance =
@@ -179,4 +219,43 @@ export function workspaceHasTaskLedger(workspaceDir: string): boolean {
   } catch {
     return false;
   }
+}
+
+// Query is accepted for clients that send a tool name in place of a group.
+const search: Tool['execute'] = async (input, ctx) => {
+  if (!ctx.revealDeferredTools) return 'Error: deferred tools are not available in this context.';
+  const group = typeof input.group === 'string' ? input.group.trim() : '';
+  const query = typeof input.query === 'string' ? input.query.trim().toLowerCase() : '';
+  return ctx.revealDeferredTools(group, query);
+};
+
+export function createToolSearchTool(
+  groups: DeferredToolGroups = DEFAULT_DEFERRED_TOOL_GROUPS
+): Tool {
+  const names = Object.keys(groups);
+  const index = Object.entries(groups)
+    .map(([group, tools]) => group + ' (' + tools.join(', ') + ')')
+    .join('; ');
+  const description = 'Load a group for this run: ' + index + '.';
+  const lean = description + ' Not for tools already declared.';
+  return {
+    name: TOOL_SEARCH_NAME,
+    description,
+    metadata: {
+      sideEffectClass: 'readonly',
+      noReplay: true,
+      planMode: 'allow',
+      leanDescription:
+        lean.length <= 120
+          ? lean
+          : 'Load a group for this run. Not for tools already declared.' +
+            (groups.media?.includes('read_pdf') ? ' Media reads images and PDFs.' : ''),
+    },
+    inputSchema: {
+      type: 'object',
+      properties: { group: { type: 'string', enum: names } },
+      required: ['group'],
+    },
+    execute: search,
+  };
 }

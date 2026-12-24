@@ -56,7 +56,8 @@ export const contextCommand: CommandSpec = {
       }
       if (args.trim() === 'sources') {
         const sources = await ctx.agent.listContextSources(ctx.sessionKey);
-        if (!sources) throw new Error('Set MOSS_CONTEXT_ENGINE=versioned to inspect context sources');
+        if (!sources)
+          throw new Error('Set MOSS_CONTEXT_ENGINE=versioned to inspect context sources');
         ctx.say(
           'system',
           sources
@@ -168,18 +169,17 @@ export const contextCommand: CommandSpec = {
       // What the tools cost: every turn pays for these declarations, and the
       // lean/full decision (flag or small window) changes the number, so report
       // the same choice the loop will make instead of a fixed estimate.
-      const offeredTools = ctx.agent.offeredTools?.() ?? [];
+      const offeredTools =
+        ctx.agent.offeredTools?.({
+          taskFlow: false,
+          userQuestions: true,
+          contextWindowTokens: windowTokens,
+        }) ?? [];
       const leanSurface = shouldLeanToolDescriptions({ contextWindowTokens: windowTokens });
       const toolDeclarations = buildProviderToolDeclarations(offeredTools, {
         contextWindowTokens: windowTokens,
       });
-      const toolTokens = toolDeclarations.reduce(
-        (n, declaration) =>
-          n +
-          estimateTokensForText(declaration.description) +
-          estimateTokensForText(JSON.stringify(declaration.parameters)),
-        0
-      );
+      const toolTokens = estimateTokensForText(JSON.stringify(toolDeclarations));
 
       const hiddenTools = hiddenToolNames();
       const hiddenLine =

@@ -95,7 +95,7 @@ try {
   assert.match(JSON.stringify(history), /mesh output/);
   ok('tool_search schema, reveal, and later model calls use host groups');
 
-  // Repeat the same scripted calls after a successful sticky reveal. Model
+  // Repeat the same scripted calls in a filtered run. Model
   // requests for an excluded tool must not make it executable again.
   assert.equal(executions, 1);
   requests.length = 0;
@@ -152,6 +152,94 @@ try {
   ok('calling a hidden host tool names its configured group');
 } finally {
   await missingAgent.close();
+}
+
+// Each fresh run starts with the coding surface. A load must execute against
+// the same registry as the next provider request, including lean windows.
+const optional = {
+  web: ['web_search', 'web_fetch'],
+  media: ['read_image', 'read_pdf'],
+  background: ['exec_logs', 'exec_wait', 'exec_input', 'exec_stop'],
+};
+for (const [group, members] of Object.entries(optional)) {
+  const seen = [];
+  let calls = 0;
+  const target = members[0];
+  const client = createAgent({
+    sessionStore: new InMemorySessionStore(),
+    contextTokens: 32_000,
+    llmProvider: {
+      ...provider,
+      async complete({ tools }) {
+        seen.push(tools);
+        const call =
+          seen.length === 1
+            ? ['tool_search', { group }]
+            : seen.length === 2
+              ? [target, {}]
+              : undefined;
+        return call
+          ? {
+              stopReason: 'tool_use',
+              content: [
+                { type: 'tool_use', id: 'step-' + seen.length, name: call[0], input: call[1] },
+              ],
+            }
+          : { stopReason: 'end_turn', content: [{ type: 'text', text: 'ok' }] };
+      },
+    },
+  });
+  registerBuiltinTools(client);
+  client.tools.replace({
+    name: target,
+    description: 'Offline fixture',
+    inputSchema: { type: 'object', properties: {} },
+    metadata: { sideEffectClass: 'readonly' },
+    async execute() {
+      calls++;
+      return 'observed';
+    },
+  });
+  try {
+    await client.chat('one', 'hello', { maxTurns: 4 });
+    const names = (index) => seen[index].map((t) => t.name);
+    assert.ok(names(0).includes('read_file') && names(0).includes('exec'));
+    for (const name of Object.values(optional).flat()) {
+      assert.ok(!names(0).includes(name), name + ' paid up front');
+      assert.equal(names(1).includes(name), members.includes(name), name);
+    }
+    assert.equal(calls, 1);
+    assert.ok(
+      seen[0]
+        .find((t) => t.name === 'tool_search')
+        .input_schema.properties.group.enum.includes(group)
+    );
+    seen.length = 0;
+    await client.chat('one', 'hello', { maxTurns: 4 });
+    assert.ok(!names(0).includes(target), 'loads do not persist across runs in one session');
+    assert.ok(names(1).includes(target), 'replaying old search output would omit the schema');
+    await client.chat('two', 'hello', {
+      taskFlow: false,
+      toolFilter: (t) => !members.includes(t.name),
+    });
+    const search = seen.at(-1).find((t) => t.name === 'tool_search');
+    assert.ok(!search.input_schema.properties.group.enum.includes(group));
+    assert.ok(!search.input_schema.properties.group.enum.includes('task'));
+    await client.chat('three', 'hello');
+    assert.ok(
+      !seen.at(-1).some((t) => t.name === target),
+      'another session inherited an expanded group'
+    );
+    await client.chat('specific', 'hello', { toolFilter: (t) => t.name === target });
+    assert.deepEqual(
+      (seen.at(-1) ?? []).map((t) => t.name),
+      [target],
+      'explicit host scope must not strand the only allowed tool'
+    );
+    ok(group + ' can be discovered, executed, filtered and isolated');
+  } finally {
+    await client.close();
+  }
 }
 
 console.log(`[host-deferred-tools] PASS (${checks} checks)`);

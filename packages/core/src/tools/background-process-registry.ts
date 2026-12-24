@@ -194,6 +194,13 @@ export function getBackgroundProcessSnapshot(id: string): BackgroundProcSnapshot
   return proc ? toSnapshot(proc) : null;
 }
 
+export function hasRunningBackgroundProcess(sessionKey: string): boolean {
+  for (const proc of backgroundProcesses.values()) {
+    if (proc.sessionKey === sessionKey && proc.status === 'running') return true;
+  }
+  return false;
+}
+
 export function listBackgroundProcessSnapshots(): BackgroundProcSnapshot[] {
   return [...backgroundProcesses.values()].map(toSnapshot);
 }
