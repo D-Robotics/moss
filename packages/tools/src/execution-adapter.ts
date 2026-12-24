@@ -115,6 +115,9 @@ export function formatCommandResult(
       ? `--- stderr (truncated ${stderr.length}→${stderrMax} chars) ---\n${stderr.slice(0, stderrMax)}`
       : `--- stderr ---\n${stderr}`
     : '';
+  // A silent foreground verification (e.g. tsc --noEmit) has a useful
+  // result. A missing status is different from a process that exited zero.
+  if (!options.device && !outText && !stderrText && result.exitCode === 0) return 'exit_code: 0';
   const exitNote =
     result.exitCode !== null && result.exitCode !== 0 ? `exit_code: ${result.exitCode}\n` : '';
   const parts =

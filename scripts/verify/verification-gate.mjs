@@ -222,6 +222,42 @@ check(
     assert.equal(assess(error(test), writeFile(), exec(test)).finish().exitCode, 0);
   }
 );
+check('an ordered edit and check is evidence only after the final write', () => {
+  const finish = (r) => r.finish({ finalText: 'All tests passed.' }).exitCode;
+  const verified = assess(writeFile(), exec('rm old.js && node test.js && ls src'));
+  assert.equal(verified.gate.ok, true);
+  assert.equal(finish(verified), 0);
+  assert.equal(finish(assess(writeFile(), exec('node test.js && rm old.js'))), 9);
+  assert.equal(finish(assess(testRun('error'), writeFile(), exec('rm old.js && node test.js'))), 0);
+  assert.equal(finish(assess(testRun('error'), writeFile(), exec('cd other && node test.js'))), 9);
+  assert.equal(
+    assess(writeFile(), receipt('exec', 'rm old.js && node test.js', 'error')).finish().exitCode,
+    9
+  );
+});
+check(
+  'ordinary fd merging preserves the exit status, pipelines and informational flags do not',
+  () => {
+    for (const command of [
+      'tsc --noEmit 2>&1',
+      'npx --no-install tsc --noEmit',
+      'node test.js 2>&1',
+    ]) {
+      assert.equal(assess(writeFile(), exec(command)).gate.ok, true, command);
+    }
+    for (const command of [
+      'tsc --version',
+      'tsc --showConfig',
+      'node --test --help',
+      'tsc --noEmit 2>&1 | head',
+      'tsc --noEmit; echo done',
+      'node test.js 2>&1 || true',
+    ]) {
+      assert.equal(assess(writeFile(), exec(command)).gate.ok, false, command);
+    }
+  }
+);
+
 check('edit with no check afterwards is held', () => {
   const decision = evaluateVerificationCompletionGate({
     response: 'Done — the file was written successfully.',

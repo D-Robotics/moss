@@ -22,10 +22,14 @@ export function isMutation({ name, input }: VerificationCall): boolean {
   if (isFileMutationTool(name) || name === 'device_file_write' || name === 'delete_file')
     return true;
   if ((name !== 'exec' && name !== 'shell') || typeof input.command !== 'string') return false;
+  return writes(input.command);
+}
+
+function writes(command: string): boolean {
   return (
-    detectShellWriteTargets(input.command, process.cwd()).targets.length > 0 ||
+    detectShellWriteTargets(command, process.cwd()).targets.length > 0 ||
     /^(?:git\s+(?:apply|am|checkout|restore|mv|rm)|prettier\b.*--write|eslint\b.*--fix|npm\s+run\s+(?:format|lint:fix)\b(?!:check))/.test(
-      input.command.trim()
+      command.trim()
     )
   );
 }
@@ -33,13 +37,17 @@ export function isMutation({ name, input }: VerificationCall): boolean {
 // Classify executable positions only. An echo, background job or command
 // whose failure can be masked by the shell is not evidence of a passing test.
 function commands(command: string): string[] {
-  if (/[;&|\n]/.test(command.replaceAll('&&', ''))) return [];
-  return splitRawSegments(command).map((part) =>
-    part.trim().replace(/^(?:\w+=\S+\s+)*(?:npx\s+)?/, '')
+  // Merging stdout/stderr changes only the output destination. Other shell
+  // operators may hide a failure. Only a successful && chain proves each step.
+  const text = command.replace(/(?:^|\s)[12]>&[12](?=\s|$)/g, ' ');
+  if (/[;&|\n()`]/.test(text.replaceAll('&&', ''))) return [];
+  return splitRawSegments(text).map((part) =>
+    part.trim().replace(/^(?:\w+=\S+\s+)*(?:npx\s+(?:--no-install\s+)?)?/, '')
   );
 }
 
 function checkKinds(cmd: string): VerificationCheck[] {
+  if (/(?:^|\s)(?:--(?:version|help|showConfig|listFilesOnly)|-[hv])(?:\s|$)/.test(cmd)) return [];
   if (/^npm\s+run\s+verify(?:\s|$)/.test(cmd))
     return ['check', 'format', 'lint', 'typecheck', 'test'];
   if (/^npm\s+run\s+check(?:\s|$)/.test(cmd)) return ['check', 'format', 'lint', 'typecheck'];
@@ -92,33 +100,44 @@ export class VerificationEvidence {
     if (!executed(outcome)) return false;
     const passed =
       !call.isError && outcome !== 'error' && (!verification || verification === 'passed');
-    if (isMutation(call) && passed) {
+    const changed = isMutation(call);
+    if (changed) {
+      // Even a failed shell chain may already have modified the workspace.
       for (const [key, ok] of this.checks) if (ok) this.checks.delete(key);
-      return false;
     }
     if (name !== 'run_tests' && name !== 'exec' && name !== 'shell' && name !== 'device_exec')
       return false;
     if (input.run_in_background === true) return false;
     const command = typeof input.command === 'string' ? input.command.trim() : '';
     const parts = commands(command);
-    const kinds: VerificationCheck[] = name === 'run_tests' ? ['test'] : parts.flatMap(checkKinds);
+    const chain = name !== 'run_tests' && parts.length > 1;
+    // In a successful chain any check before the *last* mutation is stale.
+    // Do not infer verification from a command that mixes a check with a write.
+    let lastWrite = changed ? parts.length - 1 : -1;
+    while (lastWrite >= 0 && !writes(parts[lastWrite]!)) lastWrite--;
+    const steps = changed && lastWrite < 0 ? [] : parts.slice(lastWrite + 1);
+    const kinds: VerificationCheck[] = name === 'run_tests' ? ['test'] : steps.flatMap(checkKinds);
     if (!kinds.length) {
       return (
         passed &&
-        parts.some((cmd) =>
+        steps.some((cmd) =>
           /^(?:cat|head|tail|less|ls|stat|diff|git\s+(?:diff|status|show)|moss\s+(?:verify|check|bench))\b/.test(
             cmd
           )
         )
       );
     }
-    // A failed chain reports one exit code. Track the chain, without
-    // attributing its failure to later commands that may never have run.
-    const chain = name !== 'run_tests' && parts.length > 1;
+    // A red chain has one exit code. Never infer which step failed or
+    // clear a failure in another directory based on the same file name.
     if (chain || kinds.includes('test')) {
-      const key = testKey(call, command);
-      if (passed) this.openFailures.delete(key);
-      else if (verification !== 'blocked') this.openFailures.add(key);
+      const key = testKey(call, chain || name === 'run_tests' ? command : (steps[0] ?? command));
+      if (passed) {
+        this.openFailures.delete(key);
+        if (chain && !parts.some((part) => /^(?:cd|pushd|popd)\b/.test(part))) {
+          for (const step of steps)
+            if (checkKinds(step).includes('test')) this.openFailures.delete(testKey(call, step));
+        }
+      } else if (verification !== 'blocked') this.openFailures.add(key);
     }
     if (!chain || passed) for (const kind of kinds) this.checks.set(kind, passed);
     return passed;

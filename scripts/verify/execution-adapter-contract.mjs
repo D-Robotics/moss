@@ -39,6 +39,19 @@ try {
     formatCommandResult(result, { command: 'local', workspaceDir: workspace }),
     /--- stderr ---/
   );
+  const quiet = await local.execute({ command: 'exit 0', workspaceDir: workspace });
+  assert.match(
+    formatCommandResult(quiet, { command: 'exit 0', workspaceDir: workspace }),
+    /exit_code: 0/
+  );
+  assert.doesNotMatch(
+    formatCommandResult(
+      { ...quiet, exitCode: null },
+      { command: 'unknown', workspaceDir: workspace }
+    ),
+    /exit_code: 0/
+  );
+  ok('quiet verification reports the observed status without assuming missing exits succeeded');
   await assert.rejects(
     local.execute({ command: 'printf failed; exit 3', workspaceDir: workspace }),
     (error) => error.exitCode === 3 && error.stdout === 'failed'

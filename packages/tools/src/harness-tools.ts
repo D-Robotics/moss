@@ -25,7 +25,7 @@ export const runTestsTool: Tool = {
     'Run one test file or one explicit test command and return pass/fail counts. Pass file for the spec you changed. A call with no file and no command does not start the suite. Pass suite=true only when the user asked for the whole suite or you are delivering. Not for installing dependencies or starting a dev server (exec).',
   metadata: {
     leanDescription:
-      'Run one test file or explicit command; returns pass/fail. Not for installing deps (exec).',
+      'Verify a file or direct test command and return its verdict. Prefer the same batch as the edits.',
     classification: { verifyShell: true },
     sideEffectClass: 'local_write',
     planMode: 'requires_user_confirmation',
