@@ -1,3 +1,4 @@
+import { createPromptEstimator } from '@rdk-moss/context/tokens.js';
 import type { LoopPorts } from './agent-loop-types.js';
 import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { OverflowRecoveryState } from './overflow-recovery.js';
@@ -9,6 +10,7 @@ export const MAX_CLAIM_RECOVERY_TURNS = 2;
 export interface AgentLoopMutableState {
   /** Product services the engine calls; fixed for the run. */
   readonly ports: LoopPorts;
+  readonly measurePrompt: ReturnType<typeof createPromptEstimator>;
   taskIntentHalted?: boolean;
   claimRecovery?: Message[];
   claimRecoveryTurns: number;
@@ -67,6 +69,7 @@ export interface AgentLoopMutableState {
 export function createInitialLoopState(ports: LoopPorts): AgentLoopMutableState {
   return {
     ports,
+    measurePrompt: createPromptEstimator(),
     turns: 0,
     claimRecoveryTurns: 0,
     compactionRetries: 0,

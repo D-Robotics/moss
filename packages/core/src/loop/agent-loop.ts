@@ -18,10 +18,7 @@ import {
 import { resolveToolFollowupBypassCap } from '@rdk-moss/foundation/utils/max-agent-turns.js';
 import { uiText } from '@rdk-moss/foundation/utils/ui-language.js';
 import { checkRunBudgetBreach } from './agent-loop-types.js';
-import {
-  resolveContextCharsPerTokenUnit,
-  estimatePromptUnitsForContextWindow,
-} from '@rdk-moss/context/tokens.js';
+import { resolveContextCharsPerTokenUnit } from '@rdk-moss/context/tokens.js';
 import {
   createMiniAgentStream,
   type MiniAgentEvent,
@@ -464,14 +461,14 @@ export function runTurnEngine(
                       repairSignal,
                       ephemeral: state.claimRecovery,
                       measure: (messages) =>
-                        estimatePromptUnitsForContextWindow({
+                        state.measurePrompt({
                           messages,
                           systemPrompt: activeSystemPrompt,
                           charsPerTokenUnit: charsPerUnit,
                           effectiveContextWindowTokens: effectiveContextTokens,
                           includeThinking: shouldIncludeThinkingInBudget(messages, modelDef),
                           toolsChars: wire.toolsChars,
-                        }),
+                        }).units,
                     }),
                     repairSignal
                   )

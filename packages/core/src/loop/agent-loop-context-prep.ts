@@ -12,7 +12,6 @@ import {
   estimateMessageChars,
   estimateMessageTokens,
   estimatePromptUnitsForContextWindow,
-  estimateMessagesChars,
 } from '@rdk-moss/context/tokens.js';
 import { pruneContextMessages } from '@rdk-moss/context/pruning.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
@@ -191,13 +190,13 @@ export async function prepareTurnContext(
   const pendingToolResultFollowUp = lastMessageNeedsToolFollowUpLlm(currentMessages);
   const includeThinkingInBudget = shouldIncludeThinkingInBudget(currentMessages, modelDef);
 
-  let estPromptTokens = estimatePromptUnitsForContextWindow({
+  let estPromptTokens = state.measurePrompt({
     messages: currentMessages,
     systemPrompt,
     charsPerTokenUnit: charsPerUnit,
     effectiveContextWindowTokens: effectiveContextTokens,
     includeThinking: includeThinkingInBudget,
-  });
+  }).units;
 
   if (state.lastReportedPromptTokens > 0) {
     estPromptTokens = Math.max(estPromptTokens, state.lastReportedPromptTokens);
@@ -239,7 +238,7 @@ export async function prepareTurnContext(
       }).length,
     0
   );
-  let promptUnitsForWindow = estimatePromptUnitsForContextWindow({
+  const measured = state.measurePrompt({
     messages: currentMessages,
     systemPrompt,
     charsPerTokenUnit: charsPerUnit,
@@ -247,12 +246,11 @@ export async function prepareTurnContext(
     includeThinking: includeThinkingInBudget,
     toolsChars,
   });
+  let promptUnitsForWindow = measured.units;
   if (state.lastReportedPromptTokens > 0) {
     promptUnitsForWindow = Math.max(promptUnitsForWindow, state.lastReportedPromptTokens);
   }
-  const rawTotalChars =
-    estimateMessagesChars(currentMessages, { includeThinking: includeThinkingInBudget }) +
-    systemPrompt.length;
+  const rawTotalChars = measured.messageChars + systemPrompt.length;
   const pruneCharsPerUnit = rawTotalChars / effectiveContextTokens >= 0.85 ? 1 : charsPerUnit;
   const systemPromptUnitsForPrune = Math.ceil(
     estimatePromptUnitsForContextWindow({
