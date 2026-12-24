@@ -105,7 +105,7 @@ function checkKinds(cmd: string): VerificationCheck[] {
   if (/^npm\s+run\s+check(?:\s|$)/.test(cmd)) return ['check', 'format', 'lint', 'typecheck'];
   if (/^(?:npm\s+run\s+format:check\b|prettier\b.*--check\b)/.test(cmd)) return ['format'];
   if (/^(?:npm\s+run\s+lint\b(?!:fix)|eslint\b(?!.*--fix))/.test(cmd)) return ['lint'];
-  if (/^(?:npm\s+run\s+typecheck\b|tsc\b)/.test(cmd)) return ['typecheck'];
+  if (/^(?:npm\s+run\s+typecheck\b|tsc(?:\s|$))/.test(cmd)) return ['typecheck'];
   if (
     /^(?:(?:npm|yarn|pnpm|bun)\s+(?:run\s+)?build|make\s+build|cargo\s+build|go\s+build)\b/.test(
       cmd

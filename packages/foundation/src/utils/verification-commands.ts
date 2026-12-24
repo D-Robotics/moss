@@ -11,7 +11,19 @@ export function verificationCommands(command: string): string[] {
   const steps: string[] = [];
   let words: string[] = [];
   const finish = () => {
-    const step = words.join(' ').replace(/^(?:\w+=\S+\s+)*(?:npx\s+(?:--no-install\s+)?)?/, '');
+    let start = 0;
+    while (/^\w+=/.test(words[start] ?? '')) start++;
+    if (words[start] === 'npx') {
+      start++;
+      if (words[start] === '--no-install') start++;
+    }
+    // Classify the executable token before joining: a quoted path can
+    // contain spaces, and arguments printed by echo must never count.
+    const executable = words[start];
+    if (executable && /(?:^|[\\/])tsc(?:\.cmd|\.exe)?$/.test(executable)) {
+      words[start] = 'tsc';
+    }
+    const step = words.slice(start).join(' ');
     if (step) steps.push(step);
     words = [];
   };

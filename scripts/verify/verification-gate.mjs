@@ -251,6 +251,35 @@ check(
     assert.equal(assess(error(test), writeFile(), exec(test)).finish().exitCode, 0);
   }
 );
+check('a direct compiler path verifies the change only in executable position', () => {
+  const finish = (entry) => entry.finish({ finalText: 'Typecheck passed.' }).exitCode;
+  for (const cmd of [
+    '/work/node_modules/.bin/tsc --noEmit',
+    '"./project with spaces/node_modules/.bin/tsc" --noEmit',
+    'CI=1 ./node_modules/.bin/tsc --noEmit',
+    'npx --no-install tsc --noEmit',
+  ]) {
+    const failed = receipt('exec', cmd, 'error');
+    assert.equal(assess(failed, writeFile(), readFile()).gate.ok, false, cmd);
+    const retried = assess(failed, writeFile(), exec(cmd));
+    assert.equal(retried.gate.ok, true, cmd);
+    assert.equal(finish(retried), 0, cmd);
+  }
+  for (const cmd of [
+    'echo /work/tsc --noEmit',
+    'printf "%s" "/work/tsc --noEmit"',
+    '/work/tsc --version',
+    '/work/tsc --noEmit; echo $?',
+    '/work/tsc --noEmit | tail',
+    'tsc-wrapper --noEmit',
+    '/work/not-tsc --noEmit',
+  ]) {
+    const result = assess(writeFile(), exec(cmd));
+    assert.equal(result.gate.ok, false, cmd);
+    assert.equal(finish(result), 9, cmd);
+  }
+});
+
 check('failed checks can be rerun separately without replaying mutations', () => {
   const failed = (cmd) => receipt('exec', cmd, 'error');
   const chain = failed('npm test && npm run lint');
