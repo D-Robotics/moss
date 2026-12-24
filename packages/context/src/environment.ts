@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { resolveExecutable } from '@rdk-moss/foundation/utils/resolve-executable.js';
 import { runGit } from '@rdk-moss/foundation/utils/git-spawn.js';
 import { formatDeviceEnvReport } from '@rdk-moss/foundation/utils/safe-child-env.js';
 
@@ -73,6 +74,10 @@ export async function buildEnvironmentContextLayer(
   const entries = await topLevelEntries(workspaceDir);
   if (entries.length > 0) {
     lines.push(`- Top-level entries: ${entries.join(', ')}`);
+  }
+
+  if (entries.includes('tsconfig.json') && resolveExecutable('tsc', { cwd: workspaceDir })) {
+    lines.push('- On PATH: tsc (direct type check: tsc --noEmit)');
   }
 
   if (includeGit) {

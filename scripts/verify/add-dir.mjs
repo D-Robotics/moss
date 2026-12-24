@@ -126,7 +126,21 @@ const ok = (name) => {
   assert.ok(layer.includes(sibling), 'the added path is named');
   assert.match(layer, /AGENTS\.md\/skills are not loaded from them/);
   const plain = await envModule.buildEnvironmentContextLayer(workspace, { includeGit: false });
-  assert.doesNotMatch(plain, /Additional directories/);
+  assert.doesNotMatch(plain, /Additional directories|On PATH: tsc/);
+  fs.writeFileSync(path.join(workspace, 'tsconfig.json'), '{}');
+  const original = process.env.PATH;
+  try {
+    process.env.PATH = sibling;
+    const snapshot = () => envModule.buildEnvironmentContextLayer(workspace, { includeGit: false });
+    assert.doesNotMatch(await snapshot(), /On PATH: tsc/);
+    fs.writeFileSync(path.join(sibling, process.platform === 'win32' ? 'tsc.exe' : 'tsc'), '', {
+      mode: 0o755,
+    });
+    assert.match(await snapshot(), /On PATH: tsc/);
+  } finally {
+    if (original === undefined) delete process.env.PATH;
+    else process.env.PATH = original;
+  }
   ok(
     'environment layer names added dirs, states the no-discovery caveat, and stays silent otherwise'
   );
