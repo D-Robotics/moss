@@ -86,6 +86,7 @@ export interface ParsedCliArgs {
    * them. Unlike Claude Code, Moss does not load their AGENTS.md/skills.
    */
   addedDirs?: string[];
+  inputFormat?: 'stream-json';
   outputFormat: 'text' | 'json' | 'stream-json';
   maxTurns?: number;
 
@@ -409,6 +410,7 @@ function flagConsumesNext(arg: string): boolean {
     arg === '--session' ||
     arg === '--fork-from' ||
     arg === '--detail' ||
+    arg === '--input-format' ||
     arg === '--output-format' ||
     arg === '--max-turns' ||
     arg === '--log-level' ||
@@ -470,6 +472,7 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
   let version = false;
   let print = false;
   let trustWorkspace = false;
+  let inputFormat: ParsedCliArgs['inputFormat'];
   let outputFormat: ParsedCliArgs['outputFormat'] = 'text';
   let maxTurns: number | undefined;
   let promptOnly = false;
@@ -568,6 +571,13 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
     }
     if (arg === '-p' || arg === '--print') {
       print = true;
+      continue;
+    }
+    if (arg === '--input-format' || arg.startsWith('--input-format=')) {
+      const parsed = readValue(argv, i, arg);
+      if (parsed.value !== 'stream-json') throw new Error('--input-format requires stream-json');
+      inputFormat = parsed.value;
+      i = parsed.nextIndex;
       continue;
     }
     if (arg === '--output-format' || arg.startsWith('--output-format=')) {
@@ -841,6 +851,11 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
     }
   }
 
+  if (inputFormat && (command !== 'chat' || promptParts.length || outputFormat !== 'stream-json')) {
+    throw new Error(
+      '--input-format stream-json requires chat, --output-format stream-json and no prompt argument'
+    );
+  }
   if (foundCommand.aliasArgs !== undefined) commandArgs.unshift(...foundCommand.aliasArgs);
 
   return {
@@ -865,6 +880,7 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
     trustWorkspace,
     ...(toolRuleSpecs ? { toolRules: toolRuleSpecs } : {}),
     ...(addedDirs ? { addedDirs } : {}),
+    ...(inputFormat ? { inputFormat } : {}),
     outputFormat,
     maxTurns,
     unknownCommand,

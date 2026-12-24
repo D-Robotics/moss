@@ -87,6 +87,7 @@ moss capabilities
 | `--allowed-tools <rules>` · `--disallowed-tools <rules>`             | 本次工具 allow/deny 规则；deny 始终优先                               |
 | `--trust-device` · `--trust-workspace`                               | 本进程信任毁灭性设备操作 / 信任项目 hooks、MCP、写 agents 与插件      |
 | `-p, --print` · `--json` · `--output-format text\|json\|stream-json` | 非交互和机器可读输出                                                  |
+| `--input-format stream-json`                                         | 搭配 `--output-format stream-json`，同一会话常驻并逐行处理 JSON       |
 | `--mock` · `--quiet` · `--verbose` · `--debug` · `--no-color`        | 离线 mock 与输出控制                                                  |
 
 `workspace-write` 只约束 Moss 自己的文件工具；默认不对 shell 子进程提供操作系统沙箱。设备信任和工作区信任是不同授权，不能互相替代。
