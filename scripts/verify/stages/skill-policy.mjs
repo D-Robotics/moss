@@ -1,6 +1,6 @@
 /**
  * D11 inline skill policy probe (build dependency): `model:`/`effort:`
- * frontmatter is parsed, recorded per run, bounded, and reported.
+ * frontmatter, live catalog replacement and per-run activation state.
  */
 import path from 'node:path';
 import { formatDuration, runProcess } from '../lib/proc.mjs';

@@ -47,7 +47,7 @@ import type { SkillCatalogPort } from '@rdk-moss/contracts/skill.js';
 import { renderModelCatalog, type SkillCatalogStats } from '../skills/skill-catalog.js';
 import { loadSkillUsage } from '../skills/skill-usage.js';
 import { createSkillTool } from '../skills/skill-tool.js';
-import { skillScopeAllowsTool } from '../skills/skill-tool-scope.js';
+import { SkillRun } from '../skills/skill-run-policy.js';
 import {
   buildAgentBehaviorPrompt,
   buildAgentBehaviorPromptQuick,
@@ -466,6 +466,7 @@ export class MossAgent {
   }
   /** Cost of the last rendered L1 skill catalog, for hosts and run diagnostics. */
   private lastSkillCatalogStats: SkillCatalogStats | undefined;
+  private catalogTool?: Tool;
 
   constructor(config: MossAgentConfig) {
     this.config = config;
@@ -788,14 +789,18 @@ export class MossAgent {
    * install or a glob activation reaches a run that already exists.
    */
   setSkillCatalog(catalog: SkillCatalogPort | undefined): void {
+    this.lastSkillCatalogStats = undefined;
     if (!catalog) {
       delete this.config.skills;
-      this.tools.remove('skill');
+      if (this.catalogTool && this.tools.get('skill') === this.catalogTool)
+        this.tools.remove('skill');
+      delete this.catalogTool;
       return;
     }
     this.config.skills = catalog;
     if (!this.tools.get('skill')) {
-      this.tools.register(createSkillTool(() => catalog.manifests()));
+      this.catalogTool = createSkillTool(() => this.config.skills?.manifests() ?? []);
+      this.tools.register(this.catalogTool);
     }
   }
 
@@ -1972,12 +1977,13 @@ ${result.stderr ?? ''}`.trim();
     });
     // B66: a window too small for the standard surface gets a core tool set, or
     // the very first request exceeds the provider context limit.
+    const skillRun = new SkillRun();
     const visibleForRun = (tool: Tool): boolean =>
       this.deferredTools.isOffered(tool.name) &&
       (!tinyToolSurface || toolAllowedOnTinyWindow(tool.name)) &&
       // D11: a skill that declared allowed-tools/disallowed-tools narrows this
       // run; the filter runs per turn, so it applies right after the load.
-      skillScopeAllowsTool(runId, tool.name) &&
+      skillRun.allows(tool.name) &&
       toolVisibleForRun(tool, {
         taskFlow: ledgerVisible ? true : options?.taskFlow,
         deviceConfigured: options?.deviceConfigured,
@@ -2067,7 +2073,7 @@ ${result.stderr ?? ''}`.trim();
     };
 
     const toolCtx: ToolContext = {
-      ...enrichedRun,
+      ...skillRun.context(enrichedRun),
       contextWindowTokens: effectiveContextTokens,
       supportsImages: this.config.supportsImages !== false,
       userQuestionMode,

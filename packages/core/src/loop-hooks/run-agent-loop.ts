@@ -19,7 +19,7 @@ import {
   assertTaskExecutionCurrent,
   isTaskExecutionSupersededError,
 } from '../task/task-execution-guard.js';
-import { getSkillRunPolicy } from '../skills/skill-run-policy.js';
+import { SkillRun } from '../skills/skill-run-policy.js';
 import type { AgentLoopParams, LoopPorts } from '../loop/agent-loop-types.js';
 import type { MiniAgentEvent, MiniAgentResult } from '../loop/agent-events.js';
 import {
@@ -39,15 +39,23 @@ export const builtinBackgroundJobs: BackgroundJobs = {
 };
 
 /** The ports bound to the built-in tools, task context, skills and processes. */
-export function createLoopPorts(runId: string): LoopPorts {
+function createLoopPorts(skills: SkillRun): LoopPorts {
   return {
-    executeToolCall: executeOneToolCall,
+    async executeToolCall(call, deps) {
+      // An earlier skill in this batch may have narrowed the initial offer.
+      if (!skills.allows(call.name))
+        return {
+          kind: 'pre-blocked',
+          text: `Tool ${call.name} is blocked by a skill for this run.`,
+        };
+      return executeOneToolCall(call, deps);
+    },
     taskGuard: {
       assertCurrent: assertTaskExecutionCurrent,
       isSuperseded: isTaskExecutionSupersededError,
       inAcceptanceScope,
     },
-    getSkillRunPolicy: () => getSkillRunPolicy(runId),
+    getSkillRunPolicy: () => skills.policy,
     backgroundJobs: builtinBackgroundJobs,
   };
 }
@@ -56,7 +64,18 @@ export function createLoopPorts(runId: string): LoopPorts {
 export function runAgentLoop(
   params: AgentLoopParams
 ): EventStream<MiniAgentEvent, MiniAgentResult> {
-  return runTurnEngine({ ...params, ports: createLoopPorts(params.runId) });
+  // MossAgent filters its live registry (including late lookup). Direct
+  // SDK loops and subagents own a fresh state and filter their offer here.
+  const bound = SkillRun.from(params.toolCtx);
+  if (bound) return runTurnEngine({ ...params, ports: createLoopPorts(bound) });
+  const skills = new SkillRun();
+  return runTurnEngine({
+    ...params,
+    toolCtx: skills.context(params.toolCtx),
+    getToolsForRun: () =>
+      (params.getToolsForRun?.() ?? params.toolsForRun).filter((tool) => skills.allows(tool.name)),
+    ports: createLoopPorts(skills),
+  });
 }
 
 // The SDK's zero-argument readers, bound to the built-in processes.

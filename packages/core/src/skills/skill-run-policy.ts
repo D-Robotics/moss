@@ -1,62 +1,62 @@
-/**
- * D11 run-scoped skill policy: a skill can change *how the run continues*, not
- * only what text the model reads.
- *
- * The skill tool executes inside the tool pipeline, which has no handle on the
- * agent's model configuration. Rather than mutating agent config (which would
- * leak past the run and race with `/model`), the tool records a policy keyed by
- * run id and the agent loop consults it when it builds the next request. The
- * policy is inert once the run ends; the map is bounded so a long REPL session
- * cannot grow it without limit.
- */
+import type { SkillManifest } from '@rdk-moss/contracts/skill.js';
+import type { ToolContext } from '../tools/tool-types.js';
 
 export type SkillEffort = 'low' | 'medium' | 'high';
-
 export interface SkillRunPolicy {
-  /** Model id for the remaining calls of this run. */
   model?: string;
-  /** Reasoning level for the remaining calls of this run. */
   effort?: SkillEffort;
 }
 
-const MAX_TRACKED_RUNS = 256;
-const policies = new Map<string, SkillRunPolicy>();
+function matches(patterns: readonly string[], name: string): boolean {
+  return patterns.some((pattern) => {
+    const glob = pattern.trim();
+    return glob.endsWith('*') ? name.startsWith(glob.slice(0, -1)) : glob === name;
+  });
+}
 
-/** Record (or merge) the policy a loaded skill asks for. Empty policy is a no-op. */
-export function setSkillRunPolicy(runId: string, policy: SkillRunPolicy): void {
-  const next: SkillRunPolicy = { ...policies.get(runId), ...compact(policy) };
-  if (next.model === undefined && next.effort === undefined) return;
-  policies.delete(runId);
-  policies.set(runId, next);
-  while (policies.size > MAX_TRACKED_RUNS) {
-    const oldest = policies.keys().next();
-    if (oldest.done) break;
-    policies.delete(oldest.value);
+// Each loop owns a state object. Context spreads across tool calls preserve
+// its identity without a process-wide run-id registry or explicit eviction.
+const key = Symbol('skillRun');
+type SkillContext = ToolContext & { [key]?: SkillRun };
+export class SkillRun {
+  readonly loaded = new Map<string, true | Promise<unknown>>();
+  policy?: SkillRunPolicy;
+  private readonly scopes: Pick<SkillManifest, 'allowedTools' | 'disallowedTools'>[] = [];
+
+  context(ctx: ToolContext): SkillContext {
+    return { ...ctx, [key]: this };
   }
-}
 
-export function getSkillRunPolicy(runId: string): SkillRunPolicy | undefined {
-  return policies.get(runId);
-}
+  static from(ctx: SkillContext): SkillRun | undefined {
+    return ctx[key];
+  }
 
-/** Test/CLI hook: forget everything (a new run id is cheap, but probes reset). */
-export function clearSkillRunPolicies(): void {
-  policies.clear();
-}
+  allows(name: string): boolean {
+    return this.scopes.every(
+      ({ allowedTools, disallowedTools }) =>
+        (!allowedTools.length || matches(allowedTools, name)) && !matches(disallowedTools, name)
+    );
+  }
 
-/** One line telling the model the run now continues under a different policy. */
-export function describeSkillRunPolicy(policy: SkillRunPolicy): string {
-  const parts: string[] = [];
-  if (policy.model) parts.push(`model ${policy.model}`);
-  if (policy.effort) parts.push(`effort ${policy.effort}`);
-  return `Skill policy active for the rest of this run: ${parts.join(', ')}.`;
-}
-
-function compact(policy: SkillRunPolicy): SkillRunPolicy {
-  const model = policy.model?.trim();
-  const effort = policy.effort;
-  return {
-    ...(model ? { model } : {}),
-    ...(effort ? { effort } : {}),
-  };
+  apply(skill: SkillManifest): string[] {
+    const notes: string[] = [];
+    const { allowedTools, disallowedTools, effort } = skill;
+    if (allowedTools.length || disallowedTools.length) {
+      // Each positive list must match, even when two lists have no shared tools.
+      this.scopes.push({ allowedTools: [...allowedTools], disallowedTools: [...disallowedTools] });
+      const parts = [];
+      if (allowedTools.length) parts.push('only ' + allowedTools.join(', '));
+      if (disallowedTools.length) parts.push('not ' + disallowedTools.join(', '));
+      notes.push(`Tool scope for this run (from skill "${skill.name}"): ${parts.join('; ')}.`);
+    }
+    const model = skill.model?.trim();
+    if (model || effort) {
+      this.policy = { ...this.policy, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+      const parts = [];
+      if (model) parts.push('model ' + model);
+      if (effort) parts.push('effort ' + effort);
+      notes.push(`Skill policy active for the rest of this run: ${parts.join(', ')}.`);
+    }
+    return notes;
+  }
 }

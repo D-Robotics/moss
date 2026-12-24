@@ -4,13 +4,8 @@ import path from 'node:path';
 import type { Tool, ToolContext } from '../tools/tool-types.js';
 import { findSkill, parseSkillFile, type SkillManifest } from './skill-registry.js';
 import { activateSkillHooks, describeActivatedSkillHooks, parseSkillHooks } from './skill-hooks.js';
-import { applySkillToolScope, describeSkillToolScope } from './skill-tool-scope.js';
 import { recordSkillUse } from './skill-usage.js';
-import {
-  describeSkillRunPolicy,
-  setSkillRunPolicy,
-  type SkillRunPolicy,
-} from './skill-run-policy.js';
+import { SkillRun } from './skill-run-policy.js';
 
 /**
  * L2 of progressive disclosure: the full body plus the provenance and resource
@@ -33,19 +28,6 @@ export interface SkillToolInput {
   name: string;
   /** Free-form arguments injected into $ARGUMENTS placeholders in the body. */
   args?: string;
-}
-
-/** Session-level body cache: file mtime is the invalidation key. */
-const bodyCache = new Map<string, { mtimeMs: number; body: string }>();
-
-export function readSkillBodyCached(skill: SkillManifest): string {
-  if (typeof skill.body === 'string') return skill.body;
-  const stat = fs.statSync(skill.file);
-  const cached = bodyCache.get(skill.file);
-  if (cached && cached.mtimeMs === stat.mtimeMs) return cached.body;
-  const body = parseSkillFile(fs.readFileSync(skill.file, 'utf8')).body;
-  bodyCache.set(skill.file, { mtimeMs: stat.mtimeMs, body });
-  return body;
 }
 
 function resourceLines(skill: SkillManifest): string[] {
@@ -163,14 +145,16 @@ export function createSkillTool(
   skills: readonly SkillManifest[] | (() => readonly SkillManifest[])
 ): Tool<SkillToolInput> {
   const list = (): readonly SkillManifest[] => (typeof skills === 'function' ? skills() : skills);
-  // Repeat activations in one run return a pointer, not the whole body again.
-  const loaded = new Map<string, string>();
+  // Direct SDK calls can also share a context without running the turn engine.
+  const direct = new WeakMap<ToolContext, { id: string; run: SkillRun }>();
   return {
     name: 'skill',
     description:
       'Load a skill body by name. The system prompt only has the index. Pass args to fill $ARGUMENTS.',
     metadata: {
       sideEffectClass: 'readonly',
+      // History cannot reapply scope, hooks, model policy or fork a child.
+      noReplay: true,
       planMode: 'allow',
       requiresApproval: false,
       maxResultTokens: SKILL_TOOL_MAX_RESULT_TOKENS,
@@ -194,10 +178,12 @@ export function createSkillTool(
       required: ['name'],
     },
     async execute(input: SkillToolInput, ctx: ToolContext): Promise<string> {
-      const skill = findSkill(list(), String(input.name ?? '').trim());
+      const manifests = list();
+      const skill = findSkill(manifests, String(input.name ?? '').trim());
       if (!skill) {
         const available =
-          list()
+          manifests
+            .filter((s) => s.modelInvocable)
             .map((s) => s.name)
             .join(', ') || '(none)';
         return `Unknown skill "${input.name}". Available skills: ${available}`;
@@ -209,6 +195,19 @@ export function createSkillTool(
         return `Skill "${skill.name}" is user-invocable only (\`disable-model-invocation: true\`): it is not in the model catalog, and only the user can run it from its slash command. Ask the user to run it instead of loading it yourself.`;
       }
       const args = typeof input.args === 'string' ? input.args : '';
+      let run = SkillRun.from(ctx);
+      if (!run) {
+        const id = ctx.runId ?? ctx.sessionKey;
+        const prior = direct.get(ctx);
+        run = prior?.id === id ? prior.run : new SkillRun();
+        direct.set(ctx, { id, run });
+      }
+      const activation = JSON.stringify([skill, args]);
+      const previous = run.loaded.get(activation);
+      if (previous) {
+        await previous;
+        return `Skill "${skill.name}" is already loaded in this run (see the earlier # Skill block). Repeating it would only spend context.`;
+      }
       // D11 skill-declared hooks: activate before any branch so inline, fork and
       // background loads all leave the session under the skill's guard.
       const skillHooks = activateHooksForSkill(skill);
@@ -216,13 +215,9 @@ export function createSkillTool(
         return `Skill "${skill.name}" was not loaded: ${skillHooks.error}. Fix the hooks file (or remove the \`hooks\` field) and retry.`;
       }
       const hookNote = [...skillHooks.warnings, skillHooks.note ?? ''].filter(Boolean).join('\n');
-      const previousArgs = loaded.get(skill.name);
-      if (previousArgs !== undefined && previousArgs === args) {
-        return `Skill "${skill.name}" is already loaded in this run (see the earlier # Skill block). Repeating it would only spend context.`;
-      }
       let body: string;
       try {
-        body = readSkillBodyCached(skill);
+        body = skill.body ?? parseSkillFile(fs.readFileSync(skill.file, 'utf8')).body;
       } catch {
         return `Skill "${skill.name}" could not be read from ${skill.file}`;
       }
@@ -278,7 +273,7 @@ export function createSkillTool(
           },
           ctx.abortSignal ? { parentSignal: ctx.abortSignal } : undefined
         );
-        loaded.set(skill.name, args);
+        run.loaded.set(activation, true);
         recordSkillUse(ctx.workspaceDir, skill.name);
         return [
           `# Skill: ${skill.name} (background task ${taskId}) STARTED`,
@@ -295,7 +290,7 @@ export function createSkillTool(
         if (!ctx.spawnSubagent) {
           return `Skill "${skill.name}" declares \`context: fork\`, but this host has no sub-agent runner; run it in an interactive/full host, or remove that field to load it inline.`;
         }
-        const forked = await ctx.spawnSubagent({
+        const pending = ctx.spawnSubagent({
           task: body,
           label: `skill-${skill.name}`,
           maxTurns: 20,
@@ -305,7 +300,15 @@ export function createSkillTool(
           ...(ctx.abortSignal ? { abortSignal: ctx.abortSignal } : {}),
           cleanup: 'delete',
         });
-        loaded.set(skill.name, args);
+        run.loaded.set(activation, pending);
+        let forked;
+        try {
+          forked = await pending;
+          run.loaded.set(activation, true);
+        } catch (error) {
+          run.loaded.delete(activation);
+          throw error;
+        }
         recordSkillUse(ctx.workspaceDir, skill.name);
         const status = forked.success
           ? 'completed'
@@ -322,28 +325,10 @@ export function createSkillTool(
       const maxBodyBytes = SKILL_TOOL_MAX_RESULT_TOKENS * BYTES_PER_TOKEN - WRAPPER_RESERVE_BYTES;
       const clipped = clampBytes(body, Math.max(1_000, maxBodyBytes));
       const wrapped = buildWrapper(skill, clipped);
-      // D11: a skill that declares tool restrictions narrows the rest of the
-      // run. The model is told, so it does not try tools it can no longer call.
-      const scopeNote = applySkillToolScope(ctx.runId ?? ctx.sessionKey, skill)
-        ? describeSkillToolScope(ctx.runId ?? ctx.sessionKey)
-        : undefined;
-      loaded.set(skill.name, args);
-      // D11 inline policy: a skill can switch the model/effort for the rest of
-      // the run (forked skills pass the model to the child instead).
-      const runId = ctx.runId ?? ctx.sessionKey;
-      const policy: SkillRunPolicy = {
-        ...(skill.model ? { model: skill.model } : {}),
-        ...(skill.effort ? { effort: skill.effort } : {}),
-      };
-      const policyNote =
-        policy.model !== undefined || policy.effort !== undefined
-          ? (setSkillRunPolicy(runId, policy), describeSkillRunPolicy(policy))
-          : undefined;
-      // D10: local counters power `/skills` cost-vs-usage visibility.
+      run.loaded.set(activation, true);
+      const notes = run.apply(skill);
+      if (hookNote) notes.push(hookNote);
       recordSkillUse(ctx.workspaceDir, skill.name);
-      const notes = [scopeNote, policyNote, hookNote].filter(
-        (note): note is string => note !== undefined && note !== ''
-      );
       return notes.length > 0 ? `${wrapped}\n\n${notes.join('\n')}` : wrapped;
     },
   };
