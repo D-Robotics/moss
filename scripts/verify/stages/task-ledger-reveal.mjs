@@ -1,6 +1,6 @@
 /**
  * Task-ledger deferral probe (backlog B05, task group): the six Task OS tools
- * are offered only when the run shows task intent, the workspace has a ledger,
+ * are offered only for task commands, the workspace has a ledger,
  * or the host asked for task flow.
  */
 import path from 'node:path';

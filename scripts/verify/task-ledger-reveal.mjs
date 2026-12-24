@@ -4,7 +4,7 @@
  *
  * The six Task OS tools define the vocabulary of a verifiable-task run, but a
  * plain fix never calls them; they used to occupy every headless prompt. They
- * are now a deferred group revealed by task intent, an existing ledger, or an
+ * are now a deferred group revealed by task commands, an existing ledger, or an
  * explicit host task flow.
  */
 import assert from 'node:assert/strict';
@@ -61,35 +61,43 @@ assert.match(unknown, /unknown tool group "nope"/);
 assert.match(unknown, /subagent, task/);
 ok('an unknown group lists the real groups');
 
-// ── 3. Intent detection ───────────────────────────────────────────────────
-
-const positives = [
-  'Define a task with machine-checkable acceptance criteria for the robot demo.',
-  '把这个需求做成任务，写清楚验收标准',
-  'record evidence for the boot-time measurement',
-  'What is the definition of done here?',
-  '/goal ship the acceptance loop end to end',
-  '目标：让部署闭环可验收',
-];
-const negatives = [
-  'fix the typo in README',
-  "what's 2+2?",
-  'run the test suite and report failures',
-  'verify the build passes',
-  'refactor this function',
-];
-for (const message of positives) {
-  assert.equal(deferred.messageRequestsTaskLedger(message), true, message);
-}
-for (const message of negatives) {
-  assert.equal(deferred.messageRequestsTaskLedger(message), false, message);
-}
-ok('task intent is recognized in Chinese and English without catching ordinary work');
-
-// ── 4. Existing ledger detection ──────────────────────────────────────────
-
+// Wording alone must not change the first request or reveal a sticky group.
+const { MossAgent, InMemorySessionStore, registerBuiltinTools } =
+  await import('../../dist/index.js');
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'moss-task-ledger-'));
+const offers = [];
+const agent = new MossAgent({
+  workspaceDir: dir,
+  sessionStore: new InMemorySessionStore(),
+  llmProvider: {
+    id: 'offline',
+    displayName: 'Offline',
+    capabilities: { streaming: false },
+    async complete({ tools }) {
+      offers.push(tools.map(({ name }) => name).sort());
+      return { stopReason: 'end_turn', content: [{ type: 'text', text: 'ok' }] };
+    },
+  },
+});
 try {
+  registerBuiltinTools(agent);
+  const prompts = [
+    'Review the UI',
+    'Review the task evidence UI',
+    '请分析目标识别和任务调度模块',
+    'Describe the /goal command',
+  ];
+  for (const message of prompts) await agent.chat('task-probe', message);
+  assert.ok(offers[0].includes('tool_search'));
+  assert.ok(!offers[0].includes('task_define'));
+  for (const offer of offers.slice(1)) assert.deepEqual(offer, offers[0]);
+  for (const message of prompts) assert.equal(deferred.messageRequestsTaskLedger(message), false);
+  for (const command of ['/goal test', '  /task status', '/task'])
+    assert.equal(deferred.messageRequestsTaskLedger(command), true);
+  await agent.chat('task-probe', '/goal verify');
+  assert.ok(offers.at(-1).includes('task_define'));
+  ok('ordinary wording keeps the same tools and explicit task commands reveal the group');
+
   assert.equal(deferred.workspaceHasTaskLedger(dir), false);
   await fs.mkdir(path.join(dir, '.moss'), { recursive: true });
   await fs.writeFile(path.join(dir, '.moss', 'tasks.jsonl'), '');
@@ -98,6 +106,7 @@ try {
   assert.equal(deferred.workspaceHasTaskLedger(dir), true);
   ok('an existing non-empty ledger reveals the group on the next run');
 } finally {
+  await agent.close();
   await fs.rm(dir, { recursive: true, force: true });
 }
 

@@ -181,7 +181,7 @@ export interface MossAgentConfig
   deferredToolGroups?: DeferredToolGroups;
   /** Groups revealed before the first model call. Reveal remains sticky for this agent. */
   revealOnStart?: readonly string[];
-  /** Automatic reveal after task wording or an existing ledger. Explicit taskFlow still reveals. */
+  /** Automatic reveal on a /goal or /task command or an existing ledger. Explicit taskFlow still reveals. */
   revealTaskGroupOnIntent?: boolean;
   /** Host-owned acceptance command execution shared by tools and task runs. */
   acceptanceExecutor?: AcceptanceExecutor;

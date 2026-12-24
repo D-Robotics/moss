@@ -49,7 +49,7 @@ const agent = createAgent({
 
 Moss normalizes group names and tool names once for deferral, `tool_search`, query matching, and missing-tool guidance. A tool cannot belong to two groups. An unknown startup group is a configuration error.
 
-`revealOnStart` reveals each listed group before the first model call. Reveal is sticky for the agent. `revealTaskGroupOnIntent: false` disables automatic reveal from task wording and an existing task ledger. Explicit `taskFlow: true` still reveals the `task` group when that group exists.
+`revealOnStart` reveals each listed group before the first model call. Reveal is sticky for the agent. `revealTaskGroupOnIntent: false` disables automatic reveal from an initial `/goal` or `/task` command and an existing task ledger. Explicit `taskFlow: true` still reveals the `task` group when that group exists.
 
 ## Execute acceptance in the host
 

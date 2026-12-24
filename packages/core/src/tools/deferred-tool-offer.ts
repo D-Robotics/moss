@@ -23,7 +23,7 @@ export const SUBAGENT_DEFERRED_TOOLS = [
  * Task OS ledger (goal → evidence → acceptance). These six tools are the
  * vocabulary of a verifiable-task run; a plain chat or a small fix never calls
  * them, yet they used to sit in every headless prompt (~5.6 KB of schemas,
- * measured in backlog B05). They stay deferred until the run shows task intent,
+ * measured in backlog B05). They stay deferred until an explicit task command,
  * the workspace already has a ledger, or the host explicitly asks for task flow.
  */
 export const TASK_DEFERRED_TOOLS = [
@@ -163,20 +163,9 @@ export class DeferredToolOffer {
   }
 }
 
-/**
- * Does this message ask for a verifiable task (a goal with acceptance criteria,
- * evidence, milestones)? Deliberately conservative: the cost of a false positive
- * is a few KB of schemas, the cost of a false negative is a task run that cannot
- * define or accept its contract.
- */
-const TASK_INTENT_RE =
-  /\b(tasks?|goals?|acceptance\s+criteria?|accept(ance)?|definition\s+of\s+done|milestones?|deliverables?|evidence|task_define|task_acceptance|record_evidence)\b|任务|目标|验收|证据|交付物|完成标准|里程碑|闭环/u;
-
+// A mention in ordinary prose must not reveal tools for every later session.
 export function messageRequestsTaskLedger(text: string): boolean {
-  if (!text) return false;
-  // Slash entry points (Claude Code `/goal`, Moss `/task`) always mean task flow.
-  if (/(?:^|\s)\/(?:goal|task)\b/u.test(text)) return true;
-  return TASK_INTENT_RE.test(text);
+  return /^\s*\/(?:goal|task)(?:\s|$)/u.test(text);
 }
 
 /**
