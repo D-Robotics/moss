@@ -26,6 +26,7 @@ async function runCase(workspaceDir, name, options) {
   let approvals = 0;
   let executions = 0;
   let decisions = 0;
+  let observations = 0;
   let turns = 0;
   const outcomes = [];
   const toolResponse = () => ({
@@ -35,14 +36,20 @@ async function runCase(workspaceDir, name, options) {
   agent = new MossAgent({
     workspaceDir,
     sessionStore: new InMemorySessionStore(),
-    ...(options.shadow
-      ? { observeUserIntent: async () => {} }
-      : {
-          decideSteeringIntent: async () => {
-            decisions++;
-            return options.decision;
-          },
-        }),
+    ...(options.local
+      ? {}
+      : options.shadow
+        ? {
+            observeUserIntent: async ({ source }) => {
+              if (source === 'steering') observations++;
+            },
+          }
+        : {
+            decideSteeringIntent: async () => {
+              decisions++;
+              return options.decision;
+            },
+          }),
     domainPrompt: false,
     verificationGate: false,
     llmProvider: {
@@ -92,7 +99,8 @@ async function runCase(workspaceDir, name, options) {
   }
   assert.equal(approvals, 1, 'the stale action already reached approval before steering');
   assert.equal(executions, options.block ? 0 : 1);
-  assert.equal(decisions, options.shadow ? 0 : 1, 'classify each steering input once');
+  assert.equal(decisions, options.local || options.shadow || input === correction ? 0 : 1);
+  assert.equal(observations, options.shadow ? 1 : 0);
   if (options.block) {
     assert.match(outcomes[0].result, /new user instruction invalidated the pending plan/);
     assert.match(outcomes[1].result, /limits this run to read-only actions/);
@@ -110,7 +118,24 @@ try {
     block: true,
     goal: true,
   });
-  await runCase(workspace, 'keeps tools read-only when the judge is unavailable', { block: true });
+  await runCase(workspace, 'keeps explicit edit limits without a judge', {
+    local: true,
+    block: true,
+  });
+  await runCase(workspace, 'status questions keep working without a judge', {
+    local: true,
+    message: statusQuestion,
+    block: false,
+  });
+  await runCase(workspace, 'respects host steering decisions', {
+    message: 'Change direction.',
+    decision: readOnly,
+    block: true,
+  });
+  await runCase(workspace, 'keeps tools read-only when the judge is unavailable', {
+    message: 'Change direction.',
+    block: true,
+  });
   await runCase(workspace, 'lets a status question through without superseding the plan', {
     decision: question,
     message: statusQuestion,
@@ -118,7 +143,12 @@ try {
   });
   await runCase(workspace, 'leaves execution unchanged in shadow mode', {
     shadow: true,
+    message: 'Change direction.',
     block: false,
+  });
+  await runCase(workspace, 'shadow observes without relaxing local edit limits', {
+    shadow: true,
+    block: true,
   });
 
   let turns = 0;

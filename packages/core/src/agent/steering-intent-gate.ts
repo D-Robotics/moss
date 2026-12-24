@@ -15,9 +15,7 @@ interface SteeringEffect {
   replaceGoal?: boolean;
 }
 
-function effectOf(message: string, decision?: UserIntentDecision): SteeringEffect {
-  const local = explicitEditPolicy(message);
-  if (local) return { replan: true, editPolicy: local };
+function effectOf(decision?: UserIntentDecision): SteeringEffect {
   const edit = decision?.editPolicy;
   if (
     !decision ||
@@ -57,7 +55,7 @@ export class SteeringIntentGate implements ToolStartGuard {
 
   constructor(
     private readonly pending: () => readonly SessionInboxEntry[],
-    private readonly decide: NonNullable<MossAgentConfig['decideSteeringIntent']>,
+    private readonly decide: MossAgentConfig['decideSteeringIntent'],
     private readonly runSignal: AbortSignal,
     activeRequest?: string,
     private readonly taskFlow = false,
@@ -67,14 +65,22 @@ export class SteeringIntentGate implements ToolStartGuard {
   }
 
   async prepare(signal: AbortSignal, entries = this.pending()): Promise<void> {
+    const decide = this.decide;
     const requests = entries.map((entry) => {
+      // Explicit local edit instructions take precedence even without a service.
+      const local = explicitEditPolicy(entry.prompt);
+      if (local) {
+        this.effects.set(entry.id, { replan: true, editPolicy: local, prompt: entry.prompt });
+        return;
+      }
+      if (!decide) return;
       let request = this.requests.get(entry.id);
       if (!request) {
         const timeout = AbortSignal.timeout(INTENT_OBSERVATION_TIMEOUT_MS);
         const combined = AbortSignal.any([this.runSignal, timeout]);
         const decision = Promise.resolve().then(() => {
           combined.throwIfAborted();
-          return this.decide(
+          return decide(
             {
               source: 'steering',
               text: entry.prompt,
@@ -94,7 +100,7 @@ export class SteeringIntentGate implements ToolStartGuard {
           })
           .then((outcome) => {
             this.effects.set(entry.id, {
-              ...effectOf(entry.prompt, outcome),
+              ...effectOf(outcome),
               prompt: entry.prompt,
             });
           });
@@ -108,7 +114,11 @@ export class SteeringIntentGate implements ToolStartGuard {
 
   superseded(): boolean {
     // Include messages admitted after prepare() resolved, before the synchronous tool start.
-    return this.pending().some((entry) => this.effects.get(entry.id)?.replan !== false);
+    return this.pending().some(
+      (entry) =>
+        this.effects.get(entry.id)?.replan ??
+        Boolean(this.decide || explicitEditPolicy(entry.prompt))
+    );
   }
 
   denialReason(tool: Parameters<ToolStartGuard['denialReason']>[0]): string | undefined {

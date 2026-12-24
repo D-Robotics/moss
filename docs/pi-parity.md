@@ -35,14 +35,10 @@
 `steeringRules`、`enableFollowUpGuard`、`followUpGuardConfig`，以及 `SteeringEngine`、
 `detectUnexecutedToolIntents` 等 11 个值和 7 个类型。接入步骤见 [RDK Studio 接入](rdk-studio-adoption.md)。
 
-等 owner 决定、这一轮没有动的：
+后续变更（不计入本页历史测量）：
 
-- Jev 判官默认开启，`input` 与 `completion` 两个判定点各发一次外部请求。无工具单回合实测，
-  默认开启时中位 1317 毫秒，显式关闭 558 毫秒，各 6 次交替运行，测量时机器同时在跑基准。
-  `src/cli/jev-intent.ts` 第 27 到 28 行把服务地址和一把 API key 写成了字面量，
-  与仓库规范“凭据只从 `.env` 或环境变量读”冲突。删掉、改成默认关闭还是换成环境变量，需要拍板。
-- guard 上限的休眠代码。
-- `oneshot.ts` 的即时新闻策略。
+- Jev 现已移除内置服务和共享密钥，默认关闭。显式配置见 [CLI 参考](cli-reference.md#jev-运行时判定)。
+- 单次请求不再附加即时新闻策略。guard 上限的休眠代码仍待单独评估。
 
 ## 2. 命令对照
 

@@ -264,11 +264,11 @@ export class RuntimeJudgeRun {
   }
 
   async initialize() {
-    if (this.mode('input') === 'off' && this.mode('constraint') === 'off') return;
     await this.classifyConstraints(this.originalGoal, 'initial');
   }
 
   private async classifyConstraints(message: string, eventId: string) {
+    if (this.mode('constraint') === 'off') return;
     const candidates = candidatesFrom(message);
     if (candidates.length === 0) return;
     const questions: JudgeQuestions = Object.fromEntries(
@@ -288,16 +288,13 @@ export class RuntimeJudgeRun {
         },
       ])
     );
-    // When only the constraint point is enabled, classify candidates in that mode.
-    const point =
-      this.mode('input') === 'active' || this.mode('constraint') === 'off' ? 'input' : 'constraint';
     const answers = await this.ask(
-      point,
+      'constraint',
       eventId,
       { user_message: message, parts: candidates },
       questions
     );
-    if (this.mode(point) !== 'active' || !answers) return;
+    if (!answers) return;
     const discovered = candidates.filter(
       (candidate, index) =>
         selected(answers['part_' + index]) === 'constraint' &&

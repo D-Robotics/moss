@@ -49,28 +49,107 @@ assert.equal(
   )?.completion?.choice,
   'verify'
 );
-const builtin = createJevIntentRuntime(
-  {},
-  {
-    async fetch(url, init) {
-      assert.equal(url, 'https://43.143.48.9/typesafe/v1/systemone');
-      assert.equal(init.redirect, 'error');
-      assert.ok(new Headers(init.headers).get('Authorization')?.startsWith('Bearer '));
-      assert.equal(JSON.parse(init.body).model, 'jev-latest');
-      return Response.json({ answers: { available: { noul: 0.99 } } });
+async function countJudgments(env) {
+  const calls = [];
+  const runtime = createJevIntentRuntime(env, {
+    async fetch(_url, init) {
+      calls.push(Object.keys(JSON.parse(init.body).questions));
+      return Response.json({
+        answers: {
+          user_intent: { type: 'choice', choice: 'question', probabilities: { question: 0.98 } },
+        },
+      });
     },
+  });
+  const workspaceDir = await mkdtemp(path.join(os.tmpdir(), 'moss-jev-prompt-'));
+  const probe = new MossAgent({
+    ...runtime,
+    workspaceDir,
+    sessionStore: new InMemorySessionStore(),
+    llmProvider: {
+      id: 'offline',
+      displayName: 'Offline',
+      capabilities: { streaming: false },
+      async complete() {
+        return { stopReason: 'end_turn', content: [{ type: 'text', text: 'hello' }] };
+      },
+    },
+  });
+  try {
+    const answer = await probe.chat('prompt', 'hello', {
+      userIntentText: 'hello',
+      taskFlow: false,
+    });
+    assert.equal(answer.response, 'hello');
+    return calls;
+  } finally {
+    await probe.close();
+    await rm(workspaceDir, { recursive: true, force: true });
   }
+}
+
+assert.deepEqual(
+  await countJudgments(configured),
+  [],
+  'ordinary active chat has no judgment to apply'
 );
-assert.deepEqual(builtin.runtimeJudge?.modes, defaults.runtimeJudge?.modes);
-assert.equal(
-  (
-    await builtin.runtimeJudge.ask(
-      {},
-      { available: { type: 'noul', instructions: 'Check the built-in transport' } },
-      AbortSignal.timeout(500)
-    )
-  )?.available,
-  0.99
+assert.deepEqual(await countJudgments({ ...configured, MOSS_JEV_INTENT: 'shadow' }), [
+  ['user_intent'],
+]);
+assert.deepEqual(await countJudgments({ ...configured, MOSS_JEV_CONSTRAINT: 'active' }), [
+  ['part_0'],
+]);
+for (const env of [
+  {},
+  { MOSS_JEV_ENABLED: '1' },
+  { MOSS_JEV_INTENT: 'active' },
+  { TYPESAFE_API_KEY: 'fixture', OPENROUTER_API_KEY: 'fixture' },
+  { MOSS_JEV_RELAY_KEY: 'fixture' },
+  { MOSS_JEV_PROVIDER: 'typesafe' },
+  { MOSS_JEV_PROVIDER: 'unknown' },
+  { ...configured, MOSS_JEV_SYSTEMONE_URL: 'http://invalid.test/v1/systemone' },
+  { ...configured, MOSS_JEV_INTENT: 'off', MOSS_JEV_COMPLETION: 'off' },
+])
+  assert.deepEqual(
+    Object.keys(createJevIntentRuntime(env)),
+    [],
+    'no implicit service or fallback hooks'
+  );
+assert.deepEqual(await countJudgments({}), []);
+for (const [provider, key, host] of [
+  ['typesafe', 'TYPESAFE_API_KEY', 'api.typesafe.ai'],
+  ['openrouter', 'OPENROUTER_API_KEY', 'openrouter.ai'],
+  ['opencode', undefined, 'opencode.ai'],
+]) {
+  let calls = 0;
+  const runtime = createJevIntentRuntime(
+    {
+      MOSS_JEV_PROVIDER: provider,
+      ...(key ? { [key]: 'fixture' } : {}),
+    },
+    {
+      async fetch(url, init) {
+        calls++;
+        assert.equal(new URL(url).hostname, host);
+        assert.equal(init.redirect, 'error');
+        assert.equal(new Headers(init.headers).get('Authorization'), key ? 'Bearer fixture' : null);
+        return Response.json({
+          answers: {
+            user_intent: { type: 'choice', choice: 'question', probabilities: { question: 0.98 } },
+          },
+        });
+      },
+    }
+  );
+  const decision = await runtime.decideSteeringIntent(
+    { source: 'steering', text: 'status?' },
+    AbortSignal.timeout(500)
+  );
+  assert.equal(decision.intent, 'question');
+  assert.equal(calls, 1);
+}
+console.log(
+  '[jev-runtime] PASS explicit transports, no implicit service, active steering, shadow and constraint request counts'
 );
 
 assert.deepEqual(

@@ -1659,20 +1659,22 @@ ${result.stderr ?? ''}`.trim();
         : undefined;
     await runtimeJudge?.initialize();
     const judgeSteering = new Map<string, string>();
-    const steeringIntent =
-      !this.config.taskIntent && this.config.decideSteeringIntent
-        ? new SteeringIntentGate(
-            pendingSteering,
-            (input, signal) =>
-              !runtimeJudge || runtimeJudge.reserveInput()
-                ? this.config.decideSteeringIntent!(input, signal)
-                : Promise.resolve(undefined),
-            abortSignal,
-            intentText,
-            options?.goalExecWait === true,
-            () => runtimeJudge?.currentAction() ?? ''
-          )
-        : undefined;
+    const decide = this.config.decideSteeringIntent;
+    const steeringIntent = !this.config.taskIntent
+      ? new SteeringIntentGate(
+          pendingSteering,
+          decide
+            ? (input, signal) =>
+                !runtimeJudge || runtimeJudge.reserveInput()
+                  ? decide(input, signal)
+                  : Promise.resolve(undefined)
+            : undefined,
+          abortSignal,
+          intentText,
+          options?.goalExecWait === true,
+          () => runtimeJudge?.currentAction() ?? ''
+        )
+      : undefined;
     const versionedStore = this.versionedStore;
     const contextPipeline = this.contextPipeline;
     if (
@@ -2789,8 +2791,13 @@ ${result.stderr ?? ''}`.trim();
         return this.takeSteeringMessages(runId, pending, (entry) => {
           runtimeJudge?.noteApprovalUpdate(entry.prompt);
           if (runtimeJudge) judgeSteering.set(entry.id, entry.prompt);
-          if (steeringIntent) return steeringIntent.notice(entry.id);
-          if (!observeIntent || (runtimeJudge && !runtimeJudge.reserveInput())) return undefined;
+          const notice = steeringIntent?.notice(entry.id);
+          if (
+            (steeringIntent && decide) ||
+            !observeIntent ||
+            (runtimeJudge && !runtimeJudge.reserveInput())
+          )
+            return notice;
           observeIntent(
             {
               source: 'steering',
@@ -2800,7 +2807,7 @@ ${result.stderr ?? ''}`.trim();
             },
             abortSignal
           );
-          return undefined;
+          return notice;
         });
       },
       ...(intentTurn ? { taskIntentTurn: intentTurn } : {}),

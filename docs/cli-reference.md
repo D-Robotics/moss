@@ -134,15 +134,14 @@ moss config validate
 
 ## Jev 运行时判定
 
-Moss 内置 Jev/System One 运行时判定。默认 `MOSS_JEV_INTENT=active` 用于输入/steering 意图识别，`MOSS_JEV_COMPLETION=active` 用于完成检查；approval、constraint、output、progress 判定默认关闭，可分别用对应 `MOSS_JEV_*` 变量设置为 `shadow` 或 `active`。
+Jev 默认关闭。需要时在启动进程的环境中选择一种服务。项目 `.env` 不能启用它。
 
-这些判定会把经过凭据脱敏和长度限制的相关用户文本/状态发送给所选 System One 服务。它不是“零出站请求”模式。完全关闭：
+- 设置 `MOSS_JEV_PROVIDER=typesafe|openrouter|opencode`，分别使用 `TYPESAFE_API_KEY`、`OPENROUTER_API_KEY`、`OPENCODE_API_KEY`。OpenCode 的免费模型允许省略密钥。
+- 自建网关使用以 `/v1/systemone` 结尾的完整 HTTPS 地址 `MOSS_JEV_SYSTEMONE_URL` 和专用 `MOSS_JEV_RELAY_KEY`。网关优先，地址或密钥无效时不回退到其他服务。可用 `MOSS_JEV_MODEL` 覆盖网关模型。
 
-```bash
-MOSS_JEV_ENABLED=0 moss
-```
+单独设置 API key、判定模式或 `MOSS_JEV_ENABLED=1` 不会选择服务。`MOSS_JEV_ENABLED=0` 可停用已配置的适配器。
 
-可用 `MOSS_JEV_PROVIDER=typesafe|openrouter|opencode` 选择服务，或通过完整 HTTPS `MOSS_JEV_SYSTEMONE_URL` 与专用 `MOSS_JEV_RELAY_KEY` 使用自组网网关。各 provider 的凭据变量和完整行为以 `moss config env` 与 [安全与隐私](safety.md) 为准。
+配置服务后，`MOSS_JEV_INTENT=active` 处理运行中追加的指令。明确撤回写入许可由本地处理。普通首条提示无需意图分类。需要观察输入时设为 `shadow`。`MOSS_JEV_COMPLETION=active` 仅在有编辑或待核实的检查时考虑判定。两者在服务可用时默认 active。approval、constraint、output、progress 默认关闭。启用后会发送脱敏并限长的相关文本或状态，详见[安全与隐私](safety.md)。
 
 判定不可用、超时或低置信时按本地降级路径处理；shadow 只观察。诊断日志记录分类元数据与耗时，不应记录密钥。SDK 宿主也可以注入自己的观察器、steering 判定器或 runtime judge。
 

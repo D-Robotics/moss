@@ -167,8 +167,7 @@ Studio 的聊天主链在上下文路由下不进任务引擎，运行结论一�
 
 ## 8. 留给 owner
 
-- Studio 依赖 Jev 判官，见 `openspec/changes/default-moss-jev`。Moss 里它默认开启，
-  实测开销与去留见 [Moss 与 Pi 的通用能力对照](pi-parity.md)第 1 节。
+- **升级 Jev 适配器。** Studio 旧的 `default-moss-jev` 约定假定 SDK 自带服务。升级时由 Studio 显式传入账户中继的 URL、专用凭据和 `fetch`，或在服务端选择 [Jev provider](cli-reference.md#jev-运行时判定)。仅设置 `TYPESAFE_API_KEY` 的部署还需指定 `MOSS_JEV_PROVIDER=typesafe`。未配置时 `createJevIntentRuntime` 返回空对象，路由探针应按 disabled 处理。active 模式保留 `decideSteeringIntent`，仅 shadow 模式安装 `observeUserIntent`。升级前同步更新 Studio 对内置服务的旧测试预期。
 - `q3` 的检查从“进没进任务引擎”改成“按工具回执判断”，这是接入时的单方面判断。
   如果目标是让长任务真的进任务引擎，那属于规范迁移的范围，需要单独决定。
 - 第 5 节末尾那条失效的 CI 步骤要不要修。

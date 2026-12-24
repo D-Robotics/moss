@@ -579,7 +579,7 @@ const EXCLUSIVE_STAGES = new Set([
 ]);
 
 async function main() {
-  // CLI probes use fixtures. Keep the built-in JEV network service out of verification.
+  // CLI probes use fixtures. Ignore any Jev service configured in the developer environment.
   process.env.MOSS_JEV_ENABLED = '0';
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {

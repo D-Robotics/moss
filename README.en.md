@@ -199,7 +199,7 @@ See [AGENTS.md](AGENTS.md) for repository conventions and the [release policy](d
 - The default `full` mode reduces prompts for ordinary writes; it does not disable deny rules, local hard blocks or device-risk checks.
 - `--read-only` is a ceiling over other modes. `workspace-write` constrains Moss's own file tools; by default it is not an OS sandbox for shell commands.
 - Setup can save provider credentials in user configuration, or you can supply them through environment variables / `.env`; device inventories store only credential references. Never write real secrets to logs or commits.
-- Moss requires no Moss account, and tasks/sessions are local by default. Model requests, web/MCP integrations and the default Jev judgments still make their respective outbound requests; see [Safety and privacy](docs/safety.md) for scope and opt-outs.
+- Moss requires no Moss account, and tasks/sessions are local by default. Model requests and web/MCP integrations may contact external services. Jev judgments are off until you configure a service. See [Safety and privacy](docs/safety.md) for scope and opt-outs.
 
 ## License
 

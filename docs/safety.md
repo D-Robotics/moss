@@ -2,7 +2,7 @@
 
 Moss 的安全模型分为四层：**交互模式、allow/ask/deny 规则、本机/设备风险检查、可选操作系统沙箱**。它们解决不同问题，任何一层都不应被理解为“ agent 做的所有事情都可撤销”。
 
-本地优先指会话、任务和运行账本默认保存在工作区或用户配置目录，而不是要求 Moss 账号或托管控制面。它不等于没有网络请求；模型、Web、MCP、hooks 和默认 Jev 判定都有明确的出站边界，见下文。
+本地优先指会话、任务和运行账本默认保存在工作区或用户配置目录，而不是要求 Moss 账号或托管控制面。它不等于没有网络请求；模型、Web、MCP、hooks 和显式配置的 Jev 判定都有明确的出站边界，见下文。
 
 ## 交互模式
 
@@ -128,11 +128,11 @@ Worktree 隔离只避免多个 worker 同时改一个 checkout，不是设备或
 | Web fetch/search          | 工具被调用时                   | 发送 URL、查询词及宿主配置 headers；可用权限规则和宿主网络策略约束                   |
 | 用户配置的 MCP            | 连接或调用时                   | stdio 可启动本地进程，HTTP 可发送工具输入；只信任已审查服务器                        |
 | 内置 rdk-docs             | 默认配置存在，按需启动/检索时  | 可通过 `MOSS_NO_RDK_DOCS=1` 或 `rdkDocs: false` 关闭；npm 包源与文档服务各有网络边界 |
-| Jev/System One            | 默认输入意图与完成检查启用时   | 发送经秘密脱敏、字符串限长的相关文本/状态；`MOSS_JEV_ENABLED=0` 全部关闭             |
+| Jev/System One            | 显式配置服务且触发判定时       | 发送经秘密脱敏、字符串限长的相关文本/状态；`MOSS_JEV_ENABLED=0` 全部关闭             |
 | HTTP hooks / 自定义宿主   | 配置的事件或宿主逻辑触发时     | 由操作者/宿主明确配置并负责目标端的数据策略                                          |
 | 更新/benchmark 等显式命令 | 命令实际访问 npm、模型或设备时 | 只按该命令的真实输出判断，不由本地安装推断                                           |
 
-Jev 的 `MOSS_JEV_INTENT` 和 `MOSS_JEV_COMPLETION` 默认 active，其余判定默认关闭。可选择 `MOSS_JEV_PROVIDER` 或自建 HTTPS System One endpoint；设置 `MOSS_JEV_ENABLED=0` 可禁用全部 Jev 判定。CLI 详情见[命令与配置索引](cli-reference.md#jev-运行时判定)。
+Jev 默认关闭。只有启动环境明确选择服务或 SDK 宿主注入判定器时才可用。通用 API key、项目 `.env` 或 `MOSS_JEV_ENABLED=1` 单独出现均不会开启服务。设置 `MOSS_JEV_ENABLED=0` 可关闭 Moss 的 Jev 适配器。CLI 详情见[命令与配置索引](cli-reference.md#jev-运行时判定)。
 
 ## 使用前的最小检查
 
