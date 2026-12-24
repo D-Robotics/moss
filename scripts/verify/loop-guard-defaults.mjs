@@ -9,6 +9,8 @@
  * is checked here too: the two budgets for fresh observations.
  */
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { distResolve } from './lib/dist-resolve.mjs';
@@ -158,3 +160,74 @@ console.log('[loop-guard-defaults] ok recency leaves subsequent searches availab
   );
 }
 console.log('[loop-guard-defaults] ok fresh observation budget: 12 of one signature, then stopped');
+
+// Independent reads can run together, but the same query must see a preceding
+// write, even when the model emitted both calls in one response.
+{
+  const { MossAgent } = await load('core/agent/moss-agent.js');
+  const { InMemorySessionStore } = await load('core/session/session.js');
+  const { registerBuiltinTools } = await load('tools/builtin.js');
+  const workspaceDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'moss-fresh-')));
+  const file = 'a.txt';
+  const search = ['search_code', { pattern: 'marker', glob: '*.txt' }];
+  const paths = [
+    ['search_files', { pattern: '*.txt' }],
+    ['list_directory', { path: '.' }],
+  ];
+  const batches = [
+    [['read_file', { path: file }], search, ...paths],
+    [
+      ['edit_file', { path: file, old_string: 'marker old', new_string: 'marker new' }],
+      search,
+      ['write_file', { path: 'b.txt', content: 'marker added' }],
+    ],
+    [search, ...paths],
+  ];
+  let turn = 0;
+  const agent = new MossAgent({
+    workspaceDir,
+    sessionStore: new InMemorySessionStore(),
+    baseSystemPrompt: 'Check the workspace after each change.',
+    domainPrompt: false,
+    llmProvider: {
+      id: 'workspace-observations',
+      displayName: 'Workspace observations',
+      capabilities: { streaming: false },
+      async complete() {
+        const batch = batches[turn++];
+        if (!batch)
+          return { stopReason: 'end_turn', content: [{ type: 'text', text: 'Checked.' }] };
+        return {
+          stopReason: 'tool_use',
+          content: batch.map(([name, input], index) => ({
+            type: 'tool_use',
+            id: `batch-${turn}-${index}`,
+            name,
+            input,
+          })),
+        };
+      },
+    },
+  });
+  try {
+    registerBuiltinTools(agent);
+    const source = path.join(workspaceDir, file);
+    await fs.writeFile(source, 'marker old\n');
+    const { toolResults } = await agent.chat('fresh', 'Edit a.txt and add b.txt.', { maxTurns: 6 });
+    assert.equal(await fs.readFile(source, 'utf8'), 'marker new\n');
+    assert.equal(await fs.readFile(path.join(workspaceDir, 'b.txt'), 'utf8'), 'marker added');
+    assert.equal(toolResults.length, 10);
+    for (const result of toolResults) assert.equal(result.isError, false, result.content);
+    const texts = toolResults.map((result) => result.content);
+    assert.match(texts[1], /marker old/);
+    for (const initial of texts.slice(2, 4)) assert.doesNotMatch(initial, /b\.txt/);
+    assert.match(texts[5], /marker new/, 'same-batch search must see the edit');
+    assert.doesNotMatch(texts[5], /marker added/, 'later write must not race the search');
+    assert.match(texts[7], /marker added/, 'next batch must see the new file content');
+    for (const listing of texts.slice(8)) assert.match(listing, /b\.txt/);
+    console.log('[loop-guard-defaults] ok fresh workspace queries within and across batches');
+  } finally {
+    await agent.close();
+    await fs.rm(workspaceDir, { recursive: true, force: true });
+  }
+}

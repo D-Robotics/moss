@@ -1265,6 +1265,7 @@ export const listDirectoryTool: Tool = {
     leanDescription:
       'List one directory (max depth 5). Not for finding names (search_files) or content (search_code).',
     classification: { singleCallExempt: true, discovery: true },
+    noReplay: true,
     sideEffectClass: 'readonly',
     planMode: 'allow',
   },
