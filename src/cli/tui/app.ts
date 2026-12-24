@@ -134,7 +134,7 @@ import {
   runTaskCommand,
   splitCommandArgs,
 } from '../task-run.js';
-import { messageRequestsTaskContract } from '../task-flow.js';
+import { messageRequestsTaskContract, oneShotToolFilterForMessage } from '../oneshot.js';
 import { liveAssistantText } from '../user-facing-text.js';
 import {
   formatCliInteractionModeLabel,
@@ -1277,10 +1277,10 @@ export function TuiAppRoot({
       const agent = options.agent as MossAgent & {
         streamChatRecorded?: typeof options.agent.streamChat;
       };
-      const taskFlow = messageRequestsTaskContract(message);
       const runOptions = {
         abortSignal,
-        taskFlow,
+        taskFlow: messageRequestsTaskContract(message),
+        toolFilter: oneShotToolFilterForMessage(message),
         ...sessionReasoningOption(),
         ...(extraContext ? { extraContext } : {}),
         ...(userIntentText ? { userIntentText } : {}),

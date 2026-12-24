@@ -6,8 +6,7 @@
  * the model repeat a call, rerun a failing check, retry a URL and widen a
  * search; a run ends on its own turn and tool-call budgets. A host that sets a
  * limit gets the block and its reason back. What stays on without any variable
- * is checked here too: the in-flight fresh-news dedupe and the two budgets for
- * fresh observations.
+ * is checked here too: the two budgets for fresh observations.
  */
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -131,31 +130,18 @@ for (const item of cases) {
   console.log(`[loop-guard-defaults] ok ${item.name}: off by default, blocks when set`);
 }
 
-// One fresh-news search per assistant step; a batched duplicate in the same
-// step is not a second attempt.
+// A recency parameter describes a search. It does not reserve the rest of the run.
 {
   const state = createToolLoopGuardState();
+  const first = { query: 'launch date', recency: 'day' };
+  assert.equal(shouldShortCircuitToolCall(state, 'web_search', first), null);
+  recordToolLoopOutcome(state, 'web_search', false, 'done', first);
   assert.equal(
-    shouldShortCircuitToolCall(state, 'web_search', { query: 'launch date', recency: 'day' }),
-    null
-  );
-  assert.match(
-    shouldShortCircuitToolCall(state, 'web_search', { query: '发布日期', recency: 'week' }) ?? '',
-    /^a fresh-news search is already in progress in this assistant step$/
-  );
-  assert.equal(
-    shouldShortCircuitToolCall(
-      state,
-      'web_search',
-      { query: '发布日期', recency: 'week' },
-      { parallelBatch: true }
-    ),
+    shouldShortCircuitToolCall(state, 'web_search', { query: 'release notes', recency: 'week' }),
     null
   );
 }
-console.log(
-  '[loop-guard-defaults] ok fresh-news dedupe: one in flight per step, batched duplicates pass'
-);
+console.log('[loop-guard-defaults] ok recency leaves subsequent searches available');
 
 // A bounded probe may repeat one signature 12 times; the 13th is over budget.
 {

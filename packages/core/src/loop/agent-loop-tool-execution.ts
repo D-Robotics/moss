@@ -161,8 +161,7 @@ export function findLoopReplay(
 function preflightToolCall(
   call: ToolCallRef,
   ctx: PreflightContext,
-  resolvedTools: Tool[],
-  options: { parallelBatch?: boolean } = {}
+  resolvedTools: Tool[]
 ): ExecuteToolCallOutcome | null {
   try {
     ctx.taskGuard.assertCurrent();
@@ -183,7 +182,6 @@ function preflightToolCall(
 
   const tool = resolvedTools.find((item) => item.name === call.name);
   const loopReason = shouldShortCircuitToolCall(ctx.toolLoopGuard, call.name, call.input, {
-    ...options,
     freshObservation: isFreshObservation(tool),
   });
   if (loopReason) {
@@ -197,15 +195,6 @@ function preflightToolCall(
       sessionKey: ctx.sessionKey,
     });
     const text = formatToolLoopGuardMessage(loopReason, call.name);
-    if (/fresh-news search is already in progress/i.test(loopReason)) {
-      return {
-        kind: 'completed',
-        text,
-        isError: false,
-        durationMs: 0,
-        outcome: 'suppressed',
-      };
-    }
     return { kind: 'pre-blocked', text };
   }
 
@@ -615,9 +604,7 @@ export async function executeAgentLoopToolCalls(
             name: call.name,
             input: { ...call.input },
           };
-          const preflight = preflightToolCall(execCall, preflightCtx, toolsForRun, {
-            parallelBatch: true,
-          });
+          const preflight = preflightToolCall(execCall, preflightCtx, toolsForRun);
           const deps = toolCallDeps(execCall, (input) => {
             execCall.input = input;
             syncAssistantToolUseInput(assistantContent, execCall);

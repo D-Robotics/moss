@@ -23,7 +23,7 @@ import { FILE_UNCHANGED_TRUNCATED_STUB } from '@rdk-moss/contracts/file-read-obs
 // stops never runs. A host that runs unattended work can set a limit for one
 // run with the MOSS_TOOL_LOOP_* variables; without them the model decides when
 // to stop retrying. What stays on is what does not judge the model: the
-// read-scope lock, the in-flight fresh-news dedupe and the two budgets below.
+// read-scope lock and the two budgets below.
 //
 // No matter how often an observation changes, bounded probes cannot extend a
 // single signature indefinitely or collectively evade the run's other limits.
@@ -87,7 +87,6 @@ export type ToolLoopGuardState = {
   workspaceDir?: string;
 
   webSearchQueries: Set<string>;
-  freshNewsSearchRequested: boolean;
   total: number;
 };
 
@@ -252,7 +251,6 @@ export function createToolLoopGuardState(
     lastMissingCommand: new Map(),
     readScopeLockedPaths: new Set(),
     webSearchQueries: new Set(),
-    freshNewsSearchRequested: false,
     total: 0,
   };
 }
@@ -642,13 +640,6 @@ export function formatToolLoopGuardMessage(reason: string, toolName: string): st
       ].join(' ');
     }
   }
-  if (/fresh-news search is already in progress/i.test(reason)) {
-    return [
-      `[moss-agent] Tool loop guard stopped another ${toolName} call: ${reason}.`,
-      'Wait for and use the first result instead of launching parallel language or keyword variants.',
-      'If that result is empty, a later assistant step may try one refined query.',
-    ].join(' ');
-  }
   // Per-URL web_fetch failure: only this *specific URL* is stuck, not the
   // whole tool. Tell the model to drop this URL and keep going elsewhere —
   // the opposite of the tool-level failure message below.
@@ -917,7 +908,7 @@ export function shouldShortCircuitToolCall(
   state: ToolLoopGuardState,
   toolName: string,
   input: Record<string, unknown>,
-  options: { parallelBatch?: boolean; freshObservation?: boolean } = {}
+  options: { freshObservation?: boolean } = {}
 ): string | null {
   const identicalLimit = resolveOptionalPositiveIntEnv('MOSS_TOOL_LOOP_IDENTICAL_LIMIT');
   const singleToolLimit = resolveOptionalPositiveIntEnv('MOSS_TOOL_LOOP_SINGLE_TOOL_LIMIT');
@@ -976,15 +967,6 @@ export function shouldShortCircuitToolCall(
       const shown = display.get(hit) ?? path.relative(base, hit) ?? hit;
       return `shell write to edit-locked file ${(shown || hit).split(path.sep).join('/')}`;
     }
-  }
-
-  if (
-    toolName === 'web_search' &&
-    state.freshNewsSearchRequested &&
-    !options.parallelBatch &&
-    (input?.recency === 'day' || input?.recency === 'week')
-  ) {
-    return 'a fresh-news search is already in progress in this assistant step';
   }
 
   // O96: same-command identical-output streak (independent of byToolFailure).
@@ -1100,9 +1082,6 @@ export function shouldShortCircuitToolCall(
       .trim()
       .toLowerCase();
     if (query) state.webSearchQueries.add(query);
-    if (input?.recency === 'day' || input?.recency === 'week') {
-      state.freshNewsSearchRequested = true;
-    }
   }
   return null;
 }

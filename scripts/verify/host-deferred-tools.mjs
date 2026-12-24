@@ -66,12 +66,14 @@ const agent = createAgent({
   maxLLMRetries: 0,
 });
 registerBuiltinTools(agent);
+let executions = 0;
 agent.tools.register({
   name: 'mesh_run',
   description: 'Run the host mesh tool',
   inputSchema: { type: 'object', properties: {} },
   metadata: { sideEffectClass: 'readonly' },
   async execute() {
+    executions++;
     return 'mesh output';
   },
 });
@@ -92,6 +94,16 @@ try {
   const history = await agent.config.sessionStore.loadMessages('deferred-host');
   assert.match(JSON.stringify(history), /mesh output/);
   ok('tool_search schema, reveal, and later model calls use host groups');
+
+  // Repeat the same scripted calls after a successful sticky reveal. Model
+  // requests for an excluded tool must not make it executable again.
+  assert.equal(executions, 1);
+  requests.length = 0;
+  await agent.chat('deferred-disabled', 'no tools', { toolFilter: () => false, maxTurns: 4 });
+  assert.equal(requests.length, 3);
+  for (const request of requests) assert.equal(request.tools?.length ?? 0, 0);
+  assert.equal(executions, 1);
+  ok('a run filter excludes even previously revealed tools from declarations and execution');
 } finally {
   await agent.close();
 }

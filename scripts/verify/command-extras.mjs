@@ -254,7 +254,13 @@ try {
     req.on('end', () => {
       const parsed = JSON.parse(body);
       const has = Object.hasOwn(parsed, 'reasoning_effort');
-      requests.push({ effort: has ? parsed.reasoning_effort : undefined, has });
+      requests.push({
+        effort: has ? parsed.reasoning_effort : undefined,
+        has,
+        tools: (parsed.tools ?? []).map((tool) => tool.function.name).sort(),
+        outputLimit: parsed.max_completion_tokens ?? parsed.max_tokens,
+        prompt: JSON.stringify(parsed.messages),
+      });
       const usage = { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 };
       const message = { role: 'assistant', content: answer };
       if (!parsed.stream) {
@@ -299,6 +305,7 @@ try {
     }),
     sessionStore: new InMemorySessionStore(),
     workspaceDir: ctx.workspace,
+    deviceTargetResolver: () => null,
     baseSystemPrompt: 'Answer in one word.',
     domainPrompt: false,
     verificationGate: false,
@@ -334,6 +341,63 @@ try {
         `after ${command}, a turn with ${JSON.stringify(option)}`
       );
     }
+    // Compare real model requests from fresh sessions, including the REPL's ordinary chat path.
+    let seq = 0;
+    async function offer(message, options = {}) {
+      requests.length = 0;
+      await runOneShot(live, message, {
+        sessionKey: 'offer-' + ++seq,
+        cwd: ctx.workspace,
+        reasoning: 'high',
+        ...options,
+      });
+      assert.equal(requests.length, 1, message);
+      return requests[0];
+    }
+    const baseOffer = await offer('检查开发板温度');
+    for (const message of [
+      '请检查开发板温度',
+      '分析这个项目的架构',
+      '请分析这个项目的架构',
+      'Check board temperature',
+      'Could you check board temperature?',
+      '简短回答，指出仓库入口',
+      'Read-only: show me the repository entry point',
+      'What is the latest news?',
+      '查找多个来源交叉验证最新新闻',
+      'Check the toolchain with no tooling changes',
+    ]) {
+      const offered = await offer(message, { taskFlow: false });
+      assert.deepEqual(offered.tools, baseOffer.tools, message);
+      assert.equal(offered.effort, 'high', message);
+      assert.equal(offered.outputLimit, baseOffer.outputLimit, message);
+      assert.doesNotMatch(
+        offered.prompt,
+        /Fast fresh-news|Verified current-news|brief-answer mode|Focused read-only repository/
+      );
+    }
+    for (const name of ['read_file', 'device_probe', 'tool_search', 'exec_logs', 'web_search']) {
+      assert.ok(baseOffer.tools.includes(name), name);
+    }
+    assert.ok(!baseOffer.tools.includes('create_subagent'));
+    assert.ok(!baseOffer.tools.includes('exec_background'));
+    assert.deepEqual(
+      (await offer('只读，指出仓库入口，不要列目录')).tools,
+      baseOffer.tools.filter((name) => name !== 'list_directory')
+    );
+    for (const message of [
+      '不要调用任何工具',
+      'Do not use any tools',
+      'without tools, say hello',
+    ]) {
+      assert.deepEqual((await offer(message)).tools, [], message);
+    }
+    requests.length = 0;
+    await live.chat('host-filtered', '请检查开发板温度', {
+      toolFilter: (tool) => ['read_file', 'device_probe'].includes(tool.name),
+      deviceConfigured: false,
+    });
+    assert.deepEqual(requests[0].tools, ['read_file']);
   } finally {
     turning = false;
     process.stdout.write = print;
@@ -342,6 +406,7 @@ try {
   }
   setSessionThinkingLevel(null);
   ok('a REPL turn carries the session level to the wire, and keeps the level its caller named');
+  ok('phrasing preserves tools and reasoning, explicit no-tools and host restrictions still apply');
 
   fs.rmSync(ctx.workspace, { recursive: true, force: true });
   console.log(`[command-extras] ${checks}/${checks} checks passed`);

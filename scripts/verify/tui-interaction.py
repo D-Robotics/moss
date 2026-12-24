@@ -89,7 +89,11 @@ def last_user(messages):
     for message in reversed(messages):
         if message.get("role") == "user":
             content = message.get("content")
-            return content if isinstance(content, str) else json.dumps(content)
+            # Echo the user's text, excluding the runtime context appended to
+            # each turn. The clipboard and queue probes compare the exact echo.
+            if isinstance(content, str):
+                return content.partition("\n\n<turn-context>")[0]
+            return json.dumps(content)
     return ""
 
 
@@ -149,8 +153,10 @@ class Handler(BaseHTTPRequestHandler):
                 # The answer names the reasoning level this request carried, so
                 # the probe can read off the wire what `/thinking` chose.
                 effort = body.get("reasoning_effort")
+                tools = {tool["function"]["name"] for tool in body.get("tools") or []}
+                surface = "none" if not tools else "read" if "read_file" in tools else "other"
                 self.wfile.write(
-                    sse_text(f"Answer to: probe-reasoning effort={effort if effort is not None else 'unset'}").encode()
+                    sse_text(f"Answer to: probe-reasoning effort={effort if effort is not None else 'unset'} tools={surface}").encode()
                 )
                 self.wfile.flush()
             elif "batchline-" in prompt:
@@ -266,9 +272,7 @@ def main():
         "LANG": "en_US.UTF-8",
         "MOSS_NOTIFY": "0",
         "MOSS_NO_RDK_DOCS": "1",
-        # The intent judge is on by default and calls a network service before
-        # and after a turn. This probe is about the keyboard: keep every turn
-        # offline and the same length.
+        # Keep the keyboard probe offline even if the host enables judging.
         "MOSS_JEV_ENABLED": "0",
         "MOSS_TRUST_WORKSPACE": "1",
         "MOSS_TUI_RENDERER": "fullscreen",
@@ -515,10 +519,7 @@ def main():
             if notice != "sent to the terminal (OSC 52); this session has no clipboard tool":
                 raise AssertionError(f"/copy without a clipboard tool said {notice!r}")
             checks += 1
-            # The stub answers with the whole prompt it was sent, and the first
-            # turn's prompt ends with the session's injected <turn-context>
-            # block. The copy is that answer, so it starts with these words.
-            if not (osc_text or "").startswith("Answer to: hi"):
+            if osc_text != "Answer to: hi":
                 raise AssertionError(f"without a tool the OSC 52 write carried {osc_text[:60]!r}")
             checks += 1
             if os.path.exists(clipboard):
@@ -877,8 +878,8 @@ def main():
         checks += 1
         # The level reaches the request, not only the screen.
         before = len(raw)
-        send("probe-reasoning\r")
-        if not wait_for("effort=high", 30, since=before):
+        send("Could you check probe-reasoning?\r")
+        if not wait_for("effort=high tools=read", 30, since=before):
             raise AssertionError("the level chosen with /thinking did not reach the request")
         if not wait_done(before, "effort=high"):
             raise AssertionError("the first probe turn did not settle")
@@ -895,8 +896,8 @@ def main():
             raise AssertionError("the prompt line still shows a level after /thinking default")
         checks += 1
         before = len(raw)
-        send("probe-reasoning\r")
-        if not wait_for("effort=unset", 30, since=before):
+        send("No tools, probe-reasoning\r")
+        if not wait_for("effort=unset tools=none", 30, since=before):
             raise AssertionError("a request still carried a level after /thinking default")
         if not wait_done(before, "effort=unset"):
             raise AssertionError("the second probe turn did not settle")

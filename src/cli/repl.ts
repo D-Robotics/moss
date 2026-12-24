@@ -55,8 +55,7 @@ import {
 } from './model-catalog.js';
 import { writePreferredModel } from './preferred-model-store.js';
 import { createCliProvider, normalizeProviderForRuntime } from './providers.js';
-import { runOneShot } from './oneshot.js';
-import { messageRequestsTaskContract } from './task-flow.js';
+import { messageRequestsTaskContract, runOneShot } from './oneshot.js';
 import { createSessionUsageAccumulator } from './session-usage.js';
 import { createCliRunRenderer } from './output.js';
 import {
