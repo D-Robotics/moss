@@ -69,6 +69,25 @@ export const stage = {
         configDir,
         contextTokens: 128_000,
       });
+      const withDocs = await buildFreshSessionContextReport({
+        workspaceDir: workspace,
+        configDir,
+        contextTokens: 128_000,
+        rdkDocsConnected: true,
+      });
+      for (const tool of [
+        'skill',
+        'mcp__rdk-docs__search',
+        'mcp__rdk-docs__resources',
+        'mcp__rdk-docs__prompts',
+      ]) {
+        if (!withDocs.tools.some((row) => row.name === tool))
+          throw new Error('Missing declaration: ' + tool);
+      }
+      if (!report.tools.some((row) => row.name === 'skill'))
+        throw new Error('Installed skills need a loader even without rdk-docs');
+      if (!report.systemPrompt.includes('## Tool guidelines'))
+        throw new Error('Missing tool prompt contributions');
       const section = report.sections.find((entry) => entry.name === 'skills');
       if (!section) throw new Error('the context report has no skills section');
       const missing = names.filter((name) => !report.systemPrompt.includes(name));

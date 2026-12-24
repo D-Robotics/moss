@@ -13,22 +13,23 @@ import { buildEnvironmentContextLayer } from '@rdk-moss/context/environment.js';
 import { buildRuntimeCapabilitiesPrompt } from '@rdk-moss/context/runtime-capabilities.js';
 import { MossAgent, TOOL_RESULT_HANDLING_SECTION } from '@rdk-moss/core/agent/moss-agent.js';
 import { resolveSoulIdentity } from '@rdk-moss/core/agent/soul.js';
-import { toolVisibleForRun } from '@rdk-moss/core/agent/session-tool-offer.js';
+import {
+  renderToolPromptContributions,
+  toolVisibleForRun,
+} from '@rdk-moss/core/agent/session-tool-offer.js';
 import { InMemorySessionStore } from '@rdk-moss/core/session/session.js';
 import { buildProviderToolDeclarations } from '@rdk-moss/core/loop/agent-loop-context-prep.js';
-import { buildMcpStableIndex, mcpSearchToolDeclaration } from '@rdk-moss/core/mcp/registry.js';
 import {
-  isDeferredToolName,
-  normalizeDeferredToolGroups,
-} from '@rdk-moss/core/tools/deferred-tool-offer.js';
+  buildMcpStableIndex,
+  mcpSearchToolDeclaration,
+  mcpResourceToolDeclaration,
+  mcpPromptToolDeclaration,
+} from '@rdk-moss/core/mcp/registry.js';
 import { RDK_DOCS_SERVER_NAME, rdkDocsKnowledgeLayer } from '@rdk-moss/core/mcp/rdk-docs.js';
 import { buildEmptySkillsHintLayer } from '@rdk-moss/core/skills/skill-registry.js';
 import { renderModelCatalog } from '@rdk-moss/core/skills/skill-catalog.js';
 import { loadSkillSnapshot } from '@rdk-moss/core/skills/skill-snapshot.js';
-import {
-  bundledRdkDocsSkill,
-  includeBundledRdkDocsSkill,
-} from '@rdk-moss/core/skills/rdk-docs-skill.js';
+import { includeBundledRdkDocsSkill } from '@rdk-moss/core/skills/rdk-docs-skill.js';
 import { createSkillTool } from '@rdk-moss/core/skills/skill-tool.js';
 import { registerBuiltinTools } from '@rdk-moss/tools/builtin.js';
 import { createModelInfoTool } from './model-info-tool.js';
@@ -36,7 +37,6 @@ import { buildAgentsMdLayer } from './project-instructions.js';
 import { buildAnswerLanguageLayer } from './cli-locale.js';
 import { CONSERVATIVE_DEFAULT_UNPROBED } from './config-types.js';
 import { resolveConfigDir } from './config-env.js';
-import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
 
 export const FRESH_SESSION_USER_MESSAGE =
   'Fix the off-by-one in src/parse.js. Expected behavior is in src/parse.test.js.';
@@ -60,12 +60,13 @@ export interface ContextReportToolRow {
 
 export interface FreshSessionContextReport {
   workspaceDir: string;
-  /** Headless coding session: task tools stay offered, device tools do not. */
+  /** Headless coding session: no task or device selected by default. */
   taskFlow: boolean | undefined;
   rdkDocsConnected: boolean;
   userMessage: string;
   sections: ContextReportSection[];
   tools: ContextReportToolRow[];
+  declarations: ReturnType<typeof buildProviderToolDeclarations>;
   systemTokens: number;
   /** Persona, contracts, and project instructions. Provider caches key off this. */
   stableTokens: number;
@@ -80,10 +81,10 @@ export interface FreshSessionContextReport {
 
 export interface FreshSessionContextReportOptions {
   workspaceDir: string;
-  /** When true, include the rdk-docs index, usage line, search tool, and skill. */
+  /** When true, include the rdk-docs index, usage line, meta-tools, and skill. */
   rdkDocsConnected?: boolean;
   /**
-   * `undefined` matches headless `moss -p` (task ledger tools offered).
+   * `undefined` matches headless `moss -p` (task ledger deferred).
    * `false` matches interactive chat that did not ask for a task contract.
    */
   taskFlow?: boolean;
@@ -168,27 +169,19 @@ export async function buildFreshSessionContextReport(
     : '';
   const contextWindow = CONTEXT_WINDOW_SECTION(contextTokens);
 
+  const reportOnly = async (): Promise<never> => {
+    throw new Error('Context reports never run tools or send requests');
+  };
   const agent = new MossAgent({
     llmProvider: {
       id: 'context-report',
       displayName: 'context-report',
       capabilities: { streaming: false },
-      async complete() {
-        return {
-          stopReason: 'end_turn' as const,
-          content: [{ type: 'text' as const, text: '' }],
-          usage: { inputTokens: 0, outputTokens: 0 },
-        };
-      },
-      async stream() {
-        return {
-          stopReason: 'end_turn' as const,
-          content: [{ type: 'text' as const, text: '' }],
-          usage: { inputTokens: 0, outputTokens: 0 },
-        };
-      },
+      complete: reportOnly,
+      stream: reportOnly,
     },
     sessionStore: new InMemorySessionStore(),
+    ...(options.taskFlow ? { revealOnStart: ['task'] } : {}),
     model,
     workspaceDir: options.workspaceDir,
     baseSystemPrompt: identity,
@@ -205,21 +198,30 @@ export async function buildFreshSessionContextReport(
       getContextTokens: () => contextTokens,
     })
   );
+  agent.tools.register(createSkillTool(skills));
   if (rdkDocsConnected) {
-    agent.tools.register(createSkillTool([bundledRdkDocsSkill()]));
-    const declared = mcpSearchToolDeclaration(RDK_DOCS_SERVER_NAME);
-    const searchTool: Tool = {
-      name: declared.name,
-      description: declared.description,
-      metadata: { sideEffectClass: 'readonly', planMode: 'allow' },
-      inputSchema: declared.inputSchema,
-      async execute() {
-        return '';
-      },
-    };
-    agent.tools.register(searchTool);
+    for (const declaration of [
+      mcpSearchToolDeclaration,
+      mcpPromptToolDeclaration,
+      mcpResourceToolDeclaration,
+    ]) {
+      agent.tools.register({
+        ...declaration(RDK_DOCS_SERVER_NAME),
+        metadata: { sideEffectClass: 'readonly', planMode: 'allow' },
+        execute: reportOnly,
+      });
+    }
   }
 
+  const userQuestions = options.userQuestions ?? options.taskFlow === false;
+  const offered = agent.offeredTools().filter((tool) =>
+    toolVisibleForRun(tool, {
+      ...(options.taskFlow === undefined ? {} : { taskFlow: options.taskFlow }),
+      deviceConfigured,
+      userQuestions,
+    })
+  );
+  const contributions = renderToolPromptContributions(offered);
   const runtime = buildRuntimeCapabilitiesPrompt({ tools: agent.tools.getAll() });
   const stableLayers = [agents, answerLanguage, mcpLayer, runtime].filter(
     (layer) => layer.trim().length > 0
@@ -230,7 +232,8 @@ export async function buildFreshSessionContextReport(
   agent.config.extraPromptLayers = stableLayers;
   agent.config.dynamicPromptLayers = dynamicLayers;
   const composed = agent.composeSystemPrompt();
-  const systemPrompt = composed.full;
+  const stablePrompt = [composed.stable, contributions].filter(Boolean).join('\n\n');
+  const systemPrompt = [stablePrompt, composed.dynamic].filter(Boolean).join('\n\n');
 
   const labeled: ContextReportSection[] = [
     section('identity', identity),
@@ -245,37 +248,14 @@ export async function buildFreshSessionContextReport(
     section('skills', skillsLayer),
     section('runtime capabilities', runtime),
     section('context window', contextWindow),
+    section('tool guidance', contributions),
   ];
 
-  const userQuestions = options.userQuestions ?? options.taskFlow === false;
-  const deferredGroups = normalizeDeferredToolGroups(agent.config.deferredToolGroups);
-  const offered = agent.tools.getAll().filter(
-    (tool) =>
-      !isDeferredToolName(tool.name, deferredGroups) &&
-      toolVisibleForRun(tool, {
-        ...(options.taskFlow === undefined ? {} : { taskFlow: options.taskFlow }),
-        deviceConfigured,
-        userQuestions,
-      })
-  );
   const declarations = buildProviderToolDeclarations(offered, {
     contextWindowTokens: contextTokens,
   });
-  const tools = declarations.map((tool) => {
-    const payload = JSON.stringify({
-      name: tool.name,
-      description: tool.description,
-      parameters: tool.parameters,
-    });
-    return toolRow(tool.name, payload);
-  });
-  const toolsPayload = JSON.stringify(
-    declarations.map((tool) => ({
-      name: tool.name,
-      description: tool.description,
-      parameters: tool.parameters,
-    }))
-  );
+  const tools = declarations.map((tool) => toolRow(tool.name, JSON.stringify(tool)));
+  const toolsPayload = JSON.stringify(declarations);
 
   const systemTokens = tokensOf(systemPrompt);
   const toolTokens = tokensOf(toolsPayload);
@@ -288,25 +268,25 @@ export async function buildFreshSessionContextReport(
     userMessage,
     sections: labeled,
     tools,
+    declarations,
     systemTokens,
-    stableTokens: tokensOf(composed.stable),
+    stableTokens: tokensOf(stablePrompt),
     dynamicTokens: tokensOf(composed.dynamic),
     toolTokens,
     userTokens,
     requestTokens: systemTokens + toolTokens + userTokens,
     systemPrompt,
-    stablePrompt: composed.stable,
+    stablePrompt,
   };
 }
 
 export function formatContextReport(report: FreshSessionContextReport): string {
   const lines: string[] = [];
-  const task =
-    report.taskFlow === undefined ? 'headless (task tools offered)' : `taskFlow=${report.taskFlow}`;
+  const task = report.taskFlow === undefined ? 'headless' : `taskFlow=${report.taskFlow}`;
   lines.push('Moss first-request context report');
   lines.push(`workspace: ${report.workspaceDir}`);
   lines.push(
-    `scenario: fresh session, no device, ${task}, rdk-docs ${report.rdkDocsConnected ? 'connected' : 'not connected yet'}`
+    `scenario: fresh session, no device, ${task}, rdk-docs ${report.rdkDocsConnected ? 'connected' : 'off'}`
   );
   lines.push(`estimator: CJK/1.5 + other/4 (estimateTokensForText)`);
   lines.push('');

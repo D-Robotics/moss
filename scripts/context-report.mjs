@@ -86,7 +86,7 @@ if (process.argv.includes('--json')) {
     JSON.stringify(
       {
         connected: slim(connected),
-        beforeRdkDocsConnect: slim(pending),
+        withoutRdkDocs: slim(pending),
         interactiveTaskFlowFalse: slim(interactive),
       },
       null,
@@ -96,7 +96,7 @@ if (process.argv.includes('--json')) {
 } else {
   process.stdout.write(`${formatContextReport(connected)}\n`);
   process.stdout.write(
-    `\nrdk-docs not connected yet: ${pending.requestTokens} tokens (system ${pending.systemTokens}, tools ${pending.toolTokens})\n`
+    `\nrdk-docs disabled: ${pending.requestTokens} tokens (system ${pending.systemTokens}, tools ${pending.toolTokens})\n`
   );
   process.stdout.write(
     `interactive taskFlow=false, rdk-docs connected: ${interactive.requestTokens} tokens (system ${interactive.systemTokens}, tools ${interactive.toolTokens})\n`

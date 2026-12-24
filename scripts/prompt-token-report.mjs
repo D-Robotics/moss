@@ -11,22 +11,7 @@ import path from 'node:path';
 import { getEncoding } from 'js-tiktoken';
 
 import { buildAgentBehaviorPromptQuick } from '../packages/contracts/dist/prompts/agent-behavior-prompt.js';
-import {
-  FRESH_SESSION_USER_MESSAGE,
-  buildFreshSessionContextReport,
-} from '../dist/cli/context-report.js';
-import { oneShotToolFilterForMessage } from '../dist/cli/oneshot.js';
-import { MossAgent } from '../packages/core/dist/agent/moss-agent.js';
-import { toolVisibleForRun } from '../packages/core/dist/agent/session-tool-offer.js';
-import { isDeferredToolName } from '../packages/core/dist/tools/deferred-tool-offer.js';
-import { InMemorySessionStore } from '../packages/core/dist/session/session.js';
-import { buildProviderToolDeclarations } from '../packages/core/dist/loop/agent-loop-context-prep.js';
-import { mcpSearchToolDeclaration } from '../packages/core/dist/mcp/registry.js';
-import { RDK_DOCS_SERVER_NAME } from '../packages/core/dist/mcp/rdk-docs.js';
-import { bundledRdkDocsSkill } from '../packages/core/dist/skills/rdk-docs-skill.js';
-import { registerBuiltinTools } from '../packages/tools/dist/builtin.js';
-import { createSkillTool } from '../packages/core/dist/skills/skill-tool.js';
-import { createModelInfoTool } from '../dist/cli/model-info-tool.js';
+import { buildFreshSessionContextReport } from '../dist/cli/context-report.js';
 
 const enc = getEncoding('cl100k_base');
 
@@ -57,78 +42,6 @@ export function smallPromptRepo() {
   return dir;
 }
 
-function providerStub() {
-  return {
-    id: 'prompt-tokens',
-    displayName: 'prompt-tokens',
-    capabilities: { streaming: false },
-    async complete() {
-      return {
-        stopReason: 'end_turn',
-        content: [{ type: 'text', text: '' }],
-        usage: { inputTokens: 0, outputTokens: 0 },
-      };
-    },
-    async stream() {
-      return {
-        stopReason: 'end_turn',
-        content: [{ type: 'text', text: '' }],
-        usage: { inputTokens: 0, outputTokens: 0 },
-      };
-    },
-  };
-}
-
-function declarationsFor(taskFlow) {
-  const agent = new MossAgent({
-    llmProvider: providerStub(),
-    sessionStore: new InMemorySessionStore(),
-    model: 'prompt-tokens',
-    workspaceDir: process.cwd(),
-    domainPrompt: false,
-    includeAgentBehaviorPrompt: false,
-    includeLanguagePolicyPrompt: false,
-  });
-  registerBuiltinTools(agent);
-  agent.tools.replace(
-    createModelInfoTool({
-      provider: () => agent.config.llmProvider,
-      config: () => ({ model: 'prompt-tokens' }),
-      getContextTokens: () => 1_000_000,
-    })
-  );
-  agent.tools.register(createSkillTool([bundledRdkDocsSkill()]));
-  const declared = mcpSearchToolDeclaration(RDK_DOCS_SERVER_NAME);
-  agent.tools.register({
-    name: declared.name,
-    description: declared.description,
-    metadata: { sideEffectClass: 'readonly', planMode: 'allow' },
-    inputSchema: declared.inputSchema,
-    async execute() {
-      return '';
-    },
-  });
-  const offered = agent.tools.getAll().filter(
-    (tool) =>
-      !isDeferredToolName(tool.name) &&
-      toolVisibleForRun(tool, {
-        ...(taskFlow === undefined ? {} : { taskFlow }),
-        deviceConfigured: false,
-        // Interactive chat has the TUI asker. Headless `-p` (taskFlow unset) does not.
-        userQuestions: taskFlow === false,
-      })
-  );
-  return buildProviderToolDeclarations(offered).map((tool) => ({
-    name: tool.name,
-    description: tool.description,
-    parameters: tool.parameters,
-  }));
-}
-
-function toolWire(declarations) {
-  return JSON.stringify(declarations);
-}
-
 export function summarizeDeclarations(declarations) {
   const rows = declarations
     .map((tool) => ({
@@ -136,7 +49,7 @@ export function summarizeDeclarations(declarations) {
       tokens: countTokens(JSON.stringify(tool)),
     }))
     .sort((a, b) => b.tokens - a.tokens || a.name.localeCompare(b.name));
-  return { rows, count: declarations.length, tokens: countTokens(toolWire(declarations)) };
+  return { rows, count: declarations.length, tokens: countTokens(JSON.stringify(declarations)) };
 }
 
 function promptSections(systemPrompt, behavior) {
@@ -184,12 +97,8 @@ export async function measurePromptTokens(workspaceDir) {
     now: new Date('2026-10-10T00:00:00.000Z'),
   });
   const behavior = buildAgentBehaviorPromptQuick();
-  const filter = oneShotToolFilterForMessage(FRESH_SESSION_USER_MESSAGE);
-  const interactiveDecls = declarationsFor(false);
-  const printDecls = declarationsFor(undefined).filter((tool) => filter({ name: tool.name }));
-  const interactiveTools = summarizeDeclarations(interactiveDecls);
-  const printTools = summarizeDeclarations(printDecls);
-  const pack = (report, tools) => {
+  const pack = (report) => {
+    const tools = summarizeDeclarations(report.declarations);
     const sections = promptSections(report.systemPrompt, behavior);
     const systemTokens = countTokens(report.systemPrompt);
     const stableTokens = countTokens(report.stablePrompt);
@@ -212,8 +121,8 @@ export async function measurePromptTokens(workspaceDir) {
     };
   };
   return {
-    interactive: pack(interactiveReport, interactiveTools),
-    print: pack(printReport, printTools),
+    interactive: pack(interactiveReport),
+    print: pack(printReport),
   };
 }
 
