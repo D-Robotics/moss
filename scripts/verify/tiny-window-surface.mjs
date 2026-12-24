@@ -38,6 +38,63 @@ const { buildDeterministicCompactionSummary } = await import(
   pathToFileURL(path.join(root, 'packages/context/dist/deterministic-summary.js')).href
 );
 
+// Rebuilt projections and mutable session objects must yield identical budgets.
+{
+  const {
+    createPromptEstimator,
+    estimatePromptUnitsForContextWindow,
+    estimateMessagesChars,
+    estimateTokensForText,
+  } = await import(pathToFileURL(path.join(root, 'packages/context/dist/tokens.js')).href);
+  const scanned = [];
+  const measure = createPromptEstimator((text) => {
+    if (text) scanned.push(text);
+    return estimateTokensForText(text);
+  });
+  const params = {
+    messages: [
+      {
+        role: 'assistant',
+        thinking: ['想法'],
+        content: [{ type: 'tool_use', name: 'exec', input: { nested: { arg: 'foo' } } }],
+      },
+      { role: 'user', content: [{ type: 'tool_result', content: '原文' }] },
+    ],
+    systemPrompt: 'base',
+    toolsChars: 5,
+    charsPerTokenUnit: 4,
+    includeThinking: true,
+  };
+  const check = () => {
+    scanned.length = 0;
+    const result = measure(params);
+    assert.equal(result.units, estimatePromptUnitsForContextWindow(params));
+    assert.equal(result.messageChars, estimateMessagesChars(params.messages, params));
+  };
+  check();
+  params.messages = structuredClone(params.messages);
+  params.messages.push({ role: 'user', content: 'next' });
+  check();
+  assert.deepEqual(scanned, ['next'], 'only appended text needs a fresh scan');
+  params.messages[0].content[0].input.nested.arg = 'new and much longer';
+  params.messages[0].thinking[0] = '重新';
+  params.messages[1].content[0].content = 'abcd';
+  check();
+  assert.deepEqual(scanned, ['重新', 'abcd']);
+  params.messages.splice(0, 2, { role: 'user', content: 'summary' });
+  params.systemPrompt = 'new system';
+  params.toolsChars = 20;
+  params.charsPerTokenUnit = 1.25;
+  params.effectiveContextWindowTokens = 44;
+  params.includeThinking = false;
+  check();
+  params.messages.length = 0;
+  check();
+  params.messages.push({ role: 'user', content: 'summary' });
+  check();
+  assert.ok(scanned.includes('summary'), 'evicted text is not kept after compaction');
+}
+
 // A tool argument can be large. The character and token budgets measure
 // exactly the same serialized object and must agree across output caps.
 {

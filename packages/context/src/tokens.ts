@@ -53,12 +53,16 @@ function estimateBlockChars(block: ContentBlock): number {
   return 0;
 }
 
-function estimateBlockTokens(block: ContentBlock, chars: number): number {
+function estimateBlockTokens(
+  block: ContentBlock,
+  chars: number,
+  count: typeof estimateTokensForText
+): number {
   if (block.type === 'text') {
-    return estimateTokensForText(block.text ?? '');
+    return count(block.text ?? '');
   }
   if (block.type === 'tool_result') {
-    return estimateTokensForText(block.content ?? '');
+    return count(block.content ?? '');
   }
   if (block.type === 'image') {
     return 1024;
@@ -92,18 +96,22 @@ export function estimateMessagesChars(messages: Message[], options?: TokenEstima
   return messages.reduce((sum, msg) => sum + estimateMessageChars(msg, options), 0);
 }
 
-function measureMessage(message: Message, options?: TokenEstimateOptions) {
+function measureMessage(
+  message: Message,
+  options?: TokenEstimateOptions,
+  count = estimateTokensForText
+) {
   const thinking = joinedAssistantThinking(message, options);
   let chars = thinking.length;
-  let tokens = estimateTokensForText(thinking);
+  let tokens = count(thinking);
   if (typeof message.content === 'string') {
     chars += message.content.length;
-    tokens += estimateTokensForText(message.content);
+    tokens += count(message.content);
   } else {
     for (const block of message.content) {
       const size = estimateBlockChars(block);
       chars += size;
-      tokens += estimateBlockTokens(block, size);
+      tokens += estimateBlockTokens(block, size, count);
     }
   }
   return { chars, tokens: Math.max(1, tokens) };
@@ -128,7 +136,7 @@ export function resolveContextCharsPerTokenUnit(): number {
   return Math.min(8, Math.max(1, n));
 }
 
-export function estimatePromptUnitsForContextWindow(params: {
+type PromptBudgetInput = {
   messages: Message[];
   systemPrompt: string;
   charsPerTokenUnit: number;
@@ -139,16 +147,19 @@ export function estimatePromptUnitsForContextWindow(params: {
    *  ~7k tokens for the builtin set — 35% of a 20k window, the 2-3x
    *  compaction-budget underestimate observed in the bench). */
   toolsChars?: number;
-}): number {
+};
+
+function measurePrompt(params: PromptBudgetInput, count: typeof estimateTokensForText) {
   const toolsChars = params.toolsChars ?? 0;
   const unit = Math.max(1, params.charsPerTokenUnit);
-  let estTokens = estimateTokensForText(params.systemPrompt) + Math.ceil(toolsChars / unit);
-  let rawChars = (params.systemPrompt?.length ?? 0) + toolsChars;
+  let estTokens = count(params.systemPrompt) + Math.ceil(toolsChars / unit);
+  let messageChars = 0;
   for (const message of params.messages) {
-    const { tokens, chars } = measureMessage(message, params);
+    const { tokens, chars } = measureMessage(message, params, count);
     estTokens += tokens;
-    rawChars += chars;
+    messageChars += chars;
   }
+  const rawChars = (params.systemPrompt?.length ?? 0) + toolsChars + messageChars;
   const fromChars = rawChars / unit;
   let score = Math.max(estTokens, fromChars);
   const cap = params.effectiveContextWindowTokens;
@@ -156,5 +167,31 @@ export function estimatePromptUnitsForContextWindow(params: {
   if (unit <= 1.5 && cap !== undefined && cap > 0 && rawChars / cap >= 0.85) {
     score = Math.max(score, rawChars);
   }
-  return score;
+  return { units: score, messageChars };
+}
+
+export function estimatePromptUnitsForContextWindow(params: PromptBudgetInput): number {
+  return measurePrompt(params, estimateTokensForText).units;
+}
+
+// Reuse immutable strings by position across rebuilt projections. Always read
+// mutable blocks (including nested tool inputs) and retain only the latest view.
+export function createPromptEstimator(scan = estimateTokensForText) {
+  const entries: { text: string; tokens: number }[] = [];
+  let cursor = 0;
+  const count = (text: string) => {
+    if (!text) return 0;
+    const index = cursor++;
+    const entry = entries[index];
+    if (entry?.text === text) return entry.tokens;
+    const tokens = scan(text);
+    entries[index] = { text, tokens };
+    return tokens;
+  };
+  return (params: PromptBudgetInput) => {
+    cursor = 0;
+    const result = measurePrompt(params, count);
+    entries.length = cursor;
+    return result;
+  };
 }
