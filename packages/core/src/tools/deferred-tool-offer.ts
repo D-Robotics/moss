@@ -37,6 +37,8 @@ const ON_DEMAND_TOOLS = {
   web: ['web_search', 'web_fetch'],
   media: ['read_image', 'read_pdf'],
   background: ['exec_logs', 'exec_wait', 'exec_input', 'exec_stop'],
+  review: ['review_changes'],
+  checklist: ['todo_write'],
 } as const;
 
 export const DEFAULT_DEFERRED_TOOL_GROUPS = {

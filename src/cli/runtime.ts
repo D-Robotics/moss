@@ -1191,10 +1191,13 @@ export async function runCli(): Promise<void> {
       mcpConfigs.some((config) => config.name === RDK_DOCS_SERVER_NAME)
     );
     const activeSkills = () => selectActiveSkills(sessionSkills, touchedPaths());
-    agent.setSkillCatalog({
-      manifests: activeSkills,
-      ...skillCatalogBudget(agent.config.contextTokens),
-    });
+    // Keep the loader for glob-activated skills, even if none are active yet.
+    // An empty CLI discovery snapshot cannot become active in this session.
+    if (sessionSkills.length)
+      agent.setSkillCatalog({
+        manifests: activeSkills,
+        ...skillCatalogBudget(agent.config.contextTokens),
+      });
     refreshSkillActivation = (): void => {
       if (!sessionSkills.length) return;
       const active = activeSkills();

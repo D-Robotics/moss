@@ -42,7 +42,9 @@ for (const name of TASK) {
 }
 assert.deepEqual([...deferred.deferredToolGroupNames()].sort(), [
   'background',
+  'checklist',
   'media',
+  'review',
   'subagent',
   'task',
   'web',

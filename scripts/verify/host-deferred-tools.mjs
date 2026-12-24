@@ -161,6 +161,8 @@ const optional = {
   web: ['web_search', 'web_fetch'],
   media: ['read_image', 'read_pdf'],
   background: ['exec_logs', 'exec_wait', 'exec_input', 'exec_stop'],
+  review: ['review_changes'],
+  checklist: ['todo_write'],
 };
 for (const [group, members] of Object.entries(optional)) {
   const seen = [];
@@ -244,6 +246,21 @@ for (const [group, members] of Object.entries(optional)) {
   } finally {
     await client.close();
   }
+}
+
+const automatic = createAgent({
+  llmProvider: provider,
+  sessionStore: new InMemorySessionStore(),
+  reviewMode: 'auto',
+});
+try {
+  registerBuiltinTools(automatic);
+  const names = automatic.offeredTools().map((t) => t.name);
+  assert.ok(names.includes('review_changes'));
+  assert.ok(!names.includes('todo_write'));
+  ok('mandatory review never spends a round on discovery');
+} finally {
+  await automatic.close();
 }
 
 console.log(`[host-deferred-tools] PASS (${checks} checks)`);

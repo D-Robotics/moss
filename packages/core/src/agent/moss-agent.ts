@@ -474,6 +474,8 @@ export class MossAgent {
     this.deferredTools = new DeferredToolOffer(config.deferredToolGroups, {
       ...(config.revealOnStart ? { revealOnStart: config.revealOnStart } : {}),
     });
+    if (config.reviewMode === 'auto' && this.deferredTools.groupFor('review_changes') === 'review')
+      this.deferredTools.reveal('review');
     this.remoteCompactProvider =
       config.remoteCompactProvider === null
         ? undefined

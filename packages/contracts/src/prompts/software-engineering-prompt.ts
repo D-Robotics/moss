@@ -48,6 +48,6 @@ export function buildSoftwareEngineeringPromptQuick(): string {
     '## Software Engineering (brief)',
     'Follow project instructions. Inspect the relevant code, callers and tests. Reproduce the bug, make a focused change and verify the changed behavior. Preserve unrelated work.',
     REQUIREMENT_CONFLICT,
-    'Use multiple tool calls in one response when the inputs are known. Independent reads and searches run in parallel. Edits run in order, so a known test command can follow the edits in the same response. Inspect the results before claiming success. A passing run_tests or foreground test command needs no repeat.',
+    'Batch independent reads and searches. When inputs are known, send edits and the direct test command together in execution order. Use installed tools directly, without downloading packages or wrapping the exit status. Check the results once. Prefer targeted edits over rewriting whole files.',
   ].join('\n');
 }
