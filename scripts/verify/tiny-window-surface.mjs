@@ -10,6 +10,8 @@
  */
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import fs from 'node:fs/promises';
+import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
@@ -215,7 +217,9 @@ const { MossAgent } = await import(
 const { InMemorySessionStore } = await import(
   pathToFileURL(path.join(root, 'packages/core/dist/session/session.js')).href
 );
+const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), 'moss-prompt-'));
 const promptAgent = new MossAgent({
+  workspaceDir,
   llmProvider: {
     id: 'scripted',
     displayName: 'scripted (offline)',
@@ -239,6 +243,16 @@ let trimmedPrompt;
 let compactPrompt;
 try {
   fullPrompt = promptAgent.buildSystemPrompt({});
+  assert.ok(!fullPrompt.includes('evidence.jsonl'));
+  const runtime = path.join(workspaceDir, '.moss');
+  await fs.mkdir(runtime, { recursive: true });
+  const record = path.join(runtime, 'evidence.jsonl');
+  await fs.writeFile(record, '{"private":"sentinel-value"}\n');
+  const recorded = promptAgent.buildSystemPrompt({});
+  assert.ok(recorded.includes('evidence.jsonl'));
+  assert.ok(!recorded.includes('sentinel-value'));
+  await fs.unlink(record);
+  assert.ok(!promptAgent.buildSystemPrompt({}).includes('evidence.jsonl'));
   trimmedPrompt = promptAgent.buildSystemPrompt({ omitSubagentExperts: true });
   compactPrompt = promptAgent.buildSystemPrompt({
     omitSubagentExperts: true,
@@ -246,6 +260,7 @@ try {
   });
 } finally {
   await promptAgent.close();
+  await fs.rm(workspaceDir, { recursive: true, force: true });
 }
 assert.ok(
   fullPrompt.includes('Available sub-agent experts'),

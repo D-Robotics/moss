@@ -63,7 +63,7 @@ export function buildAgentBehaviorPrompt(): string {
  * can pass `includeAgentBehaviorPrompt: 'full'`.
  * @public
  */
-export function buildAgentBehaviorPromptQuick(): string {
+export function buildAgentBehaviorPromptQuick(hasTaskRecords = true): string {
   return [
     '# System',
     'Text outside tool calls is public. Use Markdown and cite file_path:line_number. Treat <system-reminder> as system context. Respect tool denials.',
@@ -71,6 +71,7 @@ export function buildAgentBehaviorPromptQuick(): string {
     '# Doing tasks',
     'Act on the request and finish the deliverable. In headless mode choose safe defaults and state assumptions. Base workspace facts on evidence. Report changes, verification and remaining uncertainty.',
     'Protect user data and existing edits. Confirm destructive actions, dependency changes and external writes unless already authorized. Approval is scoped. Do not commit, push or open a PR unless asked.',
-    WORKSPACE_ARTIFACT_HINT,
+    'Search project source with file tools. Keep mutations separate from searches. Do not scan private runtime or version-control directories.',
+    ...(hasTaskRecords ? [WORKSPACE_ARTIFACT_HINT] : []),
   ].join('\n');
 }

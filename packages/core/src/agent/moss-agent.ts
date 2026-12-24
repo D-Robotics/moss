@@ -1,4 +1,5 @@
 import { COMPACTION_SUMMARY_PREFIX } from '@rdk-moss/contracts/messages.js';
+import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import type { LLMMessage } from '@rdk-moss/ai/llm/llm-provider.js';
@@ -13,6 +14,20 @@ import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { buildExperienceBlock, experienceEnabled } from '../experience/experience-library.js';
 
 const log = getRootLogger().child('agent');
+
+// Check names only. A new conversation can create records in a resident session.
+function hasTaskRecords(workspace?: string): boolean {
+  if (!workspace) return false;
+  const { runtimeDir } = getMossWorkspacePaths(workspace);
+  try {
+    if (!lstatSync(runtimeDir, { throwIfNoEntry: false })?.isDirectory()) return false;
+    return ['tasks', 'evidence', 'deployments', 'task-failures', 'task-events'].some((name) =>
+      lstatSync(path.join(runtimeDir, name + '.jsonl'), { throwIfNoEntry: false })?.isFile()
+    );
+  } catch {
+    return false;
+  }
+}
 import { ToolRegistry } from '../tools/tool-registry.js';
 import {
   hasRunningBackgroundProcess,
@@ -699,7 +714,7 @@ export class MossAgent {
       parts.push(
         this.config.includeAgentBehaviorPrompt === 'full'
           ? buildAgentBehaviorPrompt()
-          : buildAgentBehaviorPromptQuick()
+          : buildAgentBehaviorPromptQuick(hasTaskRecords(this.config.workspaceDir))
       );
     }
     // B67: the catalog tells the model to call `create_subagent` / `fan_out_subagents`.
