@@ -4,9 +4,16 @@
  * Persistence lives here so a resume, a crash, and a failed step all see the
  * same state file.
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { planWaves, type WorkflowPlan, type WorkflowStep } from './workflow-plan.js';
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
+import {
+  parseWorkflowPlan,
+  planWaves,
+  type WorkflowPlan,
+  type WorkflowStep,
+} from './workflow-plan.js';
 import type { RunRecordUsage } from '../run-ledger.js';
 
 export type WorkflowStepStatus = 'pending' | 'running' | 'passed' | 'failed' | 'blocked';
@@ -34,6 +41,8 @@ export interface WorkflowState {
   name: string;
   /** Absolute path of the plan file (resume does not need the user to repeat it). */
   planFile: string;
+  /** Absent on historical runs, which can be inspected but cannot be resumed. */
+  planDigest?: string;
   workspaceDir: string;
   createdAt: string;
   updatedAt: string;
@@ -64,6 +73,45 @@ export function workflowStatePath(workspaceDir: string, runId: string): string {
   return path.join(workflowStateDir(workspaceDir), runId, 'state.json');
 }
 
+// Bind all normalized fields without copying task text into status/list output.
+function planDigest(plan: WorkflowPlan): string {
+  return createHash('sha256').update(JSON.stringify(plan)).digest('hex');
+}
+
+function normalizedPlan(plan: WorkflowPlan): WorkflowPlan {
+  const parsed = parseWorkflowPlan(plan);
+  if (parsed.plan) return parsed.plan;
+  throw new MossError({ code: ErrorCode.USER_INPUT_INVALID, message: 'Invalid workflow plan' });
+}
+
+function passedStepIds(state: WorkflowState): Set<string> {
+  return new Set(state.steps.filter((step) => step?.status === 'passed').map((step) => step.id));
+}
+
+export function workflowMatchesPlan(state: WorkflowState, plan: WorkflowPlan): boolean {
+  if (
+    state.schema !== 'moss_workflow.v1' ||
+    state.planDigest !== planDigest(plan) ||
+    state.name !== plan.name ||
+    state.concurrency !== plan.concurrency ||
+    !Array.isArray(state.steps) ||
+    state.steps.length !== plan.steps.length
+  )
+    return false;
+  const passed = passedStepIds(state);
+  return plan.steps.every((step, i) => {
+    const entry = state.steps[i];
+    if (entry?.id !== step.id) return false;
+    if (entry.status !== 'passed')
+      return ['pending', 'failed', 'blocked', 'running'].includes(entry.status);
+    return (
+      Boolean(entry.finishedAt) &&
+      (entry.exitCode ?? 0) === 0 &&
+      step.dependsOn.every((id) => passed.has(id))
+    );
+  });
+}
+
 export function createWorkflowState(options: {
   runId: string;
   plan: WorkflowPlan;
@@ -71,16 +119,18 @@ export function createWorkflowState(options: {
   workspaceDir: string;
 }): WorkflowState {
   const now = new Date().toISOString();
+  const plan = normalizedPlan(options.plan);
   return {
     schema: 'moss_workflow.v1',
     runId: options.runId,
-    name: options.plan.name,
+    name: plan.name,
     planFile: options.planFile,
+    planDigest: planDigest(plan),
     workspaceDir: options.workspaceDir,
     createdAt: now,
     updatedAt: now,
-    concurrency: options.plan.concurrency,
-    steps: options.plan.steps.map((step) => ({ id: step.id, status: 'pending' as const })),
+    concurrency: plan.concurrency,
+    steps: plan.steps.map((step) => ({ id: step.id, status: 'pending' as const })),
   };
 }
 
@@ -91,16 +141,40 @@ export function saveWorkflowState(workspaceDir: string, state: WorkflowState): v
   fs.writeFileSync(file, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
 }
 
-export function loadWorkflowState(workspaceDir: string, runId: string): WorkflowState | undefined {
+export function loadWorkflowState(
+  workspaceDir: string,
+  runId: string,
+  strict = false
+): WorkflowState | undefined {
   const file = workflowStatePath(workspaceDir, runId);
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8')) as WorkflowState;
-  } catch {
+    const state = JSON.parse(fs.readFileSync(file, 'utf8')) as WorkflowState;
+    if (
+      state.runId !== runId ||
+      !Number.isFinite(Date.parse(state.createdAt)) ||
+      typeof state.planFile !== 'string' ||
+      !Array.isArray(state.steps)
+    )
+      throw new TypeError('Invalid workflow state');
+    return state;
+  } catch (cause) {
+    // "resume latest" must never silently fall back to a different run.
+    if (
+      strict &&
+      (fs.existsSync(file) ||
+        (runId.startsWith('wf-') &&
+          fs.statSync(path.dirname(file), { throwIfNoEntry: false })?.isDirectory()))
+    )
+      throw new MossError({
+        code: ErrorCode.EXECUTION_STATE_INVALID,
+        cause,
+        message: `Cannot read workflow state ${runId}. Specify a valid run ID or start a new workflow run.`,
+      });
     return undefined;
   }
 }
 
-export function listWorkflowStates(workspaceDir: string): WorkflowState[] {
+export function listWorkflowStates(workspaceDir: string, strict = false): WorkflowState[] {
   const dir = workflowStateDir(workspaceDir);
   let names: string[];
   try {
@@ -109,7 +183,7 @@ export function listWorkflowStates(workspaceDir: string): WorkflowState[] {
     return [];
   }
   return names
-    .map((name) => loadWorkflowState(workspaceDir, name))
+    .map((name) => loadWorkflowState(workspaceDir, name, strict))
     .filter((state): state is WorkflowState => state !== undefined)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
@@ -133,27 +207,25 @@ export interface RunWorkflowOptions {
  * independent steps in the same or later waves still run.
  */
 export async function runWorkflow(options: RunWorkflowOptions): Promise<WorkflowState> {
-  const { plan, state, workspaceDir, runner, onProgress } = options;
+  const { state, workspaceDir, runner, onProgress } = options;
+  const plan = normalizedPlan(options.plan);
+  if (!workflowMatchesPlan(state, plan))
+    throw new MossError({
+      code: ErrorCode.EXECUTION_STATE_INVALID,
+      message: 'Workflow plan does not match the saved run. Start a new workflow run.',
+    });
   const stepState = new Map(state.steps.map((entry) => [entry.id, entry]));
-  const passed = new Set(
-    [...stepState.values()].filter((entry) => entry.status === 'passed').map((entry) => entry.id)
-  );
-  // Failures are re-evaluated on every run (resume retries `failed` and
-  // `blocked` steps), so this set starts empty: a step that failed in a
-  // previous run but passes now must not keep its dependents blocked.
   const failedOrBlocked = new Set<string>();
-  const waves = planWaves(plan, new Set(passed));
+  const waves = planWaves(plan, passedStepIds(state));
 
   for (const wave of waves) {
     const runnable: WorkflowStep[] = [];
     for (const step of wave) {
       const blockedBy = step.dependsOn.filter((dep) => failedOrBlocked.has(dep));
       if (blockedBy.length > 0) {
-        const entry = stepState.get(step.id);
-        if (entry) {
-          entry.status = 'blocked';
-          entry.error = `blocked by failed step(s): ${blockedBy.join(', ')}`;
-        }
+        const entry = stepState.get(step.id)!;
+        entry.status = 'blocked';
+        entry.error = `blocked by failed step(s): ${blockedBy.join(', ')}`;
         failedOrBlocked.add(step.id);
         onProgress?.(`  ${step.id}: blocked (${blockedBy.join(', ')} failed)`);
         continue;
@@ -164,10 +236,9 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<Workflow
     const concurrency = Math.max(1, Math.min(state.concurrency, runnable.length || 1));
     for (let index = 0; index < runnable.length; index += concurrency) {
       const batch = runnable.slice(index, index + concurrency);
-      const results = await Promise.all(
+      await Promise.all(
         batch.map(async (step) => {
-          const entry = stepState.get(step.id);
-          if (!entry) return undefined;
+          const entry = stepState.get(step.id)!;
           entry.status = 'running';
           entry.startedAt = new Date().toISOString();
           saveWorkflowState(workspaceDir, state);
@@ -182,7 +253,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<Workflow
             if (result.sessionKey) entry.sessionKey = result.sessionKey;
             if (result.usage) entry.usage = result.usage;
             if (result.model) entry.model = result.model;
-            if (result.passed) {
+            if (result.passed && (result.exitCode ?? 0) === 0) {
               entry.status = 'passed';
               delete entry.error;
               failedOrBlocked.delete(step.id);
@@ -201,25 +272,19 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<Workflow
             onProgress?.(`  ${step.id}: failed (${entry.error})`);
           }
           saveWorkflowState(workspaceDir, state);
-          return entry;
         })
       );
-      if (results.length === 0) continue;
-    }
-  }
-  // Anything still pending after the waves (should not happen) is reported, not hidden.
-  for (const entry of state.steps) {
-    if (entry.status === 'pending') {
-      entry.status = 'blocked';
-      entry.error = entry.error ?? 'dependency never satisfied';
     }
   }
   saveWorkflowState(workspaceDir, state);
   return state;
 }
 
-export function workflowExitCode(state: WorkflowState): number {
-  return state.steps.every((entry) => entry.status === 'passed') ? 0 : 1;
+export function workflowExitCode(state: WorkflowState, plan: WorkflowPlan): number {
+  return workflowMatchesPlan(state, normalizedPlan(plan)) &&
+    state.steps.every((entry) => entry.status === 'passed')
+    ? 0
+    : 1;
 }
 
 export function summarizeWorkflow(state: WorkflowState): string {

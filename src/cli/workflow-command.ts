@@ -15,7 +15,6 @@ import {
   type WorkflowPlan,
   type WorkflowStep,
 } from '@rdk-moss/core/workflow/workflow-plan.js';
-import type { RunRecordUsage } from '@rdk-moss/core/run-ledger.js';
 import {
   createWorkflowState,
   describeWorkflowStep,
@@ -25,12 +24,15 @@ import {
   saveWorkflowState,
   summarizeWorkflow,
   workflowExitCode,
+  workflowMatchesPlan,
   type WorkflowState,
   type WorkflowStepRunner,
   type WorkflowStepState,
 } from '@rdk-moss/core/workflow/workflow-runner.js';
 import { ProcessError, runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import { isZhLocale } from './cli-locale.js';
+
+type RunRecordUsage = NonNullable<WorkflowStepState['usage']>;
 
 export interface WorkflowCommandContext {
   workspaceDir: string;
@@ -50,16 +52,6 @@ export interface WorkflowCommandContext {
 
 export const WORKFLOW_STEP_TIMEOUT_MS = 10 * 60_000;
 
-/**
- * B248: every other read path accepts `latest` (`runs show latest`,
- * `loop show latest`, `task status`); `workflow status latest` was the odd one
- * out and failed with "no workflow run latest". Resolve it to the newest state.
- */
-function resolveWorkflowTarget(workspaceDir: string, target: string): string | undefined {
-  if (target !== 'latest') return target;
-  return listWorkflowStates(workspaceDir)[0]?.runId;
-}
-
 export function renderWorkflowUsage(zh: boolean = isZhLocale()): string {
   if (zh) {
     return [
@@ -72,7 +64,7 @@ export function renderWorkflowUsage(zh: boolean = isZhLocale()): string {
       '  计划是数据不是代码：每步有 id / task / dependsOn / writePaths / maxTurns。',
       '  每个可运行步骤启动一次全新的 headless 会话（互不共享对话状态）；',
       '  依赖完成才调度；失败步骤的依赖者标 blocked，无关步骤继续；',
-      '  状态写入 .moss/workflows/<runId>/state.json，resume 只补未通过的步骤。',
+      '  状态写入 .moss/workflows/<runId>/state.json，resume 仅在计划未变时补跑未通过步骤。',
       '',
       '示例：',
       '  moss workflow run .moss/workflows/audit.json --dry-run',
@@ -90,7 +82,7 @@ export function renderWorkflowUsage(zh: boolean = isZhLocale()): string {
     '  A plan is data, not code: steps carry id / task / dependsOn / writePaths / maxTurns.',
     '  Each runnable step starts one fresh headless session (no shared conversation state);',
     '  dependents wait for their dependencies; a failed step blocks only its dependents;',
-    '  state lives in .moss/workflows/<runId>/state.json and resume reruns only unfinished steps.',
+    '  resume requires an unchanged plan and reruns unfinished steps in .moss/workflows/<runId>/state.json.',
     '',
     'Examples:',
     '  moss workflow run .moss/workflows/audit.json --dry-run',
@@ -280,7 +272,7 @@ function renderDryRun(plan: WorkflowPlan): void {
 async function runPlan(
   file: string,
   context: WorkflowCommandContext,
-  options: { dryRun: boolean; state?: WorkflowState; runId?: string }
+  options: { dryRun: boolean; state?: WorkflowState }
 ): Promise<number> {
   const absolute = path.resolve(context.workspaceDir, file);
   let raw: unknown;
@@ -308,13 +300,18 @@ async function runPlan(
   const state =
     options.state ??
     createWorkflowState({
-      runId: options.runId ?? newRunId(),
+      runId: newRunId(),
       plan,
       planFile: absolute,
       workspaceDir: context.workspaceDir,
     });
-  state.concurrency = plan.concurrency;
-  saveWorkflowState(context.workspaceDir, state);
+  if (options.state && !workflowMatchesPlan(state, plan)) {
+    console.error(
+      '[moss] Workflow plan and saved steps must match. Start a new run with moss workflow run <plan.json>.'
+    );
+    return 1;
+  }
+  if (!options.state) saveWorkflowState(context.workspaceDir, state);
   console.log(`workflow ${state.runId} (${plan.name}): ${String(plan.steps.length)} step(s)`);
   // B180: in-flight workflow runs are visible while their steps execute.
   try {
@@ -365,7 +362,7 @@ async function runPlan(
       `[moss] could not write the run ledger: ${err instanceof Error ? err.message : String(err)}`
     );
   }
-  return workflowExitCode(finished);
+  return workflowExitCode(finished, plan);
 }
 
 export async function runWorkflowCommand(
@@ -386,46 +383,17 @@ export async function runWorkflowCommand(
       }
       return runPlan(parsed.target, context, { dryRun: parsed.dryRun });
     }
-    case 'resume': {
-      if (!parsed.target) {
-        console.error(renderWorkflowUsage(zh));
-        return 2;
-      }
-      const resumeTarget = resolveWorkflowTarget(context.workspaceDir, parsed.target);
-      const state = resumeTarget
-        ? loadWorkflowState(context.workspaceDir, resumeTarget)
-        : undefined;
-      if (!state) {
-        console.error(
-          parsed.target === 'latest'
-            ? '[moss] no workflow runs under .moss/workflows'
-            : `[moss] no workflow run "${parsed.target}" under .moss/workflows`
-        );
-        return 1;
-      }
-      if (!fs.existsSync(state.planFile)) {
-        console.error(`[moss] plan file for ${parsed.target} is gone: ${state.planFile}`);
-        return 1;
-      }
-      return runPlan(
-        state.planFile,
-        { ...context, json: context.json ?? parsed.json },
-        {
-          dryRun: false,
-          state,
-          runId: state.runId,
-        }
-      );
-    }
+    case 'resume':
     case 'status': {
       if (!parsed.target) {
         console.error(renderWorkflowUsage(zh));
         return 2;
       }
-      const statusTarget = resolveWorkflowTarget(context.workspaceDir, parsed.target);
-      const state = statusTarget
-        ? loadWorkflowState(context.workspaceDir, statusTarget)
-        : undefined;
+      const resume = parsed.subcommand === 'resume';
+      const state =
+        parsed.target === 'latest'
+          ? listWorkflowStates(context.workspaceDir, resume)[0]
+          : loadWorkflowState(context.workspaceDir, parsed.target, resume);
       if (!state) {
         console.error(
           parsed.target === 'latest'
@@ -434,7 +402,11 @@ export async function runWorkflowCommand(
         );
         return 1;
       }
-      printState(state, context.json ?? parsed.json);
+      const json = context.json ?? parsed.json;
+      if (resume) {
+        return runPlan(state.planFile, { ...context, json }, { dryRun: false, state });
+      }
+      printState(state, json);
       return 0;
     }
     case 'list': {

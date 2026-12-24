@@ -129,7 +129,7 @@ await check('a failed step blocks dependents but not independent steps', async (
   assert.equal(status.docs, 'passed');
   assert.equal(status.fix, 'failed');
   assert.equal(status.report, 'blocked');
-  assert.equal(runnerModule.workflowExitCode(state), 1);
+  assert.equal(runnerModule.workflowExitCode(state, plan), 1);
   assert.ok(called.includes('docs'), 'independent step still ran');
   const persisted = runnerModule.loadWorkflowState(workspace, runId);
   assert.equal(persisted.steps.find((entry) => entry.id === 'report').status, 'blocked');
@@ -155,7 +155,13 @@ await check('a passing state resumes without rerunning passed steps', async () =
   const resumed = runnerModule.loadWorkflowState(workspace, runId);
   await runnerModule.runWorkflow({ plan, state: resumed, workspaceDir: workspace, runner });
   assert.deepEqual(calls, []);
-  assert.equal(runnerModule.workflowExitCode(resumed), 0);
+  assert.equal(runnerModule.workflowExitCode(resumed, plan), 0);
+  assert.equal(
+    runnerModule.workflowExitCode({ ...resumed, steps: resumed.steps.slice(1) }, plan),
+    1
+  );
+  assert.equal(runnerModule.workflowExitCode({ ...resumed, steps: [] }, plan), 1);
+  assert.equal(runnerModule.workflowExitCode(resumed, { ...plan, name: 'other' }), 1);
 });
 
 await check('resume retries a failed step and unblocks its dependents', async () => {
@@ -198,7 +204,83 @@ await check('resume retries a failed step and unblocks its dependents', async ()
   const status = Object.fromEntries(resumed.steps.map((entry) => [entry.id, entry.status]));
   assert.equal(status.fix, 'passed');
   assert.equal(status.report, 'passed');
-  assert.equal(runnerModule.workflowExitCode(resumed), 0);
+  assert.equal(runnerModule.workflowExitCode(resumed, plan), 0);
+});
+
+await check('resume rejects changed plans before dispatching or rewriting the state', async () => {
+  const { plan } = planModule.parseWorkflowPlan(validPlan);
+  const state = runnerModule.createWorkflowState({
+    runId: 'bound-plan',
+    plan,
+    planFile: path.join(workspace, 'plan.json'),
+    workspaceDir: workspace,
+  });
+  runnerModule.saveWorkflowState(workspace, state);
+  const before = structuredClone(state);
+  const calls = [];
+  for (const edit of [
+    (next) => next.steps.push({ id: 'more', task: 'one more', dependsOn: [], writePaths: [] }),
+    (next) => next.steps.pop(),
+    (next) => (next.steps[0].task = 'different task'),
+    (next) => (next.steps[1].dependsOn = []),
+    (next) => next.steps[1].writePaths.push('extra'),
+    (next) => (next.steps[0].maxTurns = 3),
+    (next) => (next.concurrency = 1),
+  ]) {
+    const next = structuredClone(plan);
+    edit(next);
+    await assert.rejects(
+      runnerModule.runWorkflow({
+        plan: next,
+        state,
+        workspaceDir: workspace,
+        runner: async (step) => {
+          calls.push(step.id);
+          return { passed: true, output: 'ok' };
+        },
+      }),
+      /workflow plan/i
+    );
+  }
+  assert.deepEqual(calls, []);
+  assert.deepEqual(state, before);
+  assert.deepEqual(runnerModule.loadWorkflowState(workspace, state.runId), before);
+});
+
+await check('incomplete, duplicate and corrupted step sets cannot resume', async () => {
+  const { plan } = planModule.parseWorkflowPlan(validPlan);
+  const calls = [];
+  for (const edit of [
+    (state) => state.steps.pop(),
+    (state) => (state.steps[0].id = 'docs'),
+    (state) => (state.steps[0].status = 'unknown'),
+    (state) => (state.steps[1].status = 'passed'),
+    (state) => (state.steps = []),
+    (state) => (state.schema = 'unknown'),
+    (state) => delete state.planDigest,
+  ]) {
+    const state = runnerModule.createWorkflowState({
+      runId: 'broken',
+      plan,
+      planFile: path.join(workspace, 'plan.json'),
+      workspaceDir: workspace,
+    });
+    edit(state);
+    await assert.rejects(
+      runnerModule.runWorkflow({
+        plan,
+        state,
+        workspaceDir: workspace,
+        runner: async (step) => {
+          calls.push(step.id);
+          return { passed: true, output: 'ok' };
+        },
+      }),
+      /workflow/i
+    );
+  }
+  assert.deepEqual(calls, []);
+  assert.equal(fs.existsSync(runnerModule.workflowStatePath(workspace, 'broken')), false);
 });
 
 await check('concurrency stays within the plan limit', async () => {
@@ -233,7 +315,7 @@ await check('concurrency stays within the plan limit', async () => {
     },
   });
   assert.ok(peak <= 2, `peak concurrency was ${String(peak)}`);
-  assert.equal(runnerModule.workflowExitCode(state), 0);
+  assert.equal(runnerModule.workflowExitCode(state, plan), 0);
 });
 
 const run = (args) =>
@@ -277,9 +359,46 @@ await check('CLI runs one real mock step, records state, resumes and lists it', 
   assert.equal(state.steps[0].status, 'passed');
   const status = await run(['workflow', 'status', state.runId]);
   assert.equal(status.status, 0, status.stderr);
+  const file = path.join(workspace, 'single.json');
+  const plan = {
+    steps: [{ task: 'Report the word ok.', id: 'scan', dependsOn: [] }],
+    name: 'single',
+    concurrency: 2,
+  };
+  fs.writeFileSync(file, JSON.stringify(plan, null, 2));
   const resume = await run(['workflow', 'resume', state.runId, '--mock']);
   assert.equal(resume.status, 0, `${resume.stdout}\n${resume.stderr}`);
   assert.match(resume.stdout, /1 passed/);
+  const stateFile = runnerModule.workflowStatePath(workspace, state.runId);
+  const before = fs.readFileSync(stateFile, 'utf8');
+  plan.steps.push({ id: 'extra', task: 'Must not run.' });
+  fs.writeFileSync(file, JSON.stringify(plan));
+  const changed = await run(['workflow', 'resume', 'latest', '--mock']);
+  assert.equal(changed.status, 1, changed.stdout);
+  assert.match(changed.stderr, /workflow plan.*workflow run/i);
+  assert.equal(fs.readFileSync(stateFile, 'utf8'), before);
+  plan.steps.pop();
+  fs.writeFileSync(file, JSON.stringify(plan));
+  const truncated = runnerModule.workflowStatePath(workspace, 'wf-20990101-broken');
+  fs.mkdirSync(path.dirname(truncated), { recursive: true });
+  fs.writeFileSync(truncated, '{"runId":');
+  const unsafeLatest = await run(['workflow', 'resume', 'latest', '--mock']);
+  assert.notEqual(unsafeLatest.status, 0, unsafeLatest.stdout);
+  assert.match(unsafeLatest.stderr, /wf-20990101-broken/);
+  assert.equal(fs.readFileSync(stateFile, 'utf8'), before);
+  assert.equal(fs.readFileSync(truncated, 'utf8'), '{"runId":');
+  fs.unlinkSync(truncated);
+  const missing = await run(['workflow', 'resume', 'latest', '--mock']);
+  assert.notEqual(missing.status, 0, missing.stdout);
+  assert.match(missing.stderr, /wf-20990101-broken/);
+  assert.equal(fs.readFileSync(stateFile, 'utf8'), before);
+  const legacy = JSON.parse(before);
+  delete legacy.planDigest;
+  fs.writeFileSync(stateFile, JSON.stringify(legacy));
+  const unbound = await run(['workflow', 'resume', state.runId, '--mock']);
+  assert.equal(unbound.status, 1, unbound.stdout);
+  assert.match(unbound.stderr, /workflow run/i);
+  assert.equal(fs.readFileSync(stateFile, 'utf8'), JSON.stringify(legacy));
 });
 
 await check('CLI status for an unknown run exits 1', async () => {

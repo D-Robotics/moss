@@ -147,36 +147,11 @@ export function parseWorkflowPlan(raw: unknown): WorkflowPlanParse {
       }
     }
   }
-  if (issues.length === 0 && hasCycle(steps)) {
+  const plan = { name, ...(description ? { description } : {}), concurrency, steps };
+  if (issues.length === 0 && planWaves(plan).flat().length !== steps.length) {
     issues.push({ step: -1, message: 'dependency cycle detected' });
   }
-  if (issues.length > 0) return { issues };
-  return {
-    plan: {
-      name,
-      ...(description ? { description } : {}),
-      concurrency,
-      steps,
-    },
-    issues: [],
-  };
-}
-
-function hasCycle(steps: readonly WorkflowStep[]): boolean {
-  const byId = new Map(steps.map((step) => [step.id, step]));
-  const state = new Map<string, 'visiting' | 'done'>();
-  const visit = (id: string): boolean => {
-    const current = state.get(id);
-    if (current === 'done') return false;
-    if (current === 'visiting') return true;
-    state.set(id, 'visiting');
-    for (const dep of byId.get(id)?.dependsOn ?? []) {
-      if (visit(dep)) return true;
-    }
-    state.set(id, 'done');
-    return false;
-  };
-  return steps.some((step) => visit(step.id));
+  return issues.length ? { issues } : { plan, issues };
 }
 
 /**
@@ -190,20 +165,12 @@ export function planWaves(
 ): WorkflowStep[][] {
   const done = new Set(skip);
   const waves: WorkflowStep[][] = [];
-  const remaining = plan.steps.filter((step) => !done.has(step.id));
-  let guard = 0;
-  while (remaining.length > 0) {
-    if (guard++ > WORKFLOW_MAX_STEPS + 1) break;
-    const wave = remaining.filter((step) => step.dependsOn.every((dep) => done.has(dep)));
-    if (wave.length === 0) break; // validation prevents this
-    for (const step of wave) {
-      done.add(step.id);
-      remaining.splice(remaining.indexOf(step), 1);
-    }
+  for (;;) {
+    const wave = plan.steps.filter(
+      (step) => !done.has(step.id) && step.dependsOn.every((dep) => done.has(dep))
+    );
+    if (!wave.length) return waves;
+    for (const step of wave) done.add(step.id);
     waves.push(wave);
   }
-  for (const wave of waves) {
-    wave.sort((a, b) => plan.steps.indexOf(a) - plan.steps.indexOf(b));
-  }
-  return waves;
 }
