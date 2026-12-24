@@ -75,11 +75,20 @@ Verification: `npm run verify` includes the `task-intent` stage, which exercises
 
 ## Versioned context
 
-Set `MOSS_VERSIONED_CONTEXT=1` for a CLI workspace, or supply
-`new VersionedSessionStore(databasePath, legacyStore)` together with
-`taskIntent: true` when embedding. Once initialized, the CLI reopens the same
-database on later launches. The store is scoped by the host's account and session
-identity. Close the agent before closing a store owned by the host.
+The CLI defaults to versioned context and reopens the same workspace database
+on later launches. Enable task intent separately with `MOSS_TASK_INTENT=1`.
+Selecting `MOSS_CONTEXT_ENGINE=versioned` or `MOSS_VERSIONED_CONTEXT=1` alone
+leaves task intent off. The legacy engine does not enable it.
+
+When embedding, supply `new VersionedSessionStore(databasePath, legacyStore)`
+and set `taskIntent: true` to enable task intent. The store is scoped by the host's
+account and session identity. Close the agent before closing a store owned by the host.
+
+Before dispatch, MossAgent checks the context revision and writes one entry to
+the SQLite `requests` table in the same transaction. New entries contain the run
+ID, model, projection stages and counts of messages, tools and source IDs.
+Older entries can still contain full requests and are left intact. Recovery
+uses source messages, corrections, checkpoints and invocation records.
 
 - `/context sources` lists original message IDs, and `/context claims` shows
   recorded conclusions and their status.

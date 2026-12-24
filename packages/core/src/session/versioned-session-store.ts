@@ -837,13 +837,14 @@ export class VersionedSessionStore implements SessionStore {
       .run(key, sourceKey, owner);
   }
 
-  recordRequest(key: string, revision: number, body: unknown): boolean {
+  /** Admit a dispatch and record its metadata atomically. Source history lives in messages. */
+  recordRequest(key: string, revision: number, metadata: unknown): boolean {
     return this.transaction(() => {
       if (this.revision(key) !== revision) return false;
       this.create(key);
       this.db
         .prepare('INSERT INTO requests VALUES(?,?,?,?)')
-        .run(key, randomUUID(), revision, redactJsonLine(body));
+        .run(key, randomUUID(), revision, redactJsonLine(metadata));
       return true;
     });
   }

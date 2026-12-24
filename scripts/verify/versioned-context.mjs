@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { captureProcess, runProcess } from './lib/proc.mjs';
 import { distResolve } from './lib/dist-resolve.mjs';
@@ -150,6 +151,61 @@ async function usingAgent(workspace, fn, options) {
 
 async function add(store, session, role, content, origin = role) {
   await store.appendMessage(session, { role, content }, origin);
+}
+
+async function testRequestArchive(workspace) {
+  const file = path.join(workspace, 'context.sqlite');
+  const key = 'request-archive';
+  const original = 'Retain this original user message only in the source history.';
+  const legacy = JSON.stringify({ request: { systemPrompt: 'legacy prompt' }, sourceIds: [] });
+  await usingAgent(workspace, async ({ store }) => {
+    await add(store, key, 'user', original);
+    const db = new DatabaseSync(file);
+    try {
+      db.prepare('INSERT INTO requests VALUES(?,?,?,?)').run(
+        key,
+        'legacy',
+        store.revision(key),
+        legacy
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  const starts = [];
+  await usingAgent(
+    workspace,
+    async ({ agent, store, modelRequests }) => {
+      await agent.chat(key, 'Continue from the original message.');
+      assert.equal(modelRequests.length, 1);
+      assert(JSON.stringify(modelRequests[0].messages).includes(original));
+      const revision = store.revision(key);
+      assert.equal(store.recordRequest(key, revision + 1, {}), false);
+      const db = new DatabaseSync(file, { readOnly: true });
+      try {
+        const rows = db.prepare('SELECT * FROM requests WHERE session=? ORDER BY rowid').all(key);
+        assert.equal(rows.length, 2);
+        assert.equal(rows[0].body, legacy);
+        assert.equal(rows[1].revision, revision);
+        const { runId, sourceCount, stages, ...summary } = JSON.parse(rows[1].body);
+        assert.deepEqual(Object.keys(summary).sort(), ['messageCount', 'model', 'toolCount']);
+        assert(runId && Array.isArray(stages));
+        assert(Number.isInteger(sourceCount) && sourceCount > 0);
+        assert.deepEqual([summary], starts);
+        assert.equal(summary.messageCount, modelRequests[0].messages.length);
+        assert.equal(summary.toolCount, modelRequests[0].tools?.length ?? 0);
+      } finally {
+        db.close();
+      }
+    },
+    {
+      taskIntent: false,
+      onMain: () => response(text('ok')),
+      hooks: { onLLMRequestStart: (data) => starts.push(data) },
+    }
+  );
+  console.log('PASS new requests keep metadata only, preserve old rows and reject stale revisions');
 }
 
 async function testSameSessionToolEvidence(workspace) {
@@ -1955,6 +2011,7 @@ const workspace = await fs.realpath(
 );
 try {
   for (const [directory, test] of [
+    ['request-archive', testRequestArchive],
     ['context-handoff', testContextHandoff],
     ['context-scope', testContextScope],
     ['same-session-tool-evidence', testSameSessionToolEvidence],

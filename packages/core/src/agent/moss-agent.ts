@@ -2114,22 +2114,23 @@ ${result.stderr ?? ''}`.trim();
       preferStructuredOutput: () => Boolean(preparedProjection?.revision),
       ...(this.config.llmExtraBody ? { extraBody: this.config.llmExtraBody } : {}),
       onRequest: (request) => {
+        const metadata = {
+          model: request.model,
+          messageCount: request.messages.length,
+          toolCount: request.tools?.length ?? 0,
+        };
         if (
           versionedStore &&
           preparedProjection &&
           !versionedStore.recordRequest(sessionKey, preparedProjection.revision, {
             runId,
             stages: preparedProjection.stages,
-            sourceIds: preparedProjection.sourceIds,
-            request,
+            sourceCount: preparedProjection.sourceIds.length,
+            ...metadata,
           })
         )
           throw new TaskExecutionSupersededError('Model request was superseded before dispatch');
-        hooks?.onLLMRequestStart?.({
-          model: request.model,
-          messageCount: request.messages.length,
-          toolCount: request.tools?.length ?? 0,
-        });
+        hooks?.onLLMRequestStart?.(metadata);
       },
       onResponse: (response) => {
         const reported = response.model?.trim();
