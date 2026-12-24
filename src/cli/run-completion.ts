@@ -6,6 +6,10 @@ import {
   isMutation,
   type VerificationCheck,
 } from '@rdk-moss/core/loop-hooks/verification-evidence.js';
+import {
+  parseAcceptanceVerdictText,
+  taskContractId,
+} from '@rdk-moss/core/loop-hooks/acceptance-completion-gate.js';
 import type { MossAgentEvent } from '@rdk-moss/core';
 import { listBackgroundProcessSnapshots } from '@rdk-moss/core/tools/background-process-registry.js';
 import {
@@ -31,6 +35,8 @@ export interface GoalVerifyResult {
 
 export interface RunCompletionTracker {
   verification: VerificationEvidence;
+  /** Only contracts observed in this run. A new definition invalidates the previous verdict. */
+  unresolvedTasks?: Map<string, 'PENDING' | 'FAIL' | 'PARTIAL' | 'BLOCKED'>;
   /** True once a file-writing tool (or a write-like exec) succeeded. */
   wroteFiles: boolean;
   /** Last failed tool step, e.g. `exec: npm run check`. */
@@ -354,6 +360,20 @@ export function noteRunCompletionEvent(tracker: RunCompletionTracker, event: Mos
       isError: failed,
       ...(event.verification ? { verification: event.verification } : {}),
     };
+    if (toolName === 'task_define' && !failed) {
+      const id = taskContractId(event.result ?? '');
+      if (id) (tracker.unresolvedTasks ??= new Map()).set(id, 'PENDING');
+    }
+    if (toolName === 'task_acceptance') {
+      const verdict = parseAcceptanceVerdictText(
+        event.result ?? '',
+        typeof input.task_id === 'string' ? input.task_id.trim() : undefined
+      );
+      if (verdict && (!failed || verdict.outcome === 'FAIL')) {
+        if (verdict.outcome === 'PASS') tracker.unresolvedTasks?.delete(verdict.taskId);
+        else (tracker.unresolvedTasks ??= new Map()).set(verdict.taskId, verdict.outcome);
+      }
+    }
     tracker.verification.observe(call);
     if (!failed && isMutation(call)) tracker.wroteFiles = true;
   }

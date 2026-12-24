@@ -329,6 +329,20 @@ export function resolveRunOutcome(input: ResolveRunOutcomeInput): RunOutcome {
     stuckAtZh = stuckAtZh ?? verifyFail.stuckZh;
   }
 
+  const pending = tracker.unresolvedTasks?.entries().next().value;
+  if (!status && pending) {
+    const [id, verdict] = pending;
+    status =
+      verdict === 'BLOCKED' ? 'blocked' : verdict === 'PENDING' ? 'incomplete' : 'verify_failed';
+    reasonsEn.push(`task ${id} acceptance is ${verdict}`);
+    reasonsZh.push(`任务 ${id} 的验收状态为 ${verdict}`);
+  }
+  if (!status && tracker.wroteFiles && tracker.verification.failed) {
+    status = 'verify_failed';
+    reasonsEn.push('a verification failed and has not passed since');
+    reasonsZh.push('有验证失败，尚未复测通过');
+  }
+
   if (input.runError) {
     status = status ?? 'incomplete';
     reasonsEn.push(input.runError);
@@ -339,12 +353,6 @@ export function resolveRunOutcome(input: ResolveRunOutcomeInput): RunOutcome {
     status = status ?? 'incomplete';
     reasonsEn.push('no files were modified');
     reasonsZh.push('没有改动任何文件');
-  }
-
-  if (!status && tracker.wroteFiles && tracker.verification.failed) {
-    status = 'verify_failed';
-    reasonsEn.push('a verification failed and has not passed since');
-    reasonsZh.push('有验证失败，尚未复测通过');
   }
 
   if (unverifiedClaims.length > 0 && status !== 'verify_failed') {

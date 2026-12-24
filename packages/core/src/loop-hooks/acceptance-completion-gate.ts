@@ -95,8 +95,7 @@ function acceptanceProgress(messages: Message[], bound?: string, externalFailAt?
         block.is_error ||
         block.outcome === 'error' ||
         ('isError' in block && block.isError === true);
-      if (call.name === 'task_define' && !error)
-        target ??= /^Task contract (\S+) /.exec(toolResultText(block))?.[1];
+      if (call.name === 'task_define' && !error) target ??= taskContractId(toolResultText(block));
       if (call.name === 'task_acceptance') {
         const result = parseAcceptanceVerdictText(toolResultText(block), call.taskId);
         if (!result || (error && result.outcome !== 'FAIL') || (target && result.taskId !== target))
@@ -158,7 +157,7 @@ export function createAcceptanceCompletionGate(
       options.taskId,
       readAcceptanceVerdict(request.sessionKey, request.runId)
     );
-    if (decision.ok || held.has(decision.kind)) return { ok: true };
+    if (decision.ok) return decision;
     if (options.workspaceDir && options.taskId) {
       const { getTaskStateSnapshot } = await import('../task/task-store.js');
       const state = await getTaskStateSnapshot(options.workspaceDir, options.taskId);
@@ -169,9 +168,14 @@ export function createAcceptanceCompletionGate(
       )
         return { ok: true };
     }
+    if (held.has(decision.kind)) return { ...decision, retryLimit: 0 };
     held.add(decision.kind);
     return decision;
   };
+}
+
+export function taskContractId(text: string): string | undefined {
+  return /^Task contract (\S+) /.exec(text)?.[1];
 }
 
 /** Parse only the tool-generated header, never untrusted command output. */

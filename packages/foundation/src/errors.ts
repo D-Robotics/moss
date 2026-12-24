@@ -36,6 +36,9 @@ export enum ErrorCode {
 
   EXECUTION_LEASE_HELD = 'EXECUTION_LEASE_HELD',
 
+  /** The engine exhausted the allowed attempts without satisfying a completion gate. */
+  EXECUTION_INCOMPLETE = 'EXECUTION_INCOMPLETE',
+
   EXECUTION_STATE_INVALID = 'EXECUTION_STATE_INVALID',
 
   EXECUTION_STORE_FAILED = 'EXECUTION_STORE_FAILED',

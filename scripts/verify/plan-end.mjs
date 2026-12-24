@@ -77,6 +77,30 @@ const submitted = request(
 assert.equal(gate.evaluatePlanEndProtocol(submitted, true).ok, true);
 ok('a submitted exit_plan satisfies the contract');
 
+for (const stale of [
+  request([assistantToolUse('exit_plan', 'missing')], 1),
+  request([...submitted.messages, ...exploreThenProse.messages], 1),
+  request(
+    [
+      assistantToolUse('exit_plan', 'stale'),
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'stale',
+            outcome: 'replayed',
+            content: 'Plan submitted',
+          },
+        ],
+      },
+    ],
+    1
+  ),
+])
+  assert.equal(gate.evaluatePlanEndProtocol(stale, true).ok, false);
+ok('missing, historical and replayed plan receipts do not close this turn');
+
 const failedSubmit = request(
   [
     assistantToolUse('exit_plan', 't1'),
@@ -108,7 +132,8 @@ assert.equal(first.ok, false);
 assert.ok(first.correction.includes('exit_plan'));
 assert.equal(first.retryLimit >= 1, true);
 const second = await completionGate(exploreThenProse);
-assert.equal(second.ok, true, 'a second hold would loop the run');
+assert.equal(second.ok, false, 'an unresolved plan cannot pass');
+assert.equal(second.retryLimit, 0, 'do not spend another request');
 ok('the gate holds at most once per run');
 
 planMode = false;

@@ -1,3 +1,4 @@
+import { MossError, ErrorCode } from '@rdk-moss/foundation/errors.js';
 import type { StopReason } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { MiniAgentEvent } from './agent-events.js';
 import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
@@ -375,7 +376,16 @@ export async function processLlmResponse(
       return { control: 'continue' };
     }
     state.completionGateAttempts = 0;
-    if (!decision.ok) throw new Error(`Completion rejected: ${decision.reason}`);
+    if (!decision.ok) {
+      state.finalText = '';
+      if (assistantBuffer.at(-1) === assistantMsg) assistantBuffer.pop();
+      pushTurnEnd();
+      throw new MossError({
+        code: ErrorCode.EXECUTION_INCOMPLETE,
+        message: `Completion rejected: ${decision.reason}`,
+        recoverable: false,
+      });
+    }
   }
 
   if (canComplete && delayedVisibleDeltas && params.runtimeJudge?.needsSteeringBeforeCompletion()) {

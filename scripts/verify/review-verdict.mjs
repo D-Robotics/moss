@@ -155,11 +155,14 @@ const request = { response: 'DONE.', messages: runMessages(opaque) };
 const firstBlock = await gate(request);
 assert.equal(firstBlock.ok, false);
 assert.match(firstBlock.correction, /moss review check/);
-let afterLimit = firstBlock;
-for (let index = 0; index < 4 && afterLimit.ok === false; index += 1) {
-  afterLimit = await gate(request);
+for (let index = 1; index < 3; index++) {
+  const retry = await gate(request);
+  assert.equal(retry.ok, false);
+  assert.ok(retry.retryLimit > 0);
 }
-assert.equal(afterLimit.ok, true, 'the repair ceiling lets the run end');
+const afterLimit = await gate(request);
+assert.equal(afterLimit.ok, false, 'the outstanding FAIL stays unresolved');
+assert.equal(afterLimit.retryLimit, 0, 'the repair ceiling stops further requests');
 ok('wrapper: injects the record-backed correction, bounded by the repair ceiling');
 
 await fs.rm(tmp, { recursive: true, force: true });

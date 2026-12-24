@@ -71,7 +71,10 @@ const agent = new MossAgent({
       if (++turn === 1)
         return {
           stopReason: 'tool_use',
-          content: [{ type: 'tool_use', id: 'write', name: 'write_file', input }],
+          content: [
+            { type: 'tool_use', id: 'write', name: 'write_file', input },
+            { type: 'tool_use', id: 'check', name: 'read_file', input: { path: input.path } },
+          ],
         };
       return { stopReason: 'end_turn', content: [{ type: 'text', text: 'Done.' }] };
     },
@@ -79,6 +82,7 @@ const agent = new MossAgent({
 });
 try {
   agent.tools.register(writeFileTool);
+  agent.tools.register(readFileTool);
   for await (const event of agent.streamChat('approval', goal, {
     userIntentText: goal,
     taskFlow: false,
@@ -86,6 +90,7 @@ try {
     if (event.type === 'error') throw new Error(event.error);
   }
   assert.equal(await readFile(path.join(root, 'hello.txt'), 'utf8'), 'hello');
+  assert.equal(turn, 2, 'the same-batch read checks the write without another turn');
   assert.deepEqual([judgeCalls, prompts, vetoChecks], [1, 1, 1]);
   console.log('[jev-approval] PASS the user approved the requested write');
 

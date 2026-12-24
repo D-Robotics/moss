@@ -1,4 +1,4 @@
-import type { ContentBlock } from '@rdk-moss/contracts/messages.js';
+import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import { splitRawSegments } from '@rdk-moss/foundation/safety/exec-capable-read.js';
 import { detectShellWriteTargets } from '@rdk-moss/foundation/safety/shell-write-detect.js';
 import { isFileMutationTool } from '../tools/tool-classes.js';
@@ -16,6 +16,67 @@ export interface VerificationCall {
 /** A replay or an approval decision proves nothing about this edit. */
 export function executed(outcome?: ContentBlock['outcome']): boolean {
   return outcome === undefined || outcome === 'ok' || outcome === 'error';
+}
+
+export interface RecordedCall extends VerificationCall {
+  resultText: string;
+}
+
+function toolResultText(block: { content?: unknown }): string {
+  const content = block.content;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) =>
+        part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string'
+          ? (part as { text: string }).text
+          : ''
+      )
+      .join('\n');
+  }
+  return '';
+}
+
+/** Chronological tool calls with their results (paired by tool_use_id). */
+export function collectCalls({
+  messages,
+  totalToolCalls,
+}: {
+  messages: readonly Message[];
+  totalToolCalls?: number;
+}): RecordedCall[] {
+  if (totalToolCalls === 0) return [];
+  const results = new Map<string, ContentBlock>();
+  for (const { role, content } of messages) {
+    if (role !== 'user' || !Array.isArray(content)) continue;
+    for (const block of content) {
+      if (block.type === 'tool_result' && block.tool_use_id) results.set(block.tool_use_id, block);
+    }
+  }
+  const calls: RecordedCall[] = [];
+  for (const { role, content } of messages) {
+    if (role !== 'assistant' || !Array.isArray(content)) continue;
+    for (const block of content) {
+      if (block.type !== 'tool_use' || !block.name) continue;
+      const result = block.id ? results.get(block.id) : undefined;
+      calls.push({
+        name: block.name,
+        input: block.input ?? {},
+        resultText: result ? toolResultText(result) : '',
+        isError:
+          !result ||
+          !!result.is_error ||
+          ('isError' in result && result.isError === true) ||
+          !executed(result.outcome) ||
+          !!result.aborted ||
+          !!result._synthetic ||
+          result.outcome === 'error',
+        ...(result?.outcome ? { outcome: result.outcome } : {}),
+        ...(result?.verification ? { verification: result.verification } : {}),
+      });
+    }
+  }
+  return totalToolCalls === undefined ? calls : calls.slice(-totalToolCalls);
 }
 
 export function isMutation({ name, input }: VerificationCall): boolean {

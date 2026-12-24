@@ -16,6 +16,7 @@ echo "列出目录" | moss -p --output-format json
 - 裸 `moss` 在兼容 TTY 中打开全屏 TUI，在 `MOSS_NO_TUI=1`、Windows 或其他回退条件下使用 readline REPL。
 - `moss "…"` 是单次请求；`-p/--print` 明确选择 headless 输出。
 - `--output-format json` 输出结构化结果，`stream-json` 输出事件流。脚本应同时检查退出码和结构化状态，不要只匹配模型文本。
+- 修改后仍未检查、计划未提交或审查仍不通过，且已用完对应的补救次数时，进程退出 9，结构化错误码为 `EXECUTION_INCOMPLETE`。SDK 的 `chat()` 抛出同码的 `MossError`。新定义任务的验收也必须与该任务匹配，不能拿另一项任务的通过记录结案。
 - 普通交互聊天不属于自主运行账本；headless chat、task、loop、workflow 和 superagent 会写入统一 runs 账本。
 - `--mock` 用于离线协议/界面检查，不证明真实模型行为。
 

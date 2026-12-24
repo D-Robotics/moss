@@ -248,7 +248,11 @@ try {
   });
   const gate = createAcceptanceCompletionGate();
   assert.equal((await gate(gateRequest('external', 'run-1'))).ok, false);
+  const missing = await gate(gateRequest('external', 'run-1'));
+  assert.equal(missing.ok, false);
+  assert.equal(missing.retryLimit, 0);
   recordAcceptanceVerdict('external', 'run-1', 'pass');
+  assert.equal((await gate(gateRequest('external', 'run-1'))).ok, true);
   assert.equal((await createAcceptanceCompletionGate()(gateRequest('external', 'run-1'))).ok, true);
   assert.equal(
     (await createAcceptanceCompletionGate()(gateRequest('external', 'run-2'))).ok,

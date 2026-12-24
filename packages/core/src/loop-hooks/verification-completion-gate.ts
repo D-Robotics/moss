@@ -18,7 +18,7 @@
  * - no task contract is required; plain chat runs are unaffected because they
  *   mutate nothing.
  */
-import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { AgentLoopExtensions } from '../loop/agent-loop-types.js';
 import { readLatestReviewSummary, type ReviewLedgerSummary } from './review-ledger.js';
 
@@ -26,7 +26,8 @@ import {
   VerificationEvidence,
   executed,
   isMutation,
-  type VerificationCall,
+  collectCalls,
+  type RecordedCall,
 } from './verification-evidence.js';
 
 /** Read-only checks that count as inspecting the change. */
@@ -102,65 +103,6 @@ const REVIEW_PASS_RE =
 const FINDINGS_ACK_RE =
   /(修复|已修|未解决|未修复|仍未|剩余|无法|blocked|unresolved|remaining|not\s+fixed|still\s+failing|FAIL|fail|fixed|addressed)/i;
 
-interface RecordedCall extends VerificationCall {
-  resultText: string;
-}
-
-function toolResultText(block: { content?: unknown }): string {
-  const content = block.content;
-  if (typeof content === 'string') return content;
-  if (Array.isArray(content)) {
-    return content
-      .map((part) =>
-        part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string'
-          ? (part as { text: string }).text
-          : ''
-      )
-      .join('\n');
-  }
-  return '';
-}
-
-/** Chronological tool calls with their results (paired by tool_use_id). */
-function collectCalls({
-  messages,
-  totalToolCalls,
-}: {
-  messages: readonly Message[];
-  totalToolCalls?: number;
-}): RecordedCall[] {
-  if (totalToolCalls === 0) return [];
-  const results = new Map<string, ContentBlock>();
-  for (const { role, content } of messages) {
-    if (role !== 'user' || !Array.isArray(content)) continue;
-    for (const block of content) {
-      if (block.type === 'tool_result' && block.tool_use_id) results.set(block.tool_use_id, block);
-    }
-  }
-  const calls: RecordedCall[] = [];
-  for (const { role, content } of messages) {
-    if (role !== 'assistant' || !Array.isArray(content)) continue;
-    for (const block of content) {
-      if (block.type !== 'tool_use' || !block.name) continue;
-      const result = block.id ? results.get(block.id) : undefined;
-      calls.push({
-        name: block.name,
-        input: block.input ?? {},
-        resultText: result ? toolResultText(result) : '',
-        isError:
-          !result ||
-          !!result.is_error ||
-          !!result.aborted ||
-          !!result._synthetic ||
-          result.outcome === 'error',
-        ...(result?.outcome ? { outcome: result.outcome } : {}),
-        ...(result?.verification ? { verification: result.verification } : {}),
-      });
-    }
-  }
-  return totalToolCalls === undefined ? calls : calls.slice(-totalToolCalls);
-}
-
 export interface VerificationGateDecision {
   ok: boolean;
   reason: string;
@@ -174,7 +116,7 @@ export interface VerificationGateDecision {
 function findUnresolvedReviewFailure(calls: readonly RecordedCall[]): RecordedCall | undefined {
   let failure: RecordedCall | undefined;
   for (const call of calls) {
-    if (!REVIEW_TOOLS.has(call.name)) continue;
+    if (!REVIEW_TOOLS.has(call.name) || !executed(call.outcome)) continue;
     if (REVIEW_FAIL_RE.test(call.resultText)) failure = call;
     else if (REVIEW_PASS_RE.test(call.resultText)) failure = undefined;
   }
@@ -192,10 +134,12 @@ export function evaluateAutoReviewRequirement(
 ): VerificationGateDecision {
   if (mode !== 'auto') return { ok: true, reason: 'auto review is not enabled' };
   const calls = collectCalls(request);
-  if (!calls.some((call) => isMutation(call))) {
+  if (!calls.some((call) => !call.isError && isMutation(call))) {
     return { ok: true, reason: 'no file mutations in this run' };
   }
-  if (calls.some((call) => call.name === 'review_changes')) {
+  if (
+    calls.some((call) => call.name === 'review_changes' && executed(call.outcome) && !call.isError)
+  ) {
     return { ok: true, reason: 'the change was reviewed' };
   }
   return {
@@ -328,13 +272,8 @@ export const GATE_ANSWER_RULE =
 const REVIEW_REPAIR_LIMIT = 3;
 
 /**
- * Per-run wrapper with two different bounds:
- * - an unverified change is asked for exactly once (after that, an honest or
- *   plainly non-compliant ending is allowed — never a nag);
- * - an unresolved review FAIL drives up to REVIEW_REPAIR_LIMIT repair cycles
- *   (fix + re-review); if the model still claims success after that, the loop's
- *   own retry ceiling turns it into a failed completion rather than a silent
- *   "done" over a critical finding.
+ * A gate can request another attempt or reject completion. Running out of
+ * retries must never change the truth of an outstanding verification.
  */
 export function createVerificationCompletionGate(
   options: {
@@ -349,59 +288,30 @@ export function createVerificationCompletionGate(
     // silent partial gate (the review/auto rules ride on the same switch).
     return async () => ({ ok: true as const });
   }
-  // The loop counts gate attempts across ALL rules; firing rule after rule with
-  // retryLimit 1 would end the run after the first pair. Our internal counters
-  // bound each rule (auto once, unverified once, review three times, then ok),
-  // so one generous ceiling keeps the loop from throwing early.
-  const GATE_RETRY_CEILING = 6;
-  let verificationBlocked = false;
-  let reviewBlocks = 0;
-  let autoReviewBlocked = false;
+  const remaining = {
+    'missing-review': 1,
+    'review-fail': REVIEW_REPAIR_LIMIT,
+    'unverified-change': 1,
+  };
   return async (request) => {
     const autoReview = evaluateAutoReviewRequirement(request, options.reviewMode);
-    if (!autoReview.ok) {
-      if (autoReviewBlocked) return { ok: true as const };
-      autoReviewBlocked = true;
-      return {
-        ok: false as const,
-        reason: autoReview.reason,
-        ...(autoReview.correction ? { correction: autoReview.correction } : {}),
-        retryLimit: GATE_RETRY_CEILING,
-      };
-    }
-    const latestReview = options.workspaceDir
-      ? readLatestReviewSummary(options.workspaceDir)
-      : undefined;
-    const decision = evaluateVerificationCompletionGate({
-      response: request.response,
-      messages: request.messages,
-      totalToolCalls: request.totalToolCalls,
-      ...(latestReview ? { latestReview } : {}),
-    });
+    const decision = autoReview.ok
+      ? evaluateVerificationCompletionGate({
+          ...request,
+          latestReview: options.workspaceDir
+            ? readLatestReviewSummary(options.workspaceDir)
+            : undefined,
+        })
+      : autoReview;
     if (decision.ok) return { ok: true as const };
-    if (decision.kind === 'review-fail') {
-      // Bounded: after the last repair cycle the run is allowed to end; the
-      // honest path (acknowledging findings) passes on its own above.
-      if (reviewBlocks >= REVIEW_REPAIR_LIMIT) return { ok: true as const };
-      reviewBlocks += 1;
-      return {
-        ok: false as const,
-        ...(decision.gate ? { gate: decision.gate } : {}),
-        ...(decision.kind ? { kind: decision.kind } : {}),
-        reason: decision.reason,
-        ...(decision.correction ? { correction: decision.correction } : {}),
-        retryLimit: GATE_RETRY_CEILING,
-      };
-    }
-    if (verificationBlocked) return { ok: true as const };
-    verificationBlocked = true;
+    const kind = decision.kind ?? 'unverified-change';
+    // The loop counts attempts across rules. Each rule owns its own bound.
+    const retry = remaining[kind] > 0;
+    if (retry) remaining[kind]--;
     return {
+      ...decision,
       ok: false as const,
-      ...(decision.gate ? { gate: decision.gate } : {}),
-      ...(decision.kind ? { kind: decision.kind } : {}),
-      reason: decision.reason,
-      ...(decision.correction ? { correction: decision.correction } : {}),
-      retryLimit: GATE_RETRY_CEILING,
+      retryLimit: retry ? Number.MAX_SAFE_INTEGER : 0,
     };
   };
 }

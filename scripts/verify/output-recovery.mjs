@@ -91,6 +91,35 @@ async function scenario(replies, settings = {}, buffered = false) {
   }
 }
 
+await assert.rejects(
+  scenario([tools(read), tools(write), done, done], { verificationGate: true }),
+  { code: 'EXECUTION_INCOMPLETE', recoverable: false }
+);
+const verifyWrite = call(
+  'verify',
+  'exec',
+  JSON.stringify({ command: 'node --test check.test.js' })
+);
+const putTest = call(
+  'put-test',
+  'write_file',
+  JSON.stringify({
+    path: 'check.test.js',
+    content:
+      "require('node:assert/strict').equal(require('node:fs').readFileSync('note.txt','utf8'),'done');",
+  })
+);
+const batched = await scenario([tools(read), tools(write, putTest, verifyWrite), done], {
+  verificationGate: true,
+});
+assert.equal(batched.file, 'done');
+assert.equal(
+  batched.requests.length,
+  3,
+  'a post-edit check in the same batch needs no further model confirmation'
+);
+assert.equal(batched.result.toolResults.length, 4);
+
 const truncated = ['length', { reasoning_content: 'long step', tool_calls: [cut] }];
 const replay = await scenario([tools(read), truncated, tools(write), done]);
 assert.equal(replay.file, 'done');

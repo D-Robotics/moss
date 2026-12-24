@@ -172,6 +172,35 @@ check('printing a command, starting a background job or masking a failure is not
     assert.equal(r.finish({ finalText: 'All tests passed.' }).exitCode, 9);
   }
 });
+check('task receipts bind completion to the latest verdict of every defined task', () => {
+  function contract(id) {
+    const step = call('task_define', {});
+    step.result.content[0].content = `Task contract ${id} (draft):\ngoal: example`;
+    return step;
+  }
+  function verdict(id, value, outcome = 'ok') {
+    const step = call('task_acceptance', { task_id: id });
+    Object.assign(step.result.content[0], {
+      outcome,
+      content: `Task acceptance (${id}): ${value}\nproof`,
+    });
+    return step;
+  }
+  const d = contract('a');
+  const done = verdict('a', 'PASS');
+  for (const value of ['FAIL', 'PARTIAL', 'BLOCKED — acceptance_timeout']) {
+    const red = verdict('a', value);
+    assert.equal(assess(d, red).finish().exitCode, 9);
+    assert.equal(assess(d, red, verdict('b', 'PASS')).finish().exitCode, 9);
+    assert.equal(assess(d, red, verdict('a', 'PASS', 'replayed')).finish().exitCode, 9);
+    assert.equal(assess(d, red, done).finish().exitCode, 0);
+  }
+  assert.equal(assess(d).finish().exitCode, 9);
+  assert.equal(assess(d, done, contract('a')).finish().exitCode, 9);
+  assert.equal(assess(d, contract('b'), done).finish().exitCode, 9);
+  assert.equal(assess(d, contract('b'), done, verdict('b', 'PASS')).finish().exitCode, 0);
+});
+
 const freshGate = createVerificationCompletionGate();
 const nextSession = await freshGate({
   sessionKey: 'same',
@@ -410,11 +439,6 @@ check('runs without file mutations are unaffected', () => {
   assert.equal(decision.ok, true);
 });
 
-check('the gate blocks at most once per run', async () => {
-  // Synchronous part: a single request keeps failing, so the wrapper state is
-  // what makes it finite. Exercised below with the wrapper itself.
-});
-
 const wrapper = createVerificationCompletionGate();
 const request = {
   sessionKey: 'probe',
@@ -430,7 +454,8 @@ const second = await wrapper(request);
 check('an unverified change is asked for exactly once', () => {
   assert.equal(first.ok, false);
   assert.equal(typeof first.retryLimit, 'number');
-  assert.equal(second.ok, true);
+  assert.equal(second.ok, false);
+  assert.equal(second.retryLimit, 0);
 });
 
 const reviewWrapper = createVerificationCompletionGate();
@@ -454,7 +479,8 @@ check('a review FAIL allows three bounded repair cycles, then stops', () => {
     assert.equal(reviewDecisions[i].ok, false);
     assert.equal(typeof reviewDecisions[i].retryLimit, 'number');
   }
-  assert.equal(reviewDecisions[3].ok, true);
+  assert.equal(reviewDecisions[3].ok, false);
+  assert.equal(reviewDecisions[3].retryLimit, 0);
 });
 
 // ── review.mode: auto ─────────────────────────────────────────────────────
@@ -476,7 +502,8 @@ check('review.mode=auto holds a changed run that never reviewed', () => {
 });
 const autoSecond = await autoGate(autoUnreviewed);
 check('auto-review correction is bounded to one nudge', () => {
-  assert.equal(autoSecond.ok, true);
+  assert.equal(autoSecond.ok, false);
+  assert.equal(autoSecond.retryLimit, 0);
 });
 const autoReviewed = await autoGate({
   ...autoUnreviewed,

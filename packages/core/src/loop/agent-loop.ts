@@ -726,6 +726,9 @@ export function runTurnEngine(
               break;
             }
           } catch (turnErr) {
+            // A terminal gate decision is never a transient provider failure.
+            if (turnErr instanceof MossError && turnErr.code === ErrorCode.EXECUTION_INCOMPLETE)
+              throw turnErr;
             const activeRepair = params.taskIntentTurn?.repair;
             if (activeRepair) {
               if (repair === activeRepair && activeRepair.roundCount === roundsBeforeTurn) {
