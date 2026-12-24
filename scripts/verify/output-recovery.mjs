@@ -1,0 +1,248 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { distResolve } from './lib/dist-resolve.mjs';
+
+const root = path.resolve(import.meta.dirname, '../..');
+const load = (file) => import(pathToFileURL(distResolve(root, file)).href);
+const { MossAgent } = await load('core/agent/moss-agent.js');
+const { InMemorySessionStore } = await load('core/session/session.js');
+const { registerBuiltinTools } = await load('tools/builtin.js');
+const { PiAiLLMProvider } = await load('provider/pi-ai-adapter.js');
+const { createHttpStreamFunction } = await load('provider/pi-ai-http-transport.js');
+const { resolveModelOutputBudget } = await load('core/loop/output-limit.js');
+const model = { api: 'openai-completions', provider: 'deepseek', id: 'deepseek-v4-flash' };
+const config = {
+  providerLabel: 'offline',
+  baseUrl: 'https://api.deepseek.com',
+  apiKey: 'offline',
+  model: model.id,
+};
+const call = (id, name, args) => ({ id, type: 'function', function: { name, arguments: args } });
+const read = call('read', 'read_file', '{"path":"note.txt"}');
+const write = call('write', 'write_file', '{"path":"note.txt","content":"done"}');
+const cut = call('cut', 'write_file', '{"path":"note.txt","content":"partial');
+const done = ['stop', { content: 'Finished.' }];
+const tools = (...calls) => ['tool_calls', { reasoning_content: 'tool step', tool_calls: calls }];
+
+async function scenario(replies, settings = {}, buffered = false) {
+  const requests = [];
+  const workspaceDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'moss-output-')));
+  const original = globalThis.fetch;
+  globalThis.fetch = async (_, opts) => {
+    const body = JSON.parse(opts.body);
+    requests.push(body);
+    const [finish_reason, delta] = replies[requests.length - 1] ?? done;
+    if (finish_reason === 'missing_history')
+      return Response.json(
+        {
+          error: {
+            message: 'The reasoning_content in the thinking mode must be passed back to the API.',
+          },
+        },
+        { status: 400 }
+      );
+    const usage = { prompt_tokens: 14, completion_tokens: 6 };
+    if (buffered) return Response.json({ choices: [{ finish_reason, message: delta }], usage });
+    const frame = {
+      choices: [
+        {
+          finish_reason,
+          delta: { ...delta, tool_calls: delta.tool_calls?.map((t, index) => ({ ...t, index })) },
+        },
+      ],
+      usage,
+    };
+    return new Response('data: ' + JSON.stringify(frame) + '\n\ndata: [DONE]\n\n', {
+      headers: { 'content-type': 'text/event-stream' },
+    });
+  };
+  const provider = new PiAiLLMProvider({
+    model,
+    apiKey: config.apiKey,
+    streamFn: createHttpStreamFunction(config),
+  });
+  const agent = new MossAgent({
+    workspaceDir,
+    model: model.id,
+    contextTokens: 1000000,
+    llmProvider: provider,
+    sessionStore: new InMemorySessionStore(),
+    domainPrompt: false,
+    verificationGate: false,
+    baseSystemPrompt: 'Read and edit note.txt.',
+    ...settings,
+  });
+  registerBuiltinTools(agent);
+  try {
+    await fs.writeFile(path.join(workspaceDir, 'note.txt'), 'start');
+    const result = await agent.chat('recovery', 'Update note.txt.', { maxTurns: 8 });
+    return {
+      requests,
+      result,
+      file: await fs.readFile(path.join(workspaceDir, 'note.txt'), 'utf8'),
+    };
+  } finally {
+    globalThis.fetch = original;
+    await agent.close();
+    await fs.rm(workspaceDir, { recursive: true, force: true });
+  }
+}
+
+const truncated = ['length', { reasoning_content: 'long step', tool_calls: [cut] }];
+const replay = await scenario([tools(read), truncated, tools(write), done]);
+assert.equal(replay.file, 'done');
+assert.equal(replay.result.toolResults.length, 2);
+assert.equal(replay.requests.length, 4);
+assert.equal(replay.requests[0].max_tokens, 16_384);
+assert.equal(replay.requests[0].reasoning_effort, undefined);
+const history = replay.requests[3].messages.filter((m) => m.role === 'assistant');
+assert.deepEqual(
+  history.map((m) => m.tool_calls?.[0]?.id),
+  ['read', 'write'],
+  'a discarded batch must not leave a phantom assistant'
+);
+assert.ok(history.every((m) => m.reasoning_content === 'tool step'));
+assert.ok(replay.requests[2].max_tokens > replay.requests[1].max_tokens, 'recovery raises the cap');
+const off = await scenario([tools(read), done], { reasoning: 'off' });
+assert.ok(
+  off.requests.every((r) => r.reasoning_effort === 'none' || r.thinking?.type === 'disabled')
+);
+const pinned = resolveModelOutputBudget({ modelId: model.id, configured: 8192, pinned: true });
+assert.deepEqual(pinned, { initial: 8192, ceiling: 8192 });
+
+for (const buffered of [false, true]) {
+  for (const raw of [cut.function.arguments, '{"path":"note.txt"}{}', '[]', 'null', '']) {
+    const rejected = await scenario(
+      [tools(write, call('bad', 'read_file', raw)), tools(read), done],
+      {},
+      buffered
+    );
+    assert.equal(rejected.file, 'start', 'a malformed batch cannot write before the resend');
+    assert.equal(rejected.result.toolResults.length, 1);
+    assert.equal(rejected.requests.length, 3);
+    assert.ok(!rejected.requests[1].messages.some((m) => m.role === 'assistant'));
+  }
+}
+
+const legacy = await scenario([tools(write), ['missing_history', {}], done]);
+assert.equal(legacy.result.toolResults.length, 1, 'only the rejected request may retry');
+assert.equal(legacy.requests.length, 3);
+assert.deepEqual(legacy.requests[1].messages, legacy.requests[2].messages);
+assert.equal(legacy.requests[2].thinking.type, 'disabled');
+
+const completeTool = {
+  type: 'toolcall_end',
+  toolCall: { id: 'one', name: 'write_file', arguments: { path: 'note.txt', content: 'wrong' } },
+};
+const piRequest = { messages: [{ role: 'user', content: 'edit note.txt' }] };
+async function checkRejectedStream(events) {
+  const provider = new PiAiLLMProvider({
+    model,
+    apiKey: config.apiKey,
+    streamFn: async function* () {
+      yield* events;
+    },
+  });
+  let response;
+  try {
+    response = await provider.stream(piRequest, () => {});
+  } catch (error) {
+    assert.equal(error.code, 'PROVIDER_UPSTREAM_ERROR');
+    return;
+  }
+  assert.ok(response.incomplete, 'an interrupted batch must not settle');
+  assert.ok(
+    !response.content.some((b) => b.type === 'tool_use'),
+    'no usable tool calls after interruption'
+  );
+}
+await checkRejectedStream([completeTool, { type: 'error', error: { stopReason: 'error' } }]);
+await checkRejectedStream([
+  {
+    type: 'error',
+    error: {
+      stopReason: 'error',
+      content: [{ ...completeTool.toolCall, type: 'toolCall', partial: true }],
+    },
+  },
+]);
+for (const stopReason of ['aborted', 'error', 'content_filter', 'insufficient_system_resource']) {
+  await checkRejectedStream([completeTool, { type: 'done', stopReason }]);
+}
+await checkRejectedStream([completeTool]);
+await checkRejectedStream([
+  { ...completeTool, toolCall: { ...completeTool.toolCall, partialArgs: '{"path":"no' } },
+  { type: 'done', stopReason: 'toolCall' },
+]);
+await checkRejectedStream([
+  {
+    type: 'done',
+    stopReason: 'toolCall',
+    message: { content: [{ ...completeTool.toolCall, type: 'toolCall', partial: true }] },
+  },
+]);
+
+const originalFetch = globalThis.fetch;
+try {
+  const frames = [
+    { type: 'message_start', message: { model: 'claude' } },
+    {
+      type: 'content_block_start',
+      index: 0,
+      content_block: { type: 'tool_use', id: 'one', name: 'write_file' },
+    },
+    {
+      type: 'content_block_delta',
+      index: 0,
+      delta: { type: 'input_json_delta', partial_json: '{"path":"x"}' },
+    },
+    { type: 'content_block_stop', index: 0 },
+    {
+      type: 'content_block_start',
+      index: 1,
+      content_block: { type: 'tool_use', id: 'two', name: 'write_file' },
+    },
+  ];
+  globalThis.fetch = async () =>
+    new Response(frames.map((frame) => 'data: ' + JSON.stringify(frame) + '\n\n').join(''), {
+      headers: { 'content-type': 'text/event-stream' },
+    });
+  const provider = new PiAiLLMProvider({
+    model: { api: 'anthropic-messages', provider: 'anthropic', id: 'claude' },
+    apiKey: config.apiKey,
+    streamFn: createHttpStreamFunction({ ...config, baseUrl: 'https://example.invalid' }),
+  });
+  await assert.rejects(provider.complete(piRequest), /message_stop|terminal/i);
+} finally {
+  globalThis.fetch = originalFetch;
+}
+
+for (const buffered of [false, true]) {
+  for (const reason of ['aborted', 'insufficient_system_resource', 'content_filter']) {
+    const sample = await scenario([[reason, { tool_calls: [write] }], done], {}, buffered);
+    assert.equal(sample.file, 'start');
+    assert.equal(sample.result.toolResults.length, 0);
+    assert.equal(sample.requests.length, 2);
+  }
+}
+const exhausted = await scenario([truncated, truncated, truncated, truncated, done]);
+assert.equal(exhausted.file, 'start');
+assert.equal(exhausted.requests.length, 4);
+assert.equal(exhausted.result.stopReason, 'output_limit');
+const thinking = await scenario([
+  ['length', { reasoning_content: 'budget exhausted' }],
+  tools(read),
+  done,
+]);
+assert.equal(thinking.requests.length, 3);
+assert.equal(thinking.result.toolResults.length, 1);
+assert.ok(thinking.requests[1].max_tokens > thinking.requests[0].max_tokens);
+const noArgs = await scenario([tools(call('valid', 'current_model', '{}')), done]);
+assert.equal(noArgs.result.toolResults.length, 1);
+assert.equal(noArgs.requests.length, 2);
+console.log(
+  '[output-recovery] cutoff, invalid batches, terminal events and bounded recovery verified'
+);

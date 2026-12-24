@@ -4,7 +4,7 @@ import { providerLogger } from './redacted-log.js';
 import { classifyProviderError } from './error-classify.js';
 import { noteProviderRejectsImageInput } from './image-capability.js';
 import { isContextOverflowError } from './errors.js';
-import { isOutputLimitStopReason } from './output-limit.js';
+import { isOutputLimitStopReason, providerStopSignal } from './output-limit.js';
 import {
   appendToolUseBlock,
   buildProviderRuntimeErrorMessage,
@@ -75,10 +75,17 @@ export function processEvent(
   thinkingChunks?: string[]
 ): {
   stopReason?: LLMResponse['stopReason'];
+  invalidToolCall?: boolean;
   usage?: NonNullable<LLMResponse['usage']>;
   /** Gateway-reported model id from the done/result event, when present. */
   model?: string;
 } {
+  function appendCompleteCall(block: PiErrAssistantBlock): boolean {
+    const args = normalizeToolCallArgumentsFromAssistantBlock(block, repairToolCallUrl);
+    if (!block.id || !block.name || !args) return false;
+    appendToolUseBlock(content, { id: block.id, name: block.name, arguments: args });
+    return true;
+  }
   const t = event.type;
 
   if (t === 'text' || t === 'text_delta') {
@@ -100,69 +107,24 @@ export function processEvent(
   } else if (t === 'thinking_end') {
     // no-op: thinking already captured via thinking_delta
   } else if ((t === 'toolCall' || t === 'toolcall_end') && event.toolCall) {
-    const tc = event.toolCall;
-    appendToolUseBlock(content, {
-      id: tc.id,
-      name: tc.name,
-      arguments: normalizeToolCallArgumentsFromAssistantBlock(
-        {
-          arguments: tc.arguments,
-          partialArgs: tc.partialArgs,
-        },
-        repairToolCallUrl
-      ),
-    });
+    if (!appendCompleteCall(event.toolCall)) return { invalidToolCall: true };
   } else if (t === 'result' || t === 'done') {
-    const sr = event.stopReason ?? event.reason;
-    // A cutoff stays max_tokens even when a partial tool call was buffered.
-    // Overwriting it with tool_use made the loop execute broken arguments.
+    const signal = providerStopSignal(event.stopReason ?? event.reason);
     const mapped: LLMResponse['stopReason'] =
-      sr === 'toolCall' || sr === 'toolUse'
-        ? 'tool_use'
-        : sr === 'stop'
-          ? 'end_turn'
-          : isOutputLimitStopReason(sr)
-            ? 'max_tokens'
-            : 'end_turn';
+      signal === 'length' ? 'max_tokens' : signal === 'tool_use' ? 'tool_use' : 'end_turn';
     const msg = event.message;
     const evtUsage = event.usage !== undefined && event.usage !== null ? event.usage : msg?.usage;
 
+    let invalidToolCall = false;
     if (msg?.content && Array.isArray(msg.content)) {
-      const hasTextInContent = content.some(
-        (b) => b.type === 'text' && 'text' in b && (b as { text: string }).text?.trim()
-      );
+      const hasText = content.some((b) => b.type === 'text' && b.text.trim());
       for (const block of msg.content) {
-        const thinking = extractAssistantBlockThinking(block as PiErrAssistantBlock);
-        if (thinking && thinkingChunks) thinkingChunks.push(thinking);
-      }
-      if (!hasTextInContent) {
-        for (const block of msg.content) {
-          if (block.type === 'text' && block.text?.trim()) {
-            content.push({ type: 'text', text: block.text });
-          } else if (isPiAssistantToolCallBlockType(block.type) && block.id && block.name) {
-            appendToolUseBlock(content, {
-              id: block.id,
-              name: block.name,
-              arguments: normalizeToolCallArgumentsFromAssistantBlock(
-                block as PiErrAssistantBlock,
-                repairToolCallUrl
-              ),
-            });
-          }
-        }
-      } else {
-        for (const block of msg.content) {
-          if (isPiAssistantToolCallBlockType(block.type) && block.id && block.name) {
-            appendToolUseBlock(content, {
-              id: block.id,
-              name: block.name,
-              arguments: normalizeToolCallArgumentsFromAssistantBlock(
-                block as PiErrAssistantBlock,
-                repairToolCallUrl
-              ),
-            });
-          }
-        }
+        const thinking = extractAssistantBlockThinking(block);
+        if (thinking) thinkingChunks?.push(thinking);
+        if (!hasText && block.type === 'text' && block.text?.trim())
+          content.push({ type: 'text', text: block.text });
+        if (isPiAssistantToolCallBlockType(block.type) && !appendCompleteCall(block))
+          invalidToolCall = true;
       }
     }
 
@@ -173,6 +135,7 @@ export function processEvent(
 
     return {
       stopReason: stopReasonOut,
+      invalidToolCall,
       usage: mapPiUsage(evtUsage),
       ...(reported ? { model: reported } : {}),
     };
@@ -189,7 +152,7 @@ export function processEvent(
     const reason = event.reason ?? 'unknown';
     log.warn('stream error event', {
       reason,
-      errPayloadPreview: errPayload ? JSON.stringify(errPayload).slice(0, 500) : 'unknown',
+      stopReason: errPayload?.stopReason,
     });
     const overflowProbe = [errPayload?.code, errPayload?.errorMessage].filter(Boolean).join(' ');
     if (overflowProbe && isContextOverflowError(overflowProbe)) {
@@ -218,65 +181,27 @@ export function processEvent(
         ...(typeof errPayload?.status === 'number' ? { status: errPayload.status } : {}),
       });
     }
-    if (errPayload?.content && Array.isArray(errPayload.content)) {
-      const hasTextInContent = content.some(
-        (b) => b.type === 'text' && 'text' in b && (b as { text: string }).text?.trim()
-      );
-      const mergeErrBlock = (block: PiErrAssistantBlock) => {
-        const bt = block.type ?? '';
-        if (bt === 'text' && block.text?.trim()) {
-          content.push({ type: 'text', text: block.text });
-        } else if (bt === 'thinking' && block.thinking && thinkingChunks) {
-          thinkingChunks.push(block.thinking);
-        } else if (isPiAssistantToolCallBlockType(bt) && block.id && block.name) {
-          appendToolUseBlock(content, {
-            id: block.id,
-            name: block.name,
-            arguments: normalizeToolCallArgumentsFromAssistantBlock(block, repairToolCallUrl),
-          });
-        }
-      };
-
-      if (!hasTextInContent) {
-        for (const block of errPayload.content) {
-          mergeErrBlock(block);
-        }
-      } else {
-        for (const block of errPayload.content) {
-          if (isPiAssistantToolCallBlockType(block.type) && block.id && block.name) {
-            mergeErrBlock(block);
-          }
-        }
+    // Only an explicit cutoff is resumable. A transport error cannot
+    // authorize tool calls buffered before the stream failed.
+    if (!isOutputLimitStopReason(errPayload?.stopReason ?? event.stopReason ?? event.reason)) {
+      throw new MossError({
+        code: ErrorCode.PROVIDER_UPSTREAM_ERROR,
+        message: 'Provider reported a stream error before completion',
+      });
+    }
+    const blocks = errPayload?.content ?? [];
+    if (!content.some((b) => b.type === 'text')) {
+      for (const block of blocks) {
+        if (block.type === 'text' && block.text) content.push({ type: 'text', text: block.text });
+        const thinking = extractAssistantBlockThinking(block);
+        if (thinking) thinkingChunks?.push(thinking);
       }
     }
-
-    const errUsage = errPayload?.usage;
-    // Same rule as a normal `done`: a cutoff must stay max_tokens even when
-    // this error frame already buffered tool calls. Returning tool_use here
-    // made the loop execute a partial call, including one inside a batch.
-    if (isOutputLimitStopReason(errPayload?.stopReason)) {
-      return {
-        stopReason: 'max_tokens',
-        usage: mapPiUsage(errUsage),
-      };
-    }
-    const hasToolUseAfterErr = content.some((b) => b.type === 'tool_use');
-    if (hasToolUseAfterErr) {
-      return {
-        stopReason: 'tool_use',
-        usage: mapPiUsage(errUsage),
-      };
-    }
-    if (errUsage) {
-      return {
-        stopReason: isOutputLimitStopReason(errPayload?.stopReason)
-          ? 'max_tokens'
-          : errPayload?.stopReason === 'toolCall' || errPayload?.stopReason === 'toolUse'
-            ? 'tool_use'
-            : 'end_turn',
-        usage: mapPiUsage(errUsage),
-      };
-    }
+    return {
+      stopReason: 'max_tokens',
+      usage: mapPiUsage(errPayload?.usage),
+      invalidToolCall: blocks.some((b) => isPiAssistantToolCallBlockType(b.type)),
+    };
   }
   return {};
 }

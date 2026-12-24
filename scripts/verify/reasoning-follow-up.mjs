@@ -176,3 +176,5 @@ try {
 } finally {
   await fs.rm(workspaceDir, { recursive: true, force: true });
 }
+
+await import(pathToFileURL(path.join(import.meta.dirname, 'output-recovery.mjs')).href);

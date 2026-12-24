@@ -2,11 +2,8 @@
  * Single HTTP+SSE transport implementing the pi-ai StreamFunction surface for
  * the `anthropic-messages` and `openai-chat` wire protocols (D1 convergence).
  *
- * - openai-chat path is ported from the former cli/providers.ts private
- *   implementation: SSE consumption, non-stream fallback for gateways that
- *   reject `stream_options`, tool-call argument recovery, error hints and
- *   supported-models extraction are byte-compatible with the spec-locked
- *   behavior.
+ * - openai-chat supports SSE and a buffered fallback. Both transports
+ *   validate tool arguments before offering a batch to the adapter.
  * - anthropic-messages path is a native SSE consumer (adapted from the removed
  *   SDK anthropic provider), replacing the former buffered `stream:false` CLI
  *   call: first token now streams, thinking deltas surface as thinking events.
@@ -20,6 +17,7 @@ import type { Context as PiContext, Model as PiModel, SimpleStreamOptions } from
 import { buildApiV1Url } from './api-v1-url.js';
 import { providerRejectsImageInput } from './image-capability.js';
 import { fetchWithConnectionContext } from './connection-error.js';
+import { isThinkingHistoryCorruption } from './errors.js';
 import { providerStopSignal } from './output-limit.js';
 import {
   ErrorCode,
@@ -480,57 +478,19 @@ interface OpenAIStreamChunk {
   error?: { message?: string; type?: string; code?: string };
 }
 
-/**
- * Best-effort recovery of a streaming tool-call arguments string that failed
- * JSON.parse. Streaming gateways (notably gemini-compatible ones) sometimes
- * resend already-sent chunks or append trailing garbage at chunk boundaries,
- * producing values like `{"command":"x"}{"command":"x"}` (duplicated) or
- * `{"command":"echo` (truncated). We try, in order: (1) the whole string,
- * (2) the first balanced JSON object in the string (drops trailing junk +
- * any duplicated second copy), (3) null — caller surfaces a soft error.
- */
-function recoverToolCallArguments(raw: string): Record<string, unknown> | null {
-  const s = raw.trim();
-  if (!s) return {};
-  // (1) whole string already tried by caller.
-  // (2) first balanced {…} object — scans respecting string escapes so braces
-  // inside string literals don't confuse the depth counter.
-  let depth = 0;
-  let inStr = false;
-  let escape = false;
-  let objStart = -1;
-  for (let i = 0; i < s.length; i++) {
-    const ch = s[i];
-    if (inStr) {
-      if (escape) {
-        escape = false;
-      } else if (ch === '\\') {
-        escape = true;
-      } else if (ch === '"') {
-        inStr = false;
-      }
-      continue;
-    }
-    if (ch === '"') {
-      inStr = true;
-      continue;
-    }
-    if (ch === '{') {
-      if (depth === 0) objStart = i;
-      depth++;
-    } else if (ch === '}') {
-      depth--;
-      if (depth === 0 && objStart >= 0) {
-        const candidate = s.slice(objStart, i + 1);
-        try {
-          return JSON.parse(candidate) as Record<string, unknown>;
-        } catch {
-          /* keep scanning */
-        }
-      }
-    }
+/** Never guess a tool input from a prefix. Defer rejection until the terminal
+ * frame so length cutoffs and usage survive even for a mixed batch. */
+function finishTool(id: string, name: string, raw: string): PiAiStreamEvent {
+  let input: unknown;
+  try {
+    input = JSON.parse(raw);
+  } catch {
+    /* incomplete JSON */
   }
-  return null;
+  return {
+    type: 'toolcall_end',
+    toolCall: { id, name, ...(isRecord(input) ? { arguments: input } : { partial: true }) },
+  };
 }
 
 function enhanceOpenAIFetchError(config: HttpTransportConfig, err: unknown): never {
@@ -550,7 +510,7 @@ function enhanceOpenAIHttpError(config: HttpTransportConfig, status: number, tex
   return error;
 }
 
-function mapOpenAiFinishReason(reason: string | null | undefined): string {
+function mapFinishReason(reason: string | null | undefined): string {
   const signal = providerStopSignal(reason);
   if (signal === 'tool_use') return 'toolCall';
   if (signal === 'length') return 'length';
@@ -634,6 +594,22 @@ async function* streamOpenAiChat(
     ) {
       // Fall back to the native declaration for gateways without JSON Schema.
       responseFormat = undefined;
+      response = await send(stream);
+      errorText = response.ok ? '' : await response.text();
+    }
+    // A legacy history can contain a discarded assistant without its reasoning.
+    // Retry only the rejected HTTP request, never the completed tool. Respect
+    // explicit thinking settings, host gateways and decision repair budgets.
+    if (
+      response.status === 400 &&
+      !options?.decisionRepair &&
+      baseBody.thinking === undefined &&
+      baseBody.reasoning_effort === undefined &&
+      isThinkingHistoryCorruption(errorText) &&
+      new URL(endpoint).origin === 'https://api.deepseek.com'
+    ) {
+      signal?.throwIfAborted();
+      baseBody.thinking = { type: 'disabled' };
       response = await send(stream);
       errorText = response.ok ? '' : await response.text();
     }
@@ -752,7 +728,7 @@ async function* streamOpenAiChat(
 
     if (choice.finish_reason) {
       sawFinishReason = true;
-      stopReason = mapOpenAiFinishReason(choice.finish_reason);
+      stopReason = mapFinishReason(choice.finish_reason);
     }
   }
 
@@ -762,30 +738,7 @@ async function* streamOpenAiChat(
     );
   }
 
-  for (const [, tc] of toolCalls) {
-    let input: Record<string, unknown> | null = null;
-    const raw = tc.arguments || '{}';
-    try {
-      input = JSON.parse(raw) as Record<string, unknown>;
-    } catch {
-      // Streaming gateways (notably gemini-compatible ones) sometimes resend
-      // already-sent argument chunks or append trailing garbage at chunk
-      // boundaries. A single malformed tool call must not abort the whole
-      // stream — recover gracefully so the model can proceed.
-      input = recoverToolCallArguments(raw);
-    }
-    if (input) {
-      yield { type: 'toolcall_end', toolCall: { id: tc.id, name: tc.name, arguments: input } };
-    } else {
-      // Could not recover — surface as a soft error so the model sees the
-      // bad call and can resend it, instead of crashing the turn.
-      yield { type: 'toolcall_end', toolCall: { id: tc.id, name: tc.name, arguments: {} } };
-      yield {
-        type: 'text_delta',
-        delta: `[malformed tool call arguments recovered as empty — ${tc.name} arguments were not valid JSON; resend this tool call with valid JSON]`,
-      };
-    }
-  }
+  for (const tc of toolCalls.values()) yield finishTool(tc.id, tc.name, tc.arguments);
 
   const doneUsage: { input: number; output: number } = {
     input: inputTokens,
@@ -826,36 +779,8 @@ async function* parseOpenAiBuffered(res: Response): AsyncGenerator<PiAiStreamEve
   if (choice?.message?.reasoning_content) {
     yield { type: 'thinking_delta', delta: choice.message.reasoning_content };
   }
-  if (choice?.message?.tool_calls) {
-    for (const tc of choice.message.tool_calls) {
-      let input: Record<string, unknown> | null = null;
-      const raw = tc.function.arguments || '{}';
-      try {
-        input = JSON.parse(raw) as Record<string, unknown>;
-      } catch {
-        // Same contract as the streaming path: one malformed call must not
-        // abort the turn. The raw text rides along so a partial object (the
-        // `url` of a truncated fetch, say) can still be used downstream.
-        input = recoverToolCallArguments(raw);
-      }
-      if (input) {
-        yield {
-          type: 'toolcall_end',
-          toolCall: { id: tc.id, name: tc.function.name, arguments: input },
-        };
-      } else {
-        yield {
-          type: 'toolcall_end',
-          toolCall: {
-            id: tc.id,
-            name: tc.function.name,
-            arguments: {},
-            partialArgs: raw,
-            partial: true,
-          },
-        };
-      }
-    }
+  for (const tc of choice?.message?.tool_calls ?? []) {
+    yield finishTool(tc.id, tc.function.name, tc.function.arguments);
   }
   const bufferedUsage: { input: number; output: number } = {
     input: data.usage?.prompt_tokens ?? 0,
@@ -868,7 +793,7 @@ async function* parseOpenAiBuffered(res: Response): AsyncGenerator<PiAiStreamEve
   const bufferedModel = acceptReportedModelId(data.model);
   yield {
     type: 'done',
-    stopReason: mapOpenAiFinishReason(choice?.finish_reason),
+    stopReason: mapFinishReason(choice?.finish_reason),
     usage: bufferedUsage,
     ...(bufferedModel ? { responseModel: bufferedModel } : {}),
   };
@@ -884,13 +809,6 @@ interface AnthropicSseEvent {
   message?: { usage?: Record<string, number>; model?: string };
   usage?: Record<string, number>;
   error?: { type?: string; message?: string };
-}
-
-function mapAnthropicStopReason(reason: string | undefined): string {
-  const signal = providerStopSignal(reason);
-  if (signal === 'tool_use') return 'toolCall';
-  if (signal === 'length') return 'length';
-  return 'stop';
 }
 
 /**
@@ -1031,36 +949,14 @@ async function* streamAnthropicMessages(
         const open = openTools.get(index);
         if (open) {
           openTools.delete(index);
-          let input: Record<string, unknown> | null = null;
-          try {
-            input = JSON.parse(open.json || '{}') as Record<string, unknown>;
-          } catch {
-            input = recoverToolCallArguments(open.json);
-          }
-          if (input) {
-            yield {
-              type: 'toolcall_end',
-              toolCall: { id: open.id, name: open.name, arguments: input },
-            };
-          } else {
-            yield {
-              type: 'toolcall_end',
-              toolCall: {
-                id: open.id,
-                name: open.name,
-                arguments: {},
-                partialArgs: open.json,
-                partial: true,
-              },
-            };
-          }
+          yield finishTool(open.id, open.name, open.json || '{}');
         }
         break;
       }
       case 'message_delta': {
         const delta = event.delta;
         if (delta && typeof delta.stop_reason === 'string') {
-          stopReason = mapAnthropicStopReason(delta.stop_reason);
+          stopReason = mapFinishReason(delta.stop_reason);
         }
         if (event.usage) {
           outputTokens = event.usage.output_tokens ?? outputTokens;
@@ -1068,6 +964,7 @@ async function* streamAnthropicMessages(
         break;
       }
       case 'message_stop': {
+        for (const { id, name } of openTools.values()) yield finishTool(id, name, '');
         const usage: { input: number; output: number } = {
           input: inputTokens,
           output: outputTokens,
@@ -1081,7 +978,7 @@ async function* streamAnthropicMessages(
           usage,
           ...(responseModel ? { responseModel } : {}),
         };
-        break;
+        return;
       }
       case 'error': {
         throw new MossError({
@@ -1094,6 +991,10 @@ async function* streamAnthropicMessages(
         break;
     }
   }
+  throw new MossError({
+    code: ErrorCode.PROVIDER_UPSTREAM_ERROR,
+    message: 'Anthropic stream ended before message_stop',
+  });
 }
 
 // ─── public factory ──────────────────────────────────────────────────────────

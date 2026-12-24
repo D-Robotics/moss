@@ -41,6 +41,10 @@ export const KNOWN_MODEL_OUTPUT_LIMITS: readonly ModelOutputLimit[] = [
   { prefix: 'o4', defaultTokens: 32_768, maxTokens: 100_000 },
   { prefix: 'o3', defaultTokens: 32_768, maxTokens: 100_000 },
   { prefix: 'o1', defaultTokens: 32_768, maxTokens: 100_000 },
+  // V4 shares its output allowance between thinking and tool JSON.
+  // Start with the gateway default and grow on demand, respecting pins.
+  { prefix: 'deepseek-v4', defaultTokens: 16_384, maxTokens: 65_536 },
+  { prefix: 'deepseek-flash', defaultTokens: 16_384, maxTokens: 65_536 },
   { prefix: 'deepseek-reasoner', defaultTokens: 16_384, maxTokens: 65_536 },
   { prefix: 'deepseek-r1', defaultTokens: 16_384, maxTokens: 65_536 },
   { prefix: 'deepseek', defaultTokens: 8_192, maxTokens: 8_192 },

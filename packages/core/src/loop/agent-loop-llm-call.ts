@@ -51,6 +51,7 @@ export interface ExecuteLlmTurnParams {
 }
 
 export interface ExecuteLlmTurnResult {
+  invalidToolCall?: boolean;
   control: LoopControlSignal;
   assistantContent: ContentBlock[];
   messageThinkingChunks: string[];
@@ -117,17 +118,9 @@ export async function executeLlmTurn(params: ExecuteLlmTurnParams): Promise<Exec
     });
   const requestModel = routedModel === modelDef.id ? undefined : routedModel;
 
-  // A configured budget can pin the level of every call: `high` and `max`
-  // force it. `off` and `adaptive` leave the level alone. `adaptive` used to
-  // raise it to `high` after a failed verification or a turn error, which also
-  // turned a chosen `off` into `high` and lowered `max` to `high`.
-  const budget = params.reasoningBudget ?? 'adaptive';
-  let effectiveReasoning = reasoning;
-  if (budget === 'max') {
-    effectiveReasoning = 'max';
-  } else if (budget === 'high') {
-    effectiveReasoning = 'high';
-  }
+  // The budget may pin a higher level. Off keeps the caller's model setting.
+  const budget = params.reasoningBudget;
+  let effectiveReasoning = budget === 'max' || budget === 'high' ? budget : reasoning;
   // O13: after a thinking-only turn, the next request runs with less (or no)
   // reasoning. One-shot: cleared as soon as it is consumed.
   if (
@@ -197,6 +190,7 @@ export async function executeLlmTurn(params: ExecuteLlmTurnParams): Promise<Exec
       toolCalls: llmTurn.toolCalls,
       turnTextParts: llmTurn.turnTextParts,
       streamStopReason: llmTurn.streamStopReason,
+      invalidToolCall: llmTurn.invalidToolCall,
       ...(servedModel ? { responseModel: servedModel } : {}),
     };
   } catch (llmError) {

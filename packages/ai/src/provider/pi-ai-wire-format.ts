@@ -158,27 +158,21 @@ export function tryParsePartialArgsString(s: string): Record<string, unknown> | 
     const j = JSON.parse(t) as unknown;
     if (j && typeof j === 'object' && !Array.isArray(j)) return j as Record<string, unknown>;
   } catch {}
-  const m = t.match(/"url"\s*:\s*"([^"]*)/);
-  if (m?.[1]) {
-    return { url: m[1] };
-  }
   return null;
 }
 
 export function normalizeToolCallArgumentsFromAssistantBlock(
   block: PiErrAssistantBlock,
   repairToolCallUrl: (url: string) => string = defaultRepairToolCallUrl
-): Record<string, unknown> {
-  let args: Record<string, unknown> = {};
-  if (block.arguments && typeof block.arguments === 'object' && !Array.isArray(block.arguments)) {
-    args = { ...block.arguments };
-  }
-  if (typeof block.partialArgs === 'string' && block.partialArgs.trim()) {
-    const parsed = tryParsePartialArgsString(block.partialArgs);
-    if (parsed && Object.keys(parsed).length > 0) {
-      args = { ...args, ...parsed };
-    }
-  }
+): Record<string, unknown> | null {
+  if (block.partial) return null;
+  const raw = block.arguments;
+  if (raw !== undefined && (!raw || typeof raw !== 'object' || Array.isArray(raw))) return null;
+  const parsed = block.partialArgs?.trim()
+    ? tryParsePartialArgsString(block.partialArgs)
+    : undefined;
+  if (parsed === null || (!raw && !parsed)) return null;
+  let args = { ...raw, ...parsed };
   if (typeof args.url === 'string') {
     args = { ...args, url: repairToolCallUrl(args.url) };
   }

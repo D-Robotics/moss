@@ -30,7 +30,6 @@ export interface AgentLoopMutableState {
   reasoningOverrideNextTurn?: 'low' | 'off';
   emptyResponseRetryAttempts: number;
   completionGateAttempts: number;
-  postLimitToolFollowUpsUsed: number;
   proactiveCompactionAttempted: boolean;
   promptPruneCompactionAttempted: boolean;
   promptPruneCompactionSucceeded: boolean;
@@ -79,7 +78,6 @@ export function createInitialLoopState(ports: LoopPorts): AgentLoopMutableState 
     postToolThinkingOnlyRetryAttempts: 0,
     emptyResponseRetryAttempts: 0,
     completionGateAttempts: 0,
-    postLimitToolFollowUpsUsed: 0,
     proactiveCompactionAttempted: false,
     promptPruneCompactionAttempted: false,
     promptPruneCompactionSucceeded: false,

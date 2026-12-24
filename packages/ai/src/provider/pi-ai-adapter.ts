@@ -206,6 +206,7 @@ function isToolChoiceUnsupportedRejection(err: unknown, requireTypedStatus = fal
 }
 
 interface PiAttemptState {
+  invalidToolCall?: boolean;
   content: LLMContentBlock[];
   thinkingChunks: string[];
   stopReason: LLMResponse['stopReason'];
@@ -317,6 +318,7 @@ export class PiAiLLMProvider implements LLMProvider {
     return {
       stopReason: state.stopReason,
       content: state.content,
+      ...(state.invalidToolCall ? { incomplete: { reason: 'invalid_tool_arguments' } } : {}),
       usage: state.usage,
       ...(state.responseModel ? { model: state.responseModel } : {}),
       ...(state.thinkingChunks.length > 0 ? { thinking: state.thinkingChunks } : {}),
@@ -338,7 +340,9 @@ export class PiAiLLMProvider implements LLMProvider {
     if (streamError && (attempt.timedOut || options.abortSignal?.aborted)) throw streamError;
 
     const { content, thinkingChunks } = state;
-    let incomplete: LLMResponse['incomplete'] | undefined;
+    let incomplete: LLMResponse['incomplete'] = state.invalidToolCall
+      ? { reason: 'invalid_tool_arguments' }
+      : undefined;
 
     if (thinkingChunks.length > 0) {
       const thinkingText = thinkingChunks.join('');
@@ -463,6 +467,7 @@ export class PiAiLLMProvider implements LLMProvider {
     const watchdog = startFirstEventWatchdog(options.abortSignal, this.model);
     const piOptions = this.buildPiOptions(options, watchdog.signal, omitToolChoice);
     let dispatched = false;
+    let sawTerminal = false;
     const dispatch = () => {
       watchdog.signal?.throwIfAborted();
       options.decisionRepair?.dispatch(omitToolChoice);
@@ -503,14 +508,30 @@ export class PiAiLLMProvider implements LLMProvider {
           this.repairToolCallUrl,
           state.thinkingChunks
         );
-        if (parsed.stopReason) state.stopReason = parsed.stopReason;
+        if (parsed.stopReason) {
+          state.stopReason = parsed.stopReason;
+          sawTerminal = true;
+        }
+        if (parsed.invalidToolCall) state.invalidToolCall = true;
         if (parsed.usage) {
           state.usage = parsed.usage;
           state.reportedUsage = true;
         }
         if (parsed.model) state.responseModel = parsed.model;
       }
+      const hasCalls = state.content.some((block) => block.type === 'tool_use');
+      if (hasCalls && !sawTerminal)
+        throw new MossError({
+          code: ErrorCode.PROVIDER_UPSTREAM_ERROR,
+          message: 'Tool stream ended without a terminal event',
+        });
+      if (hasCalls && state.stopReason === 'max_tokens') state.invalidToolCall = true;
+      if (state.invalidToolCall) {
+        state.content = [];
+      }
     } catch (err) {
+      // An interrupted batch is never a usable partial result.
+      state.content = state.content.filter((block) => block.type !== 'tool_use');
       const translated = watchdog.translateError(err);
       return {
         state,

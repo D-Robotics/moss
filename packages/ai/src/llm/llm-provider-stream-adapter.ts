@@ -441,13 +441,15 @@ export function createStreamFunctionFromLlmProvider(
         const response = envelopeTool
           ? unwrapToolEnvelope(providerResponse, envelopeTool.name)
           : providerResponse;
-        if (response.incomplete) {
+        const invalidToolCall = response.incomplete?.reason === 'invalid_tool_arguments';
+        if (response.incomplete && !invalidToolCall) {
           throw new Error(`LLM stream incomplete: ${response.incomplete.reason}`);
         }
         await options.onResponse?.(response);
         flushForwardState(stream, forwardState);
         const normalizedResponse = normalizeInlineThinkingInResponse(response);
         const assistant = createAssistantMessage(model, normalizedResponse);
+        if (invalidToolCall) assistant.invalidToolCall = true;
         emitFinalResponseEvents(stream, normalizedResponse, forwardState);
         stream.push({
           type: 'done',

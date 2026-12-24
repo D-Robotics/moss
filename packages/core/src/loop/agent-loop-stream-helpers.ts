@@ -144,6 +144,7 @@ export interface AgentLoopLlmTurnParams {
 }
 
 export interface AgentLoopLlmTurnResult {
+  invalidToolCall?: boolean;
   assistantContent: ContentBlock[];
   messageThinkingChunks: string[];
   toolCalls: { id: string; name: string; input: Record<string, unknown> }[];
@@ -198,6 +199,7 @@ export async function runAgentLoopLlmTurn(
   const toolCalls: { id: string; name: string; input: Record<string, unknown> }[] = [];
   const turnTextParts: string[] = [];
   let currentThinkingParts: string[] | null = null;
+  let invalidToolCall = false;
   let streamStopReason: StopReason | undefined;
   let responseModel: string | undefined;
 
@@ -467,6 +469,7 @@ export async function runAgentLoopLlmTurn(
 
           clearFirstChunkTimer();
           const piAssistant = await abortable(eventStream.result(), streamSignal);
+          invalidToolCall = piAssistant.invalidToolCall === true;
           streamStopReason = piAssistant.stopReason;
           responseModel = piAssistant.responseModel;
           usage = {
@@ -571,6 +574,7 @@ export async function runAgentLoopLlmTurn(
     toolCalls,
     turnTextParts,
     streamStopReason,
+    invalidToolCall,
     ...(responseModel ? { responseModel } : {}),
     firstTokenMs,
     ttftMs,

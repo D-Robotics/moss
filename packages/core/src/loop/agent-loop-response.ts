@@ -66,6 +66,7 @@ export interface ProcessLlmResponseParams extends Omit<
   messageThinkingChunks: string[];
   turnTextParts: string[];
   streamStopReason: StopReason | undefined;
+  invalidToolCall?: boolean;
   /** Gateway-reported model for this turn, recorded on the assistant message. */
   responseModel?: string;
   /** O13: provider id of the active model, for per-provider thinking-only recovery. */
@@ -229,7 +230,8 @@ export async function processLlmResponse(
   }
 
   const plainReply = intentResponse?.plainReply;
-  const truncatedToolCall = outputLimited && toolCalls.length > 0;
+  const truncatedToolCall =
+    outputLimited && (toolCalls.length > 0 || params.invalidToolCall === true);
   if (plainReply || truncatedToolCall) {
     toolCalls.length = 0;
     for (let index = assistantContent.length - 1; index >= 0; index--) {
@@ -271,7 +273,9 @@ export async function processLlmResponse(
     ...(outputLimited ? { outputLimit: 'truncated' as const } : {}),
   };
 
-  if (!hasThinkingOnly && (!recoveringClaim || assistantContent.length)) {
+  // A discarded batch has no matching receipts. Replaying even an empty
+  // assistant here breaks thinking-mode history on the next tool follow-up.
+  if (!truncatedToolCall && !hasThinkingOnly && (!recoveringClaim || assistantContent.length)) {
     assistantBuffer.push(assistantMsg);
   }
 
@@ -514,7 +518,7 @@ export async function processLlmResponse(
           params.modelId
         );
       }
-      if (postLlmAction.mode !== 'thinking') {
+      if (postLlmAction.mode === 'text') {
         state.carriedAssistantText = stitchedAssistantText;
       }
       // Flush the truncated assistant (stop length → max_tokens) before the

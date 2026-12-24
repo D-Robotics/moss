@@ -98,7 +98,11 @@ assert.equal(
 assert.equal(long.executed, 300);
 assert.equal(long.result.response, 'Delivered.');
 const ordinary = await run(300, 2);
-assert.ok(ordinary.calls < 301, 'explicit finite callers retain their limit');
+assert.equal(
+  ordinary.calls,
+  resolveToolFollowupBypassCap(2),
+  'the follow-up ceiling includes the original turns'
+);
 const guarded = await run(8, 'unlimited', true);
 assert.ok(guarded.executed < 8, 'unlimited turns must retain repeated-tool no-progress protection');
 const budgeted = await run(300, 'unlimited', false, { maxTurns: 2 });

@@ -1,7 +1,7 @@
 import type { EventStream } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { shortHash } from '@rdk-moss/foundation/utils/short-hash.js';
-import { errorMessage, ErrorCode } from '@rdk-moss/foundation/errors.js';
+import { errorMessage, ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 import { toMossErrorOutcome } from './agent-error-outcome.js';
 
 const log = getRootLogger().child('agent:loop');
@@ -76,28 +76,14 @@ export type {
 
 const DEFAULT_TOOL_TIMEOUT_MS = 5 * 60 * 1000;
 const DEFAULT_TOOL_HEARTBEAT_INTERVAL_MS = 30_000;
-const HARD_CAP_MESSAGE_COUNT = 200;
-
-const MAX_CONSECUTIVE_TURN_ERRORS = 2;
-
-const MAX_OUTPUT_CONTINUATIONS = 3;
-
 export function resolveEffectiveCaps(hardCaps?: AgentLoopHardCaps) {
+  const positive = (value: number | undefined, fallback: number) =>
+    value !== undefined && value > 0 ? value : fallback;
   return {
-    maxMessageCount:
-      hardCaps?.maxMessageCount && hardCaps.maxMessageCount > 0
-        ? hardCaps.maxMessageCount
-        : HARD_CAP_MESSAGE_COUNT,
-    maxTotalTokens:
-      hardCaps?.maxTotalTokens && hardCaps.maxTotalTokens > 0 ? hardCaps.maxTotalTokens : 0,
-    maxConsecutiveTurnErrors:
-      hardCaps?.maxConsecutiveTurnErrors && hardCaps.maxConsecutiveTurnErrors > 0
-        ? hardCaps.maxConsecutiveTurnErrors
-        : MAX_CONSECUTIVE_TURN_ERRORS,
-    maxOutputContinuations:
-      hardCaps?.maxOutputContinuations && hardCaps.maxOutputContinuations > 0
-        ? hardCaps.maxOutputContinuations
-        : MAX_OUTPUT_CONTINUATIONS,
+    maxMessageCount: positive(hardCaps?.maxMessageCount, 200),
+    maxTotalTokens: positive(hardCaps?.maxTotalTokens, 0),
+    maxConsecutiveTurnErrors: positive(hardCaps?.maxConsecutiveTurnErrors, 2),
+    maxOutputContinuations: positive(hardCaps?.maxOutputContinuations, 3),
   };
 }
 
@@ -129,21 +115,18 @@ export function buildCorrectionMessage(systemText: string): Message {
   };
 }
 
+class InvalidToolArguments extends MossError {
+  constructor() {
+    super({
+      code: ErrorCode.PROVIDER_UPSTREAM_ERROR,
+      message: 'Invalid tool arguments. The batch was not executed.',
+    });
+  }
+}
+
 export function correctionTextForTurnError(err: unknown): string {
-  const message = errorMessage(err);
-  if (
-    !isNudgeDisabled('truncated-tool-json') &&
-    /malformed tool call arguments|Unterminated string in JSON|Unexpected end of (?:JSON|input)/i.test(
-      message
-    )
-  ) {
-    return [
-      '[System] Your last tool call was cut off mid-argument — its JSON was truncated,',
-      'usually because the content (e.g. a whole file in one write_file) was too large for a',
-      'single response. Do NOT repeat the same large call. Instead do it in smaller pieces:',
-      'write a large file with an initial write_file holding only the first portion, then',
-      'append the remainder with several smaller apply_patch calls.',
-    ].join(' ');
+  if (err instanceof InvalidToolArguments && !isNudgeDisabled('truncated-tool-json')) {
+    return '[System] Tool arguments were not a complete JSON object. No calls in the batch were executed.';
   }
   return '[System] An internal error occurred processing the last response. Please re-state your last action concisely.';
 }
@@ -397,9 +380,7 @@ export function runTurnEngine(
             if (maxTurns !== null && state.turns >= maxTurns) {
               const needsToolFollow =
                 !repair && !state.claimRecovery && lastMessageNeedsToolFollowUpLlm(currentMessages);
-              if (needsToolFollow && state.postLimitToolFollowUpsUsed < toolFollowupBypassCap) {
-                state.postLimitToolFollowUpsUsed += 1;
-              } else {
+              if (!needsToolFollow || state.turns >= toolFollowupBypassCap) {
                 publishTurnStop(
                   needsToolFollow ? 'tool_followup_cap_reached' : 'max_turns_reached'
                 );
@@ -623,6 +604,9 @@ export function runTurnEngine(
 
             // A completed generation no longer consumes the next generation’s recovery attempt.
             projectionOverflowRetries = 0;
+            if (llmResult.invalidToolCall && llmResult.streamStopReason !== 'length') {
+              throw new InvalidToolArguments();
+            }
             turnToolCalls = llmResult.toolCalls;
 
             const responseResult = await processLlmResponse({
@@ -649,6 +633,7 @@ export function runTurnEngine(
               assistantContent: llmResult.assistantContent,
               messageThinkingChunks: llmResult.messageThinkingChunks,
               toolCalls: llmResult.toolCalls,
+              invalidToolCall: llmResult.invalidToolCall,
               turnTextParts: llmResult.turnTextParts,
               streamStopReason: llmResult.streamStopReason,
               ...(llmResult.responseModel ? { responseModel: llmResult.responseModel } : {}),
@@ -774,10 +759,13 @@ export function runTurnEngine(
               throw turnErr;
             }
 
-            const classification = classifyLlmError(turnErr);
+            const classification =
+              turnErr instanceof InvalidToolArguments
+                ? { retryable: true, category: 'invalid_tool_arguments' }
+                : classifyLlmError(turnErr);
             state.consecutiveTurnErrors++;
             if (
-              classification.retryable === false ||
+              !classification.retryable ||
               state.consecutiveTurnErrors > effectiveCaps.maxConsecutiveTurnErrors
             ) {
               log.debug('fatal or exhausted per-turn error, propagating', {

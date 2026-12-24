@@ -1,3 +1,5 @@
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
+
 /**
  * Output-limit stop reasons across the providers Moss talks to.
  *
@@ -39,6 +41,17 @@ export function providerStopSignal(reason: string | null | undefined): ProviderS
     .trim()
     .toLowerCase()
     .replace(/[\s-]+/g, '_');
+  if (
+    normalized === 'insufficient_system_resource' ||
+    normalized === 'aborted' ||
+    normalized === 'error' ||
+    normalized === 'content_filter'
+  ) {
+    throw new MossError({
+      code: ErrorCode.PROVIDER_UPSTREAM_ERROR,
+      message: `Provider interrupted generation (${normalized})`,
+    });
+  }
   if (
     normalized === 'tool_calls' ||
     normalized === 'tool_use' ||
