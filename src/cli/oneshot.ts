@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import type { MossAgent, MossAgentEvent } from '@rdk-moss/core';
+import type { ChatOptions, MossAgent, MossAgentEvent } from '@rdk-moss/core';
 import type { ToolFilter } from '@rdk-moss/core';
 import { createCliRunRenderer } from './output.js';
 import { loadImageMentions } from './image-mentions.js';
@@ -36,9 +36,8 @@ import { configuredBaseUrl, pricingOverridesFromConfig } from './model-pricing.j
 import { sessionReasoningOption } from './thinking-level.js';
 import type { ThinkingLevel } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import { buildGitStatusSnapshot } from '@rdk-moss/context/git-status-snapshot.js';
-import { acceptanceShell } from '@rdk-moss/core/task/acceptance-command.js';
+import { runAcceptanceCommandInWorkspace } from '@rdk-moss/core/task/acceptance-command.js';
 import { runStopHooks, type StopHookResult } from './hooks.js';
-import { ProcessError, runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import {
   createRunCompletionTracker,
   noteGoalVerifyResult,
@@ -93,8 +92,6 @@ export interface RunOneShotOptions {
    * attempts, workflow steps), so this attempt must not add a second chat row.
    */
   suppressRunLedger?: boolean;
-  /** Internal: continuation depth of the headless goal-verify loop. */
-  goalVerifyDepth?: number;
   /**
    * Interactive hosts (REPL) set this so ordinary chat cannot open a task
    * contract. Headless `moss -p` leaves it unset — bench prompts must still
@@ -468,7 +465,7 @@ export async function runOneShot(
   let runError: unknown = undefined;
   /** O165: the UserPromptSubmit hook rejected the prompt (blocked outcome). */
   let inputBlockedReason: string | undefined;
-  const completionTracker = createRunCompletionTracker();
+  const completionTracker = jsonProgress?.completionTracker() ?? createRunCompletionTracker();
   // O121: JSON / stream-json derive failure straight from the same
   // resolveRunOutcome the text last line uses, so every non-completed outcome
   // (blocked, loop-guard stuck, unverified, …) is is_error + exit 9 there too.
@@ -605,12 +602,7 @@ export async function runOneShot(
             toolFilter,
             ...(pureChat ? { omitExtraPromptLayers: true as const } : {}),
           };
-    for await (const event of agent.streamChat(sessionKey, message, {
-      ...streamOptions,
-      ...(options.userIntentText && !options.goalVerifyDepth
-        ? { userIntentText: options.userIntentText }
-        : {}),
-    })) {
+    const handleEvent = (event: MossAgentEvent) => {
       options.onAgentEvent?.(event);
       // The provider already reports time-to-first-token per call; the JSON
       // result exposes the first observation instead of discarding the only
@@ -627,16 +619,74 @@ export async function runOneShot(
       ) {
         state.promptReadyMs = event.promptReadyMs;
       }
-      noteRunCompletionEvent(completionTracker, event);
+      if (jsonProgress) jsonProgress.onEvent(event);
+      else noteRunCompletionEvent(completionTracker, event);
       const structuredEvents = formatHeadlessStreamEvent(state, event);
       if (outputFormat === 'text') {
         renderer?.handle(event);
         rememberStructuredResult(structuredEvents);
       } else {
-        jsonProgress?.onEvent(event);
         writeStructured(structuredEvents);
       }
+    };
+    // A benchmark check has no task binding. Keep both attempts in this run
+    // and delay the single terminal event until its command has settled.
+    const verifyCmd =
+      process.env.MOSS_GOAL_VERIFY_LOOP === '1' ? process.env.MOSS_GOAL_VERIFY_CMD : undefined;
+    const streamAttempt = async (prompt: string, settings: ChatOptions) => {
+      let done: Extract<MossAgentEvent, { type: 'done' }> | undefined;
+      for await (const event of agent.streamChat(sessionKey, prompt, settings)) {
+        if (verifyCmd && event.type === 'done') done = event;
+        else handleEvent(event);
+      }
+      return done;
+    };
+    let done = await streamAttempt(message, {
+      ...streamOptions,
+      ...(options.userIntentText ? { userIntentText: options.userIntentText } : {}),
+    });
+    if (verifyCmd) {
+      for (let attempt = 0; done && !state.lastError && attempt < 2; attempt++) {
+        if (
+          done.result.stopReason &&
+          !['end_turn', 'stop_sequence'].includes(done.result.stopReason)
+        )
+          break;
+        options.abortSignal?.throwIfAborted();
+        await waitForBackgroundProcessesIdle(1_500);
+        const check = await runAcceptanceCommandInWorkspace(
+          { command: verifyCmd },
+          options.abortSignal,
+          workspaceDir
+        );
+        options.abortSignal?.throwIfAborted();
+        noteGoalVerifyResult(completionTracker, {
+          command: verifyCmd,
+          passed: check.passed,
+          exitCode: check.exitCode,
+          failureKind: check.failureKind,
+          ...(!check.passed && check.tail ? { error: check.tail.slice(0, 400) } : {}),
+        });
+        if (check.failureKind !== 'exit_nonzero' || attempt > 0) break;
+        process.stderr.write(
+          `[goal-verify] command failed (exit ${check.exitCode}); running one continuation turn\n`
+        );
+        state.finalText = '';
+        done = await streamAttempt(
+          [
+            `[verification failed] The verification command exited ${check.exitCode}.`,
+            'Fix the underlying cause — do not work around or edit the verification command.',
+            '',
+            'Last output (tail):',
+            check.tail,
+            '',
+            'Complete the original task so the verification passes.',
+          ].join('\n'),
+          { ...streamOptions, attachments: undefined, userInput: false }
+        );
+      }
     }
+    if (done) handleEvent(done);
   } catch (err) {
     runError = err;
     // O165: a prompt rejected by an input guardrail (UserPromptSubmit hook)
@@ -659,7 +709,10 @@ export async function runOneShot(
     }
   }
 
-  if (finalResult ? isHeadlessResultError(finalResult) : Boolean(state.lastError)) {
+  if (
+    !state.outcomeConcluded &&
+    (finalResult ? isHeadlessResultError(finalResult) : Boolean(state.lastError))
+  ) {
     process.exitCode = runError
       ? exitCodeForError(runError)
       : state.lastErrorDetails
@@ -742,104 +795,6 @@ export async function runOneShot(
     }
   }
 
-  // Headless goal-verify loop (MOSS_GOAL_VERIFY_LOOP=1): the headless
-  // counterpart of `/goal --accept`. After every run (including the one
-  // continuation turn), execute MOSS_GOAL_VERIFY_CMD and record the result on
-  // the tracker. A non-zero exit on the first pass triggers ONE continuation;
-  // the continuation always re-verifies. Spawn/timeout failures are
-  // verify_failed — never swallowed (O98).
-  const verifyDepth = options.goalVerifyDepth ?? 0;
-  const verifyCmd = process.env.MOSS_GOAL_VERIFY_CMD;
-  if (process.env.MOSS_GOAL_VERIFY_LOOP === '1' && verifyCmd) {
-    const mirrorGoalVerdict = async (passed: boolean, exitCode: number, tail: string) => {
-      try {
-        const { findLatestLiveTaskSnapshot, emitAcceptanceLifecycle } =
-          await import('@rdk-moss/core');
-        const live = await findLatestLiveTaskSnapshot(workspaceDir);
-        if (!live) return;
-        await emitAcceptanceLifecycle(
-          workspaceDir,
-          live.taskId,
-          passed,
-          passed
-            ? 'goal verify command exited 0'
-            : `goal verify command failed (exit ${exitCode}): ${tail.slice(0, 300)}`,
-          'command'
-        );
-      } catch {
-        /* observability only — never break the run */
-      }
-    };
-    try {
-      const shell = acceptanceShell(verifyCmd);
-      // runProcess resolves only on exit 0; non-zero / timeout / spawn reject.
-      // A plain non-zero exit must stay a rejection so the catch below routes
-      // it to the one-continuation branch (normalizing it to a resolved value
-      // here would record the run as passed and exit 0).
-      await runProcess(shell.cmd, {
-        args: shell.args,
-        cwd: workspaceDir,
-        timeout: 5 * 60_000,
-        ...(shell.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
-      });
-      noteGoalVerifyResult(completionTracker, {
-        command: verifyCmd,
-        passed: true,
-        exitCode: 0,
-      });
-      await mirrorGoalVerdict(true, 0, '');
-    } catch (err) {
-      const pe = err instanceof ProcessError ? err : undefined;
-      const timedOut = pe?.timedOut === true;
-      const exitCode = pe && typeof pe.exitCode === 'number' ? pe.exitCode : 1;
-      const tail = pe ? `${pe.stdout}\n${pe.stderr}`.trim().slice(-2000) : '';
-      const detail = pe?.message || (err instanceof Error ? err.message : String(err));
-      // Infrastructure failure (timeout / could not start): record and stop — no continue.
-      const infraFailure = timedOut || !pe;
-      if (infraFailure) {
-        noteGoalVerifyResult(completionTracker, {
-          command: verifyCmd,
-          passed: false,
-          exitCode,
-          error: detail,
-          timedOut,
-          spawnFailed: !timedOut,
-        });
-        process.stderr.write(`[goal-verify] ${detail}\n`);
-      } else {
-        // Ordinary non-zero exit: record, continue once, re-verify after.
-        noteGoalVerifyResult(completionTracker, {
-          command: verifyCmd,
-          passed: false,
-          exitCode,
-          ...(tail ? { error: tail.slice(0, 400) } : { error: detail }),
-        });
-        await mirrorGoalVerdict(false, exitCode, tail || detail);
-        if (verifyDepth < 1) {
-          process.stderr.write(
-            `[goal-verify] command failed (exit ${exitCode}); running one continuation turn\n`
-          );
-          return runOneShot(
-            agent,
-            [
-              `[verification failed] The verification command exited ${exitCode}.`,
-              'Fix the underlying cause — do not work around or edit the verification command.',
-              '',
-              'Last output (tail):',
-              tail || detail || '(no output)',
-              '',
-              'Complete the original task so the verification passes.',
-            ].join('\n'),
-            { ...options, goalVerifyDepth: verifyDepth + 1 }
-          );
-        }
-        process.stderr.write(
-          `[goal-verify] command still failing after continuation (exit ${exitCode})\n`
-        );
-      }
-    }
-  }
-
   // Stop lifecycle hook: fires after every completed run. A blocking non-zero
   // exit vetoes the stop — the REPL turns that into one forced continuation
   // turn; headless also exits non-zero (O98).
@@ -883,7 +838,7 @@ export async function runOneShot(
     tracker: completionTracker,
     finalText: typeof finalResult?.result === 'string' ? finalResult.result : state.finalText,
     request: message,
-    ...(finalResult && isHeadlessResultError(finalResult)
+    ...(!state.outcomeConcluded && finalResult && isHeadlessResultError(finalResult)
       ? { runError: finalResult.error ?? String(finalResult.subtype) }
       : {}),
     ...(typeof process.exitCode === 'number' ? { errorExitCode: process.exitCode } : {}),
@@ -920,8 +875,7 @@ export async function runOneShot(
   }
 
   // B129 follow-up: headless `moss -p` runs join the unified ledger. Interactive
-  // host turns do not: a conversation is not an auditable run. A goal-verify
-  // continuation re-enters this function, so only the outermost run records.
+  // host turns do not: a conversation is not an auditable run.
   // MOSS_NO_RUN_LEDGER is internal: workflow steps are recorded by the workflow
   // row itself, so a per-step chat row would duplicate the same run.
   // MOSS_USAGE_FILE (internal, B164): a suppressing parent (workflow) still needs
@@ -930,7 +884,6 @@ export async function runOneShot(
   const writeLedger =
     options.headless === true &&
     options.suppressRunLedger !== true &&
-    !options.goalVerifyDepth &&
     process.env.MOSS_NO_RUN_LEDGER !== '1';
   if (options.headless === true && (writeLedger || usageFile)) {
     try {

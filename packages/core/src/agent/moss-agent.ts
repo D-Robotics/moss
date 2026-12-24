@@ -1942,6 +1942,7 @@ ${result.stderr ?? ''}`.trim();
       ...(options?.toolInputOverrides ? { toolInputOverrides: options.toolInputOverrides } : {}),
       ...(options?.taskFlow === false ? { taskContracts: 'deny' as const } : {}),
       ...(options?.taskFlow === true ? { taskContracts: 'allow' as const } : {}),
+      ...(nativeTaskId ? { taskId: nativeTaskId } : {}),
       ...(options?.goalExecWait === true ? { goalExecWait: true as const } : {}),
       ...(this.config.execWriteRoots ? { execWriteRoots: this.config.execWriteRoots } : {}),
       ...(this.config.fileWriteRoots ? { fileWriteRoots: this.config.fileWriteRoots } : {}),

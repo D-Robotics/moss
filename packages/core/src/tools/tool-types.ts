@@ -91,6 +91,8 @@ export interface ToolContext {
   reportWorkspaceRecoveryPath?: (workspacePath: string) => void;
   bootstrapDir?: string;
   runId?: string;
+  /** Native task explicitly bound by the host for this turn. */
+  taskId?: string;
   /** Host-owned acceptance command execution for task_acceptance. */
   acceptanceExecutor?: AcceptanceExecutor;
   acceptanceLocation?: AcceptanceLocation;

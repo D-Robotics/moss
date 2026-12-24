@@ -126,28 +126,28 @@ function goalVerifyFailReason(
   if (!gv || gv.passed) return undefined;
   const cmd = gv.command.replace(/\s+/g, ' ').trim().slice(0, 120);
   const detail = (gv.error ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
-  if (gv.timedOut) {
+  if (gv.failureKind === 'timeout') {
     const en = detail
       ? `verification command timed out: ${cmd} (${detail})`
       : `verification command timed out: ${cmd}`;
     const zh = detail ? `验证命令超时：${cmd}（${detail}）` : `验证命令超时：${cmd}`;
     return { en, zh, stuckEn: `VERIFY_CMD timeout: ${cmd}`, stuckZh: `VERIFY_CMD 超时：${cmd}` };
   }
-  if (gv.spawnFailed) {
+  if (gv.failureKind === 'command_unavailable') {
     const en = detail
-      ? `verification command failed to start: ${cmd} (${detail})`
-      : `verification command failed to start: ${cmd}`;
-    const zh = detail ? `验证命令未能启动：${cmd}（${detail}）` : `验证命令未能启动：${cmd}`;
+      ? `verification command unavailable: ${cmd} (${detail})`
+      : `verification command unavailable: ${cmd}`;
+    const zh = detail ? `验证命令不可用：${cmd}（${detail}）` : `验证命令不可用：${cmd}`;
     return {
       en,
       zh,
-      stuckEn: `VERIFY_CMD spawn failed: ${cmd}`,
-      stuckZh: `VERIFY_CMD 启动失败：${cmd}`,
+      stuckEn: `VERIFY_CMD unavailable: ${cmd}`,
+      stuckZh: `VERIFY_CMD 不可用：${cmd}`,
     };
   }
   const tail = detail ? ` — ${detail}` : '';
-  const en = `model claimed checks passed, but verification failed: ${cmd} (exit ${gv.exitCode ?? 'non-zero'})${tail}`;
-  const zh = `模型声称通过，但验证失败：${cmd}（退出码 ${gv.exitCode ?? '非 0'}）${tail}`;
+  const en = `verification failed: ${cmd} (exit ${gv.exitCode ?? 'non-zero'})${tail}`;
+  const zh = `验证失败：${cmd}（退出码 ${gv.exitCode ?? '非 0'}）${tail}`;
   return {
     en,
     zh,

@@ -32,6 +32,7 @@ import { ExitCode } from './exit-codes.js';
 import path from 'node:path';
 import { canonicalPath } from '@rdk-moss/foundation/safety/shell-write-detect.js';
 import { rawMutationPaths } from '@rdk-moss/core/tools/tool-loop-guard.js';
+import type { AcceptanceFailureKind } from '@rdk-moss/core/task/acceptance-command.js';
 import { stripNegatedActionClauses } from '@rdk-moss/foundation/utils/request-intent.js';
 
 export type VerificationCheck = 'format' | 'lint' | 'typecheck' | 'test' | 'check';
@@ -47,8 +48,7 @@ export interface GoalVerifyResult {
   exitCode?: number;
   /** Short error / stdout+stderr tail for the outcome line. */
   error?: string;
-  timedOut?: boolean;
-  spawnFailed?: boolean;
+  failureKind?: AcceptanceFailureKind;
 }
 
 export interface RunCompletionTracker {

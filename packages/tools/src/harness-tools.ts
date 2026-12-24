@@ -12,6 +12,7 @@
  */
 import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { runWorkspaceTests } from './test-runners.js';
+import { listTaskRecords } from '@rdk-moss/core/task-runtime/artifacts.js';
 import { recordHarnessSuiteEvidence } from '@rdk-moss/core/task/suite-evidence.js';
 
 const DEFAULT_TEST_TIMEOUT_MS = 120_000;
@@ -61,12 +62,20 @@ export const runTestsTool: Tool = {
   async execute(input, ctx: ToolContext) {
     // Floor is 5s so a caller cannot set a budget shorter than one scheduler slice.
     const timeoutMs = Math.max(5000, Number(input?.timeout_ms) || DEFAULT_TEST_TIMEOUT_MS);
+    // Capture before the command starts. A late result cannot certify a revised task.
+    const task = ctx.taskId
+      ? (await listTaskRecords(ctx.workspaceDir, Number.MAX_SAFE_INTEGER)).find(
+          (record) => record.taskId === ctx.taskId
+        )
+      : undefined;
     const text = await runWorkspaceTests(ctx, input, timeoutMs);
     const testsPassed = suitePassedFlag(text);
-    if (testsPassed !== undefined) {
+    if (task && testsPassed !== undefined) {
       await recordHarnessSuiteEvidence({
         workspaceDir: ctx.workspaceDir,
-        taskTurn: ctx.goalExecWait === true,
+        taskId: task.taskId,
+        taskRevision: task.revision ?? 0,
+        signal: ctx.abortSignal,
         source: 'run_tests',
         testsPassed,
         output: text,

@@ -106,6 +106,58 @@ assert.match(notStarted, /not started/);
 assert.match(notStarted, /tests_pass=false/);
 ok('no-runner and not-started guards are unchanged');
 
+// A goal turn's wait policy is not a task binding. The immutable host binding
+// must win even when a newer task in the same workspace is also live.
+{
+  const load = (file) => import(pathToFileURL(path.join(root, file)).href);
+  const { runTestsTool } = await load('packages/tools/dist/harness-tools.js');
+  const { createDraftTask } = await load('packages/core/dist/task/task-store.js');
+  const { listEvidenceRecords } = await load('packages/core/dist/task-runtime/artifacts.js');
+  const { taskId } = await createDraftTask(workspace, 'bound goal');
+  await createDraftTask(workspace, 'other goal');
+  await runTestsTool.execute({ command: 'node custom-green.mjs' }, { ...ctx, goalExecWait: true });
+  assert.deepEqual(await listEvidenceRecords(workspace), []);
+
+  const { MossAgent, InMemorySessionStore, createAgentTurnRunner } = await load('dist/index.js');
+  let first = true;
+  const agent = new MossAgent({
+    workspaceDir: workspace,
+    sessionStore: new InMemorySessionStore(),
+    llmProvider: {
+      id: 'offline',
+      displayName: 'offline',
+      capabilities: { streaming: false },
+      async complete() {
+        if (!first) return { stopReason: 'end_turn', content: [{ type: 'text', text: 'done' }] };
+        first = false;
+        return {
+          stopReason: 'tool_use',
+          content: [
+            {
+              type: 'tool_use',
+              id: 'test',
+              name: 'run_tests',
+              input: { command: 'node custom-green.mjs' },
+            },
+          ],
+        };
+      },
+    },
+  });
+  try {
+    agent.tools.register(runTestsTool);
+    await createAgentTurnRunner(agent, 'probe')('run tests', 'executing', { taskId });
+  } finally {
+    await agent.close();
+  }
+  const rows = await listEvidenceRecords(workspace);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].taskId, taskId);
+  assert.equal(rows[0].taskRevision, 0);
+  assert.equal(rows[0].observed, true);
+  ok('only a host-bound test run records evidence for the selected task');
+}
+
 console.log(`[run-tests-verdict] ${checks}/${checks} checks passed`);
 if (process.env.MOSS_VERIFY_RUN_TESTS_DEBUG === '1') {
   console.error(`[run-tests-verdict] debug total ${Date.now()} - ${performance.timeOrigin}`);

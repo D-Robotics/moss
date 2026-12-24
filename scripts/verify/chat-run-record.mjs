@@ -121,4 +121,79 @@ ok('non-completed outcomes keep the gate status, reason and an actionable next s
   ok('chat records round-trip through .moss/runs and `moss runs --status unverified`');
 }
 
+// A legacy verification command belongs to the headless run, never to a task
+// inferred from this workspace. A repair is still one run and one final result.
+{
+  const { runOneShot } = await load('dist/cli/oneshot.js');
+  const { appendTaskEvent, createDraftTask, listTaskEvents } = await load(
+    'packages/core/dist/task/task-store.js'
+  );
+  const ws = await fs.mkdtemp(path.join(os.tmpdir(), 'moss-chat-verification-'));
+  const { taskId } = await createDraftTask(ws, 'unrelated task');
+  await appendTaskEvent(ws, taskId, 'plan_ready');
+  await appendTaskEvent(ws, taskId, 'execution_started');
+  const before = await listTaskEvents(ws, taskId);
+  const saved = process.env;
+  const writeError = process.stderr.write;
+  const previousExit = process.exitCode;
+  try {
+    process.env = {
+      PATH: saved.PATH,
+      HOME: ws,
+      MOSS_LANG: 'en',
+      MOSS_GOAL_VERIFY_LOOP: '1',
+      MOSS_ACCEPT_LOGIN_PATH: '0',
+    };
+    for (const [id, command, expectedTurns, exit] of [
+      ['pass', 'exit 0', 1, 0],
+      ['missing', 'exit 127', 1, 9],
+      ['unavailable', 'exit 126', 1, 9],
+      ['repair', 'if test -f attempted; then exit 0; fi; touch attempted; exit 1', 2, 0],
+      ['failed', 'exit 1', 2, 9],
+    ]) {
+      process.exitCode = 0;
+      process.env.MOSS_GOAL_VERIFY_CMD = command;
+      const sessions = [];
+      const agent = {
+        config: {},
+        gateBlocksFor: () => [],
+        async *streamChat(session) {
+          sessions.push(session);
+          yield { type: 'done', result: { response: 'hello', stopReason: 'end_turn' } };
+        },
+      };
+      let output = '';
+      let errors = '';
+      process.stderr.write = (chunk) => {
+        errors += chunk;
+        return true;
+      };
+      await runOneShot(agent, 'hello', {
+        runId: id,
+        headless: true,
+        cwd: ws,
+        outputFormat: 'json',
+        stdout: { write: (text) => (output += text) },
+      });
+      assert.deepEqual(await listTaskEvents(ws, taskId), before, id);
+      assert.equal(sessions.length, expectedTurns, id);
+      assert.equal(new Set(sessions).size, 1, id);
+      assert.equal(JSON.parse(output).is_error, exit !== 0, id);
+      assert.equal(process.exitCode, exit, id);
+      if (exit) assert.doesNotMatch(errors, /Completed:/);
+      const record = await readRunRecord(ws, id);
+      assert.equal(record?.status, exit ? 'verify_failed' : 'completed', id);
+      assert.equal(record?.exitCode, exit, id);
+      assert.equal(record?.goal, 'hello', id);
+    }
+    assert.equal((await listRunRecords(ws)).length, 5);
+  } finally {
+    process.stderr.write = writeError;
+    process.exitCode = previousExit;
+    process.env = saved;
+    await fs.rm(ws, { recursive: true, force: true });
+  }
+  ok('unbound verification only settles its own chat and retries ordinary failure once');
+}
+
 console.log(`[chat-run-record] ${checks}/${checks} checks passed`);
