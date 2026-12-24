@@ -132,6 +132,10 @@ moss config validate
 
 模型设置只从配置和显式 CLI 覆盖读取；`MOSS_MODEL`、`MOSS_PROVIDER`、`MOSS_BASE_URL`、`MOSS_API_KEY` 会被忽略。项目 `.env` 不能覆盖 process-only 的安全、信任、配置位置或界面语言设置。
 
+### 会话存储与任务意图
+
+CLI 默认使用版本化会话。可用 `MOSS_CONTEXT_ENGINE=legacy` 切换到 JSONL，旧开关 `MOSS_VERSIONED_CONTEXT` 的优先级较低。选择版本化存储不会开启额外的任务意图协议。原来依靠显式选择版本化存储开启该协议的用户，升级后请同时设置 `MOSS_TASK_INTENT=1`。该协议只在版本化存储上生效。
+
 ## Jev 运行时判定
 
 Jev 默认关闭。需要时在启动进程的环境中选择一种服务。项目 `.env` 不能启用它。

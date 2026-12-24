@@ -24,7 +24,7 @@ export const contextCommand: CommandSpec = {
       if (args.trim() === 'unsettled') {
         const rows = ctx.agent.listUnsettledContextInvocations(ctx.sessionKey);
         if (!rows)
-          throw new Error('Enable MOSS_VERSIONED_CONTEXT=1 to inspect dispatched operations');
+          throw new Error('Set MOSS_CONTEXT_ENGINE=versioned to inspect dispatched operations');
         ctx.say(
           'system',
           rows.map(({ id, tool }) => `${id}  ${tool}`).join('\n') || 'No unresolved mutations.'
@@ -41,7 +41,7 @@ export const contextCommand: CommandSpec = {
       }
       if (args.trim() === 'claims') {
         const claims = ctx.agent.listContextClaims(ctx.sessionKey);
-        if (!claims) throw new Error('Enable MOSS_VERSIONED_CONTEXT=1 to inspect context claims');
+        if (!claims) throw new Error('Set MOSS_CONTEXT_ENGINE=versioned to inspect context claims');
         ctx.say(
           'system',
           claims
@@ -56,7 +56,7 @@ export const contextCommand: CommandSpec = {
       }
       if (args.trim() === 'sources') {
         const sources = await ctx.agent.listContextSources(ctx.sessionKey);
-        if (!sources) throw new Error('Enable MOSS_VERSIONED_CONTEXT=1 to inspect context sources');
+        if (!sources) throw new Error('Set MOSS_CONTEXT_ENGINE=versioned to inspect context sources');
         ctx.say(
           'system',
           sources

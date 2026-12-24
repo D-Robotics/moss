@@ -119,10 +119,7 @@ import {
 import { MossAgent } from '@rdk-moss/core/agent/moss-agent.js';
 import { createWorkspaceSessionStore } from './session-store.js';
 import { VersionedSessionStore } from '@rdk-moss/core/session/versioned-session-store.js';
-import {
-  resolveContextEngine,
-  taskIntentRequested,
-} from '@rdk-moss/core/session/context-engine.js';
+import { taskIntentRequested } from '@rdk-moss/core/session/context-engine.js';
 import { registerFileBasedTools } from '@rdk-moss/tools/file-based-tools.js';
 import { sanitizeSecrets } from '@rdk-moss/foundation/safety/secret-sanitizer.js';
 import {
@@ -479,16 +476,10 @@ export async function runCli(): Promise<void> {
   // Diagnose `resume`/`fork` with no saved sessions BEFORE the model-config
   // gate: "needs a model configuration" was the wrong message for that case.
   // Reuse this store instance later (L489) instead of creating a second one.
-  const versionedContextPath = path.join(runtimeDir, 'runtime', 'context.sqlite');
-  const contextEngine = resolveContextEngine({
-    env: process.env,
-    versionedStoreExists: fs.existsSync(versionedContextPath),
-  });
   const createSessionStore = () =>
     createWorkspaceSessionStore({
       runtimeDir,
       sessionsDir: workspacePathMigration.paths.sessionsDir,
-      engine: contextEngine,
     });
   let earlySessionStore: ReturnType<typeof createSessionStore> | undefined;
   if (parsedArgs.command === 'resume' || parsedArgs.command === 'fork') {

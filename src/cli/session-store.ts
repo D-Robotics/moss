@@ -1,15 +1,12 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { JsonlSessionStore, VersionedSessionStore, type SessionStore } from '@rdk-moss/core';
-import { resolveContextEngine, type ContextEngine } from '@rdk-moss/core/session/context-engine.js';
+import { resolveContextEngine } from '@rdk-moss/core/session/context-engine.js';
 
 export interface WorkspaceSessionStoreInput {
   /** The workspace's `.moss/` directory. */
   runtimeDir: string;
   /** Where the legacy engine's JSONL sessions live. */
   sessionsDir: string;
-  /** Pass it when the caller has already resolved the engine. */
-  engine?: ContextEngine;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -25,12 +22,9 @@ export interface WorkspaceSessionStoreInput {
  */
 export function createWorkspaceSessionStore(input: WorkspaceSessionStoreInput): SessionStore {
   const legacy = new JsonlSessionStore({ dir: input.sessionsDir });
-  const versionedContextPath = path.join(input.runtimeDir, 'runtime', 'context.sqlite');
-  const engine =
-    input.engine ??
-    resolveContextEngine({
-      env: input.env,
-      versionedStoreExists: fs.existsSync(versionedContextPath),
-    });
-  return engine === 'versioned' ? new VersionedSessionStore(versionedContextPath, legacy) : legacy;
+  if (resolveContextEngine(input.env) === 'legacy') return legacy;
+  return new VersionedSessionStore(
+    path.join(input.runtimeDir, 'runtime', 'context.sqlite'),
+    legacy
+  );
 }
