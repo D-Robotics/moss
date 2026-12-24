@@ -10,7 +10,10 @@ import {
   pytestCommand,
   unittestDiscoverArgs,
 } from '@rdk-moss/foundation/utils/python-test-layout.js';
-import { splitSimpleCommands } from '@rdk-moss/foundation/safety/exec-capable-read.js';
+import {
+  informationalCommand,
+  verificationCommands,
+} from '@rdk-moss/foundation/utils/verification-commands.js';
 import { pathExists } from '@rdk-moss/foundation/utils/workspace-paths.js';
 
 export interface TestResult {
@@ -794,21 +797,23 @@ async function planFromInput(
       };
     }
     const command = typeof input?.command === 'string' ? input.command.trim() : '';
-    // These commands cannot report a test exit. Do not let a shell success
-    // sentinel or copied output become a PASS in the task ledger.
-    if (
-      (command &&
-        splitSimpleCommands(command).every(([head]) =>
-          /^(?:echo|printf|true|:)$/i.test(head ?? '')
-        )) ||
-      /(?:\|\||;)\s*(?:true|:|exit\s+0)\s*$/i.test(command)
-    ) {
-      return {
-        message:
-          'Test Results: not run\nThe command only prints output or hides the test exit status.\ntests_pass=false',
-      };
+    if (command) {
+      const steps = verificationCommands(command);
+      if (
+        !steps.length ||
+        steps.some((step) => /^!(?:\s|$)/.test(step)) ||
+        steps.every(
+          (step) =>
+            /^(?:echo|printf|true|:|exit|cd)(?:\s|$)/i.test(step) || informationalCommand(step)
+        )
+      ) {
+        return {
+          message:
+            'Test Results: not run\nUse the direct test command without pipes, backgrounding or status masking.\ntests_pass=false',
+        };
+      }
+      return { commands: [command], skipped: [], env, direct: null };
     }
-    if (command) return { commands: [command], skipped: [], env, direct: null };
     if (!wantsSuite(input)) return { message: suiteNotStartedMessage() };
   }
   const detected = await planTestRunners(ctx.workspaceDir, () => pytestImportable(ctx, deadline));

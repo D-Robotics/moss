@@ -57,64 +57,70 @@ function unrepairedFailDecision(): AcceptanceGateDecision {
   };
 }
 
-/** Pair tool calls with their actual receipts. A new definition invalidates any
- * earlier verdict, including one from a previous turn in this session. */
-function acceptanceProgress(messages: Message[], bound?: string, externalFailAt?: number) {
+// Only definitions issued in this run create obligations. Redefining an ID
+// invalidates that ID's verdict, without discarding the other open contracts.
+function acceptanceProgress(request: GateInput, bound?: string, externalFailAt?: number) {
   const calls = new Map<string, { name: string; taskId?: string; timestamp: number }>();
-  let target = bound;
-  let outcome: 'PASS' | 'FAIL' | 'PARTIAL' | 'BLOCKED' | undefined;
-  let repaired = false;
-  for (const { role, content, timestamp } of messages) {
+  type State = { outcome?: 'PASS' | 'FAIL' | 'PARTIAL' | 'BLOCKED'; repaired?: boolean };
+  const states = new Map<string, State>();
+  const definitions: string[] = [];
+  const externalRepairs = new Set<string>();
+  for (const { role, content, timestamp } of request.messages) {
     if (!Array.isArray(content)) continue;
     for (const block of content) {
       if (role === 'assistant' && block.type === 'tool_use' && block.id && block.name) {
         const id = block.input?.task_id;
-        const taskId = typeof id === 'string' ? id.trim() : undefined;
-        if (block.name === 'task_define') {
-          outcome = undefined;
-          repaired = false;
-          target = bound || taskId;
-          calls.clear();
-        }
-        calls.set(block.id, { name: block.name, taskId, timestamp });
+        calls.set(block.id, {
+          name: block.name,
+          taskId: typeof id === 'string' ? id.trim() : undefined,
+          timestamp,
+        });
         continue;
       }
+      if (role !== 'user' || block.type !== 'tool_result' || !block.tool_use_id) continue;
+      const call = calls.get(block.tool_use_id);
+      calls.delete(block.tool_use_id);
       if (
-        role !== 'user' ||
-        block.type !== 'tool_result' ||
-        !block.tool_use_id ||
+        !call ||
         block.aborted ||
         block._synthetic ||
         (block.outcome && !['ok', 'error'].includes(block.outcome))
       )
         continue;
-      const call = calls.get(block.tool_use_id);
-      if (!call) continue;
-      calls.delete(block.tool_use_id);
       const error =
         block.is_error ||
         block.outcome === 'error' ||
         ('isError' in block && block.isError === true);
-      if (call.name === 'task_define' && !error) target ??= taskContractId(toolResultText(block));
-      if (call.name === 'task_acceptance') {
-        const result = parseAcceptanceVerdictText(toolResultText(block), call.taskId);
-        if (!result || (error && result.outcome !== 'FAIL') || (target && result.taskId !== target))
-          continue;
-        outcome = result.outcome;
-        target = result.taskId;
-        repaired = false;
+      if (call.name === 'task_define') {
+        const id = bound || call.taskId || (!error && taskContractId(toolResultText(block))) || '';
+        definitions.push(id);
+        states.set(id, {});
+      } else if (call.name === 'task_acceptance') {
+        const result = parseAcceptanceVerdictText(toolResultText(block), call.taskId || bound);
+        if (!result || (error && result.outcome !== 'FAIL')) continue;
+        states.set(result.taskId, { outcome: result.outcome });
+        if (states.has('') && !states.get('')?.outcome) states.set('', { outcome: result.outcome });
       } else if (!error && REPAIR_AFTER_FAIL.has(call.name)) {
-        if (outcome === 'FAIL' && target === call.taskId) repaired = true;
+        const id = call.taskId || bound || '';
+        const state = states.get(id);
+        if (state?.outcome === 'FAIL') state.repaired = true;
         if (
           externalFailAt !== undefined &&
           call.timestamp >= externalFailAt &&
           timestamp >= externalFailAt
         )
-          repaired = true;
+          externalRepairs.add(id);
       }
     }
   }
-  return { outcome, repaired };
+  const active = [...new Set(definitions.slice(-request.toolCallsByName.task_define!))];
+  // A host may retain the verdict but have compacted the definition.
+  if (!active.length) active.push(bound || (states.size === 1 ? [...states.keys()][0]! : ''));
+  return active.map((id) => ({
+    id,
+    outcome: states.get(id)?.outcome,
+    repaired: states.get(id)?.repaired || externalRepairs.has(id),
+  }));
 }
 
 type GateInput = { messages: Message[]; toolCallsByName: Record<string, number> };
@@ -129,20 +135,29 @@ function decide(
 ): AcceptanceGateDecision {
   if (isNudgeDisabled('acceptance-gate') || !request.toolCallsByName.task_define)
     return { ok: true };
-  const { outcome, repaired } = acceptanceProgress(
-    request.messages,
+  const progress = acceptanceProgress(
+    request,
     bound,
     recorded?.verdict === 'fail' ? recorded.recordedAt : undefined
   );
-  const verdict = outcome?.toLowerCase() ?? recorded?.verdict;
-  if (verdict) return verdict === 'fail' && !repaired ? unrepairedFailDecision() : { ok: true };
+  // A run-scoped host receipt has no task ID. It cannot cover multiple tasks.
+  const missing: string[] = [];
+  let unrepaired = false;
+  for (const { id, outcome, repaired } of progress) {
+    const verdict =
+      outcome?.toLowerCase() ?? (progress.length === 1 ? recorded?.verdict : undefined);
+    if (!verdict) missing.push(id);
+    if (verdict === 'fail' && !repaired) unrepaired = true;
+  }
+  if (!missing.length) return unrepaired ? unrepairedFailDecision() : { ok: true };
   return {
     ok: false,
     gate: 'acceptance',
     kind: 'no-verdict',
     reason: 'task contract defined but acceptance never evaluated',
     correction:
-      'A task was defined without an acceptance verdict. Run task_acceptance for that task and report its actual result.',
+      'A task was defined without an acceptance verdict. Run task_acceptance for that task and report its actual result.' +
+      (missing.some(Boolean) ? ' Missing task IDs: ' + missing.filter(Boolean).join(', ') : ''),
     retryLimit: 1,
   };
 }

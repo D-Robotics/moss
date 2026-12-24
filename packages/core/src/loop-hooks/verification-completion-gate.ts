@@ -20,6 +20,7 @@
  */
 import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { AgentLoopExtensions } from '../loop/agent-loop-types.js';
+import { isFileReadTool } from '../tools/tool-classes.js';
 import { readLatestReviewSummary, type ReviewLedgerSummary } from './review-ledger.js';
 
 import {
@@ -224,7 +225,10 @@ export function evaluateVerificationCompletionGate(request: {
       changed = true;
       checkedAfter = false;
     }
-    if (evidence.observe(call) || (!call.isError && CHECK_TOOLS.has(call.name)))
+    if (
+      evidence.observe(call) ||
+      (!call.isError && (isFileReadTool(call.name) || CHECK_TOOLS.has(call.name)))
+    )
       checkedAfter = true;
   }
   if (!changed) return { ok: true, reason: 'no file mutations in this run' };

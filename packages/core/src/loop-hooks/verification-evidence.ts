@@ -1,5 +1,8 @@
 import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
-import { splitRawSegments } from '@rdk-moss/foundation/safety/exec-capable-read.js';
+import {
+  informationalCommand,
+  verificationCommands,
+} from '@rdk-moss/foundation/utils/verification-commands.js';
 import { detectShellWriteTargets } from '@rdk-moss/foundation/safety/shell-write-detect.js';
 import { isFileMutationTool } from '../tools/tool-classes.js';
 
@@ -95,20 +98,8 @@ function writes(command: string): boolean {
   );
 }
 
-// Classify executable positions only. An echo, background job or command
-// whose failure can be masked by the shell is not evidence of a passing test.
-function commands(command: string): string[] {
-  // Merging stdout/stderr changes only the output destination. Other shell
-  // operators may hide a failure. Only a successful && chain proves each step.
-  const text = command.replace(/(?:^|\s)[12]>&[12](?=\s|$)/g, ' ');
-  if (/[;&|\n()`]/.test(text.replaceAll('&&', ''))) return [];
-  return splitRawSegments(text).map((part) =>
-    part.trim().replace(/^(?:\w+=\S+\s+)*(?:npx\s+(?:--no-install\s+)?)?/, '')
-  );
-}
-
 function checkKinds(cmd: string): VerificationCheck[] {
-  if (/(?:^|\s)(?:--(?:version|help|showConfig|listFilesOnly)|-[hv])(?:\s|$)/.test(cmd)) return [];
+  if (informationalCommand(cmd)) return [];
   if (/^npm\s+run\s+verify(?:\s|$)/.test(cmd))
     return ['check', 'format', 'lint', 'typecheck', 'test'];
   if (/^npm\s+run\s+check(?:\s|$)/.test(cmd)) return ['check', 'format', 'lint', 'typecheck'];
@@ -132,7 +123,7 @@ function checkKinds(cmd: string): VerificationCheck[] {
 }
 
 export function checksForCommand(command: string): VerificationCheck[] {
-  return [...new Set(commands(command).flatMap(checkKinds))];
+  return [...new Set(verificationCommands(command).flatMap(checkKinds))];
 }
 
 function testKey({ name, input }: VerificationCall, command: string): string {
@@ -170,15 +161,24 @@ export class VerificationEvidence {
       return false;
     if (input.run_in_background === true) return false;
     const command = typeof input.command === 'string' ? input.command.trim() : '';
-    const parts = commands(command);
-    const chain = name !== 'run_tests' && parts.length > 1;
-    // In a successful chain any check before the *last* mutation is stale.
-    // Do not infer verification from a command that mixes a check with a write.
+    const runner = name === 'run_tests';
+    const parts = runner && input.file ? [] : verificationCommands(command);
+    // A pipeline, a background job, or a command list cannot prove its
+    // components succeeded. Never use a green legacy receipt to clear a failure.
+    if (command && !parts.length && !(runner && input.file)) {
+      if (runner && !passed) this.checks.set('test', false);
+      return false;
+    }
     let lastWrite = changed ? parts.length - 1 : -1;
     while (lastWrite >= 0 && !writes(parts[lastWrite]!)) lastWrite--;
-    const steps = changed && lastWrite < 0 ? [] : parts.slice(lastWrite + 1);
-    const kinds: VerificationCheck[] = name === 'run_tests' ? ['test'] : steps.flatMap(checkKinds);
-    if (!kinds.length) {
+    if (changed && lastWrite < 0) return false;
+    const steps = parts.slice(lastWrite + 1);
+    const checks = steps
+      .map((step) => ({ step, kinds: checkKinds(step) }))
+      .filter((c) => c.kinds.length);
+    // A host test runner can use an arbitrary reporter, a single file, or a suite.
+    if (runner && !checks.length) checks.push({ step: parts.join(' && '), kinds: ['test'] });
+    if (!checks.length)
       return (
         passed &&
         steps.some((cmd) =>
@@ -187,20 +187,17 @@ export class VerificationEvidence {
           )
         )
       );
+
+    // A failed && chain cannot tell us which checks actually ran. Require
+    // proof of each check, never a replay of an earlier mutation.
+    const scoped = parts.some((part) => /^(?:cd|pushd|popd)\b/.test(part));
+    for (const { step, kinds } of checks) {
+      for (const kind of kinds) this.checks.set(kind, passed);
+      if (!kinds.includes('test')) continue;
+      const key = testKey(call, scoped ? command : step);
+      if (passed) this.openFailures.delete(key);
+      else if (verification !== 'blocked') this.openFailures.add(key);
     }
-    // A red chain has one exit code. Never infer which step failed or
-    // clear a failure in another directory based on the same file name.
-    if (chain || kinds.includes('test')) {
-      const key = testKey(call, chain || name === 'run_tests' ? command : (steps[0] ?? command));
-      if (passed) {
-        this.openFailures.delete(key);
-        if (chain && !parts.some((part) => /^(?:cd|pushd|popd)\b/.test(part))) {
-          for (const step of steps)
-            if (checkKinds(step).includes('test')) this.openFailures.delete(testKey(call, step));
-        }
-      } else if (verification !== 'blocked') this.openFailures.add(key);
-    }
-    if (!chain || passed) for (const kind of kinds) this.checks.set(kind, passed);
     return passed;
   }
 }

@@ -186,7 +186,18 @@ ok('no-runner and not-started guards are unchanged');
     return text;
   };
   await checkReceipt({ command: 'echo "npm test"' }, false);
-  await checkReceipt({ command: 'node forged-green.mjs || true' }, false);
+  for (const command of [
+    'node forged-green.mjs || true',
+    'node forged-green.mjs 2>&1 | tail -n 3',
+    'node forged-green.mjs ; echo done',
+    'node forged-green.mjs\nexit 0',
+    '! node forged-green.mjs',
+    'node --version',
+  ]) {
+    await checkReceipt({ command }, false);
+  }
+  await checkReceipt({ command: 'node custom-green.mjs 2>&1 && node custom-green.mjs' }, true);
+  await checkReceipt({ command: 'node -e "require(\'node:assert\').ok(true);"' }, true);
   await checkReceipt({ command: 'node forged-green.mjs' }, false);
   await checkReceipt({ command: 'node forged-red.mjs' }, true);
   await checkReceipt({ file: 'skipped.mjs' }, false);

@@ -251,6 +251,36 @@ check(
     assert.equal(assess(error(test), writeFile(), exec(test)).finish().exitCode, 0);
   }
 );
+check('failed checks can be rerun separately without replaying mutations', () => {
+  const failed = (cmd) => receipt('exec', cmd, 'error');
+  const chain = failed('npm test && npm run lint');
+  assert.equal(assess(chain, writeFile(), exec('npm test')).finish().exitCode, 9);
+  assert.equal(
+    assess(chain, writeFile(), exec('npm test'), exec('npm run lint')).finish().exitCode,
+    0
+  );
+  assert.equal(
+    assess(failed('rm old.js && node test.js'), writeFile(), testRun()).finish().exitCode,
+    0
+  );
+  assert.equal(
+    assess(
+      failed('node test.js'),
+      writeFile(),
+      testRun('ok', 'node test.js && npm run lint')
+    ).finish().exitCode,
+    0
+  );
+  assert.equal(
+    assess(testRun('error', 'node test.js 2>&1'), writeFile(), testRun()).finish().exitCode,
+    0
+  );
+  assert.equal(
+    assess(testRun('error'), writeFile(), testRun('ok', 'node test.js | tail')).finish().exitCode,
+    9
+  );
+});
+
 check('an ordered edit and check is evidence only after the final write', () => {
   const finish = (r) => r.finish({ finalText: 'All tests passed.' }).exitCode;
   const verified = assess(writeFile(), exec('rm old.js && node test.js && ls src'));

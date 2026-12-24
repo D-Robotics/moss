@@ -148,8 +148,10 @@ try {
       ['apply_patch', correct],
       ['read_file', { path: fullPath }],
       ['apply_patch', correct],
+      ['read_file', { path: file }],
     ]);
-    assert.equal(locked.length, 7);
+    assert.equal(locked.length, 8);
+    assert.equal(locked[7].isError, false);
     assert.ok(locked.slice(1, 4).every((r) => r.isError));
     assert.match(locked[4].content, /edit thrash on .*3 failed surgical edit/);
     assert.equal(locked[5].isError, false, 'absolute-path full re-read must execute');
@@ -173,6 +175,7 @@ try {
       ]),
       ['host_read', { file_path: fullPath }],
       ['host_edit', { file_path: file, old_string: '    return 1', new_string: '    return 2' }],
+      ['host_read', { file_path: file }],
     ];
     const aliasAgent = new MossAgent({
       llmProvider: scriptProvider('offline-host-alias', aliasCalls),

@@ -246,6 +246,27 @@ try {
     totalToolCalls: 1,
     toolCallsByName: { task_define: 1 },
   });
+  const pair = (id, name, taskId, content) => [
+    {
+      role: 'assistant',
+      timestamp: 1,
+      content: [{ type: 'tool_use', id, name, input: { task_id: taskId } }],
+    },
+    { role: 'user', timestamp: 2, content: [{ type: 'tool_result', tool_use_id: id, content }] },
+  ];
+  const taskA = pair('a', 'task_define', 'a', 'Task contract a (draft):');
+  const taskB = pair('b', 'task_define', 'b', 'Task contract b (draft):');
+  const passA = pair('va', 'task_acceptance', 'a', 'Task acceptance (a): PASS');
+  const passB = pair('vb', 'task_acceptance', 'b', 'Task acceptance (b): PASS');
+  const groupGate = async (...sets) =>
+    createAcceptanceCompletionGate()({
+      ...gateRequest('group', 'run', sets.flat()),
+      toolCallsByName: { task_define: 2 },
+    });
+  assert.equal((await groupGate(taskA, taskB, passB)).ok, false);
+  assert.equal((await groupGate(taskA, taskB, passA)).ok, false);
+  assert.equal((await groupGate(taskA, taskB, passB, passA)).ok, true);
+  assert.equal((await groupGate(taskA, passA, taskB, passB)).ok, true);
   const gate = createAcceptanceCompletionGate();
   assert.equal((await gate(gateRequest('external', 'run-1'))).ok, false);
   const missing = await gate(gateRequest('external', 'run-1'));
