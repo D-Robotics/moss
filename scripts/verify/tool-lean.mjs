@@ -20,7 +20,7 @@ const root = path.resolve(import.meta.dirname, '../..');
 const load = async (relative) => import(pathToFileURL(distResolve(root, relative)).href);
 const { builtinTools } = await load('tools/builtin.js');
 const { buildProviderToolDeclarations, toolDescriptionForModel } = await load(
-  'core/loop/agent-loop-context-prep.js'
+  'core/tools/provider-tool-declarations.js'
 );
 const { toolVisibleForRun, hiddenToolNames, unknownHiddenToolNames } = await load(
   'core/agent/session-tool-offer.js'
@@ -61,6 +61,8 @@ await check('the lean surface is substantially smaller than the full one', async
       userQuestions: true,
     })
   );
+  const wide = buildProviderToolDeclarations(offered, { contextWindowTokens: 200_000 });
+  process.env.MOSS_LEAN_TOOLS = '0';
   const plain = buildProviderToolDeclarations(offered);
   process.env.MOSS_LEAN_TOOLS = '1';
   const lean = buildProviderToolDeclarations(offered);
@@ -69,6 +71,17 @@ await check('the lean surface is substantially smaller than the full one', async
     declarations.reduce((sum, entry) => sum + entry.description.length, 0);
   const plainChars = chars(plain);
   const leanChars = chars(lean);
+  assert.deepEqual(
+    wide.map((t) => [t.name, t.parameters]),
+    plain.map((t) => [t.name, t.parameters]),
+    'short descriptions must not remove a single argument'
+  );
+  assert.equal(chars(wide), leanChars, 'large windows also use concise tool descriptions');
+  assert.ok(
+    JSON.stringify(wide).length < JSON.stringify(plain).length * 0.8,
+    'reduce the total wire size with all parameters'
+  );
+
   assert.ok(leanChars <= 4_000, `lean description chars ${String(leanChars)} > 4000`);
   assert.ok(
     leanChars <= plainChars * 0.5,

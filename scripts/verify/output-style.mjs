@@ -188,6 +188,10 @@ ok('config set/show/unset round-trips and rejects unknown values');
   assert.ok(base, 'the default workflow layer must be installed');
   assert.equal(base.stability, 'stable');
   assert.equal(base.origin, 'contract');
+  assert.ok(
+    base.text.length < 800,
+    'the default workflow must not repeat the engineering and behavior layers'
+  );
   assert.match(base.text, /built-in fallback AGENTS\.md/);
   assert.match(base.text, /## Communication contract/);
   assert.match(base.text, /Lead with the result/);

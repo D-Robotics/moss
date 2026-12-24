@@ -437,15 +437,12 @@ export class PiAiLLMProvider implements LLMProvider {
       this.reasoning,
       options.reasoning
     );
-    let convertedMessages = convertMessages(options.messages, this.model, requestThinkingMode);
-    if (
-      lastMessageNeedsToolFollowUp(options.messages) &&
-      !requestThinkingMode &&
-      (hasProviderNativeThinkingHistory(this.model, this.reasoning) ||
-        hasAssistantThinkingHistory(options.messages))
-    ) {
-      convertedMessages = convertMessages(options.messages, this.model, true);
-    }
+    const includeThinking =
+      requestThinkingMode ||
+      (lastMessageNeedsToolFollowUp(options.messages) &&
+        (hasProviderNativeThinkingHistory(this.model, this.reasoning) ||
+          hasAssistantThinkingHistory(options.messages)));
+    const convertedMessages = convertMessages(options.messages, this.model, includeThinking);
     return {
       piContext: this.buildPiContext(options, convertedMessages),
       piModel: this.buildPiModelForCall(options),

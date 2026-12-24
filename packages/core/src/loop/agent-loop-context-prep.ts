@@ -26,8 +26,7 @@ import { runProactiveWindowCompaction, runPromptPruneCompaction } from './agent-
 import { lastMessageNeedsToolFollowUp } from '@rdk-moss/ai/provider/reasoning-policy.js';
 import { hasAssistantThinkingHistory } from './agent-loop-assistant-turn.js';
 import { convertMessagesToPi } from '../tools/message-convert.js';
-import { compactToolSchema } from '../tools/tiny-window-tools.js';
-import { TURN_DECISION_TOOL } from '@rdk-moss/contracts/task-intent.js';
+import { buildProviderToolDeclarations } from '../tools/provider-tool-declarations.js';
 import {
   checkPromptPrefixStable,
   checkToolOrderConsistency,
@@ -49,101 +48,6 @@ export function shouldIncludeThinkingInBudget(
     modelRoundTripsThinkingHistory(modelDef) ||
     (lastMessageNeedsToolFollowUp(currentMessages) && hasAssistantThinkingHistory(currentMessages))
   );
-}
-
-export interface ProviderToolDeclaration {
-  name: string;
-  description: string;
-  parameters: Record<string, unknown>;
-}
-
-/**
- * Property descriptions that change what the model does. Defaults, aliases,
- * and "max N" blurbs are enforced by the tool; the wire keeps prohibitions
- * and preferences. `Tool.inputSchema` still validates the call.
- */
-const BEHAVIOR_PROPERTY_DESCRIPTION = /\b(?:do not|don't|never|must|unless|instead|only|prefer)\b/i;
-
-function compactSchemaNode(node: unknown): unknown {
-  if (Array.isArray(node)) return node.map((item) => compactSchemaNode(item));
-  if (!node || typeof node !== 'object') return node;
-  const source = node as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(source)) {
-    if (
-      key === 'description' &&
-      typeof value === 'string' &&
-      !BEHAVIOR_PROPERTY_DESCRIPTION.test(value)
-    ) {
-      continue;
-    }
-    out[key] = compactSchemaNode(value);
-  }
-  return out;
-}
-
-const TRUTHY_ENV = new Set(['1', 'true', 'yes', 'on']);
-const FALSEY_ENV = new Set(['0', 'false', 'no', 'off']);
-
-const envFlag = (value: string | undefined): boolean | undefined => {
-  const normalized = String(value ?? '')
-    .trim()
-    .toLowerCase();
-  if (TRUTHY_ENV.has(normalized)) return true;
-  if (FALSEY_ENV.has(normalized)) return false;
-  return undefined;
-};
-
-/** Context window at or below which the lean surface turns on by itself. */
-export const LEAN_TOOL_AUTO_CONTEXT_TOKENS = 64_000;
-
-/**
- * Cursor/Claude Code ship reduced tool descriptions for small windows rather
- * than relying on users to set a flag: every declaration is paid per turn, so a
- * 32k/64k window feels the cost much more than a 200k one.
- */
-export function shouldLeanToolDescriptions(params: {
-  contextWindowTokens?: number;
-  env?: NodeJS.ProcessEnv;
-}): boolean {
-  const forced = envFlag((params.env ?? process.env).MOSS_LEAN_TOOLS);
-  if (forced !== undefined) return forced;
-  const window = params.contextWindowTokens;
-  return typeof window === 'number' && window > 0 && window <= LEAN_TOOL_AUTO_CONTEXT_TOKENS;
-}
-
-export function toolDescriptionForModel(
-  tool: Pick<Tool, 'description'> & {
-    metadata?: Pick<NonNullable<Tool['metadata']>, 'leanDescription'>;
-  },
-  lean: boolean
-): string {
-  if (lean && tool.metadata?.leanDescription) return tool.metadata.leanDescription;
-  return tool.description;
-}
-
-export function buildProviderToolDeclarations(
-  toolsForRun: Tool[],
-  options: { contextWindowTokens?: number } = {}
-): ProviderToolDeclaration[] {
-  const lean = shouldLeanToolDescriptions(options);
-  return [...toolsForRun].sort(compareToolName).map((tool) => {
-    const schema = tool.inputSchema && typeof tool.inputSchema === 'object' ? tool.inputSchema : {};
-    // B76: a lean window also drops the one-step-only parameters from the wire
-    // declaration (the tool still accepts them). The tiny tier already pruned
-    // the Tool object, so this is idempotent there.
-    const pruned = lean ? (compactToolSchema(tool.name, schema) ?? schema) : schema;
-    return {
-      name: tool.name,
-      description: toolDescriptionForModel(tool, lean),
-      // Decision field guidance defines whether the run continues or ends. It is
-      // protocol, not optional tool prose, even in a small context window.
-      parameters:
-        tool.name === TURN_DECISION_TOOL
-          ? schema
-          : (compactSchemaNode(pruned) as Record<string, unknown>),
-    };
-  });
 }
 
 export function selectMessagesForModel(params: {
@@ -177,11 +81,6 @@ export function summarizeDroppedMessages(messages: Message[]): {
       messages.reduce((sum, message) => sum + estimateMessageTokens(message), 0)
     ),
   };
-}
-
-function compareToolName(a: Tool, b: Tool): number {
-  if (a.name === b.name) return 0;
-  return a.name < b.name ? -1 : 1;
 }
 
 export type LoopControlSignal = 'continue' | 'break' | 'retry';

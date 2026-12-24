@@ -17,7 +17,7 @@ const [
   { MossAgent },
   { VersionedSessionStore },
 ] = await Promise.all([
-  load('core/loop/agent-loop-context-prep.js'),
+  load('core/tools/provider-tool-declarations.js'),
   load('core/session/task-intent-state.js'),
   load('core/agent/moss-agent.js'),
   load('core/session/versioned-session-store.js'),

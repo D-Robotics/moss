@@ -24,7 +24,7 @@ const provider = {
 const agent = createAgent({
   llmProvider: provider,
   sessionStore: new InMemorySessionStore(),
-  deferredToolGroups: { mesh: ['mesh_run'] },
+  deferredToolGroups: { mesh: ['mesh_run', 'create_subagent', 'fan_out_subagents'] },
   revealTaskGroupOnIntent: false,
   baseSystemPrompt: 'BASE',
   domainPrompt: false,
@@ -70,6 +70,11 @@ try {
   await agent.chat('prompt-contributions', 'hello', { maxTurns: 3 });
   assert.equal(requests.length, 2);
   const first = requests[0].systemPrompt;
+  assert.doesNotMatch(
+    first,
+    /Available sub-agent experts/,
+    'do not advertise absent subagent tools'
+  );
   assert.match(first, /Use host_direct for direct host work/);
   assert.match(first, /Direct host calls are audited\./);
   assert.equal(first.includes('Use mesh_run for mesh work'), false);
@@ -78,6 +83,7 @@ try {
   assert.match(first, /Before finishing, stop jobs you started/);
   assert.equal(first.split('After a successful file write or edit').length - 1, 1);
   const second = requests[1].systemPrompt;
+  assert.match(second, /Available sub-agent experts/, 'discovery also reveals the expert catalog');
   assert.match(second, /Use mesh_run for mesh work/);
   assert.match(second, /Mesh calls are audited\./);
   assert.equal(second.includes('HIDDEN_PROMPT_MARKER'), false);

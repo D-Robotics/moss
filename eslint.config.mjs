@@ -266,7 +266,7 @@ export default tseslint.config(
           patterns: [
             {
               regex:
-                '^(\\.\\./)+(?!tools/(?:message-convert|open-url-web-fetch-guard|tool-idempotent-replay|tool-loop-guard|tool-pipeline|tool-result-roundtrip-guard|tiny-window-tools)\\.js$)',
+                '^(\\.\\./)+(?!tools/(?:message-convert|open-url-web-fetch-guard|tool-idempotent-replay|tool-loop-guard|tool-pipeline|tool-result-roundtrip-guard|provider-tool-declarations)\\.js$)',
               allowTypeImports: true,
               message:
                 'loop 引擎在运行时只能依赖自身的文件和点名的纯工具协议助手；产品实现经 LoopPorts 注入，钩子经 AgentLoopExtensions / AgentHooks 注入。这里只允许类型导入',

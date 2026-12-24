@@ -543,13 +543,3 @@ export function findSkill(
 ): SkillManifest | undefined {
   return skills.find((s) => s.name === name);
 }
-
-/** Prompt layer for the no-skills case: anchors the model to Moss's own directories. */
-export function buildEmptySkillsHintLayer(dirs: readonly string[]): string {
-  return [
-    '## Available skills',
-    'No skills installed. Moss discovers skills only from:',
-    ...dirs.map((dir) => `- ${path.join(dir, '<name>', 'SKILL.md')}`),
-    'This includes the cross-client .agents/skills and .claude/skills folders.',
-  ].join('\n');
-}

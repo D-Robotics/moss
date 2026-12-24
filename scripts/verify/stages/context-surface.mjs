@@ -1,12 +1,12 @@
 /**
  * `/context` tool-surface reporting (backlog B15).
  *
- * The tool declarations are paid on every turn, and the lean/full description
+ * The tool declarations are paid on every turn, and the lean/full parameter
  * tier changes that cost, so `/context` must show the number and the tier it
  * will actually use. This stage drives the readline REPL in a PTY (the line is
  * rendered by the real command, not by a copy of the logic) twice: a large
- * context window (full descriptions) and a 32k window (lean, because
- * `shouldLeanToolDescriptions` switches at 64k).
+ * context window (full parameters) and a 32k window (lean, because
+ * `shouldPruneToolSchemas` switches at 64k).
  *
  * Set `MOSS_VERIFY_CLI_ENTRY` to run the assertions against another build (used
  * to prove the probe fails on the previous revision).
@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { captureProcess } from '../lib/proc.mjs';
 
-const TOOL_LINE = /tools\s+~([\d,]+) tokens \((\d+) declared, (lean|full) descriptions\)/;
+const TOOL_LINE = /tools\s+~([\d,]+) tokens \((\d+) declared, (lean|full) parameters\)/;
 
 async function run(command, args, options = {}) {
   const result = await captureProcess(command, args, {
@@ -140,7 +140,7 @@ async function pythonWithPty() {
 export const stage = {
   name: 'context-surface',
   requires: ['build'],
-  description: 'REPL /context reports the tool-surface cost and the description tier actually used',
+  description: 'REPL /context reports the tool-surface cost and the parameter tier actually used',
   async run(context) {
     const cliEntry = process.env.MOSS_VERIFY_CLI_ENTRY ?? path.join(context.root, 'dist', 'cli.js');
     if (!fs.existsSync(cliEntry)) {

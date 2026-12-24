@@ -15,7 +15,7 @@ import { MossAgent, TOOL_RESULT_HANDLING_SECTION } from '@rdk-moss/core/agent/mo
 import { resolveSoulIdentity } from '@rdk-moss/core/agent/soul.js';
 import { renderToolPromptContributions } from '@rdk-moss/core/agent/session-tool-offer.js';
 import { InMemorySessionStore } from '@rdk-moss/core/session/session.js';
-import { buildProviderToolDeclarations } from '@rdk-moss/core/loop/agent-loop-context-prep.js';
+import { buildProviderToolDeclarations } from '@rdk-moss/core/tools/provider-tool-declarations.js';
 import {
   buildMcpStableIndex,
   mcpSearchToolDeclaration,
@@ -23,7 +23,7 @@ import {
   mcpPromptToolDeclaration,
 } from '@rdk-moss/core/mcp/registry.js';
 import { RDK_DOCS_SERVER_NAME, rdkDocsKnowledgeLayer } from '@rdk-moss/core/mcp/rdk-docs.js';
-import { buildEmptySkillsHintLayer } from '@rdk-moss/core/skills/skill-registry.js';
+import { buildMossDefaultWorkflowPrompt } from '@rdk-moss/context/default-workflow.js';
 import { renderModelCatalog } from '@rdk-moss/core/skills/skill-catalog.js';
 import { loadSkillSnapshot } from '@rdk-moss/core/skills/skill-snapshot.js';
 import { includeBundledRdkDocsSkill } from '@rdk-moss/core/skills/rdk-docs-skill.js';
@@ -157,9 +157,7 @@ export async function buildFreshSessionContextReport(
     configDir: options.configDir ?? resolveConfigDir(),
   });
   const skills = includeBundledRdkDocsSkill(skillSnapshot.skills, rdkDocsConnected);
-  const skillsLayer =
-    renderModelCatalog(skills, { contextTokens }).text ??
-    buildEmptySkillsHintLayer(skillSnapshot.dirs);
+  const skillsLayer = renderModelCatalog(skills, { contextTokens }).text ?? '';
   const mcpLayer = rdkDocsConnected ? connectedRdkDocsMcpLayer() : '';
   const rdkLayer = rdkDocsConnected
     ? rdkDocsKnowledgeLayer([{ name: RDK_DOCS_SERVER_NAME, state: 'connected' }])
@@ -218,7 +216,8 @@ export async function buildFreshSessionContextReport(
   });
   const contributions = renderToolPromptContributions(offered);
   const runtime = buildRuntimeCapabilitiesPrompt({ tools: agent.tools.getAll() });
-  const stableLayers = [agents, answerLanguage, mcpLayer, runtime].filter(
+  const workflow = buildMossDefaultWorkflowPrompt();
+  const stableLayers = [workflow, agents, answerLanguage, mcpLayer, runtime].filter(
     (layer) => layer.trim().length > 0
   );
   const dynamicLayers = [environment, rdkLayer, skillsLayer, contextWindow].filter(
@@ -226,7 +225,11 @@ export async function buildFreshSessionContextReport(
   );
   agent.config.extraPromptLayers = stableLayers;
   agent.config.dynamicPromptLayers = dynamicLayers;
-  const composed = agent.composeSystemPrompt();
+  const composed = agent.composeSystemPrompt({
+    omitSubagentExperts: !offered.some(
+      (t) => t.name === 'create_subagent' || t.name === 'fan_out_subagents'
+    ),
+  });
   const stablePrompt = [composed.stable, contributions].filter(Boolean).join('\n\n');
   const systemPrompt = [stablePrompt, composed.dynamic].filter(Boolean).join('\n\n');
 
@@ -235,6 +238,7 @@ export async function buildFreshSessionContextReport(
     section('language policy', language),
     section('software engineering', engineering),
     section('agent behavior', behavior),
+    section('default workflow', workflow),
     section('tool result handling', toolHandling),
     section('environment', environment),
     section('AGENTS.md / project context', agents),

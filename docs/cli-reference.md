@@ -155,13 +155,13 @@ Jev 默认关闭。需要时在启动进程的环境中选择一种服务。项�
 
 ## 按需调优
 
-| 变量                       | 用途                                                 |
-| -------------------------- | ---------------------------------------------------- |
-| `MOSS_LEAN_TOOLS=1`        | 强制精简工具描述；不设时小上下文窗口可自动精简       |
-| `MOSS_STARTUP_TIMING=1`    | 输出启动各阶段耗时                                   |
-| `MOSS_NO_TUI=1`            | 强制 readline REPL                                   |
-| `MOSS_TUI_RENDERER=inline` | 强制 primary-screen inline 形态                      |
-| `MOSS_OS_SANDBOX=1`        | 对适用的本地 exec 开启可选 OS sandbox；默认关闭      |
-| `VERIFY_CONCURRENCY=1`     | 将仓库 verify stage 调度器改为串行，便于排查并发抖动 |
+| 变量                       | 用途                                                                                                         |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `MOSS_LEAN_TOOLS=1`        | 默认使用短说明并保留完整参数，小窗口自动精简参数。1 强制精简，0 恢复长说明和完整参数（极小窗口仍受独立限制） |
+| `MOSS_STARTUP_TIMING=1`    | 输出启动各阶段耗时                                                                                           |
+| `MOSS_NO_TUI=1`            | 强制 readline REPL                                                                                           |
+| `MOSS_TUI_RENDERER=inline` | 强制 primary-screen inline 形态                                                                              |
+| `MOSS_OS_SANDBOX=1`        | 对适用的本地 exec 开启可选 OS sandbox；默认关闭                                                              |
+| `VERIFY_CONCURRENCY=1`     | 将仓库 verify stage 调度器改为串行，便于排查并发抖动                                                         |
 
 这些开关默认不需要设置。修改后应运行对应的真实命令或 verify stage，而不是只检查配置文本。

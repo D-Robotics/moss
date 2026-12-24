@@ -22,15 +22,13 @@ import {
   tinyWindowToolResultTokens,
   TINY_TOOL_RESULT_WINDOW_TOKENS,
 } from '@rdk-moss/context/window-economics.js';
+import { deriveMaxOutputTokens as deriveMaxOutputTokensForProfile } from './agent-runtime.js';
 import {
   tinyWindowToolSurfaceEnabled,
   TINY_WINDOW_TOOL_NAMES,
-} from '@rdk-moss/core/tools/tiny-window-tools.js';
-import { deriveMaxOutputTokens as deriveMaxOutputTokensForProfile } from './agent-runtime.js';
-import {
   LEAN_TOOL_AUTO_CONTEXT_TOKENS,
-  shouldLeanToolDescriptions,
-} from '@rdk-moss/core/loop/agent-loop-context-prep.js';
+  shouldPruneToolSchemas,
+} from '@rdk-moss/core/tools/provider-tool-declarations.js';
 import { isZhLocale, setupCopy } from './cli-locale.js';
 import { glossConfigValue, localizeConfigSource } from './config-snapshot.js';
 import { detectEnvCredentials } from './env-credentials.js';
@@ -952,7 +950,7 @@ export async function renderCliDoctor(options: DoctorOptions): Promise<string> {
             )
           )
         );
-      } else if (shouldLeanToolDescriptions({ contextWindowTokens: effectivePrompt })) {
+      } else if (shouldPruneToolSchemas({ contextWindowTokens: effectivePrompt })) {
         // B77: windows up to 64k already pay for lean tool declarations (terse
         // descriptions plus B76's pruned schemas). Say so, because missing
         // schema parameters otherwise look like a bug.
@@ -962,9 +960,9 @@ export async function renderCliDoctor(options: DoctorOptions): Promise<string> {
             uiText(
               `tool descriptions are trimmed and schemas are pruned to one-step parameters ` +
                 `(exec: command + timeout, edit_file: single edit). Raise agent.contextTokens above ` +
-                `${humanTokens(LEAN_TOOL_AUTO_CONTEXT_TOKENS)} for the full declarations.`,
+                `${humanTokens(LEAN_TOOL_AUTO_CONTEXT_TOKENS)} for the full parameter set.`,
               `工具描述已精简、schema 已裁到一次一步的参数（exec：command + timeout；edit_file：单次编辑）。` +
-                `需要完整声明请把 agent.contextTokens 提到 ${humanTokens(LEAN_TOOL_AUTO_CONTEXT_TOKENS)} 以上。`
+                `需要完整参数请把 agent.contextTokens 提到 ${humanTokens(LEAN_TOOL_AUTO_CONTEXT_TOKENS)} 以上。`
             )
           )
         );

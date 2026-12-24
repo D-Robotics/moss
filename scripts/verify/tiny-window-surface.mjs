@@ -23,11 +23,10 @@ const {
   tinyWindowToolDescription,
   tinyWindowToolSchema,
   tinyWindowToolSurfaceEnabled,
+  buildProviderToolDeclarations,
+  shouldPruneToolSchemas,
 } = await import(
-  pathToFileURL(path.join(root, 'packages/core/dist/tools/tiny-window-tools.js')).href
-);
-const { buildProviderToolDeclarations, shouldLeanToolDescriptions } = await import(
-  pathToFileURL(path.join(root, 'packages/core/dist/loop/agent-loop-context-prep.js')).href
+  pathToFileURL(path.join(root, 'packages/core/dist/tools/provider-tool-declarations.js')).href
 );
 const { resolveModelOutputBudget } = await import(
   pathToFileURL(path.join(root, 'packages/core/dist/loop/output-limit.js')).href
@@ -170,9 +169,13 @@ assert.ok(
   !compactPrompt.includes('## Tool Result Handling'),
   'the small-context prompt folds the tool-result section into the terse guidance'
 );
+// The regular profile has also shrunk. Bound both independently so that
+// making it shorter cannot trigger a regression in the tiny profile.
+assert.ok(fullPrompt.length <= 2150, `standard prompt grew to ${fullPrompt.length} chars`);
+assert.ok(compactPrompt.length <= 1150, `compact prompt grew to ${compactPrompt.length} chars`);
 assert.ok(
-  fullPrompt.length - compactPrompt.length > 2_000,
-  `the terse profile must free real prompt budget, freed ${fullPrompt.length - compactPrompt.length}`
+  compactPrompt.length < trimmedPrompt.length,
+  'compact guidance must save additional space'
 );
 
 // ── Tool declarations: every name on the tiny surface has a terse description. ──
@@ -221,8 +224,8 @@ assert.equal(
 
 // ── Lean windows (<=64k) prune the wire schema too, not just descriptions. ────
 assert.equal(compactToolSchema('read_file', execTool.inputSchema), execTool.inputSchema);
-assert.equal(shouldLeanToolDescriptions({ contextWindowTokens: 32_000, env: {} }), true);
-assert.equal(shouldLeanToolDescriptions({ contextWindowTokens: 200_000, env: {} }), false);
+assert.equal(shouldPruneToolSchemas({ contextWindowTokens: 32_000, env: {} }), true);
+assert.equal(shouldPruneToolSchemas({ contextWindowTokens: 200_000, env: {} }), false);
 const leanDeclarations = buildProviderToolDeclarations([execTool, editTool], {
   contextWindowTokens: 32_000,
 });

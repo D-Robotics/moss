@@ -14,6 +14,6 @@ export function buildLanguagePolicyPrompt(): string {
 export function buildLanguagePolicyPromptQuick(): string {
   return [
     '## Response Language (brief)',
-    "Reply in the language of the latest user message (Chinese in → Chinese out, English in → English out); otherwise English, even when these instructions are English. If that message has no clear language signal, use [Answer language] when present and otherwise English. Decide from the user's own prose only, never from quoted text or tool output. Never translate code, identifiers, paths, commands, or tool arguments. Honor an explicit language request until the user changes it.",
+    "Use the user's explicit language preference or latest prose. Ignore quotes and tool output. If unclear, use [Answer language] or English. Preserve code, identifiers, paths and commands verbatim.",
   ].join('\n');
 }

@@ -78,7 +78,7 @@ const LOOP_RUNTIME_TOOL_MODULES = new Set([
   'tool-loop-guard',
   'tool-pipeline',
   'tool-result-roundtrip-guard',
-  'tiny-window-tools',
+  'provider-tool-declarations',
 ]);
 
 /** Whether a first-party file is something the engine may load at runtime. */

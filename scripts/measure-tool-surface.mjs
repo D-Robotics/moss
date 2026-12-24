@@ -24,8 +24,8 @@ const load = async (relative) => import(pathToFileURL(distResolve(root, relative
 
 const { builtinTools } = await load('tools/builtin.js');
 const { toolVisibleForRun } = await load('core/agent/session-tool-offer.js');
-const { buildProviderToolDeclarations, shouldLeanToolDescriptions } = await load(
-  'core/loop/agent-loop-context-prep.js'
+const { buildProviderToolDeclarations, shouldPruneToolSchemas } = await load(
+  'core/tools/provider-tool-declarations.js'
 );
 const { isDeferredToolName } = await load('core/tools/deferred-tool-offer.js');
 const { SPAWN_TOOL_SCOPE_SETS } = await load('core/subagent/spawn-profile.js');
@@ -242,6 +242,7 @@ function check() {
     }
   }
 
+  process.env.MOSS_LEAN_TOOLS = '0';
   const plainDeclarations = buildProviderToolDeclarations(builtinTools);
   const plainExec = plainDeclarations.find((entry) => entry.name === 'exec');
   process.env.MOSS_LEAN_TOOLS = '1';
@@ -250,7 +251,7 @@ function check() {
   const leanExec = leanDeclarations.find((entry) => entry.name === 'exec');
   const execTool = builtinTools.find((tool) => tool.name === 'exec');
   if (plainExec.description !== String(execTool.description)) {
-    throw new Error('the default surface must keep the full exec description');
+    throw new Error('MOSS_LEAN_TOOLS=0 must keep the full exec description');
   }
   if (leanExec.description !== execTool.metadata.leanDescription) {
     throw new Error('MOSS_LEAN_TOOLS=1 must declare the lean exec description');
@@ -262,22 +263,20 @@ function check() {
   }
 
   // B08 auto tier: small context windows get the lean surface without a flag
-  // (Cursor/Claude Code ship reduced descriptions per window), the flag still
+  // (Cursor/Claude Code ship reduced schemas per window), the flag still
   // forces either side, and the chosen surface is the one really declared.
   const leanChosen = (options) => buildProviderToolDeclarations(builtinTools, options);
-  const charsOf = (declarations) => declarations.reduce((sum, e) => sum + e.description.length, 0);
-  if (!shouldLeanToolDescriptions({ contextWindowTokens: 32_000, env: {} })) {
+  const charsOf = (declarations) => JSON.stringify(declarations).length;
+  if (!shouldPruneToolSchemas({ contextWindowTokens: 32_000, env: {} })) {
     throw new Error('a 32k context window must select the lean surface');
   }
-  if (shouldLeanToolDescriptions({ contextWindowTokens: 200_000, env: {} })) {
+  if (shouldPruneToolSchemas({ contextWindowTokens: 200_000, env: {} })) {
     throw new Error('a 200k context window must keep the full surface');
   }
-  if (shouldLeanToolDescriptions({ contextWindowTokens: 32_000, env: { MOSS_LEAN_TOOLS: '0' } })) {
+  if (shouldPruneToolSchemas({ contextWindowTokens: 32_000, env: { MOSS_LEAN_TOOLS: '0' } })) {
     throw new Error('MOSS_LEAN_TOOLS=0 must force the full surface');
   }
-  if (
-    !shouldLeanToolDescriptions({ contextWindowTokens: 200_000, env: { MOSS_LEAN_TOOLS: '1' } })
-  ) {
+  if (!shouldPruneToolSchemas({ contextWindowTokens: 200_000, env: { MOSS_LEAN_TOOLS: '1' } })) {
     throw new Error('MOSS_LEAN_TOOLS=1 must force the lean surface');
   }
   const smallChars = charsOf(leanChosen({ contextWindowTokens: 32_000 }));

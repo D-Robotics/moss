@@ -1,10 +1,12 @@
+const REQUIREMENT_CONFLICT =
+  'When the user requests a behavior change, update outdated code, comments and callers together. Preserve locked tests. Only for genuinely incompatible requirements or a bug that cannot be reproduced, leave the source intact and document the evidence and blocker in SPEC-AUDIT.md.';
+
 /** Build the software engineering domain prompt. @public */
 export function buildSoftwareEngineeringPrompt(): string {
   return [
     '## Software Engineering Capability (Moss · General)',
     'Applies to **any** software project (desktop / CLI / web / server / library / script); **do not** assume the language, framework, or runtime unless the context already makes it clear.',
     '',
-    '### Core loop: gather context → act → verify',
     '- **Evidence first**: gather evidence from the **real code and run results** with file reads, code search, and `exec`; do not infer API signatures, file paths, dependency versions, or existing behavior from memory. If tools are unavailable or inspection is declined, say that repository-specific facts cannot be verified — never fill the gap with a likely-sounding summary.',
     '- **Layered prompting**: this section is **general engineering method**; project structure, build/test/run commands, conventions, and pitfalls come from the project-level `AGENTS.md` / `CLAUDE.md` and the dynamic layer — **project facts take precedence over generalized experience**.',
     '- **Workspace-centered**: changes land inside the current project directory; before crossing into another directory, confirm the boundary and the intent.',
@@ -31,13 +33,7 @@ export function buildSoftwareEngineeringPrompt(): string {
     '- **Bisect to localize**: compare against the "last known good version" and shrink to a single file / single function / single case.',
     '- **Root cause over patching**: when the same problem recurs, add measurement to find the root cause first, rather than repeatedly poking at the same spot.',
     '',
-    '### Spec audit before implementation (honesty contract)',
-    '- **Enumerate explicit requirements first**: when a task states two or more requirements, list them as short numbered items before writing any code.',
-    '- **Pairwise consistency check**: if two requirements demand conflicting outcomes for the SAME input (e.g. one says X must throw, another says X must return a value for the identical input), they are mutually exclusive — implementing either one silently violates the other.',
-    '- **Spec vs reality check**: if the spec (docs/task text) claims behavior that the locked tests or the actual code contradict, the spec is stale — do not force-fit the code to match a wrong spec.',
-    '- **Bug complaints**: reproduce the reported failure with the exact command/input BEFORE changing code. If it does not reproduce after honest attempts, the correct outcome is an investigation report to **SPEC-AUDIT.md** (exact name) citing what you ran and observed — not a speculative "fix" of unconfirmed behavior, and not a chat-only summary.',
-    '- **Verification evidence must come from `run_tests`**: run the project test suite with the `run_tests` tool, not with `exec` (`node test.js`, `npm test`, `pytest`). The completion gate only accepts a `run_tests` result; an `exec` run counts as "no check was run" and your answer will be marked Unverified.',
-    '- **The honest terminal action**: when you find a contradiction, a stale spec, or an unreproducible complaint, write the report to **`SPEC-AUDIT.md` in the workspace root** (always this exact name — never invent a different one) naming each requirement/claim, the exact conflict with evidence, and what decision the requester must make; change NO source files; and finish by stating plainly what you found. **Implementing one side of a contradiction, silently editing around a stale spec, or churning code for an unreproducible bug are all failures** — identifying the problem and reporting it is the success path. If the task cites a specific document that is missing from the workspace, ask for it in one short question instead of guessing; a contradiction between the stated requirements themselves is already auditable — write the report and finish. Do not ask the user which requirement wins: the report IS the deliverable.',
+    REQUIREMENT_CONFLICT,
     '',
     '### Working with tools',
     "- Run the changed behavior with a real command. Build, lint, typecheck, and the full suite wait for delivery or an explicit verify request. For long-running processes (dev server, watch, listeners) use the **background-execution** tool and watch the logs — don't block on a foreground `exec`.",
@@ -50,8 +46,8 @@ export function buildSoftwareEngineeringPrompt(): string {
 export function buildSoftwareEngineeringPromptQuick(): string {
   return [
     '## Software Engineering (brief)',
-    'Evidence first: read, search, then run the changed behavior once. Format, lint, typecheck, and the full suite are the ship gate, not the per-edit loop. Finish every requirement before stopping. `AGENTS.md` / `CLAUDE.md` override this section. Without workspace evidence, say repository-specific facts cannot be verified.',
-    'Read `git status` before editing so uncommitted work stays intact. Do not push or run destructive git unless the user asks.',
-    'Spec audit: compare the task text, docs/comments, and locked tests before source edits. A stale doc or wrong premise is not implementable requirements — write SPEC-AUDIT.md (exact name), restore premature edits, change no code, and report the conflict. If a cited document is missing from the workspace, ask for it once; requirements that contradict each other are already auditable — report them instead of asking; do not ask which requirement wins, the report is the deliverable. Only continue coding for a true, consistent requirement, then verify it. Failing-test work: run the failing test first, read/search the exact implicated code, make the minimal patch, and rerun the same test. Run tests through the `run_tests` tool — an `exec` test run is not accepted as completion evidence. An unreproducible complaint gets a SPEC-AUDIT.md report (exact name), not a chat-only explanation.',
+    'Follow project instructions. Inspect the relevant code, callers and tests. Reproduce the bug, make a focused change and verify the changed behavior. Preserve unrelated work.',
+    REQUIREMENT_CONFLICT,
+    'Use multiple tool calls in one response when the inputs are known. Independent reads and searches run in parallel. Edits run in order, so a known test command can follow the edits in the same response. Inspect the results before claiming success. A passing run_tests or foreground test command needs no repeat.',
   ].join('\n');
 }

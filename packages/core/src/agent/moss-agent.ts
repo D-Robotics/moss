@@ -25,7 +25,7 @@ import {
   tinyWindowToolSchema,
   tinyWindowToolSurfaceEnabled,
   toolAllowedOnTinyWindow,
-} from '../tools/tiny-window-tools.js';
+} from '../tools/provider-tool-declarations.js';
 import {
   DeferredToolOffer,
   messageRequestsTaskLedger,
@@ -1790,16 +1790,21 @@ ${result.stderr ?? ''}`.trim();
     let readOnlyIntentSurface = false;
     let renderedInputId: string | undefined;
     const promptState: { resolveTools?: () => Tool[] } = {};
+    const promptOptions = (tools: readonly Tool[]) => ({
+      omitSubagentExperts: !tools.some(
+        (t) => t.name === 'create_subagent' || t.name === 'fan_out_subagents'
+      ),
+      compactGuidance: tinyToolSurface,
+      readOnlyGuidance: readOnlyIntentSurface,
+    });
     const composeRunPrompt = (): { stable: string; dynamic: string; full: string } => {
+      const tools = promptState.resolveTools?.() ?? [];
       const composed = this.composeSystemPrompt({
         ...(options?.platform ? { platform: options.platform } : {}),
         ...(options?.omitExtraPromptLayers === true ? { omitExtraPromptLayers: true } : {}),
-        ...(tinyToolSurface ? { omitSubagentExperts: true, compactGuidance: true } : {}),
-        ...(readOnlyIntentSurface ? { omitSubagentExperts: true, readOnlyGuidance: true } : {}),
+        ...promptOptions(tools),
       });
-      const toolContributions = promptState.resolveTools
-        ? renderToolPromptContributions(promptState.resolveTools())
-        : '';
+      const toolContributions = renderToolPromptContributions(tools);
       if (toolContributions) {
         composed.stable = `${composed.stable}\n\n${toolContributions}`;
         composed.full = [composed.stable, composed.dynamic].filter(Boolean).join('\n\n');
@@ -2591,10 +2596,7 @@ ${result.stderr ?? ''}`.trim();
       systemPrompt,
       systemPromptParts,
       getSystemPrompt: () => composeRunPrompt().full,
-      systemPromptMeta: this.buildSystemPromptMeta(
-        systemPrompt,
-        tinyToolSurface ? { omitSubagentExperts: true, compactGuidance: true } : undefined
-      ),
+      systemPromptMeta: this.buildSystemPromptMeta(systemPrompt, promptOptions(allTools)),
       ...(promptCacheEnabled
         ? {
             getSystemPromptParts: () => {

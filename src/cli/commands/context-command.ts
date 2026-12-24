@@ -5,9 +5,9 @@ import { randomUUID } from 'node:crypto';
 import { estimateTokensForText } from '@rdk-moss/context/tokens.js';
 import { hiddenToolNames } from '@rdk-moss/core/agent/session-tool-offer.js';
 import {
-  shouldLeanToolDescriptions,
+  shouldPruneToolSchemas,
   buildProviderToolDeclarations,
-} from '@rdk-moss/core/loop/agent-loop-context-prep.js';
+} from '@rdk-moss/core/tools/provider-tool-declarations.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
 
 import { isZhLocale as isZh } from '../cli-locale.js';
@@ -167,7 +167,7 @@ export const contextCommand: CommandSpec = {
         }
       }
       // What the tools cost: every turn pays for these declarations, and the
-      // lean/full decision (flag or small window) changes the number, so report
+      // schema decision (flag or small window) changes the number, so report
       // the same choice the loop will make instead of a fixed estimate.
       const offeredTools =
         ctx.agent.offeredTools?.({
@@ -175,7 +175,7 @@ export const contextCommand: CommandSpec = {
           userQuestions: true,
           contextWindowTokens: windowTokens,
         }) ?? [];
-      const leanSurface = shouldLeanToolDescriptions({ contextWindowTokens: windowTokens });
+      const leanSurface = shouldPruneToolSchemas({ contextWindowTokens: windowTokens });
       const toolDeclarations = buildProviderToolDeclarations(offeredTools, {
         contextWindowTokens: windowTokens,
       });
@@ -212,7 +212,7 @@ export const contextCommand: CommandSpec = {
           ...compactionLines,
           `  tools      ~${fmt(toolTokens)} tokens (${toolDeclarations.length} declared, ${
             leanSurface ? 'lean' : 'full'
-          } descriptions)`,
+          } parameters)`,
           ...hiddenLine,
           `  model      ${modelLine}`,
         ].join('\n')

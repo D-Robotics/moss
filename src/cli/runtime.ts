@@ -128,11 +128,7 @@ import { RDK_DOCS_SERVER_NAME, rdkDocsKnowledgeLayer } from '@rdk-moss/core/mcp/
 import { CONFIGURED_DEVICE_PROMPT } from '@rdk-moss/device/device-probe-prompt.js';
 import { createWebSearchTool } from '@rdk-moss/tools/web-search/index.js';
 import { createWebFetchTool } from '@rdk-moss/tools/web-fetch.js';
-import {
-  selectActiveSkills,
-  skillSlashName,
-  buildEmptySkillsHintLayer,
-} from '@rdk-moss/core/skills/skill-registry.js';
+import { selectActiveSkills, skillSlashName } from '@rdk-moss/core/skills/skill-registry.js';
 import { loadSkillSnapshot } from '@rdk-moss/core/skills/skill-snapshot.js';
 import {
   renderModelCatalog,
@@ -184,7 +180,7 @@ import {
 import { buildRuntimeCapabilitiesPrompt } from '@rdk-moss/context/runtime-capabilities.js';
 import { getEffectiveContextWindowTokens } from '@rdk-moss/context/window-economics.js';
 import { resolveModelOutputBudget } from '@rdk-moss/core/loop/output-limit.js';
-import { tinyWindowToolSurfaceEnabled } from '@rdk-moss/core/tools/tiny-window-tools.js';
+import { tinyWindowToolSurfaceEnabled } from '@rdk-moss/core/tools/provider-tool-declarations.js';
 import { buildSoftwareEngineeringPromptQuick } from '@rdk-moss/contracts/prompts/software-engineering-prompt.js';
 import type { CliRuntimeStatus } from './onboarding.js';
 import { resolveCliDetailMode } from './output.js';
@@ -1252,14 +1248,6 @@ export async function runCli(): Promise<void> {
         };
       })
     );
-    if (sessionSkills.length === 0) {
-      promptLayers.set({
-        id: 'cli:skills',
-        stability: 'dynamic',
-        origin: 'tooling',
-        text: buildEmptySkillsHintLayer(skillSnapshot.dirs),
-      });
-    }
     // The startup reports print before skills load; this is the first table
     // that includes the catalog, so print it here when the debug flag is on.
     if (promptLayersDebugEnabled()) console.error(`[prompt]\n${promptLayers.formatReport()}`);
