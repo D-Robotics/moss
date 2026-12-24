@@ -51,6 +51,14 @@ Moss normalizes group names and tool names once for deferral, `tool_search`, que
 
 `revealOnStart` reveals each listed group before the first model call. Reveal is sticky for the agent. `revealTaskGroupOnIntent: false` disables automatic reveal from an initial `/goal` or `/task` command and an existing task ledger. Explicit `taskFlow: true` still reveals the `task` group when that group exists.
 
+`messageRequestsTaskLedger(text)` recognizes a leading `/goal` or `/task` command. A sentence about a task, an example of a command or an acceptance criterion does not reveal the group. Use `taskFlow: true` for a host-selected task turn. Ordinary requests can still discover the tools with `tool_search`.
+
+## Replace a skill catalog
+
+`agent.setSkillCatalog(catalog)` updates the prompt index and the built-in skill tool. Pass `undefined` to detach the catalog. This leaves a host-owned tool named `skill` in place.
+
+Loading the same skill with the same arguments twice within a run activates it once. A later run, including a new turn in the same session, loads it again. The tool scope, model and effort only apply to the current run. Session hooks keep their own lifetime. When calling the tool directly outside a loop, reuse the same tool context for one run and use a new one for the next run.
+
 ## Execute acceptance in the host
 
 ```ts

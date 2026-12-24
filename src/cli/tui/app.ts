@@ -42,6 +42,7 @@ import {
   reconcileFinalResponse,
   appendRow,
   beginRun,
+  noteInterrupt,
   createTuiStore,
   endRun,
   usageBlock,
@@ -134,7 +135,8 @@ import {
   runTaskCommand,
   splitCommandArgs,
 } from '../task-run.js';
-import { messageRequestsTaskContract, oneShotToolFilterForMessage } from '../oneshot.js';
+import { messageRequestsTaskLedger } from '@rdk-moss/core/tools/deferred-tool-offer.js';
+import { oneShotToolFilterForMessage } from '../oneshot.js';
 import { liveAssistantText } from '../user-facing-text.js';
 import {
   formatCliInteractionModeLabel,
@@ -206,15 +208,7 @@ import {
 } from '../status-line.js';
 import { clip, line, padEndTo, prevGraphemeIndex, rule, wrap, type TuiLine } from '../ui-text.js';
 import { displayWidth } from '../terminal-text.js';
-import {
-  chatInterruptNoticeLine,
-  interruptNoticeLine,
-  isUserAbortErrorText,
-  isTuiZh,
-  setTuiLocale,
-  transientStatus,
-  tui,
-} from '../ui-copy.js';
+import { isUserAbortErrorText, isTuiZh, setTuiLocale, transientStatus, tui } from '../ui-copy.js';
 import { WORKSPACE_WRITE_LIMIT_EN } from '../workspace-write-copy.js';
 import { clipboardNotice, writeSystemClipboard } from './clipboard.js';
 import { allocateFrame } from './layout.js';
@@ -1279,7 +1273,7 @@ export function TuiAppRoot({
       };
       const runOptions = {
         abortSignal,
-        taskFlow: messageRequestsTaskContract(message),
+        taskFlow: messageRequestsTaskLedger(message),
         toolFilter: oneShotToolFilterForMessage(message),
         ...sessionReasoningOption(),
         ...(extraContext ? { extraContext } : {}),
@@ -1373,8 +1367,7 @@ export function TuiAppRoot({
       // actually produced a plan (tools were used, or a substantial answer).
       const firstRowId = store.nextId;
       runtime.beginRun();
-      const resumeHint = messageRequestsTaskContract(message);
-      beginRun(store, { resumeHint });
+      beginRun(store, { resumeHint: messageRequestsTaskLedger(message) });
       try {
         await options.onTurnStart?.(message);
       } catch (error) {
@@ -1409,10 +1402,7 @@ export function TuiAppRoot({
             // user asked for: record it quietly and keep the partial output.
             // Ordinary chat must not suggest /goal resume.
             runtime.applyEvent(event);
-            const line = resumeHint ? interruptNoticeLine() : chatInterruptNoticeLine();
-            if (!store.rows.some((row) => row.kind === 'summary' && row.text === line)) {
-              appendRow(store, 'summary', line);
-            }
+            noteInterrupt(store);
             handle.notify();
             continue;
           }
@@ -1765,10 +1755,7 @@ export function TuiAppRoot({
         } catch (err) {
           const message = errorMessage(err);
           if (controller.signal.aborted || isUserAbortErrorText(message)) {
-            const line = interruptNoticeLine();
-            if (!store.rows.some((row) => row.kind === 'summary' && row.text === line)) {
-              appendRow(store, 'summary', line);
-            }
+            noteInterrupt(store);
             handle.notify();
           } else {
             printCommandError(tui('Task'), message);

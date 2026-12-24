@@ -1904,9 +1904,7 @@ ${result.stderr ?? ''}`.trim();
     if (options?.taskFlow !== false) this.taskLedgerSessions.add(sessionKey);
     const ledgerVisible = this.taskLedgerSessions.has(sessionKey);
     const workspaceDir = path.resolve(this.config.workspaceDir ?? process.cwd());
-    // B05: the Task OS ledger tools stay deferred until a task command, the workspace already has a ledger, or the host asked for task
-    // flow explicitly (`/goal`, `moss task run`). A plain fix no longer pays for
-    // six schemas it will never call; a task run still gets them before turn one.
+    // Tool groups stay available after discovery. Ordinary prose must not reveal a group.
     if (
       (options?.taskFlow === true ||
         (this.config.revealTaskGroupOnIntent !== false &&

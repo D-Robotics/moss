@@ -55,7 +55,8 @@ import {
 } from './model-catalog.js';
 import { writePreferredModel } from './preferred-model-store.js';
 import { createCliProvider, normalizeProviderForRuntime } from './providers.js';
-import { messageRequestsTaskContract, runOneShot } from './oneshot.js';
+import { messageRequestsTaskLedger } from '@rdk-moss/core/tools/deferred-tool-offer.js';
+import { runOneShot } from './oneshot.js';
 import { createSessionUsageAccumulator } from './session-usage.js';
 import { createCliRunRenderer } from './output.js';
 import {
@@ -528,7 +529,7 @@ export async function runInteractive(
           const stop = await runReplTurn(agent, String(submitText), {
             sessionKey,
             onAgentEvent: (event) => recordAgentEvent(event),
-            taskFlow: messageRequestsTaskContract(String(submitText)),
+            taskFlow: messageRequestsTaskLedger(String(submitText)),
             readline: rl,
             ...(runtime?.mcpResources ? { readMcpResource: runtime.mcpResources.read } : {}),
           });
@@ -538,7 +539,7 @@ export async function runInteractive(
             await runOneShot(agent, feedback, {
               sessionKey,
               onAgentEvent: (event) => recordAgentEvent(event),
-              taskFlow: messageRequestsTaskContract(feedback),
+              taskFlow: messageRequestsTaskLedger(feedback),
             });
           }
         }
@@ -1173,7 +1174,7 @@ export async function runInteractive(
         const stop = await runReplTurn(agent, resolved.prompt, {
           sessionKey,
           onAgentEvent: (event) => recordAgentEvent(event),
-          taskFlow: messageRequestsTaskContract(resolved.prompt),
+          taskFlow: messageRequestsTaskLedger(resolved.prompt),
           readline: rl,
           ...(runtime?.mcpResources ? { readMcpResource: runtime.mcpResources.read } : {}),
         });
@@ -1183,7 +1184,7 @@ export async function runInteractive(
           await runOneShot(agent, feedback, {
             sessionKey,
             onAgentEvent: (event) => recordAgentEvent(event),
-            taskFlow: messageRequestsTaskContract(feedback),
+            taskFlow: messageRequestsTaskLedger(feedback),
           });
         }
         promptUser();
@@ -1228,7 +1229,7 @@ export async function runInteractive(
       sessionKey,
       userIntentText: msg,
       onAgentEvent: (event) => recordAgentEvent(event),
-      taskFlow: messageRequestsTaskContract(msg),
+      taskFlow: messageRequestsTaskLedger(msg),
       readline: rl,
       ...(carriedRunContext ? { extraContext: carriedRunContext } : {}),
       ...(runtime?.mcpResources ? { readMcpResource: runtime.mcpResources.read } : {}),
@@ -1242,7 +1243,7 @@ export async function runInteractive(
       await runOneShot(agent, feedback, {
         sessionKey,
         onAgentEvent: (event) => recordAgentEvent(event),
-        taskFlow: messageRequestsTaskContract(feedback),
+        taskFlow: messageRequestsTaskLedger(feedback),
       });
     }
     promptUser();

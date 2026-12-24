@@ -1,6 +1,5 @@
 import fs from 'node:fs';
-import type { ChatOptions, MossAgent, MossAgentEvent } from '@rdk-moss/core';
-import type { ToolFilter } from '@rdk-moss/core';
+import type { ChatOptions, MossAgent, MossAgentEvent, ToolFilter } from '@rdk-moss/core';
 import { createCliRunRenderer } from './output.js';
 import { loadImageMentions } from './image-mentions.js';
 import {
@@ -109,14 +108,6 @@ export interface RunOneShotOptions {
    * reasoning on this one turn.
    */
   reasoning?: ThinkingLevel | null;
-}
-
-/**
- * Ordinary chat does not open a task contract. Only the `/goal` and `/task`
- * entry points do. The task engine sets `taskFlow` itself.
- */
-export function messageRequestsTaskContract(message: string): boolean {
-  return /(?:^|\s)\/(?:goal|task)\b/u.test(message);
 }
 
 const NO_TOOLS: ToolFilter = () => false;

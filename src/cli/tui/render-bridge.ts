@@ -217,7 +217,7 @@ export function createTuiStore(): TuiStore {
   };
 }
 
-function noteInterrupt(store: TuiStore): void {
+export function noteInterrupt(store: TuiStore): void {
   const line = store.run.resumeHint ? interruptNoticeLine() : chatInterruptNoticeLine();
   if (store.rows.some((row) => row.kind === 'summary' && row.text === line)) return;
   appendRow(store, 'summary', line);
