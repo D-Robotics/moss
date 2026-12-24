@@ -120,6 +120,41 @@ assert.equal(
 );
 assert.equal(batched.result.toolResults.length, 4);
 
+const report = 'Updated note.txt. The note check passed.';
+const closeTest = (command = 'node --test check.test.js') =>
+  call('check', 'run_tests', JSON.stringify({ command, on_pass: report }));
+const verified = await scenario([tools(read), tools(write, putTest, closeTest())], {
+  verificationGate: true,
+});
+assert.equal(
+  verified.result.response,
+  report,
+  'publish model-supplied answer only after the test passed'
+);
+assert.equal(verified.requests.length, 2, 'the verified response does not need another generation');
+assert.equal(verified.result.toolResults.length, 4);
+for (const batch of [
+  tools(write, closeTest()),
+  tools(write, putTest, closeTest('node --test check.test.js | tail')),
+  tools(write, putTest, closeTest(), call('read-again', 'read_file', '{"path":"note.txt"}')),
+  tools(write, putTest, call('missing', 'read_file', '{"path":"missing"}'), closeTest()),
+]) {
+  const retry = await scenario([tools(read), batch, done]);
+  assert.equal(retry.requests.length, 3);
+  assert.equal(retry.result.response, 'Finished.');
+}
+const held = await scenario([tools(read), tools(write, putTest, closeTest()), done], {
+  completionGate: async ({ response }) =>
+    response === report ? { ok: false, correction: 'Need an independent review.' } : { ok: true },
+});
+assert.equal(held.requests.length, 3);
+assert.equal(held.result.response, 'Finished.');
+assert.ok(
+  !JSON.stringify(
+    held.requests[2].messages.filter((m) => m.role === 'assistant').map((m) => m.content)
+  ).includes(report)
+);
+
 const truncated = ['length', { reasoning_content: 'long step', tool_calls: [cut] }];
 const replay = await scenario([tools(read), truncated, tools(write), done]);
 assert.equal(replay.file, 'done');

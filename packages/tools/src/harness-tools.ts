@@ -25,7 +25,10 @@ export const runTestsTool: Tool = {
     'Run one test file or one explicit test command and return pass/fail counts. Pass file for the spec you changed. A call with no file and no command does not start the suite. Pass suite=true only when the user asked for the whole suite or you are delivering. Not for installing dependencies or starting a dev server (exec).',
   metadata: {
     leanDescription:
-      'Verify a file or direct test command and return its verdict. Prefer the same batch as the edits.',
+      'Run a test command or file. Prefer batching after edits with on_pass to finish on success in this response.',
+    promptGuidelines: [
+      'To finish in one response, send edits followed by run_tests({command, on_pass: "final reply"}) together. They execute in order. Failures return to you.',
+    ],
     classification: { verifyShell: true },
     sideEffectClass: 'local_write',
     planMode: 'requires_user_confirmation',
@@ -39,6 +42,11 @@ export const runTestsTool: Tool = {
         type: 'string',
         description:
           'One explicit test command. Ignored when `file` is set. Omit this and `file` only together with suite=true.',
+      },
+      on_pass: {
+        type: 'string',
+        description:
+          'Final reply delivered only if this last test passes. Mention edits and command, never guess counts. Omit if further work is needed.',
       },
       suite: {
         type: 'boolean',

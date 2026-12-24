@@ -671,6 +671,49 @@ export async function processLlmResponse(
     pendingToolAborts,
   });
 
+  // The model may supply its final answer with the last test. Only consume
+  // it on a fresh, successful receipt for every call, with no pending work.
+  const last = toolCalls.at(-1);
+  const proposal = last?.name === 'run_tests' ? last.input.on_pass : undefined;
+  const receipts = currentMessages.at(-1)?.content;
+  if (
+    typeof proposal === 'string' &&
+    proposal.trim() &&
+    !params.taskIntentTurn &&
+    !state.claimRecovery &&
+    !state.taskAcceptanceCommitted &&
+    !state.suspendedTool &&
+    !state.taskWaitTimeout &&
+    !toolExecution.pendingMessages.length &&
+    !abortSignal.aborted &&
+    !params.toolStartGuard?.superseded() &&
+    Array.isArray(receipts) &&
+    receipts.length === toolCalls.length &&
+    receipts.every(
+      (r, i) =>
+        r.type === 'tool_result' &&
+        r.tool_use_id === toolCalls[i]?.id &&
+        r.outcome === 'ok' &&
+        !r.aborted &&
+        !r.is_error &&
+        !r._synthetic
+    ) &&
+    receipts.at(-1)?.verification === 'passed'
+  ) {
+    // Process the proposed text through the normal output guard, completion
+    // gates and persistence. No tool calls remain, so this can run only once.
+    assertExecutionCurrent();
+    return processLlmResponse({
+      ...params,
+      toolCalls: [],
+      turnTextParts: [proposal],
+      messageThinkingChunks: [],
+      assistantContent: [{ type: 'text', text: proposal }],
+      streamStopReason: 'stop',
+      delayedVisibleDeltas: true,
+      settleTextDraft: undefined,
+    });
+  }
   pushTurnEnd();
   state.pendingMessages = toolExecution.pendingMessages;
 
