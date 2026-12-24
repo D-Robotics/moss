@@ -30,13 +30,7 @@ export interface PlannedTestRun {
 
 interface SuiteOutcome {
   text: string;
-  passed: boolean;
-  unknown: boolean;
-  noTests: boolean;
-  skipped: boolean;
-  notRun: boolean;
-  note: string;
-  result: TestResult;
+  status: 'passed' | 'failed' | 'blocked';
 }
 
 interface Runner {
@@ -99,15 +93,6 @@ function blank(output: string): TestResult {
     failures: [],
     rawOutput: output,
   };
-}
-
-function view(
-  verdict: 'pass' | 'fail' | 'unknown' | 'notRun',
-  result: TestResult,
-  text: string,
-  hint = ''
-) {
-  return { verdict, result, text, hint };
 }
 
 const labeled = (line: string, label: string): number =>
@@ -546,87 +531,77 @@ function judge(
   output: string,
   timedOut = false,
   spawnError?: string
-) {
+): SuiteOutcome {
   const blob = `${output}\n${spawnError ?? ''}`;
   if (!timedOut) {
     const hint = missingRunnerHint(command, exitCode, blob);
     const parsed = hint ? matchOutput(command, output) : null;
-    if (hint && !parsed) return view('notRun', blank(output), notRunText(command, hint), hint);
+    if (hint && !parsed) return { status: 'blocked', text: notRunText(command, hint) };
   }
   const matched = matchOutput(command, output);
   if (!matched) {
     if (timedOut) {
       const body = output.trim();
       const shown = body ? `\n\nOutput:\n${body.slice(0, 2000)}\n` : '\n';
-      return view(
-        'fail',
-        blank(output),
-        `Test Results: ❌ timed out\nCommand: ${command}${shown}tests_pass=false`
-      );
+      return {
+        status: 'failed',
+        text: `Test Results: ❌ timed out\nCommand: ${command}${shown}tests_pass=false`,
+      };
     }
     if (exitCode === 0) {
-      // Reference harnesses (Claude Code, Cursor) treat a test command's exit
-      // code as the verdict and read the output only for display. Reporting
-      // `tests_pass=false` here told both the model and the acceptance ledger
-      // that a green run failed, purely because the runner's output was not one
-      // of the parsed frameworks — the model then spent another turn proving
-      // the green run with exec. Keep the caveat, keep the verdict honest:
-      // exit 0 is a pass, counts are best-effort.
-      return view(
-        'unknown',
-        blank(output),
-        [
+      // Custom reporters still have an exit status. Keep a short output tail
+      // so verification does not require running the same command twice.
+      return {
+        status: 'passed',
+        text: [
           'Test Results: ✅ exit 0 (pass/fail counts could not be parsed)',
           `Command: ${command}`,
           'tests_pass=true',
-          'The command exited 0, so this is recorded as a passing run. The output did not match the',
-          'built-in reporters (jest/vitest/pytest/go/cargo/make/…); counts are unavailable, and a',
-          'silent or no-op test script would look the same. Run it via exec if you need the raw output.',
-        ].join('\n')
-      );
+          'The command exited 0, so this is recorded as a passing run.',
+          output
+            ? `Output:\n${output.length > 500 ? '…' : ''}${output.slice(-500)}`
+            : '(no output)',
+        ].join('\n'),
+      };
     }
     const why = spawnError ?? `exit ${exitCode}`;
     const body = output.trim();
     if (!spawnError) {
       // The command ran and failed; "failed to run" sent the model off to
       // debug the invocation instead of the failing test.
-      return view(
-        'fail',
-        blank(output),
-        `Test Results: ❌ exit ${exitCode}\nCommand: ${command}\n` +
+      return {
+        status: 'failed',
+        text:
+          `Test Results: ❌ exit ${exitCode}\nCommand: ${command}\n` +
           (body ? `\nOutput:\n${body.slice(0, 2000)}\n` : '(no output)\n') +
-          'tests_pass=false'
-      );
+          'tests_pass=false',
+      };
     }
     // `why` already carries the reason when the process never started, so
     // repeating it under "Output" only doubled the same sentence.
     const detail = body && body !== why ? `\n\nOutput:\n${body.slice(0, 2000)}` : '';
-    return view(
-      'fail',
-      blank(output),
-      `Test command failed to run: ${why}${detail}\nCommand: ${command}\ntests_pass=false`
-    );
+    return {
+      status: 'failed',
+      text: `Test command failed to run: ${why}${detail}\nCommand: ${command}\ntests_pass=false`,
+    };
   }
-  if (timedOut) {
-    return view(
-      'fail',
-      matched.result,
-      formatCounts(matched.result, command, false, true, exitCode)
-    );
+  if (
+    !timedOut &&
+    matched.emptyNone &&
+    matched.result.passed === 0 &&
+    matched.result.failed === 0
+  ) {
+    return {
+      status: 'failed',
+      text: `Test Results:\nCommand: ${command}\nno tests\ntests_pass=false`,
+    };
   }
-  if (matched.emptyNone && matched.result.passed === 0 && matched.result.failed === 0) {
-    return view(
-      'fail',
-      matched.result,
-      `Test Results:\nCommand: ${command}\nno tests\ntests_pass=false`
-    );
-  }
-  const pass = exitCode === 0 && matched.result.failed === 0 && !noExecuted(matched.result);
-  return view(
-    pass ? 'pass' : 'fail',
-    matched.result,
-    formatCounts(matched.result, command, pass, false, exitCode)
-  );
+  const pass =
+    !timedOut && exitCode === 0 && matched.result.failed === 0 && !noExecuted(matched.result);
+  return {
+    status: pass ? 'passed' : 'failed',
+    text: formatCounts(matched.result, command, pass, timedOut, exitCode),
+  };
 }
 
 function collectFailures(output: string, result: TestResult): void {
@@ -710,7 +685,7 @@ async function executePlan(
   timeoutMs: number
 ): Promise<SuiteOutcome> {
   const deadline = Date.now() + timeoutMs;
-  const views: Array<ReturnType<typeof judge>> = [];
+  const views: SuiteOutcome[] = [];
   const held: string[] = [];
   for (let i = 0; i < plan.commands.length; i++) {
     const remaining = deadline - Date.now();
@@ -728,60 +703,16 @@ async function executePlan(
   ]
     .filter(Boolean)
     .join('\n');
-  const actionable = views.filter((view) => view.verdict !== 'notRun');
-  const failed = held.length > 0 || actionable.some((view) => view.verdict === 'fail');
-  const unknown = !failed && actionable.some((view) => view.verdict === 'unknown');
-  // `unknown` now only comes from the "exit 0 but counts unparsed" branch, which
-  // is a pass by exit-code contract (see judge()). Keep it out of the no-tests
-  // heuristic but count it as passing here.
-  const passed =
-    actionable.length > 0 &&
-    !failed &&
-    actionable.every((view) => view.verdict === 'pass' || view.verdict === 'unknown');
-  const notRunViews = views.filter((view) => view.verdict === 'notRun');
-  const installNotes = [...new Set(notRunViews.map((view) => view.hint).filter(Boolean))];
-  const note = [displayNote, ...installNotes].filter(Boolean).join('\n');
-  const noTests =
-    !unknown &&
-    notRunViews.length === 0 &&
-    held.length === 0 &&
-    views.length > 0 &&
-    views.every(
-      (view) => view.text.includes('\nno tests\n') || view.text.includes('NO TESTS EXECUTED')
-    );
+  // Missing optional runners are reported separately. At least one command
+  // must pass and no executed command may fail or exhaust the suite budget.
+  const failed = (held.length > 0 && views.length > 0) || views.some((v) => v.status === 'failed');
+  const passed = !failed && views.some((v) => v.status === 'passed');
   const blocks = [...views.map((view) => view.text), displayNote].filter(Boolean);
   const text =
     views.length === 1 && displayNote.length === 0
       ? (views[0]?.text ?? '')
       : `${blocks.join('\n\n')}\n\noverall tests_pass=${passed}`;
-  const result = blank('');
-  for (const view of views) {
-    result.total += view.result.total;
-    result.passed += view.result.passed;
-    result.failed += view.result.failed;
-    result.skipped += view.result.skipped;
-    result.durationMs += view.result.durationMs;
-    result.failures.push(...view.result.failures);
-    if (view.result.rawOutput) result.rawOutput += `${view.result.rawOutput}\n`;
-    if (view.result.testFiles !== undefined) {
-      result.testFiles = (result.testFiles ?? 0) + view.result.testFiles;
-    }
-  }
-  return {
-    text,
-    passed,
-    unknown,
-    noTests,
-    skipped: false,
-    notRun:
-      (views.length === 0 && held.length > 0) ||
-      (!failed &&
-        actionable.length === 0 &&
-        (notRunViews.length > 0 ||
-          plan.skipped.some((line) => line.includes('pytest not installed')))),
-    note,
-    result,
-  };
+  return { text, status: passed ? 'passed' : failed ? 'failed' : 'blocked' };
 }
 
 function noRunnerMessage(): string {
@@ -861,9 +792,8 @@ async function planFromInput(
         direct: { cmd: process.execPath, args: ['--test', abs] },
       };
     }
-    if (input?.command) {
-      return { commands: [String(input.command).trim()], skipped: [], env, direct: null };
-    }
+    const command = typeof input?.command === 'string' ? input.command.trim() : '';
+    if (command) return { commands: [command], skipped: [], env, direct: null };
     if (!wantsSuite(input)) return { message: suiteNotStartedMessage() };
   }
   const detected = await planTestRunners(ctx.workspaceDir, () => pytestImportable(ctx, deadline));
@@ -876,24 +806,19 @@ async function planFromInput(
   return { commands: detected.run, skipped: detected.skipped, env, direct: null };
 }
 
-const isRunPlan = (plan: Plan): plan is RunPlan => 'commands' in plan;
-
 export async function runWorkspaceTests(
   ctx: ToolContext,
   input: Record<string, unknown> | undefined,
   timeoutMs: number
-): Promise<string> {
+): Promise<SuiteOutcome> {
   const deadline = Date.now() + timeoutMs;
   const plan = await planFromInput(ctx, input, deadline);
   const target = typeof input?.file === 'string' ? input.file : undefined;
-  if (!isRunPlan(plan)) {
-    ctx.reportVerification?.(target, 'blocked');
-    return 'message' in plan ? plan.message : noRunnerMessage();
-  }
-  const outcome = await executePlan(ctx, plan, Math.max(0, deadline - Date.now()));
-  ctx.reportVerification?.(
-    target,
-    outcome.notRun ? 'blocked' : outcome.passed ? 'passed' : 'failed'
-  );
-  return outcome.text;
+  const outcome: SuiteOutcome =
+    'message' in plan
+      ? { text: plan.message, status: 'blocked' }
+      : await executePlan(ctx, plan, Math.max(0, deadline - Date.now()));
+  ctx.reportVerification?.(target, outcome.status);
+  if (outcome.status !== 'passed') ctx.markResultError?.();
+  return outcome;
 }
