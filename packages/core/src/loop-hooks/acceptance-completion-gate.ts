@@ -115,7 +115,7 @@ function acceptanceProgress(messages: Message[], bound?: string, externalFailAt?
       }
     }
   }
-  return { target, outcome, repaired };
+  return { outcome, repaired };
 }
 
 type GateInput = { messages: Message[]; toolCallsByName: Record<string, number> };

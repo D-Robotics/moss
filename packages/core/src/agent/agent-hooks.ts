@@ -3,6 +3,8 @@ import type { LLMStreamEvent, LLMResponse } from '@rdk-moss/ai/llm/llm-provider.
 
 export interface ToolApprovalRequest {
   tool: Tool;
+  /** The host's run binding, independent of model-supplied arguments. */
+  taskId?: string;
   input: Record<string, unknown>;
   sessionKey: string;
   runId: string;

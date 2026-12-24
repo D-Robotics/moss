@@ -423,7 +423,7 @@ async function verifyRepairLoop(
       );
       if (replanned !== 'ok') return replanned === 'hold' ? 'blocked' : replanned;
       await finishPlanningTurn(deps, state.taskId);
-      if (await acceptPlanningIfSatisfied(deps, state, provider)) return 'accepted';
+      await acceptPlanningIfSatisfied(deps, state, provider);
       continue;
     }
 

@@ -148,17 +148,29 @@ export async function runAcceptanceCommandInWorkspace(
   executor?: AcceptanceExecutor
 ): Promise<AcceptanceResult> {
   const effectiveSpec = { ...spec, ...(workspaceDir !== undefined ? { workspaceDir } : {}) };
+  signal?.throwIfAborted();
   assertTaskExecutionCurrent();
   if (executor) {
-    const result = await executor(effectiveSpec, signal);
-    const { timedOut, exitCode, failureKind } = result;
-    if (timedOut || failureKind === 'timeout')
-      return { ...result, passed: false, timedOut: true, failureKind: 'timeout' };
-    if (failureKind === 'command_unavailable' || exitCode === 126 || exitCode === 127)
-      return { ...result, passed: false, failureKind: 'command_unavailable' };
-    return exitCode === 0 && !failureKind
-      ? result
-      : { ...result, passed: false, failureKind: 'exit_nonzero' };
+    try {
+      const result = await executor(effectiveSpec, signal);
+      signal?.throwIfAborted();
+      const { timedOut, exitCode, failureKind } = result;
+      if (timedOut || failureKind === 'timeout')
+        return { ...result, passed: false, timedOut: true, failureKind: 'timeout' };
+      if (
+        failureKind === 'command_unavailable' ||
+        failureKindFor(exitCode) === 'command_unavailable'
+      )
+        return { ...result, passed: false, failureKind: 'command_unavailable' };
+      return exitCode === 0 && result.passed && !failureKind
+        ? result
+        : { ...result, passed: false, failureKind: 'exit_nonzero' };
+    } catch (err) {
+      signal?.throwIfAborted();
+      const failure = commandFailure(err);
+      if (failure.failureKind === 'exit_nonzero') throw err;
+      return failure;
+    }
   }
   if (effectiveSpec.location === 'board') {
     throw new MossError({
@@ -174,7 +186,6 @@ async function runLocalAcceptanceCommandInWorkspace(
   signal?: AbortSignal,
   workspaceDir: string | undefined = spec.workspaceDir
 ): Promise<AcceptanceResult> {
-  const endedAt = Date.now();
   const shell = acceptanceShell(spec.command);
   const env = process.platform === 'win32' ? undefined : await acceptanceEnv();
   // Environment discovery may yield after the plan was authorized. Check at
@@ -196,30 +207,35 @@ async function runLocalAcceptanceCommandInWorkspace(
       exitCode: res.exitCode,
       tail: combined.slice(-2000),
       timedOut: false,
-      endedAt,
+      endedAt: Date.now(),
       ...(passed ? {} : { failureKind: failureKindFor(res.exitCode) }),
     };
   } catch (err) {
-    const exitCode =
-      typeof (err as { exitCode?: number }).exitCode === 'number'
-        ? (err as { exitCode: number }).exitCode
-        : 1;
-    const combined = `${(err as { stdout?: string }).stdout ?? ''}\n${
-      (err as { stderr?: string }).stderr ?? errorMessage(err)
-    }`.trim();
-    const timedOut = (err as { timedOut?: boolean }).timedOut === true;
-    const code = (err as { code?: string }).code;
-    return {
-      passed: false,
-      exitCode,
-      tail: combined.slice(-2000),
-      timedOut,
-      endedAt,
-      failureKind: timedOut
-        ? 'timeout'
-        : code === 'ENOENT'
-          ? 'command_unavailable'
-          : failureKindFor(exitCode),
-    };
+    signal?.throwIfAborted();
+    return commandFailure(err);
   }
+}
+
+function commandFailure(err: unknown): AcceptanceResult {
+  const failure = err as {
+    exitCode?: number;
+    stdout?: string;
+    stderr?: string;
+    timedOut?: boolean;
+    code?: string;
+  } | null;
+  const exitCode = typeof failure?.exitCode === 'number' ? failure.exitCode : 1;
+  const timedOut = failure?.timedOut === true || failure?.code === 'ETIMEDOUT';
+  return {
+    passed: false,
+    exitCode,
+    tail: `${failure?.stdout ?? ''}\n${failure?.stderr ?? errorMessage(err)}`.trim().slice(-2000),
+    timedOut,
+    endedAt: Date.now(),
+    failureKind: timedOut
+      ? 'timeout'
+      : failure?.code === 'ENOENT'
+        ? 'command_unavailable'
+        : failureKindFor(exitCode),
+  };
 }

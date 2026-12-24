@@ -335,6 +335,43 @@ try {
   });
   assert.equal(board.boardAutoApproved, true);
   ok('the approval preview keeps its decision fields');
+
+  const store = await load('packages/core/dist/task/task-store.js');
+  const { listEvidenceRecords } = await load('packages/core/dist/task-runtime/artifacts.js');
+  const { taskPlanUpdateTool, recordFailureTool, recordRepairTool } = await load(
+    'packages/tools/dist/task-tools.js'
+  );
+  const { taskId } = await store.createDraftTask(workspace, 'bound goal');
+  const other = await store.createDraftTask(workspace, 'unrelated goal');
+  const unbound = { workspaceDir: workspace };
+  const bound = { ...unbound, taskId };
+  const todos = [{ content: 'one', status: 'in_progress' }];
+  const hook = createCliToolApprovalHook('workspace-write', deviceEnv, deviceOptions);
+  const inspect = () => request(deviceExecTool, { command: 'ls' });
+  await todoWriteTool.execute({ todos }, unbound);
+  await hook(inspect());
+  assert.equal((await listEvidenceRecords(workspace))[0].taskId, undefined);
+  assert.equal(await store.buildTaskContextBrief(workspace), '');
+  assert.match(await store.buildTaskContextBrief(workspace, taskId), /bound goal/);
+  assert.equal((await store.getTaskStateSnapshot(workspace, taskId)).plan.length, 0);
+  await todoWriteTool.execute({ todos }, bound);
+  await hook({ ...inspect(), taskId });
+  assert.equal((await listEvidenceRecords(workspace))[0].taskId, taskId);
+  assert.equal((await store.getTaskStateSnapshot(workspace, taskId)).plan[0].title, 'one');
+  for (const tool of [taskPlanUpdateTool, recordFailureTool, recordRepairTool]) {
+    const input = {
+      task_id: other.taskId,
+      symptom: 'oops',
+      action: 'fix',
+      steps: [{ step_id: 'a', title: 'a' }],
+    };
+    assert.match(await tool.execute(input, bound), /conflict/);
+  }
+  assert.deepEqual(
+    (await store.listTaskEvents(workspace, other.taskId)).map((e) => e.type),
+    ['task_created']
+  );
+  ok('session todos, subagent briefs and device decisions never borrow another task');
 } finally {
   await fs.rm(workspace, { recursive: true, force: true });
 }

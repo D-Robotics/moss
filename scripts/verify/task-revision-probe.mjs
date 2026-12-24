@@ -127,7 +127,10 @@ try {
   assert.equal(effective.targetDeviceId, 'x5');
   assert.equal(effective.originalGoal, 'Read the X5 kernel');
   assert.equal(await verdicts.acceptanceAlreadySatisfied(task.workspaceDir, task.taskId), false);
-  assert.match(await store.buildTaskContextBrief(task.workspaceDir), /Read the X5 uptime/);
+  assert.match(
+    await store.buildTaskContextBrief(task.workspaceDir, task.taskId),
+    /Read the X5 uptime/
+  );
   assert.equal(
     (await revision.applyTaskRevision(task.workspaceDir, task.taskId, change)).revision,
     1

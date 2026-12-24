@@ -17,6 +17,10 @@ Callers that previously omitted it must pass the intended task explicitly.
 `ToolContext.taskId` carries a host binding into task, test and device tools.
 An unbound `task_acceptance` needs an explicit ID. A conflicting ID is rejected.
 A completion gate using durable state must receive both `workspaceDir` and `taskId`.
+The same binding is available on `ToolApprovalRequest.taskId`. Without it,
+checklists stay in the session, device policy logs stay at workspace scope,
+and subagents receive no task brief. A same-workspace child inherits the
+parent's task binding. An isolated worktree has a separate task store.
 
 An unavailable command (126, 127 or ENOENT) or a timeout blocks verification.
 This also applies to rechecks after a pass. The previous verdict stays in the
@@ -33,6 +37,11 @@ with the measurement command and task ID. The command must print the value on
 stdout. The host is responsible for the connection identity and measurement
 method. A successful command supplied through `--accept` retains its own
 authority and does not by itself attest to a physical measurement.
+
+Before the first managed deployment, a measurement has a null deployment ID.
+Starting a new deployment invalidates previous measurements on that device,
+even if the deployment fails. Changing a target or an existing device threshold
+requires a task revision. Historical records remain readable.
 
 ### Commit and recovery
 

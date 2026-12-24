@@ -16,7 +16,7 @@ import type {
   CriterionVerdict,
   TaskContract,
 } from '@rdk-moss/contracts/task.js';
-import { evaluateAcceptance, latestAcceptanceVerdict } from '@rdk-moss/contracts/task.js';
+import { evaluateAcceptance } from '@rdk-moss/contracts/task.js';
 import type { MossAgentEvent } from '../agent/moss-agent-types.js';
 import { loadTaskArtifacts, listTaskEvidenceRecords, type TaskArtifacts } from './artifacts.js';
 import { listTaskStateSnapshots } from '../task/task-store.js';
@@ -123,6 +123,7 @@ const TASK_MUTATING_TOOLS = new Set([
   'task_define',
   'task_acceptance',
   'record_evidence',
+  'device_exec',
   'device_deploy',
 ]);
 const DEVICE_TOOLS = new Set([
@@ -468,10 +469,6 @@ export class TaskRuntime {
     return this.artifacts.acceptance.filter((verdict) => verdict.taskId === taskId);
   }
 
-  private latestVerdict(taskId: string): AcceptanceVerdict | undefined {
-    return latestAcceptanceVerdict(this.verdictsFor(taskId));
-  }
-
   private deriveState(
     task: TaskContract,
     latestVerdict: AcceptanceVerdict | undefined
@@ -507,7 +504,8 @@ export class TaskRuntime {
 
   private summarize(task: TaskContract): TaskSummary {
     const verdict = evaluateAcceptance(task, this.criterionEvidence);
-    const { state, result } = this.deriveState(task, this.latestVerdict(task.taskId));
+    const snapshot = this.taskSnapshots.get(task.taskId);
+    const { state, result } = this.deriveState(task, snapshot?.lastVerdict);
     return {
       taskId: task.taskId,
       goal: task.goal,
@@ -522,9 +520,7 @@ export class TaskRuntime {
       criteriaTotal: verdict.criteriaResults.length,
       updatedAt: task.updatedAt,
       ...(task.targetDeviceId ? { targetDeviceId: task.targetDeviceId } : {}),
-      ...(this.taskSnapshots.get(task.taskId)?.blockedReason
-        ? { blockedReason: this.taskSnapshots.get(task.taskId)?.blockedReason }
-        : {}),
+      ...(snapshot?.blockedReason ? { blockedReason: snapshot.blockedReason } : {}),
     };
   }
 
@@ -653,7 +649,7 @@ export class TaskRuntime {
     const observations = this.live.focusTaskId === task.taskId ? this.observations.slice(-8) : [];
 
     const summary = this.summarize(task);
-    const acceptance = latestAcceptanceVerdict(verdicts);
+    const acceptance = this.taskSnapshots.get(task.taskId)?.lastVerdict;
     const failures = this.failuresFor(task, verdicts, evidence, deployments);
     const repairs = this.repairsFor(verdicts, evidence, deployments);
 

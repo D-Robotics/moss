@@ -790,6 +790,7 @@ try {
     );
   assert.match(await redefine({ target_device: ACCT_B.deviceId }), /Error:/);
   assert.match(await redefine({ acceptance_criteria: [{ ...metric, scope: 'local' }] }), /Error:/);
+  assert.match(await redefine({ acceptance_criteria: [{ ...metric, expected: '>=1' }] }), /Error:/);
   ok('only the task target and revision contribute genuine execution receipts before latest-wins');
   const deploy = (device, deploymentId, status = 'running') =>
     appendDeploymentRecord(targetTask.workspaceDir, {

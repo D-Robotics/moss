@@ -2179,6 +2179,7 @@ ${result.stderr ?? ''}`.trim();
                 : {};
             const decision = await hooks.onBeforeToolExec!({
               tool,
+              ...(nativeTaskId ? { taskId: nativeTaskId } : {}),
               input,
               sessionKey: approvalSessionKey,
               runId: approvalRunId,
@@ -2217,6 +2218,7 @@ ${result.stderr ?? ''}`.trim();
         : undefined;
 
     const subAgentRunner = createSubAgentRunner({
+      ...(nativeTaskId ? { taskId: nativeTaskId } : {}),
       ...(harnessAdapterReceipt ? { harnessAdapterReceipt } : {}),
       get parentTools() {
         return resolveRunTools();

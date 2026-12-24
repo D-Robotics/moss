@@ -1,15 +1,16 @@
 /**
  * Persist every device-policy decision to the task evidence file and, when
- * a live task exists, to its timeline as a `note` (info event; phase unchanged).
+ * the host binds the run to a task, to its timeline as a `note`.
  */
 import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
 import { appendEvidenceRecord } from '@rdk-moss/core/task-runtime/artifacts.js';
-import { findLatestLiveTaskSnapshot, tryAppendTaskEvent } from '@rdk-moss/core/task/task-store.js';
+import { tryAppendTaskEvent } from '@rdk-moss/core/task/task-store.js';
 import type { DeviceRiskTier } from '@rdk-moss/foundation/safety/device-risk.js';
 import { sanitizeSecrets } from '@rdk-moss/foundation/safety/secret-sanitizer.js';
 
 export interface DevicePolicyLogInput {
   workspaceDir: string | undefined;
+  taskId?: string;
   toolName: string;
   tier: DeviceRiskTier;
   decision: 'allow' | 'deny';
@@ -29,7 +30,7 @@ export async function recordDevicePolicyDecision(input: DevicePolicyLogInput): P
   try {
     const operand = sanitizeSecrets((input.operand ?? '').slice(0, 400));
     const reason = sanitizeSecrets(input.reason).slice(0, 300);
-    const taskId = (await findLatestLiveTaskSnapshot(workspaceDir))?.taskId;
+    const { taskId } = input;
     const record: EvidenceRecord = {
       evidenceId: evidenceId(),
       ...(taskId ? { taskId } : {}),

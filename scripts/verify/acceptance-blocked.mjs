@@ -65,6 +65,30 @@ assert.equal(slow.timedOut, true);
 assert.equal(slow.failureKind, 'timeout');
 ok('missing command (127) and timeout are classified as harness failures');
 
+for (const [error, expected] of [
+  [{ code: 'ENOENT' }, 'command_unavailable'],
+  [{ timedOut: true }, 'timeout'],
+]) {
+  const result = await runAcceptanceCommandInWorkspace(
+    { command: 'check' },
+    undefined,
+    ws,
+    async () => {
+      throw Object.assign(new Error('host process failed'), error);
+    }
+  );
+  assert.equal(result.failureKind, expected);
+}
+const cancelled = new AbortController();
+cancelled.abort();
+await assert.rejects(
+  runAcceptanceCommandInWorkspace({ command: 'check' }, cancelled.signal, ws, async () => {
+    assert.fail('cancelled verification invoked the host');
+  }),
+  { name: 'AbortError' }
+);
+ok('host spawn failures block and cancellation never starts a command');
+
 const calls = [];
 const phases = [];
 const blockedResult = await runTask(
@@ -234,6 +258,11 @@ await Promise.all(
       assert.deepEqual(await listAcceptanceVerdicts(workspace, taskId), [before.lastVerdict]);
       assert.equal(after.evidenceCount, before.evidenceCount);
       if (exit !== 127) return;
+      const { TaskRuntime } = await load('packages/core/dist/task-runtime/runtime.js');
+      const runtime = new TaskRuntime({ workspaceDir: workspace });
+      await runtime.refresh();
+      assert.equal(runtime.taskDetail(taskId).summary.state, 'BLOCKED');
+      assert.equal(runtime.taskDetail(taskId).acceptance, undefined);
       assert.equal((await verifyTaskOnce(workspace, { taskId })).exitCode, 0);
       assert.equal((await getTaskStateSnapshot(workspace, taskId)).phase, 'accepted');
     }

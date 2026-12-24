@@ -400,16 +400,18 @@ export async function listTaskEvidenceRecords(
   taskId: string | string[]
 ): Promise<EvidenceRecord[]> {
   const ids = new Set(typeof taskId === 'string' ? [taskId] : taskId);
+  if (!ids.size) return [];
   const rows = (
     await readJsonl<EvidenceRecord>(path.join(workspaceDir, '.moss', 'evidence.jsonl'))
   ).filter((row) => row?.taskId && ids.has(row.taskId));
   if (!rows.some((row) => row.deviceExecution)) return rows;
   const deployments = await listDeploymentRecords(workspaceDir, Number.MAX_SAFE_INTEGER);
+  const latest = new Map<string, string>();
+  for (const d of deployments) if (!latest.has(d.deviceId)) latest.set(d.deviceId, d.deploymentId);
   return rows.filter(
     (row) =>
       !row.deviceExecution ||
-      row.deviceExecution.deploymentId ===
-        (deployments.find((d) => d.deviceId === row.deviceId)?.deploymentId ?? null)
+      (row.deviceId && row.deviceExecution.deploymentId === (latest.get(row.deviceId) ?? null))
   );
 }
 

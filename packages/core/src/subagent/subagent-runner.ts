@@ -95,6 +95,7 @@ export interface SubAgentRunnerDeps {
   spawnRegistry?: SpawnProfileRegistry;
 
   workspaceDir?: string;
+  taskId?: string;
 
   protectedConfigPaths?: readonly string[];
 
@@ -366,6 +367,7 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
         getToolsForRun: () => filteredTools,
         toolCtx: {
           workspaceDir,
+          ...(!isolated && deps.taskId ? { taskId: deps.taskId } : {}),
           ...(deps.protectedConfigPaths
             ? {
                 protectedConfigPaths: [

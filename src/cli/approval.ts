@@ -830,6 +830,7 @@ export function createCliToolApprovalHook(
         const deviceId = deviceKeys[0];
         await recordDevicePolicyDecision({
           workspaceDir: options.workspaceDir,
+          ...(request.taskId ? { taskId: request.taskId } : {}),
           toolName: tool.name,
           tier: classification.tier,
           decision: decision.approved ? 'allow' : 'deny',
@@ -1074,22 +1075,28 @@ export function createCliToolApprovalHook(
     // Task OS §11: attach the live task context so approvals read as task
     // decisions (what/why/impact), not raw tool prompts.
     let taskCtx: TaskApprovalContext | undefined;
-    try {
-      const { findLatestLiveTaskSnapshot } = await import('@rdk-moss/core/task/task-store.js');
-      const snapshot = await findLatestLiveTaskSnapshot(options.workspaceDir ?? workspaceRoot);
-      if (snapshot) {
-        taskCtx = {
-          taskId: snapshot.taskId,
-          goal: snapshot.goal,
-          phase: snapshot.phase,
-          attempt: snapshot.attempt,
-          ...(snapshot.targetDeviceId || options.device?.host
-            ? { targetDeviceId: snapshot.targetDeviceId ?? options.device?.host }
-            : {}),
-        };
+    if (request.taskId) {
+      try {
+        const { getTaskStateSnapshot, isTaskSettled } =
+          await import('@rdk-moss/core/task/task-store.js');
+        const snapshot = await getTaskStateSnapshot(
+          options.workspaceDir ?? workspaceRoot,
+          request.taskId
+        );
+        if (snapshot && !isTaskSettled(snapshot)) {
+          taskCtx = {
+            taskId: snapshot.taskId,
+            goal: snapshot.goal,
+            phase: snapshot.phase,
+            attempt: snapshot.attempt,
+            ...(snapshot.targetDeviceId || options.device?.host
+              ? { targetDeviceId: snapshot.targetDeviceId ?? options.device?.host }
+              : {}),
+          };
+        }
+      } catch {
+        /* task context is enrichment — approvals work without it */
       }
-    } catch {
-      /* task context is enrichment — approvals work without it */
     }
 
     const basePrompt =

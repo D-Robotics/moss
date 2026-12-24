@@ -41,61 +41,10 @@ export function formatTodos(todos: TodoItem[]): string {
   return lines.join('\n');
 }
 
-/**
- * One checklist, not two.
- *
- * Task OS M12 finding #3: a live task already owns the checklist, so a parallel
- * todo list costs 2-3 turns per run. The old behavior refused the write and told
- * the model to call `task_plan_update` instead — honest, but still two surfaces
- * and two vocabularies for the same plan. Now `todo_write` *is* the plan write:
- * when a live task exists the list is mapped onto its plan steps and appended as
- * a `plan_step_updated` event, so the timeline, acceptance view and TUI see the
- * same checklist the model just wrote. Nothing is persisted for a session todo,
- * so there is no second copy to drift.
- *
- * A terminal task is left alone (plans are frozen on settled tasks); the session
- * list is then only a display convenience.
- */
-async function applyTodoToLiveTask(
-  workspaceDir: string | undefined,
-  todos: readonly TodoItem[]
-): Promise<string | null> {
-  if (!workspaceDir || todos.length === 0) return null;
-  try {
-    const { findLatestLiveTaskSnapshot, tryAppendTaskEvent } =
-      await import('@rdk-moss/core/task/task-store.js');
-    const snapshot = await findLatestLiveTaskSnapshot(workspaceDir);
-    if (!snapshot) return null;
-    const statusMap: Record<TodoStatus, 'pending' | 'in_progress' | 'done'> = {
-      pending: 'pending',
-      in_progress: 'in_progress',
-      completed: 'done',
-    };
-    const steps = todos.map((todo, index) => ({
-      stepId: `todo_${index + 1}`,
-      title: todo.content,
-      status: statusMap[todo.status],
-    }));
-    await tryAppendTaskEvent(workspaceDir, snapshot.taskId, 'plan_step_updated', { steps });
-    const marks = steps
-      .map(
-        (step) =>
-          `  [${step.status === 'done' ? 'x]' : step.status === 'in_progress' ? '>]' : ' ]'} ${step.title}`
-      )
-      .join('\n');
-    return (
-      `Applied to the live task ${snapshot.taskId} plan (phase ${snapshot.phase}) — one checklist, ` +
-      `not a second one. The timeline and acceptance view now show these steps.\n${marks}`
-    );
-  } catch {
-    return null;
-  }
-}
-
 export const todoWriteTool: Tool = {
   name: 'todo_write',
   description:
-    'Replace the checklist. Use for 3+ steps; skip a single trivial step. Exactly one item is in_progress. Each call sends the full list. When a live task exists this writes its plan steps (same list, one source of truth). Not for recording acceptance or evidence — that is record_evidence/task_acceptance.',
+    'Replace the checklist. Use for 3+ steps; skip a single trivial step. Exactly one item is in_progress. Each call sends the full list. When bound to a task this writes its plan steps (same list, one source of truth). Not for recording acceptance or evidence — that is record_evidence/task_acceptance.',
   metadata: {
     leanDescription:
       'Replace the checklist for 3+ steps; one in_progress. Not for a single trivial action.',
@@ -186,9 +135,18 @@ export const todoWriteTool: Tool = {
     if (todos.length > 50) {
       return 'Error: too many todos (max 50). Split the task or drop completed items from the list.';
     }
-    // A live task owns the checklist: write through instead of forking a list.
-    const applied = await applyTodoToLiveTask(ctx?.workspaceDir, todos);
-    if (applied) return applied;
-    return formatTodos(todos);
+    if (!ctx?.taskId || todos.length === 0) return formatTodos(todos);
+    const { taskPlanUpdateTool } = await import('./task-tools.js');
+    return taskPlanUpdateTool.execute(
+      {
+        task_id: ctx.taskId,
+        steps: todos.map(({ content, status }, index) => ({
+          step_id: 'todo_' + (index + 1),
+          title: content,
+          status: status === 'completed' ? 'done' : status,
+        })),
+      },
+      ctx
+    );
   },
 };

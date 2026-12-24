@@ -172,12 +172,13 @@ export const taskDefineTool: Tool = {
           !criteria.some(
             (c) =>
               c.metric === old.metric &&
+              c.expected === old.expected &&
               c.scope !== 'local' &&
               (old.required === false || c.required !== false)
           )
       )
     )
-      return 'Error: task_define: removing device checks requires a task revision.';
+      return 'Error: task_define: changing device checks requires a task revision.';
     const task: TaskContract = {
       ...existingTask,
       taskId,
@@ -238,7 +239,7 @@ export const taskAcceptanceTool: Tool = {
     },
   },
   async execute(input, ctx) {
-    const bound = 'taskId' in ctx && typeof ctx.taskId === 'string' ? ctx.taskId : undefined;
+    const bound = ctx.taskId;
     const taskId = String(input.task_id ?? bound ?? '').trim();
     if (!taskId || (bound && bound !== taskId))
       return 'Error: task_acceptance: use the task_id of the current task.';
@@ -294,6 +295,7 @@ export const taskPlanUpdateTool: Tool = {
   },
   async execute(input, ctx) {
     const taskId = String(input.task_id ?? '').trim();
+    if (ctx.taskId && taskId !== ctx.taskId) return 'Error: task_id conflicts with the bound task.';
     if (!taskId) return 'Error: task_plan_update: task_id is required.';
     if (!Array.isArray(input.steps) || input.steps.length === 0) {
       return 'Error: task_plan_update: steps must be a non-empty array.';
@@ -336,10 +338,11 @@ export const taskPlanUpdateTool: Tool = {
     if (snapshot && isTerminalTaskPhase(snapshot.phase)) {
       return `Error: task_plan_update: task ${taskId} is ${snapshot.phase}; plans are frozen on settled tasks.`;
     }
-    await tryAppendTaskEvent(ctx.workspaceDir, taskId, 'plan_step_updated', {
+    const applied = await tryAppendTaskEvent(ctx.workspaceDir, taskId, 'plan_step_updated', {
       steps,
       taskRevision: snapshot?.revision ?? 0,
     });
+    if (!applied) return 'Error: task_plan_update: plan was not applied.';
     const marks = steps.map(
       (s) =>
         `  [${
@@ -389,6 +392,7 @@ export const recordFailureTool: Tool = {
   },
   async execute(input, ctx) {
     const taskId = String(input.task_id ?? '').trim();
+    if (ctx.taskId && taskId !== ctx.taskId) return 'Error: task_id conflicts with the bound task.';
     const symptom = String(input.symptom ?? '').trim();
     if (!taskId || !symptom) return 'Error: record_failure: task_id and symptom are required.';
     const known = await listTaskRecords(ctx.workspaceDir, Number.MAX_SAFE_INTEGER);
@@ -450,6 +454,7 @@ export const recordRepairTool: Tool = {
   },
   async execute(input, ctx) {
     const taskId = String(input.task_id ?? '').trim();
+    if (ctx.taskId && taskId !== ctx.taskId) return 'Error: task_id conflicts with the bound task.';
     const action = String(input.action ?? '').trim();
     if (!taskId || !action) return 'Error: record_repair: task_id and action are required.';
     const known = await listTaskRecords(ctx.workspaceDir, Number.MAX_SAFE_INTEGER);
