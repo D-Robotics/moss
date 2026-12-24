@@ -35,10 +35,11 @@ moss task resume <task_id> [--accept "<cmd>"]
 ### 验收与修复
 
 - `--accept` 指定外部验收命令。命令退出 `0` 才能通过，模型说“已完成”不能替代它。
-- 不提供 `--accept` 时使用任务契约与结构化证据。`record_evidence` 记录 Expected/Observed/Result，`task_acceptance` 按最新证据评估。
+- 未指定 `--accept` 时，`task_acceptance` 按当前任务修订与验收项评估证据。工具使用本轮绑定的任务，未绑定时显式传入 `task_id`。另一次运行的验收结果不会自动记到最近活跃的任务上。
+- 指定 `target_device` 后，验收项默认要求目标设备的执行回执。用 `device_exec` 传入 `task_id`、`metric` 和输出实测值的命令。重新部署后需要重新测量。主机上的检查显式声明 `scope: "local"`，可用 `record_evidence` 记录。手填 `source` 和 `device_id` 无法替代设备执行回执。
 - 同时存在命令与契约时，命令裁决优先；契约结果仍保留在审计记录中。
 - 普通非零验收结果可进入诊断、修复和复验；修复次数和模型轮次分别受 `--max-repairs`、`--max-turns` 约束。
-- 命令退出 126/127、spawn `ENOENT` 或超时会形成 `command_unavailable` / `timeout` 类阻塞，不与普通 FAIL 混合，也不消耗修复预算。
+- 命令退出 126/127、进程启动返回 `ENOENT` 或超时，任务进入阻塞状态。`moss task verify <task_id>` 复验时遵循同一规则，返回非零状态并保留历史验收记录，不记回归或消耗修复预算。
 
 ### 中断与恢复
 
@@ -168,7 +169,8 @@ moss goal --workflow plan.json
 - `maxTurns` 为 1–200 的步骤级模型轮次上限。
 - 每个可运行步骤使用全新 headless 会话，不共享对话历史。
 - 失败步骤只阻塞依赖它的下游；状态保存在 `.moss/workflows/<runId>/state.json`。
-- `resume` 跳过已通过步骤，只处理未完成步骤；`--dry-run` 校验并展示计划，不执行工作。
+- `resume` 校验规范化计划与已保存步骤，跳过已通过的步骤。修改过步骤、依赖或其他计划字段，或历史运行缺少计划摘要时，需要重新 `run`。历史状态仍可查看。新运行会从头执行，请先核对已有副作用。
+- `resume latest` 遇到无法读取的运行记录会停止。可以指定已确认的完整运行 ID。`--dry-run` 只校验并展示计划。
 - Workflow 文件表达“做什么和依赖关系”，不是可导入模块或任意代码沙箱。
 
 ## artifacts 与 review

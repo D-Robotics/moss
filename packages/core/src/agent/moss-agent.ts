@@ -2490,6 +2490,7 @@ ${result.stderr ?? ''}`.trim();
     // Headless `-p` leaves taskFlow unset and the ledger stays visible.
     const taskAcceptanceGate = ledgerVisible
       ? createAcceptanceCompletionGate({
+          ...(nativeTaskId ? { taskId: nativeTaskId } : {}),
           ...(this.config?.workspaceDir ? { workspaceDir: this.config.workspaceDir } : {}),
         })
       : async () => ({ ok: true as const });

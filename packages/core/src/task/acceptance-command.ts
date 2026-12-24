@@ -149,7 +149,17 @@ export async function runAcceptanceCommandInWorkspace(
 ): Promise<AcceptanceResult> {
   const effectiveSpec = { ...spec, ...(workspaceDir !== undefined ? { workspaceDir } : {}) };
   assertTaskExecutionCurrent();
-  if (executor) return executor(effectiveSpec, signal);
+  if (executor) {
+    const result = await executor(effectiveSpec, signal);
+    const { timedOut, exitCode, failureKind } = result;
+    if (timedOut || failureKind === 'timeout')
+      return { ...result, passed: false, timedOut: true, failureKind: 'timeout' };
+    if (failureKind === 'command_unavailable' || exitCode === 126 || exitCode === 127)
+      return { ...result, passed: false, failureKind: 'command_unavailable' };
+    return exitCode === 0 && !failureKind
+      ? result
+      : { ...result, passed: false, failureKind: 'exit_nonzero' };
+  }
   if (effectiveSpec.location === 'board') {
     throw new MossError({
       code: ErrorCode.USER_INPUT_INVALID,

@@ -10,6 +10,32 @@ The latest command row records the actual external result; an empty contract
 does not add a duplicate trivial PASS. A command row without a contract is an
 audit fact and carries no native completion attestation.
 
+### Binding an evaluation to a task
+
+`evaluateContractAcceptance(workspaceDir, taskId, signal?)` requires the task ID.
+Callers that previously omitted it must pass the intended task explicitly.
+`ToolContext.taskId` carries a host binding into task, test and device tools.
+An unbound `task_acceptance` needs an explicit ID. A conflicting ID is rejected.
+A completion gate using durable state must receive both `workspaceDir` and `taskId`.
+
+An unavailable command (126, 127 or ENOENT) or a timeout blocks verification.
+This also applies to rechecks after a pass. The previous verdict stays in the
+audit log. The blocked snapshot reports its reason without a current verdict.
+The failed check does not create a test observation or spend a repair attempt.
+
+### Device measurements
+
+On a task with `targetDeviceId`, criteria default to `scope: 'device'`. Mark
+host checks as `scope: 'local'`. Only a matching device execution receipt for
+the current deployment and task revision can satisfy a device criterion.
+For a `camera_fps` criterion, pass `metric: 'camera_fps'` to `device_exec` along
+with the measurement command and task ID. The command must print the value on
+stdout. The host is responsible for the connection identity and measurement
+method. A successful command supplied through `--accept` retains its own
+authority and does not by itself attest to a physical measurement.
+
+### Commit and recovery
+
 Native verdicts attest completion only after the acceptance ledger, contract
 status, and (for Task OS tasks) lifecycle acceptance have completed their real
 persistence barriers. These are separate appends, not a multi-file transaction.

@@ -7,6 +7,7 @@
  * failing external check always vetoes a criteria-only pass.
  */
 import type { AcceptanceVerdict, TaskContract } from '@rdk-moss/contracts/task.js';
+import type { TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
 import { evaluateAcceptance, formatAcceptanceVerdict } from '@rdk-moss/contracts/task.js';
 import { runAcceptanceCommandInWorkspace } from './acceptance-command.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from './acceptance-command.js';
@@ -106,7 +107,7 @@ function commandVerdictProvider(
       assertTaskExecutionCurrent();
       if (workspaceDir) await assertCurrentRevision(workspaceDir, taskId, revision);
       if (workspaceDir) assertTaskAppendScopeOpen(workspaceDir, true);
-      if (workspaceDir) {
+      if (workspaceDir && (result.passed || result.failureKind === 'exit_nonzero')) {
         await recordHarnessSuiteEvidence({
           workspaceDir,
           taskId,
@@ -146,12 +147,63 @@ function commandVerdictProvider(
   };
 }
 
-/**
- * Criteria × evidence acceptance (the task-contract mechanism): latest
- * evidence per metric wins; required criteria without evidence block. The
- * verdict is persisted (acceptance.jsonl) and the contract status updated,
- * exactly like the task_acceptance tool — one implementation, two callers.
- */
+/** Settle one evaluation. Native PASS already crossed the durable acceptance barrier.
+ * Only a deliberate recheck of an already accepted task needs to reopen it. */
+export async function settleTaskVerification(
+  workspace: string,
+  before: TaskStateSnapshot,
+  verdict: TaskVerdict,
+  signal?: AbortSignal
+): Promise<void> {
+  const { taskId, revision: taskRevision, phase } = before;
+  if (verdict.taskId !== taskId || (verdict.taskRevision ?? taskRevision) !== taskRevision)
+    throw new TaskExecutionSupersededError('Verdict belongs to a different task or revision.');
+  if (isCommittedTaskVerdict(verdict)) {
+    if (phase !== 'accepted') return;
+    signal = undefined;
+  }
+  signal?.throwIfAborted();
+  const data = { taskRevision, reason: '/task verify' };
+  if (phase === 'accepted')
+    await appendTaskEvent(workspace, taskId, 'verification_started', data, signal);
+  else if (phase === 'failed' || phase === 'abandoned')
+    await appendTaskEvent(workspace, taskId, 'task_resumed', data, signal);
+  else if (['draft', 'understanding', 'planning', 'blocked'].includes(phase))
+    await appendTaskEvent(workspace, taskId, 'execution_started', data, signal);
+  if (verdict.blocked) {
+    await appendTaskEvent(
+      workspace,
+      taskId,
+      'blocked_on_user',
+      { taskRevision, reason: verdict.blocked.detail.slice(0, 400) },
+      signal
+    );
+  } else {
+    await emitAcceptanceLifecycle(
+      workspace,
+      taskId,
+      verdict.passed,
+      verdict.detail,
+      verdict.source,
+      signal,
+      taskRevision
+    );
+  }
+  if (phase === 'accepted' && !verdict.passed) {
+    const contract = (await listTaskRecords(workspace, Number.MAX_SAFE_INTEGER)).find(
+      (row) => row.taskId === taskId
+    );
+    if (contract?.status === 'accepted' && (contract.revision ?? 0) === taskRevision)
+      await appendTaskRecord(workspace, { ...contract, status: 'active', updatedAt: Date.now() });
+    if (!verdict.blocked)
+      await appendTaskEvent(workspace, taskId, 'note', {
+        taskRevision,
+        kind: 'regression',
+        detail: 'previously PASS, now FAIL',
+      });
+  }
+}
+
 /**
  * True when recorded evidence already meets the contract. Does not persist a
  * verdict — a planning turn can be checked before spending another model turn.
@@ -170,7 +222,7 @@ export async function acceptanceAlreadySatisfied(
 
 export async function evaluateContractAcceptance(
   workspaceDir: string,
-  taskId?: string,
+  taskId: string,
   signal?: AbortSignal
 ): Promise<{ verdict: AcceptanceVerdict; task: TaskContract } | null> {
   return evaluateContractWithAuthority(workspaceDir, taskId, signal, false);
@@ -178,7 +230,7 @@ export async function evaluateContractAcceptance(
 
 async function evaluateContractWithAuthority(
   workspaceDir: string,
-  taskId: string | undefined,
+  taskId: string,
   signal: AbortSignal | undefined,
   commandPassed: boolean,
   recordAuthority?: (commitStarted: boolean) => Promise<void>,
@@ -187,12 +239,7 @@ async function evaluateContractWithAuthority(
   signal?.throwIfAborted();
   const tasks = await listTaskRecords(workspaceDir, Number.MAX_SAFE_INTEGER);
   signal?.throwIfAborted();
-  if (tasks.length === 0) return null;
-  const task = taskId
-    ? tasks.find((candidate) => candidate.taskId === taskId)
-    : tasks.reduce((latest, candidate) =>
-        candidate.updatedAt >= latest.updatedAt ? candidate : latest
-      );
+  const task = tasks.find((candidate) => candidate.taskId === taskId);
   if (!task) return null;
   if (expectedRevision !== undefined && (task.revision ?? 0) !== expectedRevision)
     throw new TaskExecutionSupersededError(`task ${task.taskId}: acceptance revision changed`);
@@ -238,7 +285,15 @@ async function settleAcceptedContract(
         reason: 'acceptance re-evaluation',
       });
     }
-    await emitAcceptanceLifecycle(workspaceDir, result.task.taskId, true, detail, source);
+    await emitAcceptanceLifecycle(
+      workspaceDir,
+      result.task.taskId,
+      true,
+      detail,
+      source,
+      undefined,
+      result.task.revision ?? 0
+    );
     const after = await getTaskStateSnapshot(workspaceDir, result.task.taskId);
     if (after && after.phase !== 'accepted') {
       throw new Error(`task ${result.task.taskId} cannot accept from ${after.phase}`);
@@ -371,6 +426,7 @@ export function createTaskVerdictProvider(options: {
         async () => {
           const commandVerdict = await command.evaluate(taskId, signal);
           signal?.throwIfAborted();
+          if (commandVerdict.blocked) return commandVerdict;
           if (commandVerdict.passed) {
             // Command passed — still record the contract evaluation for the trail.
             const recorded = await evaluateContractWithAuthority(

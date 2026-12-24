@@ -179,5 +179,136 @@ assert.ok(
 );
 ok('the goal rollup carries the blocked reason into `moss task list`');
 
+const { verifyTaskOnce } = await load('dist/cli/commands/task-verify.js');
+const { taskAcceptanceTool } = await load('packages/tools/dist/task-tools.js');
+const { getTaskStateSnapshot, listTaskEvents, createDraftTask, listAcceptanceVerdicts } =
+  await load('packages/core/dist/task/task-store.js');
+const { createAcceptanceCompletionGate, evaluateAcceptanceCompletionGate } = await load(
+  'packages/core/dist/loop-hooks/acceptance-completion-gate.js'
+);
+const { createTaskVerdictProvider, evaluateContractAcceptance } = await load(
+  'packages/core/dist/task/verdict.js'
+);
+
+// Fork the same accepted history for each recheck, including the original blocked attempt.
+const { taskId } = resumed.snapshot;
+const before = await getTaskStateSnapshot(ws, taskId);
+await Promise.all(
+  [126, 127, 'timeout', 1, 0].map(async (exit) => {
+    const workspace = path.join(tmp, 'recheck-' + exit);
+    await fs.cp(ws, workspace, { recursive: true });
+    const result = await verifyTaskOnce(workspace, {
+      taskId,
+      ...(exit === 'timeout'
+        ? {
+            verdictProvider: createTaskVerdictProvider({
+              workspaceDir: workspace,
+              command: 'slow',
+              acceptanceExecutor: async () => ({
+                passed: false,
+                exitCode: 1,
+                timedOut: true,
+                tail: 'deadline',
+                endedAt: Date.now(),
+              }),
+            }),
+          }
+        : { command: 'exit ' + exit }),
+    });
+    const after = await getTaskStateSnapshot(workspace, taskId);
+    const blocked = exit === 126 || exit === 127 || exit === 'timeout';
+    const events = await listTaskEvents(workspace, taskId);
+    assert.equal(
+      after.phase,
+      blocked ? 'blocked' : exit === 1 ? 'diagnosing' : 'accepted',
+      result.summary
+    );
+    assert.equal(result.exitCode, exit === 0 ? 0 : 1);
+    assert.equal(events.filter((e) => e.type === 'acceptance_fail').length, exit === 1 ? 1 : 0);
+    assert.equal(events.filter((e) => e.data?.kind === 'regression').length, exit === 1 ? 1 : 0);
+    assert.equal(events.filter((e) => e.type === 'acceptance_pass').length, exit === 0 ? 2 : 1);
+    if (blocked) {
+      assert.match(result.summary, /BLOCKED/);
+      assert.equal(after.contractStatus, 'active');
+      assert.equal(after.lastVerdict, undefined);
+      assert.deepEqual(await listAcceptanceVerdicts(workspace, taskId), [before.lastVerdict]);
+      assert.equal(after.evidenceCount, before.evidenceCount);
+      if (exit !== 127) return;
+      assert.equal((await verifyTaskOnce(workspace, { taskId })).exitCode, 0);
+      assert.equal((await getTaskStateSnapshot(workspace, taskId)).phase, 'accepted');
+    }
+  })
+);
+
+ok(
+  'reverification distinguishes unavailable, timeout, regression and pass without corrupting audit rows'
+);
+
+for (const exit of [126, 127, 'timeout']) {
+  const { taskId } = await createDraftTask(ws, 'tool ' + exit, { acceptanceCommand: 'check' });
+  const output = await taskAcceptanceTool.execute(
+    { task_id: taskId },
+    {
+      workspaceDir: ws,
+      acceptanceExecutor: async () => ({
+        passed: false,
+        exitCode: exit === 'timeout' ? 1 : exit,
+        timedOut: exit === 'timeout',
+        tail: 'no output',
+        endedAt: Date.now(),
+      }),
+    }
+  );
+  const after = await getTaskStateSnapshot(ws, taskId);
+  assert.match(output, /BLOCKED/);
+  assert.equal(after.phase, 'blocked');
+  assert.equal(after.lastVerdict, undefined);
+  assert.equal(after.evidenceCount, 0);
+  assert.deepEqual(
+    (await listTaskEvents(ws, taskId))
+      .filter((e) => ['acceptance_fail', 'blocked_on_user'].includes(e.type))
+      .map((e) => e.type),
+    ['blocked_on_user']
+  );
+  const messages = [
+    {
+      role: 'assistant',
+      content: [
+        { type: 'tool_use', name: 'task_acceptance', id: 'check', input: { task_id: taskId } },
+      ],
+    },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'check', content: output }] },
+  ];
+  assert.equal(
+    evaluateAcceptanceCompletionGate({ messages, toolCallsByName: { task_define: 1 } }).ok,
+    true
+  );
+}
+ok('tool and completion gate agree on a single blocked result without fabricated test evidence');
+const unrelated = resumed.snapshot;
+await verifyTaskOnce(ws, { taskId: unrelated.taskId });
+assert.equal(await evaluateContractAcceptance(ws), null);
+assert.match(await taskAcceptanceTool.execute({}, { workspaceDir: ws }), /^Error:/);
+assert.match(
+  await taskAcceptanceTool.execute(
+    { task_id: unrelated.taskId },
+    { workspaceDir: ws, taskId: 'another' }
+  ),
+  /^Error:/
+);
+const gate = createAcceptanceCompletionGate({ workspaceDir: ws });
+assert.equal(
+  (
+    await gate({
+      sessionKey: 'isolated',
+      runId: 'gate',
+      messages: [],
+      toolCallsByName: { task_define: 1 },
+    })
+  ).kind,
+  'no-verdict'
+);
+ok('an unrelated accepted task cannot satisfy the live completion gate');
+
 await fs.rm(tmp, { recursive: true, force: true });
-console.log(`[acceptance-blocked] ${checks}/9 checks passed`);
+console.log(`[acceptance-blocked] ${checks} checks passed`);

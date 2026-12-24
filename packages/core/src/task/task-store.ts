@@ -501,7 +501,8 @@ export async function getTaskStateSnapshot(
       failures,
       repairs,
       evidenceCount: evidence.filter((record) => (record.taskRevision ?? 0) === revision).length,
-      ...(lastVerdict ? { lastVerdict } : {}),
+      // A blocked check has no verdict. Previous evaluations remain in the audit log.
+      ...(phase !== 'blocked' && lastVerdict ? { lastVerdict } : {}),
       ...(phase === 'blocked' ? { blockedReason: blockedReasonFromEvents(applied) } : {}),
       createdAt: contract.createdAt,
       updatedAt: Math.max(contract.updatedAt, ...applied.map((event) => event.timestamp), 0),

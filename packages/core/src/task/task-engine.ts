@@ -16,7 +16,6 @@ import {
   appendTaskEvent,
   buildTaskTimeline,
   createDraftTask,
-  emitAcceptanceLifecycle,
   formatTaskTimeline,
   getTaskStateSnapshot,
   localizeTaskDetail,
@@ -36,6 +35,7 @@ import {
   acceptanceAlreadySatisfied,
   createTaskVerdictProvider,
   isCommittedTaskVerdict,
+  settleTaskVerification,
 } from './verdict.js';
 import {
   inTaskExecutionControlScope,
@@ -130,15 +130,15 @@ function planningPrompt(
     `1. task_define with task_id="${taskId}" — goal, acceptance_criteria, target_device if a device is involved, verification_plan.`,
     `2. task_plan_update with task_id="${taskId}" — small code changes: 1–3 steps; when a device or deployment is involved: inspect → change → build/deploy → verify, at most 8 steps.`,
     '3. Implement only that change now.',
-    '4. Run the acceptance command, or run_tests with file or command (suite=true only when the criterion is the whole suite). A bare run_tests does not start the suite. That records tests_pass when the criterion is written as tests_pass == true (not ==pass). build_ok and typecheck_ok need the acceptance command or record_evidence. Any other metric still needs record_evidence. Then run task_acceptance and report that verdict. Do not claim the goal is done before it passes.',
+    '4. run_tests with file or command records tests_pass. Use device_exec with task_id and metric for device criteria, record_evidence for other local measurements. Run task_acceptance and report its verdict.',
   ].join('\n');
 }
 
 function executionPrompt(goal: string, taskId: string, round: number): string {
   const evidenceLine =
     round === 1
-      ? 'Work through the short plan. run_tests with file or command, or the acceptance command, records tests_pass, build_ok, or typecheck_ok. A bare call does not start the suite. Use record_evidence for any other metric — real probes only, no asserted values.'
-      : 'Continue from where you left off. Re-run the failing check so tests_pass, build_ok, or typecheck_ok stay current, and record_evidence again for any other metric (latest evidence per metric wins).';
+      ? 'Work through the plan. Use run_tests with file or command for tests_pass, device_exec with task_id and metric for device checks, and record_evidence for other local measurements.'
+      : 'Continue from where you left off. Re-measure changed criteria on the same target.';
   return [
     '[task-phase:executing]',
     `Continue the same goal: implement, then verify. Goal: ${goal}`,
@@ -210,7 +210,7 @@ function repairPrompt(
     '1. Identify the root cause from the verdict and any logs/probes you need — state it as a hypothesis you can check before editing.',
     '2. record_failure with the symptom and your diagnosis (include task_id).',
     '3. Apply the minimal fix; record_repair with what you changed (include task_id).',
-    '4. Re-run the failing check. That refreshes tests_pass, build_ok, or typecheck_ok. record_evidence with task_id for any other metric the run does not cover.',
+    '4. Re-run the failing check and record fresh task evidence on the same target.',
     'Do not work around or weaken the acceptance criteria. Do not claim success without recorded evidence.'
   );
   return lines.join('\n');
@@ -337,7 +337,9 @@ async function evaluateTaskVerification(
   provider: VerdictProvider
 ): Promise<VerificationResult> {
   const { workspaceDir } = deps;
-  const expectedRevision = (await getTaskStateSnapshot(workspaceDir, state.taskId))?.revision ?? 0;
+  const before = await getTaskStateSnapshot(workspaceDir, state.taskId);
+  if (!before) throw new TaskExecutionSupersededError('Task disappeared during verification.');
+  const expectedRevision = before.revision;
   // Tolerant: the agent may already have entered verification via the
   // task_acceptance tool during its turn.
   await tryAppendTaskEvent(workspaceDir, state.taskId, 'verification_started', {
@@ -359,60 +361,17 @@ async function evaluateTaskVerification(
   if (deps.signal?.aborted && !isCommittedTaskVerdict(verdict)) return { kind: 'aborted' };
   state.lastVerdict = verdict;
 
-  if (verdict.passed) {
-    await tryAppendTaskEvent(
-      workspaceDir,
-      state.taskId,
-      'acceptance_pass',
-      {
-        detail:
-          verdict.source === 'command'
-            ? 'acceptance command exited 0'
-            : 'criteria met with evidence',
-        acceptanceSource: verdict.source,
-        taskRevision: expectedRevision,
-      },
-      isCommittedTaskVerdict(verdict) ? undefined : deps.signal
-    );
-    deps.onProgress?.({
-      taskId: state.taskId,
-      phase: 'accepted',
-      turn: state.turns,
-      detail: 'acceptance passed',
-    });
-    return { kind: 'accepted' };
-  }
-
-  // Esc during acceptance is not a failed verdict. Do not write
-  // acceptance_fail; the loop top records aborted.
-  if (deps.signal?.aborted) return { kind: 'aborted' };
-
-  // A missing or timed-out acceptance command is a harness failure, not a
-  // failed repair: no agent turn can make a nonexistent tool exist. Block and
-  // ask the user instead of spending the repair budget on the same verdict
-  // (Claude's hook exit-code semantics, Cursor's hook timeouts).
-  if (verdict.blocked) {
-    await tryAppendTaskEvent(workspaceDir, state.taskId, 'blocked_on_user', {
-      reason: verdict.blocked.detail.slice(0, 400),
-    });
-    deps.onProgress?.({
-      taskId: state.taskId,
-      phase: 'blocked',
-      turn: state.turns,
-      detail: verdict.blocked.kind,
-    });
-    return { kind: 'blocked' };
-  }
-
-  await tryAppendTaskEvent(workspaceDir, state.taskId, 'acceptance_fail', {
-    detail: verdict.detail.slice(0, 400),
-  });
+  await settleTaskVerification(workspaceDir, before, verdict, deps.signal);
   deps.onProgress?.({
     taskId: state.taskId,
-    phase: 'diagnosing',
+    phase: verdict.blocked ? 'blocked' : verdict.passed ? 'accepted' : 'diagnosing',
     turn: state.turns,
-    detail: 'verification failed — diagnosing',
+    detail:
+      verdict.blocked?.kind ??
+      (verdict.passed ? 'acceptance passed' : 'verification failed — diagnosing'),
   });
+  if (verdict.blocked) return { kind: 'blocked' };
+  if (verdict.passed) return { kind: 'accepted' };
   return { kind: 'failed', verdict };
 }
 
@@ -663,42 +622,19 @@ async function acceptPlanningIfSatisfied(
   provider: VerdictProvider
 ): Promise<boolean> {
   const current = await getTaskStateSnapshot(deps.workspaceDir, state.taskId);
-  if (!current) return false;
-  if (current.phase === 'accepted') {
-    deps.onProgress?.({
-      taskId: state.taskId,
-      phase: 'accepted',
-      turn: state.turns,
-      detail: 'acceptance passed',
-    });
-    return true;
-  }
+  if (!current || phaseIsSettled(current.phase)) return true;
   if (!(await acceptanceAlreadySatisfied(deps.workspaceDir, state.taskId))) return false;
   deps.signal?.throwIfAborted();
   const verdict = await provider.evaluate(state.taskId, deps.signal);
   if (!isCommittedTaskVerdict(verdict)) deps.signal?.throwIfAborted();
-  if (!verdict.passed) return false;
+  if (!verdict.passed && !verdict.blocked) return false;
   state.lastVerdict = verdict;
+  await settleTaskVerification(deps.workspaceDir, current, verdict, deps.signal);
   deps.onProgress?.({
     taskId: state.taskId,
-    phase: 'verifying',
+    phase: verdict.blocked ? 'blocked' : 'accepted',
     turn: state.turns,
-    detail: 'evaluating acceptance',
-  });
-  await emitAcceptanceLifecycle(
-    deps.workspaceDir,
-    state.taskId,
-    true,
-    verdict.detail,
-    verdict.source,
-    isCommittedTaskVerdict(verdict) ? undefined : deps.signal,
-    current.revision
-  );
-  deps.onProgress?.({
-    taskId: state.taskId,
-    phase: 'accepted',
-    turn: state.turns,
-    detail: 'acceptance passed',
+    detail: verdict.blocked?.kind ?? 'acceptance passed',
   });
   return true;
 }

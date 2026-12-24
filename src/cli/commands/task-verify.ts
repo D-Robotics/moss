@@ -2,15 +2,16 @@
  * `/task verify` — one verdict from the existing provider, no model turn.
  * PASS is only the provider's `passed` flag, written through the lifecycle.
  */
-import { createTaskVerdictProvider, type VerdictProvider } from '@rdk-moss/core/task/verdict.js';
 import {
-  appendTaskEvent,
-  emitAcceptanceLifecycle,
+  createTaskVerdictProvider,
+  settleTaskVerification,
+  type VerdictProvider,
+} from '@rdk-moss/core/task/verdict.js';
+import {
   getTaskStateSnapshot,
   listTaskEvents,
   listTaskStateSnapshots,
 } from '@rdk-moss/core/task/task-store.js';
-import { appendTaskRecord, listTaskRecords } from '@rdk-moss/core/task-runtime/artifacts.js';
 import { acceptanceCommandFromEvents } from '@rdk-moss/core/task/acceptance-authority.js';
 
 export interface TaskVerifyResult {
@@ -44,7 +45,7 @@ export async function verifyTaskOnce(
       exitCode: 2,
       summary: [
         `Task ${snapshot.taskId} has no acceptance command and no acceptance criteria, so there is nothing to verify.`,
-        'Pass --command "<cmd>", or define criteria with task_define, then run /task verify again.',
+        'Define criteria with task_define or supply an acceptance command when resuming.',
       ].join('\n'),
     };
   }
@@ -57,35 +58,12 @@ export async function verifyTaskOnce(
       ...(command ? { command } : {}),
     });
   const verdict = await provider.evaluate(snapshot.taskId);
-  const alreadySettled =
-    !wasAccepted && (await getTaskStateSnapshot(workspace, snapshot.taskId))?.phase === 'accepted';
-  // acceptance_* is illegal from failed/abandoned (only task_resumed leaves
-  // those phases). Resume into executing, then let verification open.
-  if (wasAccepted) {
-    // Append-only reopen. The earlier acceptance_pass stays in the timeline.
-    await appendTaskEvent(workspace, snapshot.taskId, 'verification_started', {
-      reason: '/task verify',
-    });
-  } else if (!alreadySettled && (snapshot.phase === 'failed' || snapshot.phase === 'abandoned')) {
-    await appendTaskEvent(workspace, snapshot.taskId, 'task_resumed', {
-      reason: '/task verify',
-    });
-  } else if (
-    !alreadySettled &&
-    ['draft', 'understanding', 'planning', 'blocked'].includes(snapshot.phase)
-  ) {
-    // acceptance_* is only valid from a verification phase. A draft has to
-    // enter execution first; emitAcceptanceLifecycle opens verification.
-    await appendTaskEvent(workspace, snapshot.taskId, 'execution_started');
-  }
-  if (!alreadySettled)
-    await emitAcceptanceLifecycle(
-      workspace,
-      snapshot.taskId,
-      verdict.passed,
-      verdict.detail,
-      verdict.source
-    );
+  await settleTaskVerification(workspace, snapshot, verdict);
+  if (verdict.blocked)
+    return {
+      exitCode: 1,
+      summary: `Task ${snapshot.taskId} — BLOCKED\n${verdict.blocked.detail}`,
+    };
   if (verdict.passed) {
     return {
       exitCode: 0,
@@ -95,19 +73,6 @@ export async function verifyTaskOnce(
     };
   }
   if (wasAccepted) {
-    const tasks = await listTaskRecords(workspace);
-    const contract = tasks.find((task) => task.taskId === snapshot.taskId);
-    if (contract && contract.status === 'accepted') {
-      await appendTaskRecord(workspace, {
-        ...contract,
-        status: 'active',
-        updatedAt: Date.now(),
-      });
-    }
-    await appendTaskEvent(workspace, snapshot.taskId, 'note', {
-      kind: 'regression',
-      detail: 'previously PASS, now FAIL',
-    });
     return {
       exitCode: 1,
       summary: [
