@@ -67,7 +67,14 @@ agent.tools.register({
 });
 
 try {
-  await agent.chat('prompt-contributions', 'hello', { maxTurns: 3 });
+  let offers = 0;
+  await agent.chat('prompt-contributions', 'hello', {
+    maxTurns: 3,
+    toolFilter(tool) {
+      if (tool.name === 'host_direct') offers++;
+      return true;
+    },
+  });
   assert.equal(requests.length, 2);
   const first = requests[0].systemPrompt;
   assert.doesNotMatch(
@@ -87,6 +94,11 @@ try {
   assert.match(second, /Use mesh_run for mesh work/);
   assert.match(second, /Mesh calls are audited\./);
   assert.equal(second.includes('HIDDEN_PROMPT_MARKER'), false);
+  assert.equal(
+    offers,
+    2 + requests.length,
+    'setup, one offer per request, then revalidate for dispatch'
+  );
   console.log('[tool-prompt-contributions] PASS direct, hidden, and reveal-on-next-call prompts');
 } finally {
   await agent.close();

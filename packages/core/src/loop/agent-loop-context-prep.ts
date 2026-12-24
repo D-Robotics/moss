@@ -138,17 +138,22 @@ export function prepareProjectionWire(params: {
   const tools = buildProviderToolDeclarations(params.tools, {
     contextWindowTokens: params.effectiveContextTokens,
   });
-  return (history: Message[]): PiContext => {
-    const { messages } = repairMissingToolResults(history);
-    const model = shouldIncludeThinkingInBudget(messages, params.modelDef)
-      ? { ...params.modelDef, reasoning: true }
-      : params.modelDef;
-    return {
-      systemPrompt: params.systemPrompt,
-      systemPromptParts: params.systemPromptParts,
-      messages: convertMessagesToPi(messages, model),
-      ...(tools.length ? { tools } : {}),
-    };
+  // Budgeting can try multiple views of the same source. Only the selected
+  // view needs round-trip repair, image handling and protocol conversion.
+  return {
+    toolsChars: JSON.stringify(tools).length,
+    build(history: Message[]): PiContext {
+      const { messages } = repairMissingToolResults(history);
+      const model = shouldIncludeThinkingInBudget(messages, params.modelDef)
+        ? { ...params.modelDef, reasoning: true }
+        : params.modelDef;
+      return {
+        systemPrompt: params.systemPrompt,
+        systemPromptParts: params.systemPromptParts,
+        messages: convertMessagesToPi(messages, model),
+        ...(tools.length ? { tools } : {}),
+      };
+    },
   };
 }
 

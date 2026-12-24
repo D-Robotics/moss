@@ -58,12 +58,12 @@ export interface AgentLoopPromptInput {
    * Re-read the system prompt before each model call. Hosts use this when a
    * layer changes mid-run (an MCP server reaching connected or failed).
    */
-  getSystemPrompt?: () => string;
+  getSystemPrompt?: (tools?: readonly Tool[]) => string;
   /**
    * Stable prefix plus optional dynamic suffix. When set, a change to the
    * suffix does not rewrite the cached stable block.
    */
-  getSystemPromptParts?: () => { stable: string; dynamic?: string };
+  getSystemPromptParts?: (tools?: readonly Tool[]) => { stable: string; dynamic?: string };
   systemPromptMeta?: {
     hashShort: string;
     layerCount: number;

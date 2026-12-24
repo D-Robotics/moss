@@ -1789,7 +1789,6 @@ ${result.stderr ?? ''}`.trim();
 
     let readOnlyIntentSurface = false;
     let renderedInputId: string | undefined;
-    const promptState: { resolveTools?: () => Tool[] } = {};
     const promptOptions = (tools: readonly Tool[]) => ({
       omitSubagentExperts: !tools.some(
         (t) => t.name === 'create_subagent' || t.name === 'fan_out_subagents'
@@ -1797,8 +1796,9 @@ ${result.stderr ?? ''}`.trim();
       compactGuidance: tinyToolSurface,
       readOnlyGuidance: readOnlyIntentSurface,
     });
-    const composeRunPrompt = (): { stable: string; dynamic: string; full: string } => {
-      const tools = promptState.resolveTools?.() ?? [];
+    const composeRunPrompt = (
+      tools: readonly Tool[] = []
+    ): { stable: string; dynamic: string; full: string } => {
       const composed = this.composeSystemPrompt({
         ...(options?.platform ? { platform: options.platform } : {}),
         ...(options?.omitExtraPromptLayers === true ? { omitExtraPromptLayers: true } : {}),
@@ -2046,8 +2046,7 @@ ${result.stderr ?? ''}`.trim();
       return [...tools.filter((tool) => !names.has(tool.name)), ...declarations];
     };
     const allTools = resolveRunTools();
-    promptState.resolveTools = resolveRunTools;
-    composedPrompt = composeRunPrompt();
+    composedPrompt = composeRunPrompt(allTools);
     systemPrompt = composedPrompt.full;
     systemPromptParts =
       promptCacheEnabled && composedPrompt.stable
@@ -2595,12 +2594,12 @@ ${result.stderr ?? ''}`.trim();
       compactionSummary: undefined,
       systemPrompt,
       systemPromptParts,
-      getSystemPrompt: () => composeRunPrompt().full,
+      getSystemPrompt: (tools) => composeRunPrompt(tools).full,
       systemPromptMeta: this.buildSystemPromptMeta(systemPrompt, promptOptions(allTools)),
       ...(promptCacheEnabled
         ? {
-            getSystemPromptParts: () => {
-              const parts = composeRunPrompt();
+            getSystemPromptParts: (tools) => {
+              const parts = composeRunPrompt(tools);
               return parts.dynamic
                 ? { stable: parts.stable, dynamic: parts.dynamic }
                 : { stable: parts.stable };

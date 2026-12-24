@@ -55,6 +55,7 @@ export interface ProcessLlmResponseParams extends Omit<
   | 'turnIndex'
   | 'metrics'
 > {
+  offeredTools: ReturnType<ExecuteAgentLoopToolCallsParams['resolveToolsForRun']>;
   taskIntentTurn?: TaskIntentTurn;
   assertContextCurrent?: () => void;
   registerToolInvocation?(
@@ -156,7 +157,6 @@ export async function processLlmResponse(
     return { control: 'continue' };
   };
 
-  const toolsForAssistantTurn = resolveToolsForRun();
   const replyText =
     params.taskIntentTurn?.needsDecision && streamStopReason === 'stop'
       ? buildVisibleAssistantText({
@@ -243,7 +243,7 @@ export async function processLlmResponse(
     normalizeAssistantToolCalls({
       toolCalls,
       assistantContent,
-      toolsForRun: toolsForAssistantTurn,
+      toolsForRun: params.offeredTools,
       sessionKey,
     });
   }

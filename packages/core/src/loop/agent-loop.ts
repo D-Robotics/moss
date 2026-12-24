@@ -254,9 +254,9 @@ export function runTurnEngine(
 
     let activeSystemPrompt = systemPrompt;
     let activeSystemPromptParts = systemPromptParts;
-    const refreshActiveSystemPrompt = (): void => {
+    const refreshActiveSystemPrompt = (tools: typeof params.toolsForRun): void => {
       if (params.getSystemPromptParts) {
-        const parts = params.getSystemPromptParts();
+        const parts = params.getSystemPromptParts(tools);
         const dynamic =
           parts.dynamic && parts.dynamic.trim().length > 0 ? parts.dynamic : undefined;
         activeSystemPrompt = dynamic ? `${parts.stable}\n\n${dynamic}` : parts.stable;
@@ -266,7 +266,7 @@ export function runTurnEngine(
         return;
       }
       if (!params.getSystemPrompt) return;
-      const next = params.getSystemPrompt();
+      const next = params.getSystemPrompt(tools);
       const mirrored =
         activeSystemPromptParts !== undefined &&
         activeSystemPromptParts.dynamic === undefined &&
@@ -444,7 +444,7 @@ export function runTurnEngine(
             const effectiveContextTokens = getEffectiveContextWindowTokens(contextTokens, maxOut);
 
             repair?.assertCurrent();
-            refreshActiveSystemPrompt();
+            refreshActiveSystemPrompt(toolsForTurn);
             const wire = params.prepareContextProjection
               ? prepareProjectionWire({
                   systemPrompt: activeSystemPrompt,
@@ -463,17 +463,15 @@ export function runTurnEngine(
                       force: projectionOverflowRetries > 0,
                       repairSignal,
                       ephemeral: state.claimRecovery,
-                      measure: (messages) => {
-                        const context = wire(messages);
-                        return estimatePromptUnitsForContextWindow({
+                      measure: (messages) =>
+                        estimatePromptUnitsForContextWindow({
                           messages,
-                          systemPrompt: context.systemPrompt ?? '',
+                          systemPrompt: activeSystemPrompt,
                           charsPerTokenUnit: charsPerUnit,
                           effectiveContextWindowTokens: effectiveContextTokens,
                           includeThinking: shouldIncludeThinkingInBudget(messages, modelDef),
-                          toolsChars: JSON.stringify(context.tools ?? []).length,
-                        });
-                      },
+                          toolsChars: wire.toolsChars,
+                        }),
                     }),
                     repairSignal
                   )
@@ -533,7 +531,8 @@ export function runTurnEngine(
                 continue;
               }
             }
-            const projectedContext = projection && wire ? wire(projection.messages) : undefined;
+            const projectedContext =
+              projection && wire ? wire.build(projection.messages) : undefined;
             const bufferOutput = Boolean(
               params.guardAssistantOutput || params.shouldBufferAssistantOutput?.()
             );
@@ -643,6 +642,7 @@ export function runTurnEngine(
               sessionKey,
               currentMessages,
               assistantBuffer: turnAssistantBuffer,
+              offeredTools: toolsForTurn,
               resolveToolsForRun,
               toolCtx: {
                 ...toolCtx,

@@ -16,6 +16,9 @@ function isCJK(code: number): boolean {
 
 export function estimateTokensForText(text: string): number {
   if (!text) return 0;
+  // Most source files contain no wide characters. Let the engine scan for
+  // candidates before paying the per-code-unit classification cost.
+  if (!/[\u3000-\uffef]/.test(text)) return Math.ceil(text.length / CHARS_PER_TOKEN_ESTIMATE);
   let cjkChars = 0;
   let otherChars = 0;
   for (let i = 0; i < text.length; i++) {
@@ -50,7 +53,7 @@ function estimateBlockChars(block: ContentBlock): number {
   return 0;
 }
 
-function estimateBlockTokens(block: ContentBlock): number {
+function estimateBlockTokens(block: ContentBlock, chars: number): number {
   if (block.type === 'text') {
     return estimateTokensForText(block.text ?? '');
   }
@@ -61,7 +64,7 @@ function estimateBlockTokens(block: ContentBlock): number {
     return 1024;
   }
 
-  return Math.max(1, Math.ceil(estimateBlockChars(block) / CHARS_PER_TOKEN_ESTIMATE));
+  return Math.max(1, Math.ceil(chars / CHARS_PER_TOKEN_ESTIMATE));
 }
 
 function joinedAssistantThinking(message: Message, options?: TokenEstimateOptions): string {
@@ -89,16 +92,25 @@ export function estimateMessagesChars(messages: Message[], options?: TokenEstima
   return messages.reduce((sum, msg) => sum + estimateMessageChars(msg, options), 0);
 }
 
-export function estimateMessageTokens(message: Message, options?: TokenEstimateOptions): number {
-  const thinkingTokens = estimateTokensForText(joinedAssistantThinking(message, options));
+function measureMessage(message: Message, options?: TokenEstimateOptions) {
+  const thinking = joinedAssistantThinking(message, options);
+  let chars = thinking.length;
+  let tokens = estimateTokensForText(thinking);
   if (typeof message.content === 'string') {
-    return Math.max(1, estimateTokensForText(message.content) + thinkingTokens);
+    chars += message.content.length;
+    tokens += estimateTokensForText(message.content);
+  } else {
+    for (const block of message.content) {
+      const size = estimateBlockChars(block);
+      chars += size;
+      tokens += estimateBlockTokens(block, size);
+    }
   }
-  let total = 0;
-  for (const block of message.content) {
-    total += estimateBlockTokens(block);
-  }
-  return Math.max(1, total + thinkingTokens);
+  return { chars, tokens: Math.max(1, tokens) };
+}
+
+export function estimateMessageTokens(message: Message, options?: TokenEstimateOptions): number {
+  return measureMessage(message, options).tokens;
 }
 
 export function estimateMessagesTokens(
@@ -129,15 +141,14 @@ export function estimatePromptUnitsForContextWindow(params: {
   toolsChars?: number;
 }): number {
   const toolsChars = params.toolsChars ?? 0;
-  const estTokens =
-    estimateMessagesTokens(params.messages, { includeThinking: params.includeThinking }) +
-    estimateTokensForText(params.systemPrompt) +
-    Math.ceil(toolsChars / Math.max(1, params.charsPerTokenUnit));
-  const rawChars =
-    estimateMessagesChars(params.messages, { includeThinking: params.includeThinking }) +
-    (params.systemPrompt?.length ?? 0) +
-    toolsChars;
   const unit = Math.max(1, params.charsPerTokenUnit);
+  let estTokens = estimateTokensForText(params.systemPrompt) + Math.ceil(toolsChars / unit);
+  let rawChars = (params.systemPrompt?.length ?? 0) + toolsChars;
+  for (const message of params.messages) {
+    const { tokens, chars } = measureMessage(message, params);
+    estTokens += tokens;
+    rawChars += chars;
+  }
   const fromChars = rawChars / unit;
   let score = Math.max(estTokens, fromChars);
   const cap = params.effectiveContextWindowTokens;

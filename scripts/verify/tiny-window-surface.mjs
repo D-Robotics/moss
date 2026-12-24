@@ -38,6 +38,47 @@ const { buildDeterministicCompactionSummary } = await import(
   pathToFileURL(path.join(root, 'packages/context/dist/deterministic-summary.js')).href
 );
 
+// A tool argument can be large. The character and token budgets measure
+// exactly the same serialized object and must agree across output caps.
+{
+  const { estimatePromptUnitsForContextWindow, estimateTokensForText } = await import(
+    pathToFileURL(path.join(root, 'packages/context/dist/tokens.js')).href
+  );
+  let serialized = 0;
+  const args = {
+    toJSON() {
+      serialized++;
+      return { x: 'abc' };
+    },
+  };
+  const score = estimatePromptUnitsForContextWindow({
+    messages: [
+      {
+        role: 'assistant',
+        content: [{ type: 'tool_use', name: 'exec', input: args }],
+        thinking: ['a', '调试'],
+      },
+      {
+        role: 'user',
+        content: [
+          { type: 'tool_result', content: '中文abc' },
+          { type: 'image', filename: 'a.png' },
+        ],
+      },
+      { role: 'user', content: '' },
+    ],
+    systemPrompt: 'hello',
+    toolsChars: 5,
+    charsPerTokenUnit: 4,
+    includeThinking: true,
+  });
+  // tool call 8, thinking 3, result 3, image 1024, empty message 1, prompt 2, tools 2.
+  assert.equal(score, 1043);
+  assert.equal(serialized, 1, 'one argument encoding per budget estimate');
+  assert.equal(estimateTokensForText('abcde'), 2);
+  assert.equal(estimateTokensForText('aあ中한Ａ'), 4);
+}
+
 // A 4096 window reserves 682 output tokens, leaving 3414 prompt tokens.
 const tinyBudget = getEffectiveContextWindowTokens(
   4096,
