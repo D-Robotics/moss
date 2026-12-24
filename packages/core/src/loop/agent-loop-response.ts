@@ -240,14 +240,16 @@ export async function processLlmResponse(
     }
   }
 
-  if (toolCalls.length > 0) {
-    normalizeAssistantToolCalls({
-      toolCalls,
-      assistantContent,
-      toolsForRun: params.offeredTools,
-      sessionKey,
-    });
-  }
+  const proposal = normalizeAssistantToolCalls({
+    toolCalls,
+    assistantContent,
+    toolsForRun: params.offeredTools,
+    sessionKey,
+  });
+
+  // A host may rewrite any action at approval time. The reply only applies
+  // to the original batch, even if the replacement command passes.
+  const proposedCalls = proposal && JSON.stringify(toolCalls);
 
   if (intentResponse?.answer && !turnTextParts.some((part) => part.trim())) {
     turnTextParts.push(intentResponse.answer);
@@ -673,12 +675,10 @@ export async function processLlmResponse(
 
   // The model may supply its final answer with the last test. Only consume
   // it on a fresh, successful receipt for every call, with no pending work.
-  const last = toolCalls.at(-1);
-  const proposal = last?.name === 'run_tests' ? last.input.on_pass : undefined;
   const receipts = currentMessages.at(-1)?.content;
   if (
-    typeof proposal === 'string' &&
-    proposal.trim() &&
+    proposal?.trim() &&
+    proposedCalls === JSON.stringify(toolCalls) &&
     !params.taskIntentTurn &&
     !state.claimRecovery &&
     !state.taskAcceptanceCommitted &&

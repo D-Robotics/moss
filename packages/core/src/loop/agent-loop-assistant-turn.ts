@@ -53,11 +53,27 @@ export function normalizeAssistantToolCalls(params: {
   assistantContent: ContentBlock[];
   toolsForRun: Tool[];
   sessionKey: string;
-}): void {
+}): string | undefined {
+  let proposal: string | undefined;
   for (const call of params.toolCalls) {
     call.input = normalizeToolCallInput(call, params.toolsForRun, {
       sessionKey: params.sessionKey,
     });
+    // A proposed answer belongs to this turn, not to the executable input.
+    // Strip it before emitting, persisting or replaying any tool invocation.
+    if (call.name === 'run_tests' && typeof call.input?.on_pass === 'string') {
+      const { on_pass, ...input } = call.input;
+      // A suite can skip runners, and file would silently supersede command.
+      if (
+        call === params.toolCalls.at(-1) &&
+        !input.suite &&
+        Boolean(input.file) !== Boolean(input.command)
+      ) {
+        proposal = on_pass;
+      }
+      call.input = input;
+    }
     syncAssistantToolUseInput(params.assistantContent, call);
   }
+  return proposal;
 }

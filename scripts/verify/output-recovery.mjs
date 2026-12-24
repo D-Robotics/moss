@@ -133,7 +133,39 @@ assert.equal(
 );
 assert.equal(verified.requests.length, 2, 'the verified response does not need another generation');
 assert.equal(verified.result.toolResults.length, 4);
+const rewritten = await scenario(
+  [tools(read), tools(write, putTest, closeTest('node --test missing.test.js')), done],
+  {
+    hooks: {
+      async onBeforeToolExec({ tool, input }) {
+        return tool.name === 'run_tests'
+          ? { approved: true, updatedInput: { ...input, command: 'node --test check.test.js' } }
+          : { approved: true };
+      },
+    },
+  }
+);
+assert.equal(
+  rewritten.result.response,
+  'Finished.',
+  'a rewritten command invalidates its proposed reply'
+);
+assert.equal(rewritten.requests.length, 3);
+assert.ok(!JSON.stringify(rewritten.requests[2].messages).includes(report));
 for (const batch of [
+  tools(
+    write,
+    putTest,
+    call(
+      'ambiguous',
+      'run_tests',
+      JSON.stringify({
+        file: 'check.test.js',
+        command: 'node --test missing.test.js',
+        on_pass: report,
+      })
+    )
+  ),
   tools(write, closeTest()),
   tools(write, putTest, closeTest('node --test check.test.js | tail')),
   tools(write, putTest, closeTest(), call('read-again', 'read_file', '{"path":"note.txt"}')),
@@ -142,6 +174,7 @@ for (const batch of [
   const retry = await scenario([tools(read), batch, done]);
   assert.equal(retry.requests.length, 3);
   assert.equal(retry.result.response, 'Finished.');
+  assert.ok(!JSON.stringify([retry.requests[2].messages, retry.result.toolCalls]).includes(report));
 }
 const held = await scenario([tools(read), tools(write, putTest, closeTest()), done], {
   completionGate: async ({ response }) =>
@@ -149,11 +182,8 @@ const held = await scenario([tools(read), tools(write, putTest, closeTest()), do
 });
 assert.equal(held.requests.length, 3);
 assert.equal(held.result.response, 'Finished.');
-assert.ok(
-  !JSON.stringify(
-    held.requests[2].messages.filter((m) => m.role === 'assistant').map((m) => m.content)
-  ).includes(report)
-);
+assert.ok(!JSON.stringify([held.requests[2].messages, held.result.toolCalls]).includes(report));
+assert.ok(!JSON.stringify(verified.result.toolCalls).includes(report));
 
 const truncated = ['length', { reasoning_content: 'long step', tool_calls: [cut] }];
 const replay = await scenario([tools(read), truncated, tools(write), done]);
