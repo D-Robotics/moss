@@ -126,7 +126,7 @@ export function checksForCommand(command: string): VerificationCheck[] {
   return [...new Set(verificationCommands(command).flatMap(checkKinds))];
 }
 
-function testKey({ name, input }: VerificationCall, command: string): string {
+function testKey({ name, input }: VerificationCall, command: string, scope: string[]): string {
   const file = name === 'run_tests' && typeof input.file === 'string' ? input.file.trim() : '';
   const path =
     file ||
@@ -134,13 +134,14 @@ function testKey({ name, input }: VerificationCall, command: string): string {
       command
     )?.[1];
   const target = path ? ['file', path.replace(/^\.\//, '')] : ['command', command || '<suite>'];
-  return JSON.stringify([name === 'device_exec', input.cwd, ...target]);
+  return JSON.stringify([name === 'device_exec', input.cwd, scope, ...target]);
 }
 
 /** Per-run semantics shared by the completion gate and the CLI. A write expires
  * green checks. A red test remains open until its own target passes. */
 export class VerificationEvidence {
   readonly checks = new Map<VerificationCheck, boolean>();
+  maskedExit = false;
   private readonly openFailures = new Set<string>();
 
   get failed(): boolean {
@@ -154,6 +155,7 @@ export class VerificationEvidence {
       !call.isError && outcome !== 'error' && (!verification || verification === 'passed');
     const changed = isMutation(call);
     if (changed) {
+      this.maskedExit = false;
       // Even a failed shell chain may already have modified the workspace.
       for (const [key, ok] of this.checks) if (ok) this.checks.delete(key);
     }
@@ -166,6 +168,7 @@ export class VerificationEvidence {
     // A pipeline, a background job, or a command list cannot prove its
     // components succeeded. Never use a green legacy receipt to clear a failure.
     if (command && !parts.length && !(runner && input.file)) {
+      this.maskedExit = true;
       if (runner && !passed) this.checks.set('test', false);
       return false;
     }
@@ -173,11 +176,18 @@ export class VerificationEvidence {
     while (lastWrite >= 0 && !writes(parts[lastWrite]!)) lastWrite--;
     if (changed && lastWrite < 0) return false;
     const steps = parts.slice(lastWrite + 1);
-    const checks = steps
-      .map((step) => ({ step, kinds: checkKinds(step) }))
-      .filter((c) => c.kinds.length);
+    // A test is scoped by the directory operations before it. Preserve their
+    // order (including any before the edit), without keying on unrelated reads.
+    let scope: string[] = [];
+    const checks: { step: string; kinds: VerificationCheck[]; scope: string[] }[] = [];
+    for (const [index, step] of parts.entries()) {
+      if (/^(?:cd|pushd|popd)\b/.test(step)) scope = [...scope, step];
+      if (index <= lastWrite) continue;
+      const kinds = checkKinds(step);
+      if (kinds.length) checks.push({ step, kinds, scope });
+    }
     // A host test runner can use an arbitrary reporter, a single file, or a suite.
-    if (runner && !checks.length) checks.push({ step: parts.join(' && '), kinds: ['test'] });
+    if (runner && !checks.length) checks.push({ step: parts.join(' && '), kinds: ['test'], scope });
     if (!checks.length)
       return (
         passed &&
@@ -190,11 +200,10 @@ export class VerificationEvidence {
 
     // A failed && chain cannot tell us which checks actually ran. Require
     // proof of each check, never a replay of an earlier mutation.
-    const scoped = parts.some((part) => /^(?:cd|pushd|popd)\b/.test(part));
-    for (const { step, kinds } of checks) {
+    for (const { step, kinds, scope } of checks) {
       for (const kind of kinds) this.checks.set(kind, passed);
       if (!kinds.includes('test')) continue;
-      const key = testKey(call, scoped ? command : step);
+      const key = testKey(call, step, scope);
       if (passed) this.openFailures.delete(key);
       else if (verification !== 'blocked') this.openFailures.add(key);
     }

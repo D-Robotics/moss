@@ -163,7 +163,7 @@ export const execTool: Tool = {
   },
   metadata: {
     leanDescription:
-      'Run a command and return output/status. Prefer direct checks without pipes or echo. Long jobs: run_in_background.',
+      'Run a command. Silent success returns exit_code: 0. Prefer direct checks. Pipes and ; echo can hide failures.',
     promptGuidelines: [
       'For a server, watcher, or anything that may not exit, use run_in_background, then read output with exec_logs or stop it with exec_stop.',
       'Before finishing, stop jobs you started unless the user asked them to stay live.',

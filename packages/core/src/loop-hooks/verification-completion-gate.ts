@@ -232,6 +232,9 @@ export function evaluateVerificationCompletionGate(request: {
       checkedAfter = true;
   }
   if (!changed) return { ok: true, reason: 'no file mutations in this run' };
+  const status = evidence.maskedExit
+    ? 'The compound shell result does not prove the check’s exit status. A direct command returns its own status even when silent. Pipes, ; echo and || true can mask failures. '
+    : '';
   if (evidence.failed) {
     return {
       ok: false,
@@ -239,7 +242,8 @@ export function evaluateVerificationCompletionGate(request: {
       kind: 'unverified-change',
       reason: 'a verification failed and has not passed since',
       correction:
-        '[System] A verification failed and has not passed since. Reading files or running a different test does not resolve that failure.',
+        status +
+        'A verification failed and has not passed since. Reading files or running a different test does not resolve that failure.',
     };
   }
   if (checkedAfter) return { ok: true, reason: 'the change was inspected after the last edit' };
@@ -255,11 +259,9 @@ export function evaluateVerificationCompletionGate(request: {
     kind: 'unverified-change',
     reason: 'files were changed but the result was never checked',
     correction:
-      'You changed files but the last thing you did afterwards was answer your own claim. ' +
-      'Before finishing, inspect the actual result: read the file back, or run the check that ' +
-      'proves it (run_tests / a lint, build or verify command), and report what you observed. ' +
-      'If verification is genuinely impossible here, say explicitly that the change is unverified ' +
-      `and why — do not present an unchecked change as done. ${GATE_ANSWER_RULE}`,
+      status +
+      'The last edit has no verification. Inspect the result or run a direct check. If verification is impossible, report what is unverified and why. ' +
+      GATE_ANSWER_RULE,
   };
 }
 

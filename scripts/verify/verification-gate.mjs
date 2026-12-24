@@ -281,6 +281,38 @@ check('failed checks can be rerun separately without replaying mutations', () =>
   );
 });
 
+check('an exit hidden by shell operators is explained, never trusted as a check', () => {
+  for (const before of [[], [receipt('exec', 'npx tsc --noEmit', 'error')]]) {
+    const steps = [...before, writeFile(), exec('tsc --noEmit; echo "exit: $?"')];
+    const { gate } = assess(...steps);
+    assert.equal(gate.ok, false);
+    assert.match(gate.correction, /exit status/i);
+    assert.match(gate.correction, /echo/i);
+    assert.equal(assess(...steps, exec('tsc --noEmit')).gate.ok, true);
+  }
+});
+check('test receipts use the directory and target, ignoring preceding inspection', () => {
+  const red = receipt('exec', 'cd /work && ls -R src && cat test.js && node test.js', 'error');
+  const rerun = assess(red, writeFile(), exec('cd /work && node ./test.js'));
+  assert.equal(rerun.gate.ok, true);
+  assert.equal(rerun.finish().exitCode, 0);
+  for (const wrong of [
+    'cd /other && node test.js',
+    'cd /work && node other.test.js',
+    'node test.js',
+  ]) {
+    const pending = assess(red, writeFile(), exec(wrong));
+    assert.equal(pending.gate.ok, false);
+    assert.equal(pending.finish().exitCode, 9);
+  }
+  const pair = receipt('exec', 'cd a && node test.js && cd ../b && node test.js', 'error');
+  assert.equal(assess(pair, writeFile(), exec('cd a && node test.js')).gate.ok, false);
+  assert.equal(
+    assess(pair, writeFile(), exec('cd a && node test.js && cd ../b && node test.js')).gate.ok,
+    true
+  );
+});
+
 check('an ordered edit and check is evidence only after the final write', () => {
   const finish = (r) => r.finish({ finalText: 'All tests passed.' }).exitCode;
   const verified = assess(writeFile(), exec('rm old.js && node test.js && ls src'));
