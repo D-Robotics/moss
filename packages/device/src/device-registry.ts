@@ -4,7 +4,7 @@ import type {
   DeviceTarget,
 } from '@rdk-moss/contracts/device.js';
 import { isFinalDeviceConnectError } from './device-connect-error.js';
-import { SshDeviceConnection, type SshConnectOptions } from './ssh-device-connection.js';
+import type { SshConnectOptions, SshDeviceConnection } from './ssh-device-connection.js';
 import { deviceTargetKey } from './device-target.js';
 
 /**
@@ -98,13 +98,14 @@ export function getDeviceConnection(
   connections.delete(key);
   const pending = connecting.get(key);
   if (pending) return pending;
-  const conn = new SshDeviceConnection(target, options);
-  const promise = connectWithBackoff(async () => {
-    await conn.connect();
-    recentFailures.delete(key);
-    connections.set(key, conn);
-    return conn as DeviceConnection;
-  })
+  const promise = import('./ssh-device-connection.js')
+    .then(async ({ SshDeviceConnection }) => {
+      const conn = new SshDeviceConnection(target, options);
+      await connectWithBackoff(() => conn.connect());
+      recentFailures.delete(key);
+      connections.set(key, conn);
+      return conn;
+    })
     .catch((err: unknown) => {
       const message = err instanceof Error ? err.message : String(err);
       if (isUnreachableConnectError(message))

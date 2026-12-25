@@ -138,6 +138,18 @@ await check(
       files.some((file) => file.includes('/dist/cli/runtime.js')),
       'the REPL boot graph must include cli/runtime.js (probe did not reach the real boot path)'
     );
+    for (const name of [
+      'ssh-device-connection',
+      'workspace-sync',
+      'observation',
+      'device-actions',
+      'task-actions',
+    ]) {
+      assert.ok(
+        !files.some((file) => file.endsWith(`/dist/${name}.js`)),
+        `${name} loaded before first use`
+      );
+    }
     assert.equal(
       files.some((file) => file.includes('/node_modules/undici/')),
       false,

@@ -295,6 +295,23 @@ try {
   //    never reaching the SSH registry. Before the port existed the factory
   //    was ignored: the real registry answered for the credential-less
   //    target with an `Error:` result and the fake connection saw nothing.
+  for (const kind of deviceProbeTool.inputSchema.properties.kind.enum) {
+    for (const outcome of [{ exitCode: 1 }, { exitCode: null }, { exitCode: 0, timedOut: true }]) {
+      const { conn } = fakeConnection(ACCT_A, 'incomplete');
+      conn.exec = async () => ({ stdout: 'partial', stderr: '', timedOut: false, ...outcome });
+      assert.match(
+        await deviceProbeTool.execute(
+          { kind },
+          ctx(
+            () => ACCT_A,
+            () => conn
+          )
+        ),
+        /^Error:/,
+        kind
+      );
+    }
+  }
   const factoryCalls = [];
   const relayA = fakeConnection(ACCT_A, 'relay-a');
   const viaFactory = await deviceProbeTool.execute(
