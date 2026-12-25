@@ -722,6 +722,8 @@ async function* streamOpenAiChat(
         if (tc.function?.name) existing.name = tc.function.name;
         if (tc.function?.arguments) {
           existing.arguments += tc.function.arguments;
+          // Count progress for the idle watchdog without publishing partial arguments.
+          yield { type: 'toolcall_delta' };
         }
       }
     }
@@ -938,9 +940,11 @@ async function* streamAnthropicMessages(
         } else if (
           delta?.type === 'input_json_delta' &&
           typeof delta.partial_json === 'string' &&
+          delta.partial_json.length > 0 &&
           openTools.has(event.index ?? -1)
         ) {
           openTools.get(event.index ?? -1)!.json += delta.partial_json;
+          yield { type: 'toolcall_delta' };
         }
         break;
       }

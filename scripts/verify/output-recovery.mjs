@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { distResolve } from './lib/dist-resolve.mjs';
 
@@ -232,6 +233,109 @@ const completeTool = {
   toolCall: { id: 'one', name: 'write_file', arguments: { path: 'note.txt', content: 'wrong' } },
 };
 const piRequest = { messages: [{ role: 'user', content: 'edit note.txt' }] };
+// Long tool arguments have no visible text. Only real deltas should refresh the idle timer.
+async function streamedArgs(anthropic, mode) {
+  const previous = globalThis.fetch;
+  const controller = new AbortController();
+  const encode = new TextEncoder();
+  const modelInfo = anthropic
+    ? { api: 'anthropic-messages', provider: 'anthropic', id: 'claude' }
+    : model;
+  const start = anthropic
+    ? {
+        type: 'content_block_start',
+        index: 0,
+        content_block: { type: 'tool_use', id: 'one', name: 'read_file' },
+      }
+    : {
+        choices: [
+          { delta: { tool_calls: [{ index: 0, id: 'one', function: { name: 'read_file' } }] } },
+        ],
+      };
+  const fragment = (part) =>
+    anthropic
+      ? {
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'input_json_delta', partial_json: part },
+        }
+      : { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: part } }] } }] };
+  const end = anthropic
+    ? [
+        { type: 'content_block_stop', index: 0 },
+        { type: 'message_delta', delta: { stop_reason: 'tool_use' } },
+        { type: 'message_stop' },
+      ]
+    : [{ choices: [{ delta: {}, finish_reason: 'tool_calls' }] }];
+  const parts = ['{"path":"', ...'note.txt', '"}'];
+  const frame = (json) => encode.encode('data: ' + JSON.stringify(json) + '\n\n');
+  let requests = 0;
+  globalThis.fetch = async (_, { signal }) => {
+    requests++;
+    return new Response(
+      new ReadableStream({
+        start(stream) {
+          stream.enqueue(frame(start));
+        },
+        async pull(stream) {
+          if (mode === 'cancel') controller.abort();
+          await delay(35, undefined, { signal });
+          const part = parts.shift();
+          if (part) {
+            stream.enqueue(frame(fragment(mode === 'empty' ? '' : part)));
+            return;
+          }
+          for (const json of end) stream.enqueue(frame(json));
+          stream.close();
+        },
+      }),
+      { headers: { 'content-type': 'text/event-stream' } }
+    );
+  };
+  try {
+    const provider = new PiAiLLMProvider({
+      model: modelInfo,
+      apiKey: config.apiKey,
+      streamFn: createHttpStreamFunction(config),
+    });
+    const events = [];
+    const attempt = provider.stream({ ...piRequest, abortSignal: controller.signal }, (event) =>
+      events.push(event)
+    );
+    if (mode === 'empty') {
+      await assert.rejects(attempt, { name: 'PiAiFirstEventTimeoutError', phase: 'inter' });
+    } else if (mode === 'cancel') {
+      await assert.rejects(attempt, { name: 'AbortError' });
+    } else {
+      const response = await attempt;
+      const calls = response.content.filter((block) => block.type === 'tool_use');
+      assert.equal(calls.length, 1);
+      assert.deepEqual(calls[0].input, { path: 'note.txt' });
+      assert.ok(!response.incomplete);
+    }
+    assert.equal(requests, 1);
+    assert.ok(!events.some((e) => e.type === 'content_block_delta'));
+  } finally {
+    globalThis.fetch = previous;
+  }
+}
+
+const idleKey = 'MOSS_PI_AI_INTER_EVENT_TIMEOUT_MS';
+const firstKey = 'MOSS_PI_AI_FIRST_EVENT_TIMEOUT_MS';
+const savedTimeouts = [process.env[idleKey], process.env[firstKey]];
+try {
+  process.env[idleKey] = '200';
+  process.env[firstKey] = '5000';
+  for (const anthropic of [false, true]) {
+    for (const mode of ['empty', 'cancel', 'active']) await streamedArgs(anthropic, mode);
+  }
+} finally {
+  for (const [i, key] of [idleKey, firstKey].entries()) {
+    if (savedTimeouts[i] === undefined) delete process.env[key];
+    else process.env[key] = savedTimeouts[i];
+  }
+}
+
 async function checkRejectedStream(events) {
   const provider = new PiAiLLMProvider({
     model,
