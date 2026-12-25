@@ -92,6 +92,32 @@ await check('the lean surface is substantially smaller than the full one', async
   assert.equal(toolDescriptionForModel(execTool, false), execTool.description);
 });
 
+await check(
+  'coding declarations retain parameters without carrying duplicate guidance',
+  async () => {
+    const names = [
+      'read_file',
+      'edit_file',
+      'write_file',
+      'apply_patch',
+      'run_tests',
+      'list_directory',
+      'exec',
+      'search_code',
+      'search_files',
+    ];
+    const selected = builtinTools.filter((t) => names.includes(t.name));
+    const declarations = buildProviderToolDeclarations(selected, { contextWindowTokens: 131072 });
+    assert.equal(declarations.length, names.length);
+    for (const tool of selected) {
+      const fields = declarations.find((d) => d.name === tool.name).parameters.properties;
+      for (const key of Object.keys(tool.inputSchema.properties))
+        assert.ok(Object.hasOwn(fields, key), tool.name + '.' + key);
+    }
+    const bytes = Buffer.byteLength(JSON.stringify(declarations));
+    assert.ok(bytes <= 3900, 'core declaration bytes ' + bytes);
+  }
+);
 await check('MOSS_HIDE_TOOLS hides exactly the named tools', async () => {
   process.env.MOSS_HIDE_TOOLS = ' todo_write , multi_edit ';
   try {

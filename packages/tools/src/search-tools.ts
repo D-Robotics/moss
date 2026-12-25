@@ -668,8 +668,7 @@ export const searchCodeTool: Tool = {
     'Search file contents with a regex or literal (ripgrep when available). Default root is the workspace; / and $HOME are capped. Prefer this over exec grep. Not for reading a file you already know (read_file) or listing a directory (list_directory).\n' +
     'output_mode: content (default, matching lines), files_with_matches (paths only), or count. Filter with glob or type. case_sensitive defaults to true.',
   metadata: {
-    leanDescription:
-      'Search file contents by regex/literal (ripgrep). Not for a known file (read_file) or listing (list_directory).',
+    leanDescription: 'Search contents by regex or literal. Not for filenames.',
     promptGuidelines: ['Search content with search_code. Do not use shell grep for code search.'],
     classification: { singleCallExempt: true, discovery: true },
     noReplay: true,
@@ -686,7 +685,7 @@ export const searchCodeTool: Tool = {
       },
       fileTypes: {
         type: 'string',
-        description: 'Comma-separated extensions, e.g. ".ts,.js" (prefer glob or type).',
+        description: 'Comma-separated extensions such as ".ts,.js".',
       },
       glob: {
         type: 'string',
@@ -699,8 +698,7 @@ export const searchCodeTool: Tool = {
       output_mode: {
         type: 'string',
         enum: ['content', 'files_with_matches', 'count'],
-        description:
-          'content = matching lines (default); files_with_matches = paths only; count = per-file counts',
+        description: 'Matching lines (default), paths or counts.',
       },
       maxResults: {
         type: 'number',

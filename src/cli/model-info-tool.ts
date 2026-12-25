@@ -21,6 +21,7 @@ export function createModelInfoTool(deps: {
     description:
       'Return the real model id, context window, and max output length. Call this when asked which model you are. Moss is the product name, not the model.',
     metadata: {
+      leanDescription: 'Report the model id, context window and output limit.',
       sideEffectClass: 'readonly',
       planMode: 'allow',
       transientRetry: true,

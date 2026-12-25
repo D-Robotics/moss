@@ -162,8 +162,7 @@ export const execTool: Tool = {
     return execToolDescription();
   },
   metadata: {
-    leanDescription:
-      'Run a command. Silent success returns exit_code: 0. Prefer direct checks. Pipes and ; echo can hide failures.',
+    leanDescription: 'Run a command. Prefer direct checks. Pipes and echo can mask failures.',
     promptGuidelines: [
       'For a server, watcher, or anything that may not exit, use run_in_background, then read output with exec_logs or stop it with exec_stop.',
       'Before finishing, stop jobs you started unless the user asked them to stay live.',
@@ -182,13 +181,11 @@ export const execTool: Tool = {
       command: { type: 'string', description: 'Shell command to execute' },
       timeout_ms: {
         type: 'number',
-        description:
-          'Timeout in ms (default 120000, max 600000). Use run_in_background for processes that do not exit.',
+        description: 'Milliseconds (default 120000, max 600000).',
       },
       run_in_background: {
         type: 'boolean',
-        description:
-          'Start in the background and return a handle. During /goal the command waits until exit or timeout_ms unless wait is false or settle_ms is set. Do not append "&".',
+        description: 'During /goal waits unless wait=false or settle_ms is set.',
       },
       settle_ms: {
         type: 'number',
@@ -205,8 +202,7 @@ export const execTool: Tool = {
       },
       event: {
         type: 'boolean',
-        description:
-          'Foreground only: emit one event per output line as it arrives (result lists them as [n] line) so a long-running server is observed line by line. Use exec_logs for run_in_background.',
+        description: 'Foreground only. Emit numbered lines.',
       },
     },
     required: ['command'],

@@ -24,8 +24,7 @@ export const runTestsTool: Tool = {
   description:
     'Run one test file or one explicit test command and return pass/fail counts. Pass file for the spec you changed. A call with no file and no command does not start the suite. Pass suite=true only when the user asked for the whole suite or you are delivering. Not for installing dependencies or starting a dev server (exec).',
   metadata: {
-    leanDescription:
-      'Run a test command or file. Prefer batching after edits with on_pass to finish on success in this response.',
+    leanDescription: 'Run command, file or suite. Prefer on_pass for the final check.',
     promptGuidelines: [
       'To finish in one response, send edits followed by run_tests({command, on_pass: "final reply"}) together. They execute in order. Failures return to you.',
     ],
@@ -40,13 +39,11 @@ export const runTestsTool: Tool = {
     properties: {
       command: {
         type: 'string',
-        description:
-          'One explicit test command. Ignored when `file` is set. Omit this and `file` only together with suite=true.',
+        description: 'One test command. A file takes precedence.',
       },
       on_pass: {
         type: 'string',
-        description:
-          'Final reply delivered only if this last test passes. Mention edits and command, never guess counts. Omit if further work is needed.',
+        description: 'Final reply only on verified success. Never guess counts.',
       },
       suite: {
         type: 'boolean',
@@ -56,10 +53,7 @@ export const runTestsTool: Tool = {
       file: {
         type: 'string',
         description:
-          'Run one file instead of the full suite. Python files use pytest when it ' +
-          'is installed, otherwise unittest for unittest modules; other ' +
-          'files use `node --test`. Path is relative to the workspace and must stay ' +
-          'inside it. When set, `command` is ignored.',
+          'Single workspace-relative test path. Uses pytest or unittest for Python and node --test otherwise.',
       },
       timeout_ms: {
         type: 'number',

@@ -265,8 +265,7 @@ export const readFileTool: Tool = {
     'An unchanged re-read returns a short stub. Paths outside the workspace are still read; secret-like values are removed. ' +
     'Not for directories (list_directory), images or screenshots (read_image), or finding unknown matches across files (search_code).',
   metadata: {
-    leanDescription:
-      'Read source after [full file]. Use offset/limit for numbered lines. Not for directories or search.',
+    leanDescription: 'Read source. Offset/limit adds line numbers. Not for directories.',
     classification: { singleCallExempt: true, discovery: true },
     maxResultTokens: 10_000,
     truncationHint: 'the dropped region is not in context — re-read only it with offset/limit',
@@ -412,8 +411,7 @@ export const writeFileTool: Tool = {
   description:
     'Create or overwrite a workspace file (parent directories are created). Not for a targeted change in an existing file — edit_file or multi_edit replaces just that region and keeps the rest. If the path exists, read_file it once this session first.',
   metadata: {
-    leanDescription:
-      'Create or overwrite a file (dirs created); read an existing path first. Not for targeted edits (edit_file).',
+    leanDescription: 'Write a file. Read existing files first. Prefer edit_file for changes.',
     promptGuidelines: [
       'After a successful file write or edit, do not re-read merely to confirm the write. Run the changed behavior.',
     ],
@@ -786,7 +784,7 @@ const EDIT_ENTRY_SCHEMA = {
     path: { type: 'string', description: 'File path relative to workspace root' },
     old_string: {
       type: 'string',
-      description: 'Exact text to replace (must be unique unless replace_all)',
+      description: 'Exact target text. Unique by default.',
     },
     new_string: { type: 'string', description: 'Replacement text' },
     replace_all: {
@@ -951,8 +949,7 @@ export const editFileTool: Tool = {
     'Not for creating a file (write_file) or for a patch spanning files with context hunks (apply_patch). ' +
     'Use write_file for new files and apply_patch for cross-file patches with context hunks.',
   metadata: {
-    leanDescription:
-      'Read first. Replace unique strings. Prefer edits:[{path,old_string,new_string}] for batches. Empty new_string deletes.',
+    leanDescription: 'Read first. Replace exact unique text. Prefer edits[] for batches.',
     promptGuidelines: [
       'After a successful file write or edit, do not re-read merely to confirm the write. Run the changed behavior.',
     ],
@@ -967,7 +964,7 @@ export const editFileTool: Tool = {
       path: { type: 'string', description: 'File path relative to workspace root (single edit)' },
       old_string: {
         type: 'string',
-        description: 'Exact text to replace — must be unique in the file unless replace_all is set',
+        description: 'Exact target text. Unique by default.',
       },
       new_string: {
         type: 'string',
@@ -975,7 +972,7 @@ export const editFileTool: Tool = {
       },
       replace_all: {
         type: 'boolean',
-        description: 'Replace every occurrence instead of requiring a unique match (default false)',
+        description: 'Replace every occurrence (default false).',
       },
       edits: {
         type: 'array',
