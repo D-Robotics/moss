@@ -114,6 +114,9 @@ await check(
       for (const key of Object.keys(tool.inputSchema.properties))
         assert.ok(Object.hasOwn(fields, key), tool.name + '.' + key);
     }
+    const shell = declarations.find((tool) => tool.name === 'exec');
+    assert.match(shell.description, /read_file/);
+    assert.match(shell.description, /edit_file/);
     const bytes = Buffer.byteLength(JSON.stringify(declarations));
     assert.ok(bytes <= 3900, 'core declaration bytes ' + bytes);
   }

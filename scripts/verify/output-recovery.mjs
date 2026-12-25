@@ -96,6 +96,25 @@ await assert.rejects(
   scenario([tools(read), tools(write), done, done], { verificationGate: true }),
   { code: 'EXECUTION_INCOMPLETE', recoverable: false }
 );
+const shellRead = await scenario([
+  tools(
+    call(
+      'inspect',
+      'exec',
+      JSON.stringify({ command: `node -p "require('fs').readFileSync('note.txt', 'utf8')"` })
+    )
+  ),
+  tools(call('early', 'write_file', write.function.arguments)),
+  tools(read),
+  tools(write),
+  done,
+]);
+assert.equal(shellRead.file, 'done');
+assert.match(shellRead.result.toolResults[0].content, /start/);
+assert.match(shellRead.result.toolResults[1].content, /must call read_file/);
+assert.match(shellRead.result.toolResults[2].content, /start/);
+assert.equal(shellRead.result.toolResults[3].isError, false);
+
 const verifyWrite = call(
   'verify',
   'exec',
