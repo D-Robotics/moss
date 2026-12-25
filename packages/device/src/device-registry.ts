@@ -88,7 +88,8 @@ export function getDeviceConnection(
   target: DeviceTarget,
   options: SshConnectOptions = {}
 ): Promise<DeviceConnection> {
-  const key = deviceTargetKey(target);
+  // Target identity and shell initialization must both survive connection reuse.
+  const key = JSON.stringify([target.deviceId, target.kind, deviceTargetKey(target)]);
   const failed = recentFailures.get(key);
   if (failed && Date.now() - failed.at < FAILURE_TTL_MS) return Promise.reject(failed.error);
   if (failed) recentFailures.delete(key);

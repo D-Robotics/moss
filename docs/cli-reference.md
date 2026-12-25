@@ -49,6 +49,8 @@ moss capabilities
 
 `moss mcp list --json` 输出 `moss_mcp_list.v1`；`moss device list --json` 输出 `moss_devices_list.v1`。
 
+通用 Linux 目标的持久 SSH 会话不会自动加载 ROS。选用 `--kind rdk` 注册的目标，或设置 `MOSS_DEVICE_HOST` 和 `MOSS_DEVICE_KIND=rdk` 后，持久会话首次启动时会尝试加载板端 ROS 环境。成功加载时首条命令结果会标明 `ROS_ENV_SOURCED` 和实际路径。
+
 内置 rdk-docs MCP 在当前目标为 RDK、启用 `moss config set rdkDocs true` 或明确指定 `rdkDocs.package` / `MOSS_RDK_DOCS_PACKAGE` 时注册。服务在首次调用工具、读取资源或查询提示词时启动。普通对话、查看 `/mcp` 和退出都不会启动它。用 `moss mcp test rdk-docs` 可主动检查连接。设置 `MOSS_NO_RDK_DOCS=1` 或 `rdkDocs: false` 可关闭内置服务。同名的用户配置仍按用户服务器的方式连接。
 
 读写代码、搜索仓库、运行命令和测试仍可直接调用。`tool_search` 按需加载网页（`web`）、图片和 PDF（`media`）、后台进程管理（`background`）、代码审查（`review`）和清单（`checklist`）。启用自动审查时直接提供 `review_changes`。分组在本次运行内有效。后台命令启动后，当前会话可直接查看日志和停止进程。实际可用的工具仍受权限、宿主和模型窗口限制。

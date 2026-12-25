@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { captureProcess } from './lib/proc.mjs';
@@ -92,6 +93,35 @@ try {
   else process.env.MOSS_DEVICE_HOST = previousHost;
 }
 ok('no empty device environment, configured target names only');
+
+// Observe the commands emitted to a stream, without opening an SSH connection.
+const { SshDeviceConnection } = await load('device/ssh-device-connection.js');
+for (const kind of ['linux', 'rdk']) {
+  const calls = [];
+  const stream = new EventEmitter();
+  stream.close = () => stream.emit('close');
+  stream.write = (frame) => {
+    calls.push(frame);
+    const marker = frame.match(/__MOSS_\w+__/)[0];
+    const output = frame.includes('READY') ? 'READY' : '';
+    stream.emit('data', Buffer.from(`${output}\n${marker}0\n`));
+  };
+  const connection = new SshDeviceConnection({ deviceId: 'fixture', host: 'offline', kind });
+  const client = { shell: (_, done) => done(null, stream) };
+  connection.connect = async () => client;
+  try {
+    await connection.execPersistent('pwd');
+    await connection.execPersistent('pwd');
+    assert.equal(
+      calls.filter((frame) => frame.includes('setup.bash')).length,
+      kind === 'rdk' ? 1 : 0
+    );
+    assert.equal(calls.filter((frame) => frame.includes('pwd')).length, 2);
+  } finally {
+    await connection.disconnect();
+  }
+}
+ok('only RDK shell startup emits a ROS initialization command');
 
 const custom = { name: 'host_only', metadata: { planOnly: true } };
 assert.equal(toolVisibleForRun(custom, { planMode: false }), false);

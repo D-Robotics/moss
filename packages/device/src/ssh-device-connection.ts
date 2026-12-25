@@ -181,11 +181,13 @@ export class PersistentDeviceShell {
   private rosSetup: string | null = null;
   private rosAnnounced = false;
   private readonly readyTimeoutMs: number;
+  private readonly sourceRos: boolean;
 
   constructor(
     private readonly client: Client,
-    options: { readyTimeoutMs?: number } = {}
+    options: { readyTimeoutMs?: number; sourceRos?: boolean } = {}
   ) {
+    this.sourceRos = options.sourceRos === true;
     this.readyTimeoutMs = options.readyTimeoutMs ?? SHELL_READY_TIMEOUT_MS;
   }
 
@@ -265,10 +267,7 @@ export class PersistentDeviceShell {
         this.close();
         throw new Error(`device shell did not report READY (got: ${ready.stdout.slice(0, 120)})`);
       }
-      // Parity with the developer's interactive shell: `python3 -c "import rclpy"`
-      // fails on the board until the overlay is sourced. Done once per shell,
-      // before the first command, so no task ever loses a round trip to it.
-      await this.ensureRosEnv();
+      if (this.sourceRos) await this.ensureRosEnv();
     })();
     try {
       await this.opening;
@@ -547,7 +546,7 @@ export class SshDeviceConnection implements DeviceConnection {
 
   /**
    * Persistent shell per connection: `cd` / `export` / `source` persist across
-   * calls and the ROS overlay is sourced once. Falls back to one-shot exec when
+   * calls. Only RDK targets load the ROS overlay. Falls back to one-shot exec when
    * the server refuses a shell channel.
    */
   async execPersistent(
@@ -565,7 +564,7 @@ export class SshDeviceConnection implements DeviceConnection {
     }
     if (!this.shell || this.shellClient !== client) {
       this.teardownShell();
-      this.shell = new PersistentDeviceShell(client);
+      this.shell = new PersistentDeviceShell(client, { sourceRos: this.target.kind === 'rdk' });
       this.shellClient = client;
     }
     try {
