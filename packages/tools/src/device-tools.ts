@@ -1,11 +1,12 @@
-import { execFile as execFileCb } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import type { DeploymentRecord } from '@rdk-moss/contracts/deployment.js';
+import { runProcess } from '@rdk-moss/foundation/utils/run-process.js';
+import { safeChildEnv } from '@rdk-moss/foundation/utils/safe-child-env.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
-import { promisify } from 'node:util';
 import path from 'node:path';
 import type { DeviceConnection, DeviceTarget } from '@rdk-moss/contracts/device.js';
 
-const execFile = promisify(execFileCb);
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import { classifyDeviceOperation } from '@rdk-moss/foundation/safety/device-risk.js';
 import { permitDeviceOperation } from '@rdk-moss/foundation/safety/device-trust.js';
@@ -22,6 +23,7 @@ import {
   DEVICE_PROBE_FIRST,
 } from '@rdk-moss/device/device-probe-prompt.js';
 import {
+  deviceTargetKey,
   formatDeviceTarget,
   missingTargetHelp,
   resolveDefaultDeviceTarget,
@@ -31,9 +33,11 @@ import {
   formatBytes,
   formatSyncPlan,
   listLocalWorkspaceFiles,
-  parseRemoteFileListing,
+  inspectWorkspace,
+  checkedSyncCommand,
+  workspaceVersion,
+  DEFAULT_MAX_FILE_BYTES,
   planWorkspaceSync,
-  remoteFileListingCommand,
   shellQuote as syncShellQuote,
 } from '@rdk-moss/device/workspace-sync.js';
 import {
@@ -93,7 +97,10 @@ async function connectDefaultDevice(
     const conn = factory
       ? await factory(target, { toolName, workspaceDir: ctx.workspaceDir })
       : await getDeviceConnection(target);
-    if (conn.target.deviceId !== target.deviceId)
+    if (
+      conn.target.deviceId !== target.deviceId ||
+      deviceTargetKey(conn.target) !== deviceTargetKey(target)
+    )
       return 'Error: connection does not match the requested device.';
     return { conn, target, endpoint: formatDeviceTarget(target) };
   } catch (err) {
@@ -229,6 +236,7 @@ export const deviceExecTool: Tool = {
     const conn = resolved.conn;
     const metric = String(input.metric ?? '').trim();
     const deviceId = conn.target.deviceId;
+    const targetKey = deviceTargetKey(conn.target);
     const task = await evidenceTask(ctx, input.task_id, deviceId);
     if (typeof task === 'string') return task;
     const criterion = task?.acceptanceCriteria.find(
@@ -245,18 +253,31 @@ export const deviceExecTool: Tool = {
       return 'Error: device_exec: target deployment is not ready for measurements.';
     let result;
     try {
-      result = await createDeviceExecutionAdapter(conn, {
-        persistent: input.persistent !== false,
+      if (
+        deployment &&
+        ((deployment.targetKey && deployment.targetKey !== targetKey) ||
+          (deployment.taskId &&
+            (deployment.taskId !== task?.taskId ||
+              (deployment.taskRevision ?? 0) !== (task?.revision ?? 0))))
+      )
+        return 'Error: device_exec: deployment target or task revision mismatch.';
+      if (deployment?.sync) await verifySyncedVersion(conn, deployment, ctx);
+      const measured = await createDeviceExecutionAdapter(conn, {
+        persistent: !deployment?.sync && input.persistent !== false,
       }).execute({
-        command,
+        command: deployment?.sync
+          ? `cd ${syncShellQuote(deployment.remotePath)} || exit 1\n${command}`
+          : command,
         workspaceDir: ctx.workspaceDir,
         timeoutMs,
         ...(ctx.abortSignal ? { signal: ctx.abortSignal } : {}),
       });
-      if (conn.target.deviceId !== deviceId) {
-        result = undefined;
+      if (deployment?.sync) await verifySyncedVersion(conn, deployment, ctx);
+      ctx.abortSignal?.throwIfAborted();
+      if (conn.target.deviceId !== deviceId || deviceTargetKey(conn.target) !== targetKey) {
         return 'Error: device_exec: device changed during measurement.';
       }
+      result = measured;
       return formatCommandResult(result, {
         command,
         workspaceDir: ctx.workspaceDir,
@@ -666,7 +687,11 @@ export const deviceDeployTool: Tool = {
         ...(ctx.abortSignal ? { signal: ctx.abortSignal } : {}),
         // Invalidate the previous measurements before the first remote side effect.
         onStart: async (pending) => {
-          if (task) pending.taskId = task.taskId;
+          pending.targetKey = deviceTargetKey(resolved.target);
+          if (task) {
+            pending.taskId = task.taskId;
+            pending.taskRevision = task.revision ?? 0;
+          }
           await appendDeploymentRecord(ctx.workspaceDir, pending);
         },
       }
@@ -838,6 +863,12 @@ function assertSyncRemoteDir(remoteDir: string): string | null {
   if (!remoteDir.startsWith('/')) {
     return `Error: device_sync remote_dir must be an absolute path on the device (got ${remoteDir}).`;
   }
+  if (
+    remoteDir.includes('\0') ||
+    path.posix.normalize(remoteDir) !== remoteDir ||
+    remoteDir.split('/').includes('..')
+  )
+    return 'Error: device_sync remote_dir must be a normalized absolute path.';
   const depth = remoteDir.split('/').filter(Boolean).length;
   if (depth < 2) {
     return `Error: device_sync refuses remote_dir=${remoteDir}: it must name a project directory at least two levels deep (e.g. /userdata/rdkstudio/projects/<id>), never a system root.`;
@@ -845,19 +876,13 @@ function assertSyncRemoteDir(remoteDir: string): string | null {
   return null;
 }
 
-/** Join a relative file path under the remote root; refuse anything that escapes it. */
-function remoteJoin(remoteDir: string, rel: string): string | null {
-  const segments = rel.split('/');
-  if (segments.some((s) => !s || s === '.' || s === '..')) return null;
-  return `${remoteDir.replace(/\/+$/, '')}/${segments.join('/')}`;
-}
-
 export const deviceSyncTool: Tool = {
   name: 'device_sync',
   description:
     'Sync the local workspace (or a sub-directory) to a directory on the device in one call — the way `rsync`/`torq deploy`/cargo-device do it, instead of uploading files one by one. ' +
-    'Compares local files with the remote listing by relative path + size, uploads only what changed through one tar stream, keeps executable bits, and (opt-in) deletes stale remote files. ' +
+    'Compares relative paths, sizes, executable bits and SHA-256, uploads only what changed through one tar stream, keeps executable bits, and (opt-in) deletes stale remote files. ' +
     'Build outputs, VCS data and caches (build/ install/ log/ .git/ node_modules/ __pycache__ …) are excluded by default. ' +
+    'With a metric, device_exec verifies the synced version and runs in the synced directory in a fresh shell. ' +
     'Use it whenever the task is "deploy / push / run this project on the board", then run the board-side step with device_exec.\n' +
     DEVICE_TOOLS_DESCRIPTION_NOTE,
   metadata: {
@@ -873,6 +898,7 @@ export const deviceSyncTool: Tool = {
   inputSchema: {
     type: 'object',
     properties: {
+      task_id: { type: 'string', description: 'Task to bind to this sync.' },
       remote_dir: {
         type: 'string',
         description: 'Absolute destination directory on the device (project root on the board)',
@@ -907,7 +933,9 @@ export const deviceSyncTool: Tool = {
   async execute(input, ctx) {
     // Validate the target before touching the network: a bad remote_dir is a
     // caller error, not a device error, and must not cost a connect round trip.
-    const remoteDir = String(input.remote_dir ?? '').trim();
+    const remoteDir = String(input.remote_dir ?? '')
+      .trim()
+      .replace(/(.+?)\/+$/, '$1');
     const dirError = assertSyncRemoteDir(remoteDir);
     if (dirError) return dirError;
     const resolved = await connectDefaultDevice('device_sync', ctx);
@@ -952,128 +980,134 @@ export const deviceSyncTool: Tool = {
     const maxFileBytes =
       Number.isFinite(Number(input.max_file_mb)) && Number(input.max_file_mb) > 0
         ? Number(input.max_file_mb) * 1024 * 1024
-        : undefined;
-    const conn: DeviceConnection = resolved.conn;
-    const signal = ctx.abortSignal ? { signal: ctx.abortSignal } : {};
-
-    // 1. Remote listing (creates the directory on first sync).
-    let remoteRaw: string;
+        : DEFAULT_MAX_FILE_BYTES;
+    const { conn } = resolved;
+    const task = await evidenceTask(ctx, input.task_id, conn.target.deviceId);
+    if (typeof task === 'string') return task;
+    const signal = ctx.abortSignal;
+    const dry = input.dry_run === true;
+    const record: DeploymentRecord = {
+      deploymentId: 'sync_' + randomUUID(),
+      deviceId: conn.target.deviceId,
+      targetKey: deviceTargetKey(conn.target),
+      artifactPath: localAbs,
+      remotePath: remoteDir,
+      status: 'pending',
+      startedAt: Date.now(),
+      steps: [],
+      ...(task ? { taskId: task.taskId, taskRevision: task.revision ?? 0 } : {}),
+    };
+    if (!dry) await appendDeploymentRecord(ctx.workspaceDir, record);
     try {
-      const listing = await conn.exec(
-        `mkdir -p ${syncShellQuote(remoteDir)} && ${remoteFileListingCommand(remoteDir)}`,
-        { timeoutMs: 60_000, ...signal }
-      );
-      remoteRaw = listing.stdout;
-    } catch (err) {
-      return deviceConnectionDown('device_sync', resolved.endpoint, err);
-    }
-    // 2. Plan.
-    const [listing, remote] = await Promise.all([
-      listLocalWorkspaceFiles(localAbs, excludes),
-      Promise.resolve(parseRemoteFileListing(remoteRaw)),
-    ]);
-    const plan = planWorkspaceSync({
-      local: listing.files,
-      remote,
-      excludes,
-      deleteRemoved,
-      maxFileBytes,
-    });
-    plan.excluded += listing.excluded;
-    const staleCount = deleteRemoved
-      ? plan.deletes.length
-      : remote.filter((r) => !listing.files.some((l) => l.rel === r.rel)).length;
-    const summary = formatSyncPlan(plan, { localDir: localAbs, remoteDir });
-    if (input.dry_run === true) {
-      return (
-        `dry-run — nothing transferred.\n${summary}\n` +
-        describeSyncChanges(plan, staleCount && !deleteRemoved ? staleCount : 0)
-      );
-    }
-    if (plan.uploads.length === 0 && plan.deletes.length === 0) {
-      return (
-        `Already in sync.\n${summary}\n` +
-        describeSyncChanges(plan, staleCount && !deleteRemoved ? staleCount : 0)
-      );
-    }
-
-    // 3. Transfer the uploads as one tar stream (one SFTP round trip).
-    const uploaded: string[] = [];
-    const failed: string[] = [];
-    if (plan.uploads.length > 0) {
-      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'moss-device-sync-'));
-      const tarPath = path.join(tmpDir, 'payload.tgz');
-      const listPath = path.join(tmpDir, 'files.txt');
-      const remoteTar = `${remoteDir.replace(/\/+$/, '')}/.moss-sync-${Date.now().toString(36)}.tgz`;
-      try {
-        // NUL-separated so a name with a newline or backslash cannot shift the list.
-        await fs.writeFile(listPath, plan.uploads.map((f) => f.rel).join('\0') + '\0');
-        await execFile('tar', ['--null', '-czf', tarPath, '-C', localAbs, '-T', listPath], {
-          timeout: 120_000,
-        });
-        await conn.writeFile(remoteTar, { localPath: tarPath, ...signal });
-        const extract = await conn.exec(
-          `tar -xzf ${syncShellQuote(remoteTar)} -C ${syncShellQuote(remoteDir)}; __rc=$?; rm -f ${syncShellQuote(remoteTar)}; exit $__rc`,
-          { timeoutMs: 120_000, ...signal }
+      signal?.throwIfAborted();
+      const local = await listLocalWorkspaceFiles(localAbs, excludes, maxFileBytes, signal);
+      const remote = await inspectWorkspace(conn, remoteDir, local.files, signal);
+      const plan = planWorkspaceSync({
+        local: local.files,
+        remote,
+        excludes,
+        deleteRemoved,
+        maxFileBytes,
+      });
+      plan.excluded += local.excluded;
+      const summary = formatSyncPlan(plan, { localDir: localAbs, remoteDir });
+      const names = new Set(local.files.map((f) => f.rel));
+      const stale = deleteRemoved ? 0 : remote.filter((f) => !names.has(f.rel)).length;
+      if (dry)
+        return `dry-run — nothing transferred.\n${summary}\n${describeSyncChanges(plan, stale)}`;
+      if (plan.skippedLarge.length) throw new Error('Incomplete source set: ' + summary);
+      record.sync = { version: workspaceVersion(local.files), maxFileBytes, excludes };
+      let transferred = 0;
+      if (plan.uploads.length) {
+        transferred = await transferFiles(
+          conn,
+          record,
+          plan.uploads.map((f) => f.rel),
+          signal
         );
-        if (extract.exitCode !== 0) {
-          return `Error: device_sync extract failed on ${resolved.endpoint} (exit ${extract.exitCode}): ${extract.stdout.trim().slice(0, 500)}`;
-        }
-        uploaded.push(...plan.uploads.map((f) => f.rel));
-        const executables = plan.uploads.filter((f) => f.executable).map((f) => f.rel);
-        if (executables.length > 0) {
-          const chmodCmds = executables.map((rel) =>
-            syncShellQuote(remoteJoin(remoteDir, rel) ?? rel)
-          );
-          await conn.exec(`chmod +x ${chmodCmds.join(' ')}`, { timeoutMs: 30_000, ...signal });
-        }
-      } catch (err) {
-        failed.push(errorMessage(err));
-      } finally {
-        await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
+        await verifySyncedVersion(conn, record, ctx);
+      }
+      if (plan.deletes.length) {
+        // The NUL-framed listing rejects absolute paths and traversal segments.
+        const targets = plan.deletes.map((rel) => syncShellQuote(remoteDir + '/' + rel));
+        await checkedSyncCommand(conn, `rm -f -- ${targets.join(' ')}`, signal);
+        await verifySyncedVersion(conn, record, ctx, true);
+      }
+      if (
+        conn.target.deviceId !== record.deviceId ||
+        deviceTargetKey(conn.target) !== record.targetKey
+      )
+        throw new Error('Device changed during transfer');
+      signal?.throwIfAborted();
+      record.status = 'uploaded';
+      return (
+        `${summary}\ndeployment ${record.deploymentId}, version ${record.sync.version}, transferred ${transferred} bytes` +
+        (stale ? `\n${stale} remote-only file(s) kept.` : '')
+      );
+    } catch (err) {
+      record.status = 'failed';
+      return `Error: device_sync unverified: ${errorMessage(err)}`;
+    } finally {
+      if (!dry) {
+        record.completedAt = Date.now();
+        await appendDeploymentRecord(ctx.workspaceDir, record);
       }
     }
-
-    // 4. Deletions (mirror mode), strictly inside remote_dir.
-    const deleted: string[] = [];
-    if (plan.deletes.length > 0) {
-      const targets = plan.deletes
-        .map((rel) => remoteJoin(remoteDir, rel))
-        .filter((p): p is string => Boolean(p));
-      if (targets.length > 0) {
-        await conn.exec(`rm -f -- ${targets.map(syncShellQuote).join(' ')}`, {
-          timeoutMs: 30_000,
-          ...signal,
-        });
-        deleted.push(...plan.deletes);
-      }
-    }
-
-    const head = [summary];
-    if (uploaded.length) {
-      head.push(
-        `uploaded (${uploaded.length}): ${uploaded.slice(0, 40).join(', ')}${uploaded.length > 40 ? ', …' : ''}`
-      );
-    }
-    if (deleted.length)
-      head.push(`deleted (${deleted.length}): ${deleted.slice(0, 20).join(', ')}`);
-    if (staleCount && !deleteRemoved) {
-      head.push(
-        `${staleCount} remote file(s) exist only on the device and were kept (pass delete_removed=true to mirror).`
-      );
-    }
-    if (plan.skippedLarge.length) {
-      head.push(
-        'skipped (size cap): ' +
-          plan.skippedLarge.map((f) => `${f.rel} (${formatBytes(f.sizeBytes)})`).join(', ')
-      );
-    }
-    if (failed.length) {
-      return `Error: device_sync failed on ${resolved.endpoint}: ${failed.join('; ')}\n${head.join('\n')}`;
-    }
-    return head.join('\n');
   },
 };
+
+async function transferFiles(
+  conn: DeviceConnection,
+  record: DeploymentRecord,
+  files: string[],
+  signal?: AbortSignal
+) {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'moss-device-sync-'));
+  const tarPath = path.join(tmpDir, 'payload.tgz');
+  const listPath = path.join(tmpDir, 'files.txt');
+  const dir = syncShellQuote(record.remotePath);
+  const remoteTar = `${record.remotePath}/.moss-${record.deploymentId}.tgz`;
+  try {
+    await fs.writeFile(listPath, files.join('\0') + '\0');
+    await runProcess('tar', {
+      args: ['--null', '-czf', tarPath, '-C', record.artifactPath, '-T', listPath],
+      timeout: 120000,
+      signal,
+      env: safeChildEnv({ COPYFILE_DISABLE: '1' }),
+    });
+    await checkedSyncCommand(conn, `mkdir -p ${dir}`, signal);
+    const { size } = await fs.stat(tarPath);
+    await conn.writeFile(remoteTar, { localPath: tarPath, signal });
+    const tar = syncShellQuote(remoteTar);
+    await checkedSyncCommand(conn, `tar -xzf ${tar} -C ${dir} && rm -f -- ${tar}`, signal);
+    return size;
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function verifySyncedVersion(
+  conn: DeviceConnection,
+  record: DeploymentRecord,
+  ctx: ToolContext,
+  deleteRemoved = false
+) {
+  const sync = record.sync;
+  if (!sync || assertSyncRemoteDir(record.remotePath)) throw new Error('Invalid sync record');
+  const local = await safePath(record.artifactPath, ctx.workspaceDir, ctx.fileWriteRoots);
+  const { files } = await listLocalWorkspaceFiles(
+    local,
+    sync.excludes,
+    sync.maxFileBytes,
+    ctx.abortSignal
+  );
+  if (workspaceVersion(files) !== sync.version)
+    throw new Error('Local source changed. Sync again.');
+  const remote = await inspectWorkspace(conn, record.remotePath, files, ctx.abortSignal);
+  const plan = planWorkspaceSync({ ...sync, local: files, remote, deleteRemoved });
+  if (plan.uploads.length || plan.deletes.length || plan.skippedLarge.length)
+    throw new Error('Device content mismatch. Sync again.');
+}
 
 function describeSyncChanges(
   plan: { uploads: { rel: string; sizeBytes: number }[]; deletes: string[] },

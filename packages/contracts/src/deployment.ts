@@ -43,6 +43,10 @@ export interface DeploymentRecord {
   error?: string;
   /** Explicit task or host-bound task. Unbound deployments have no task owner. */
   taskId?: string;
+  taskRevision?: number;
+  /** Resolved endpoint, independent of the host-assigned device ID. */
+  targetKey?: string;
+  sync?: { version: string; excludes: readonly string[]; maxFileBytes: number };
 }
 
 export interface DeploymentPlan {

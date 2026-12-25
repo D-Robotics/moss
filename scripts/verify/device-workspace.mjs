@@ -11,6 +11,7 @@
  * behaviour was probed manually (see qa-results/task-quality/probe-moss-shell.mjs
  * in rdk-studio).
  */
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -32,6 +33,7 @@ const {
   DEFAULT_SYNC_EXCLUDES,
   isExcludedRelPath,
   listLocalWorkspaceFiles,
+  inspectWorkspace,
   parseRemoteFileListing,
   planWorkspaceSync,
   remoteFileListingCommand,
@@ -114,6 +116,12 @@ assert.ok(
 ok('ros: overlay source one-liner + marker parsing');
 
 // 2. Sync planner.
+assert.equal(
+  isExcludedRelPath('.env', []),
+  true,
+  'local credentials stay out even with custom excludes'
+);
+assert.equal(isExcludedRelPath('.moss/tasks.jsonl', []), true, 'exclude the deployment ledger');
 assert.equal(isExcludedRelPath('build/a.o', DEFAULT_SYNC_EXCLUDES), true);
 assert.equal(isExcludedRelPath('src/__pycache__/x.pyc', DEFAULT_SYNC_EXCLUDES), true);
 assert.equal(isExcludedRelPath('src/main.py', DEFAULT_SYNC_EXCLUDES), false);
@@ -125,15 +133,22 @@ assert.equal(
   false,
   'segment match, not prefix'
 );
+const digest = (data) => createHash('sha256').update(data).digest('hex');
 const local = [
-  { rel: 'README.md', abs: '/w/README.md', sizeBytes: 10, executable: false },
+  {
+    rel: 'README.md',
+    abs: '/w/README.md',
+    sizeBytes: 10,
+    executable: false,
+    sha256: digest('return 1;\n'),
+  },
   { rel: 'src/main.py', abs: '/w/src/main.py', sizeBytes: 20, executable: false },
   { rel: 'run.sh', abs: '/w/run.sh', sizeBytes: 5, executable: true },
   { rel: 'build/out.bin', abs: '/w/build/out.bin', sizeBytes: 99, executable: false },
   { rel: 'huge.bin', abs: '/w/huge.bin', sizeBytes: 200, executable: false },
 ];
 const remote = [
-  { rel: 'README.md', sizeBytes: 10 },
+  { rel: 'README.md', sizeBytes: 10, executable: false, sha256: digest('return 1;\n') },
   { rel: 'src/main.py', sizeBytes: 19 },
   { rel: 'stale.txt', sizeBytes: 3 },
   { rel: 'build/old.bin', sizeBytes: 10 },
@@ -158,22 +173,52 @@ assert.deepEqual(
     remote: remote.map((r) => ({ ...r, sizeBytes: r.rel === 'src/main.py' ? 20 : r.sizeBytes })),
     maxFileBytes: 100,
   }).uploads.map((f) => f.rel),
-  ['run.sh'],
-  'a same-size file is left alone'
+  ['src/main.py', 'run.sh'],
+  'size alone never proves equality'
+);
+for (const sha256 of [digest('return 2;\n'), undefined, '', 'malformed']) {
+  assert.equal(
+    planWorkspaceSync({ local: [local[0]], remote: [{ ...remote[0], sha256 }] }).unchanged,
+    0
+  );
+}
+assert.equal(
+  planWorkspaceSync({ local: [local[0]], remote: [{ ...remote[0], executable: true }] }).unchanged,
+  0
 );
 ok('sync: planner uploads changed only, keeps stale unless mirror, excludes build/, caps size');
 
-const listing = parseRemoteFileListing(
-  '12\tREADME.md\n7\tsrc/main.py\nbad line\n\tsrc/x\n8\t./run.sh\n'
-);
+const listing = parseRemoteFileListing('12\t644\tREADME.md\0' + '7\t755\tsrc/main\n.py\0END\0');
 assert.deepEqual(listing, [
-  { rel: 'README.md', sizeBytes: 12 },
-  { rel: 'src/main.py', sizeBytes: 7 },
-  { rel: 'run.sh', sizeBytes: 8 },
+  { rel: 'README.md', sizeBytes: 12, executable: false },
+  { rel: 'src/main\n.py', sizeBytes: 7, executable: true },
 ]);
+assert.throws(() => parseRemoteFileListing('12\t644\tname\0'), /Incomplete/);
+assert.throws(() => parseRemoteFileListing('12\t644\t../name\0END\0'), /Invalid/);
 const listCmd = remoteFileListingCommand("/userdata/p'q");
 assert.ok(listCmd.includes(`cd '/userdata/p'\\''q'`), 'remote dir is shell-quoted');
 assert.ok(listCmd.includes('find . -type f -printf'), 'GNU find listing first');
+const batches = [];
+const candidates = ['a', 'file with spaces', "a'b"];
+const manifest = await inspectWorkspace(
+  {
+    exec: async (command) => {
+      batches.push(command);
+      const stdout =
+        batches.length === 1
+          ? candidates.map((name) => '10\t644\t' + name + '\0').join('') + 'END\0'
+          : candidates.map((name) => digest('return 1;\n') + '  ./' + name + '\0').join('');
+      return { stdout, exitCode: 0, timedOut: false };
+    },
+  },
+  '/tmp/dir',
+  candidates.map((rel) => ({ ...local[0], rel }))
+);
+assert.equal(batches.length, 2, 'one listing and one hash batch, independent of file count');
+assert.equal(
+  manifest.every((f) => f.sha256 === local[0].sha256),
+  true
+);
 ok('sync: remote listing parse + command');
 
 const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'moss-sync-plan-'));
@@ -189,6 +234,7 @@ assert.deepEqual(
   walked.files.map((f) => f.rel),
   ['run.sh', 'src/main.py']
 );
+assert.equal(walked.files[1].sha256, digest('x = 1\n'));
 assert.equal(walked.files[0].executable, true);
 assert.equal(walked.excluded, 2, 'excluded directories count once each');
 await fs.rm(tmp, { recursive: true, force: true });

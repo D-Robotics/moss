@@ -5,10 +5,12 @@
  * upload and what to delete, so the rules are testable without a device. The
  * tool feeds it real data and performs the transfers.
  *
- * Matching is by relative path + size only: mtimes differ across machines and
- * clocks, and a size change covers every real edit. Build outputs, VCS data and
- * caches are excluded by default because they are regenerated on the device.
+ * Only a verified content digest can justify not sending a file.
  */
+import { isCredentialLikePath } from '@rdk-moss/foundation/safety/credential-path.js';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import type { DeviceConnection } from '@rdk-moss/contracts/device.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -39,16 +41,15 @@ export const DEFAULT_SYNC_EXCLUDES: readonly string[] = [
   '*~',
 ];
 
-export interface SyncLocalEntry {
-  /** POSIX relative path from the synced root. */
-  rel: string;
+export interface SyncLocalEntry extends SyncRemoteEntry {
   abs: string;
-  sizeBytes: number;
   /** Executable bit, so scripts keep their mode on the device. */
   executable: boolean;
 }
 
 export interface SyncRemoteEntry {
+  sha256?: string;
+  executable?: boolean;
   rel: string;
   sizeBytes: number;
 }
@@ -73,11 +74,13 @@ export interface SyncPlan {
   totalBytes: number;
 }
 
-const DEFAULT_MAX_FILE_BYTES = 64 * 1024 * 1024;
+export const DEFAULT_MAX_FILE_BYTES = 64 * 1024 * 1024;
 
 /** `name` matches a path segment exactly; `*.ext` matches a segment's suffix. */
 export function isExcludedRelPath(rel: string, excludes: readonly string[]): boolean {
   const segments = rel.split('/');
+  if (isCredentialLikePath(rel) || segments.includes('.moss') || segments.includes('.git'))
+    return true;
   for (let i = 0; i < segments.length; i++) {
     const segment = segments[i];
     const isLast = i === segments.length - 1;
@@ -118,7 +121,14 @@ export function planWorkspaceSync(input: SyncPlanInput): SyncPlan {
       continue;
     }
     const remote = remoteByRel.get(entry.rel);
-    if (remote && remote.sizeBytes === entry.sizeBytes) {
+    if (
+      remote &&
+      remote.sizeBytes === entry.sizeBytes &&
+      remote.executable === entry.executable &&
+      entry.sha256 &&
+      /^[a-f0-9]{64}$/.test(entry.sha256) &&
+      remote.sha256 === entry.sha256
+    ) {
       unchanged++;
       continue;
     }
@@ -136,35 +146,91 @@ export function planWorkspaceSync(input: SyncPlanInput): SyncPlan {
   return { uploads, deletes, unchanged, skippedLarge, excluded, totalBytes };
 }
 
-/**
- * Parse `find <root> -type f -printf '%s\t%P\n'` (GNU find, Ubuntu boards) or
- * the `stat -c` fallback into remote entries with POSIX relative paths.
- */
+// NUL separates names, including embedded tabs and newlines. A final marker
+// distinguishes an empty directory from clipped or missing transport output.
 export function parseRemoteFileListing(stdout: string): SyncRemoteEntry[] {
-  const out: SyncRemoteEntry[] = [];
-  for (const rawLine of stdout.split('\n')) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    const tab = line.indexOf('\t');
-    if (tab < 0) continue;
-    const size = Number(line.slice(0, tab));
-    const rel = line
-      .slice(tab + 1)
-      .replace(/\\/g, '/')
-      .replace(/^\.?\//, '');
-    if (!Number.isFinite(size) || !rel) continue;
-    out.push({ rel, sizeBytes: size });
-  }
-  return out;
+  if (!stdout.endsWith('END\0')) throw new Error('Incomplete device listing');
+  const rows = stdout.slice(0, -4).split('\0');
+  if (rows.pop() !== '') throw new Error('Incomplete device listing');
+  return rows.map((row) => {
+    const match = /^(\d+)\t([0-7]+)\t([\s\S]+)$/.exec(row);
+    if (
+      !match ||
+      match[3].includes('\uFFFD') ||
+      match[3].split('/').some((s) => !s || s === '.' || s === '..')
+    )
+      throw new Error('Invalid device listing');
+    return {
+      rel: match[3],
+      sizeBytes: Number(match[1]),
+      executable: (parseInt(match[2], 8) & 0o111) !== 0,
+    };
+  });
 }
 
-/** Shell snippet listing every regular file under `dir` as `size<TAB>relpath`. */
 export function remoteFileListingCommand(dir: string): string {
   const q = shellQuote(dir);
-  return (
-    `cd ${q} 2>/dev/null && ` +
-    `(find . -type f -printf '%s\t%P\\n' 2>/dev/null || find . -type f -exec stat -c '%s\t%n' {} + 2>/dev/null | sed 's#\\t\\./#\\t#') || true`
+  return `test "$(realpath -m -- ${q})" = ${q} && { test ! -e ${q} || (cd ${q} && find . -type f -printf '%s\\t%m\\t%P\\0'); } && printf 'END\\0'`;
+}
+
+export async function checkedSyncCommand(
+  conn: DeviceConnection,
+  command: string,
+  signal?: AbortSignal
+) {
+  signal?.throwIfAborted();
+  const result = await conn.exec(command, { timeoutMs: 120_000, signal });
+  signal?.throwIfAborted();
+  if (result.exitCode !== 0 || result.timedOut !== false)
+    throw new Error(
+      `Device sync unverified (${result.timedOut ? 'timeout' : 'exit ' + result.exitCode})`
+    );
+  return result.stdout;
+}
+
+// Limit each batch below the Linux single-argument limit. Only files with
+// matching size and mode can be skipped; no reads of unrelated device data.
+export async function inspectWorkspace(
+  conn: DeviceConnection,
+  dir: string,
+  local: SyncLocalEntry[],
+  signal?: AbortSignal
+) {
+  const remote = parseRemoteFileListing(
+    await checkedSyncCommand(conn, remoteFileListingCommand(dir), signal)
   );
+  const index = new Map(remote.map((r) => [r.rel, r]));
+  const batch: SyncRemoteEntry[] = [];
+  const prefix = `cd ${shellQuote(dir)} && sha256sum -z --`;
+  let command = prefix;
+  async function flush() {
+    if (!batch.length) return;
+    const hashes = (await checkedSyncCommand(conn, command, signal)).split('\0');
+    if (hashes.pop() !== '' || hashes.length !== batch.length)
+      throw new Error('Incomplete device digests');
+    for (const [i, r] of batch.entries()) {
+      if (hashes[i].slice(64) !== '  ./' + r.rel || !/^[a-f0-9]{64}/.test(hashes[i]))
+        throw new Error('Invalid device digest');
+      r.sha256 = hashes[i].slice(0, 64);
+    }
+    batch.length = 0;
+    command = prefix;
+  }
+  for (const f of local) {
+    const r = index.get(f.rel);
+    if (!f.sha256 || !r || r.sizeBytes !== f.sizeBytes || r.executable !== f.executable) continue;
+    command += ' ' + shellQuote('./' + r.rel);
+    batch.push(r);
+    if (command.length > 24000) await flush();
+  }
+  await flush();
+  return remote;
+}
+
+export function workspaceVersion(files: SyncLocalEntry[]) {
+  return createHash('sha256')
+    .update(JSON.stringify(files.map((f) => [f.rel, f.executable, f.sha256])))
+    .digest('hex');
 }
 
 export function shellQuote(value: string): string {
@@ -180,11 +246,14 @@ export interface LocalWorkspaceListing {
 /** Walk a local directory (no symlink following) and collect files with size + mode. */
 export async function listLocalWorkspaceFiles(
   root: string,
-  excludes: readonly string[] = DEFAULT_SYNC_EXCLUDES
+  excludes: readonly string[] = DEFAULT_SYNC_EXCLUDES,
+  maxFileBytes = DEFAULT_MAX_FILE_BYTES,
+  signal?: AbortSignal
 ): Promise<LocalWorkspaceListing> {
   const out: SyncLocalEntry[] = [];
   let excluded = 0;
   const walk = async (dir: string, rel: string): Promise<void> => {
+    signal?.throwIfAborted();
     const entries = await fs.readdir(dir, { withFileTypes: true });
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
@@ -198,17 +267,19 @@ export async function listLocalWorkspaceFiles(
         await walk(abs, childRel);
         continue;
       }
-      if (!entry.isFile() && !entry.isSymbolicLink()) continue;
-      let stat;
-      try {
-        stat = await fs.stat(abs);
-      } catch {
-        continue; // broken symlink / vanished file
+      if (!entry.isFile()) continue;
+      const stat = await fs.lstat(abs);
+      if (!stat.isFile()) throw new Error('Workspace changed during scan');
+      let sha256;
+      if (stat.size <= maxFileBytes) {
+        const digest = createHash('sha256');
+        for await (const chunk of createReadStream(abs, { signal })) digest.update(chunk);
+        sha256 = digest.digest('hex');
       }
-      if (!stat.isFile()) continue;
       out.push({
         rel: childRel.split(path.sep).join('/'),
         abs,
+        sha256,
         sizeBytes: stat.size,
         executable: (stat.mode & 0o111) !== 0,
       });

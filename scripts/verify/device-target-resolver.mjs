@@ -19,6 +19,7 @@
  * trust check asserts on what did or did not reach that connection and on the
  * gate's own `Command blocked:` text. No ssh2 fixture, no network, no board.
  */
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -39,7 +40,7 @@ const { DEVICE_TOOL_NAMES, deviceTargetConfigured } = await load(
   'packages/device/dist/device-tool-offer.js'
 );
 const { toolVisibleForRun } = await load('packages/core/dist/agent/session-tool-offer.js');
-const { deviceExecTool, deviceFileReadTool, deviceProbeTool } = await load(
+const { deviceExecTool, deviceFileReadTool, deviceProbeTool, deviceSyncTool } = await load(
   'packages/tools/dist/device-tools.js'
 );
 const { grantDeviceOperation } = await load('packages/foundation/dist/safety/device-trust.js');
@@ -683,7 +684,9 @@ try {
   const { listTaskRecords, listEvidenceRecords } = await load(
     'packages/core/dist/task-runtime/artifacts.js'
   );
-  const { appendDeploymentRecord } = await load('packages/device/dist/deployment.js');
+  const { appendDeploymentRecord, listDeploymentRecords } = await load(
+    'packages/device/dist/deployment.js'
+  );
   const { acceptanceAlreadySatisfied } = await load('packages/core/dist/task/verdict.js');
   const { evaluateAcceptance } = await load('packages/contracts/dist/task.js');
   const metric = { metric: 'camera_fps', expected: '>=30' };
@@ -818,6 +821,116 @@ try {
     /PASS/
   );
   ok('a new or failed deployment invalidates receipts for that device only');
+  // A simulated transport only exercises the host's receipt handling.
+  const job = await define('synced', [metric]);
+  const localPath = path.join(job.workspaceDir, 'sample.js');
+  await fs.writeFile(localPath, 'return 2;\n');
+  const sha = (n) =>
+    createHash('sha256')
+      .update('return ' + n + ';\n')
+      .digest('hex');
+  let remote = 1,
+    writes = 0,
+    fail = '',
+    stale = false;
+  const commands = [];
+  const { conn } = fakeConnection(ACCT_A, 'sync');
+  const syncCtx = ctx(
+    () => ACCT_A,
+    () => conn,
+    job.workspaceDir
+  );
+  conn.writeFile = async () => {
+    writes++;
+  };
+  conn.exec = async (command) => {
+    commands.push(command);
+    const result = { exitCode: 0, stderr: '', timedOut: false, stdout: '' };
+    if (command.includes('find .')) {
+      if (fail === 'listing') return { ...result, exitCode: 1 };
+      if (fail === 'timeout') return { ...result, timedOut: true };
+      result.stdout = '10\t644\tsample.js\0' + (stale ? '3\t644\told.txt\0' : '') + 'END\0';
+    } else if (command.includes('sha256sum')) result.stdout = sha(remote) + '  ./sample.js\0';
+    else if (command.includes('tar -xzf')) {
+      if (fail === 'extract') return { ...result, exitCode: 2 };
+      if (fail !== 'drift') remote = 2;
+    } else if (command.includes('rm -f --')) {
+      if (fail === 'delete') return { ...result, exitCode: 1 };
+      stale = false;
+    } else if (command.includes('sample-fps')) {
+      assert.match(command, /cd '\/tmp\/moss-check'/);
+      result.stdout = '31';
+      if (fail === 'during') remote = 1;
+    }
+    return result;
+  };
+  const sync = (more = {}, context = syncCtx) =>
+    deviceSyncTool.execute(
+      { remote_dir: '/tmp/moss-check', task_id: job.task_id, ...more },
+      context
+    );
+  const sample = (context = syncCtx) =>
+    deviceExecTool.execute(
+      { command: 'sample-fps', task_id: job.task_id, metric: metric.metric },
+      context
+    );
+  const dry = await sync({ dry_run: true });
+  assert.match(dry, /would upload \(1\)/);
+  assert.equal(writes, 0);
+  assert.equal(
+    commands.some((c) => c.includes('mkdir')),
+    false,
+    'no side effects on dry runs'
+  );
+  assert.equal((await listDeploymentRecords(job.workspaceDir)).length, 0);
+  assert.match(await sync(), /upload 1 file/);
+  assert.equal(writes, 1);
+  assert.match(await sample(), /31/);
+  assert.equal(await ready(job), true);
+  assert.match(await sync(), /unchanged 1/);
+  assert.equal(writes, 1);
+  assert.equal(await ready(job), false, 'new sync must invalidate previous receipts');
+  await sample();
+  assert.equal(await ready(job), true);
+  fail = 'during';
+  await sample();
+  assert.equal(await ready(job), false, 'a mid-command change invalidates the receipt');
+  fail = '';
+  assert.match(await sample(), /failed|[Ee]rror/);
+  await sync();
+  await sample();
+  assert.equal(await ready(job), true);
+  const other = { ...ACCT_A, host: 'another.invalid' };
+  assert.match(
+    await sample(
+      ctx(
+        () => other,
+        () => ({ ...conn, target: other }),
+        job.workspaceDir
+      )
+    ),
+    /Error:/
+  );
+  assert.equal(await ready(job), false);
+  await fs.writeFile(localPath, 'return 3;\n');
+  assert.match(await sample(), /failed|[Ee]rror/);
+  assert.equal(await ready(job), false);
+  await fs.writeFile(localPath, 'return 2;\n');
+  for (fail of ['listing', 'timeout', 'extract', 'delete', 'drift']) {
+    remote = 1;
+    stale = true;
+    assert.match(await sync({ delete_removed: true }), /^Error:/, fail);
+    assert.equal((await listDeploymentRecords(job.workspaceDir))[0].status, 'failed');
+    assert.equal(await ready(job), false);
+    if (fail === 'extract' || fail === 'drift')
+      assert.equal(stale, true, 'do not mirror after a failed transfer');
+  }
+  fail = '';
+  assert.match(await sync({ delete_removed: true }), /delete 1 stale/);
+  assert.equal(stale, false);
+  assert.match(await sync({}, { ...syncCtx, abortSignal: AbortSignal.abort() }), /^Error:/);
+  ok('sync proves content, endpoint and version and rejects incomplete measurements');
+
   const mixed = await define('mixed', [metric, local]);
   await measured(mixed, ACCT_A, '31');
   assert.equal(await ready(mixed), false);
