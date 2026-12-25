@@ -135,6 +135,50 @@ check('missing, blocked and replayed results cannot verify an edit', () => {
     false
   );
 });
+const { deniedToolResultText } = await import(
+  pathToFileURL(path.join(root, 'packages/core/dist/tools/execute-tool-call.js')).href
+);
+for (const zh of [false, true]) {
+  check(
+    `approval denial survives custom copy and later successful checks (${zh ? 'zh' : 'en'})`,
+    () => {
+      for (const reason of [
+        undefined,
+        'Workspace policy refused this operation',
+        'Blocked by project policy',
+      ]) {
+        const entry = receipt('exec', 'example', 'denied');
+        Object.assign(entry.result.content[0], {
+          is_error: true,
+          content: deniedToolResultText(reason, zh),
+        });
+        assert.equal(assess(entry, writeFile(), testRun()).finish().exitCode, 9, reason);
+      }
+    }
+  );
+}
+check('denials cannot become recoverable errors through redaction or misleading text', () => {
+  for (const content of [
+    '',
+    'Tool budget reached',
+    'Stopped retrying: tool',
+    'You only read a partial window of a.txt (1-5).',
+    '`a.txt` was truncated when read; apply an edit.',
+    'You must call read_file on a.txt without offset/limit before editing it.',
+  ]) {
+    const entry = writeFile();
+    Object.assign(entry.result.content[0], { is_error: true, outcome: 'denied', content });
+    const { tracker, finish } = assess(entry, readFile(), writeFile(), testRun());
+    assert.equal(finish().exitCode, 9, content);
+    assert.equal(tracker.safetyBlocks?.length, 1, content);
+    assert.ok(!tracker.safetyBlocks[0].resolvable, content);
+  }
+});
+check('a pre-execution error without a refusal remains recoverable', () => {
+  const entry = receipt('exec', 'example', 'blocked');
+  Object.assign(entry.result.content[0], { is_error: true, content: 'Unknown tool: example' });
+  assert.equal(assess(entry, writeFile(), testRun()).finish().exitCode, 0);
+});
 check('failed tests survive a report, readback, and unrelated checks', () => {
   for (const entry of [testRun('error'), receipt('exec', 'node test.js', 'error')]) {
     const r = assess(entry, writeFile(), readFile(), testRun('ok', 'node other.test.js'));

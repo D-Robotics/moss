@@ -230,39 +230,31 @@ export function classifySafetyBlock(
     zh: `${BLOCK_LABEL[kind].zh} \`${subject}\``,
     ...extra,
   });
-  // O97: edit refused because only a partial window was read (edit tools
-  // return this as a plain error; the file is untouched).
-  if (
-    writesLocalFiles(toolName) &&
-    /^\s*(?:Error:\s*)?You only read a partial window of /.test(head)
-  ) {
-    return make('partial-read', filePath ?? step, gatePathExtra(filePath));
-  }
-  // O128: whole-file write_file refused because the full read was truncated.
-  if (
-    toolName === 'write_file' &&
-    /^\s*(?:Error:\s*)?`[^`]*` was truncated when read;/.test(head)
-  ) {
-    return make('truncated-write', filePath ?? step, gatePathExtra(filePath));
-  }
-  const structural = outcome === 'denied' || outcome === 'blocked';
-  const refusalPrefix =
-    /^\s*(?:已拦截[：:]\s*)?(?:Command blocked:|Blocked dangerous command:)/i.test(head);
-  if (!structural && !refusalPrefix && !isSafetyOrApprovalBlockResult(text)) return undefined;
-  // Not safety: tool budget (run-budget class, O111) and loop-guard dedupe of
-  // redundant calls (`[moss-agent] Tool loop guard stopped …`).
-  if (/^\s*Tool budget reached/i.test(head)) return undefined;
-  if (/^\s*(?:已停止重试：|Stopped retrying:)/i.test(head)) return make('loop-guard', step);
-  if (/^\s*\[moss-agent\] Tool loop guard stopped/i.test(head)) return undefined;
-  if (!structural && !refusalPrefix) {
-    // Text-only matches (no structural outcome): keep the O113 set but only
-    // for explicit refusal copy.
+  // A host denial is final. Its wording may refine the display label, but
+  // must never turn it into a recoverable tool error.
+  const denied = outcome === 'denied';
+  if (!denied) {
+    // O97: edit refused because only a partial window was read (edit tools
+    // return this as a plain error; the file is untouched).
     if (
-      !/^\s*(?:已停止重试：|Stopped retrying:|已拦截|Blocked\b|Tool execution denied\b|Operation blocked by workspace policy\b)/i.test(
-        head
-      )
-    )
-      return undefined;
+      writesLocalFiles(toolName) &&
+      /^\s*(?:Error:\s*)?You only read a partial window of /.test(head)
+    ) {
+      return make('partial-read', filePath ?? step, gatePathExtra(filePath));
+    }
+    // O128: whole-file write_file refused because the full read was truncated.
+    if (
+      toolName === 'write_file' &&
+      /^\s*(?:Error:\s*)?`[^`]*` was truncated when read;/.test(head)
+    ) {
+      return make('truncated-write', filePath ?? step, gatePathExtra(filePath));
+    }
+    if (outcome !== 'blocked' && !isSafetyOrApprovalBlockResult(text)) return undefined;
+    // Not safety: tool budget (run-budget class, O111) and loop-guard dedupe of
+    // redundant calls (`[moss-agent] Tool loop guard stopped …`).
+    if (/^\s*Tool budget reached/i.test(head)) return undefined;
+    if (/^\s*(?:已停止重试：|Stopped retrying:)/i.test(head)) return make('loop-guard', step);
+    if (/^\s*\[moss-agent\] Tool loop guard stopped/i.test(head)) return undefined;
   }
   const what = protectedBlockSummary(text);
   if (what) return { kind: 'protected', step, en: what, zh: what };
@@ -273,6 +265,7 @@ export function classifySafetyBlock(
   if (/^\s*Operation blocked by workspace policy\b/i.test(head)) return make('policy', subject);
   if (/\bhook\b|钩子/i.test(head)) return make('hook', step);
   if (
+    !denied &&
     /failed to start \d+ time|timed out \d+ time|was killed \d+ time|returned unusable (?:results|output)|edit-locked|which the edit tools just refused|未能启动|连续(?:超时|被信号|返回)/i.test(
       head
     )
@@ -281,6 +274,7 @@ export function classifySafetyBlock(
   if (/requires approval|needs approval|non-interactively|cannot ask|无法询问|非交互/i.test(head))
     return make('approval', step);
   if (/denied by user|用户拒绝/i.test(head)) return make('denied', step);
+  if (denied) return make('other', step);
   // Not a recognized safety / approval refusal (e.g. `Unknown tool: …`, a
   // pre-blocked execution error) — a normal failure, not a block.
   return undefined;
