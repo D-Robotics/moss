@@ -371,7 +371,7 @@ async function evaluateTaskVerification(
   if (deps.signal?.aborted && !isCommittedTaskVerdict(verdict)) return { kind: 'aborted' };
   state.lastVerdict = verdict;
 
-  await settleTaskVerification(workspaceDir, before, verdict, deps.signal);
+  await settleTaskVerification(workspaceDir, before, verdict, deps.signal, state.command);
   deps.onProgress?.({
     taskId: state.taskId,
     phase: verdict.blocked ? 'blocked' : verdict.passed ? 'accepted' : 'diagnosing',

@@ -9,7 +9,7 @@
 import type { AcceptanceVerdict, TaskContract } from '@rdk-moss/contracts/task.js';
 import type { TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
 import { evaluateAcceptance, formatAcceptanceVerdict } from '@rdk-moss/contracts/task.js';
-import { persistedAcceptanceCommand } from './acceptance-authority.js';
+import { assertCurrentCommand, persistedAcceptanceCommand } from './acceptance-authority.js';
 import { runAcceptanceCommandInWorkspace } from './acceptance-command.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from './acceptance-command.js';
 import { recordHarnessSuiteEvidence } from './suite-evidence.js';
@@ -164,7 +164,8 @@ export async function settleTaskVerification(
   workspace: string,
   before: TaskStateSnapshot,
   verdict: TaskVerdict,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  expectedCommand?: string
 ): Promise<void> {
   const { taskId, revision: taskRevision, phase } = before;
   if (verdict.taskId !== taskId || (verdict.taskRevision ?? taskRevision) !== taskRevision)
@@ -172,7 +173,7 @@ export async function settleTaskVerification(
   if (isCommittedTaskVerdict(verdict)) {
     if (phase !== 'accepted') return;
     signal = undefined;
-  }
+  } else await assertCurrentCommand(workspace, taskId, expectedCommand);
   signal?.throwIfAborted();
   const data = { taskRevision, reason: '/task verify' };
   if (phase === 'accepted')
@@ -199,6 +200,13 @@ export async function settleTaskVerification(
       signal,
       taskRevision
     );
+  }
+  if (verdict.passed && !verdict.blocked && !isCommittedTaskVerdict(verdict)) {
+    const settled = await getTaskStateSnapshot(workspace, taskId);
+    if (settled?.phase !== 'accepted' || settled.revision !== taskRevision)
+      throw new TaskExecutionSupersededError('Acceptance was not committed.');
+    // End this tool batch only. A host may reuse its verdict object.
+    noteCommittedAcceptance(workspace, verdict);
   }
   if (phase === 'accepted' && !verdict.passed) {
     const contract = (await listTaskRecords(workspace, Number.MAX_SAFE_INTEGER)).find(

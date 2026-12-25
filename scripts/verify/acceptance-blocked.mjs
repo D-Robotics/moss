@@ -255,6 +255,63 @@ const { createTaskVerdictProvider, evaluateContractAcceptance } = await load(
   ok('task_acceptance retains the engine verdict provider and cannot certify using another host');
 }
 
+{
+  const { inAcceptanceScope } = await load('packages/core/dist/task/acceptance-commit-scope.js');
+  let receipt;
+  const result = await runTask(
+    {
+      workspaceDir: ws,
+      verdictProvider: {
+        source: 'command',
+        async evaluate(taskId) {
+          return { taskId, source: 'command', passed: true, detail: 'custom pass' };
+        },
+      },
+      async runTurn(_prompt, _phase, { taskId }) {
+        receipt = await inAcceptanceScope(ws, () =>
+          taskAcceptanceTool.execute({}, { workspaceDir: ws, taskId })
+        );
+        return receipt.value;
+      },
+    },
+    'single settlement',
+    { acceptanceCommand: 'bound' }
+  );
+  assert.equal(result.outcome, 'pass');
+  assert.equal(
+    receipt.committed?.detail,
+    'custom pass',
+    'stop the batch on a persisted custom verdict'
+  );
+}
+
+for (const throughTool of [false, true]) {
+  const stale = await runTask(
+    {
+      workspaceDir: ws,
+      verdictProvider: {
+        source: 'command',
+        async evaluate(taskId) {
+          await setPersistedAcceptanceCommand(ws, taskId, 'replacement');
+          return { taskId, source: 'command', passed: true, detail: 'old check' };
+        },
+      },
+      async runTurn(_prompt, _phase, binding) {
+        return throughTool
+          ? taskAcceptanceTool.execute({}, { workspaceDir: ws, taskId: binding.taskId })
+          : 'implemented';
+      },
+    },
+    'changed authority',
+    { acceptanceCommand: 'original' }
+  );
+  assert.equal(stale.outcome, 'blocked', 'a replaced custom command must never be accepted');
+  ok(
+    'custom provider cannot accept a superseded command ' +
+      (throughTool ? 'through the tool' : 'in the engine')
+  );
+}
+
 // A command correction is an append-only note, not a task revision.
 {
   let id;

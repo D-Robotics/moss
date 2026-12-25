@@ -193,7 +193,7 @@ export const taskAcceptance: Tool['execute'] = async (input, ctx) => {
       ...(ctx.acceptanceLocation ? { location: ctx.acceptanceLocation } : {}),
     });
   const result = await provider.evaluate(task.taskId, signal);
-  await settleTaskVerification(ctx.workspaceDir, task, result, signal);
+  await settleTaskVerification(ctx.workspaceDir, task, result, signal, active?.command ?? command);
   if (active && !result.passed && !result.blocked) active.checks.failure = result;
   if (result.blocked)
     return `Task acceptance (${taskId}): BLOCKED — ${result.blocked.kind}\n${result.blocked.detail}`;

@@ -58,7 +58,13 @@ export async function verifyTaskOnce(
       ...(command ? { command } : {}),
     });
   const verdict = await provider.evaluate(snapshot.taskId);
-  await settleTaskVerification(workspace, snapshot, verdict);
+  await settleTaskVerification(
+    workspace,
+    snapshot,
+    verdict,
+    undefined,
+    acceptanceCommandFromEvents(events)
+  );
   if (verdict.blocked)
     return {
       exitCode: 1,
