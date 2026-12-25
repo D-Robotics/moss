@@ -90,15 +90,10 @@ export function startFirstEventWatchdog(
   }
 
   const ctrl = new AbortController();
-  let firedByTimeout = false;
-  let firedPhase: 'first' | 'inter' = 'first';
+  let phase: 'first' | 'inter' = 'first';
   let activeTimeoutMs = timeoutMs;
-  let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
-    firedByTimeout = true;
-    try {
-      ctrl.abort();
-    } catch {}
-  }, timeoutMs);
+  const abort = () => ctrl.abort();
+  let timer: ReturnType<typeof setTimeout> | null = setTimeout(abort, timeoutMs);
 
   const combined = combineAbortSignals(callerSignal, ctrl.signal) ?? ctrl.signal;
 
@@ -112,35 +107,28 @@ export function startFirstEventWatchdog(
   return {
     signal: combined,
     onActivity: () => {
-      clear();
-
-      if (!firedByTimeout) {
-        // O114: the inter-event idle limit is independent of the first-event
-        // deadline (default 60s vs 45s). It used to be Math.min()'d with the
-        // first-event timeout, which silently capped mid-stream idle at 45s.
-        const interEventMs = resolveInterEventTimeoutMs();
-        if (interEventMs <= 0) return; // disabled — only first-event timeout applies
-        activeTimeoutMs = interEventMs;
-        timer = setTimeout(() => {
-          firedByTimeout = true;
-          firedPhase = 'inter';
-          try {
-            ctrl.abort();
-          } catch {}
-        }, interEventMs);
+      if (!timer || combined.aborted) return;
+      if (phase === 'inter') {
+        timer.refresh();
+        return;
       }
-    },
-    dispose: () => {
+
+      // Switch deadlines once, then extend the same idle timer for every
+      // fragment, including streamed tool arguments.
       clear();
+      phase = 'inter';
+      activeTimeoutMs = resolveInterEventTimeoutMs();
+      if (activeTimeoutMs > 0) timer = setTimeout(abort, activeTimeoutMs);
     },
+    dispose: clear,
     translateError: (err: unknown) => {
-      if (!firedByTimeout) return err;
+      if (!ctrl.signal.aborted) return err;
       if (callerSignal?.aborted) return err;
       return new PiAiFirstEventTimeoutError({
         timeoutMs: activeTimeoutMs,
         provider: modelInfo?.provider ?? 'unknown',
         model: modelInfo?.id ?? 'unknown',
-        phase: firedPhase,
+        phase,
       });
     },
   };

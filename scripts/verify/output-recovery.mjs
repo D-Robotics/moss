@@ -326,9 +326,15 @@ const savedTimeouts = [process.env[idleKey], process.env[firstKey]];
 try {
   process.env[idleKey] = '200';
   process.env[firstKey] = '5000';
+  const { startFirstEventWatchdog } = await load('provider/pi-ai-watchdog.js');
+  const disposed = startFirstEventWatchdog();
+  disposed.onActivity();
+  disposed.dispose();
+  disposed.onActivity();
   for (const anthropic of [false, true]) {
     for (const mode of ['empty', 'cancel', 'active']) await streamedArgs(anthropic, mode);
   }
+  assert.equal(disposed.signal.aborted, false, 'late events cannot rearm a disposed watchdog');
 } finally {
   for (const [i, key] of [idleKey, firstKey].entries()) {
     if (savedTimeouts[i] === undefined) delete process.env[key];
