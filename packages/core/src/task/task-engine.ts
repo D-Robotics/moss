@@ -26,6 +26,9 @@ import { injectExperienceIntoPrompt } from '../experience/experience-library.js'
 import {
   persistedAcceptanceCommand,
   setPersistedAcceptanceCommand,
+  withTurnAuthority,
+  type TurnChecks,
+  assertCurrentCommand,
 } from './acceptance-authority.js';
 import type { TaskVerdict, VerdictProvider } from './verdict.js';
 import { withTaskExecutionGuard } from './task-execution-guard.js';
@@ -217,11 +220,14 @@ function repairPrompt(
 }
 
 interface RunLoopState {
+  provider: VerdictProvider;
+  command?: string;
   taskId: string;
   userGoal?: string;
   turns: number;
   repairsUsed: number;
   lastVerdict?: TaskVerdict;
+  checks?: TurnChecks;
 }
 
 function readAgentTurnResult(
@@ -256,8 +262,19 @@ async function runAgentTurn(
   const judgeGoal = state.userGoal
     ? { userGoal: state.userGoal, ...(userGoal ? { contractGoal: userGoal } : {}) }
     : undefined;
+  state.checks = {};
   const { stopReason } = readAgentTurnResult(
-    await deps.runTurn(prompt, phase, { taskId: state.taskId, userGoal, judgeGoal }),
+    await withTurnAuthority(
+      {
+        workspaceDir: deps.workspaceDir,
+        taskId: state.taskId,
+        provider: state.provider,
+        checks: state.checks,
+        command: state.command,
+        signal: deps.signal,
+      },
+      () => deps.runTurn(prompt, phase, { taskId: state.taskId, userGoal, judgeGoal })
+    ),
     deps.runTurn
   );
   if (stopReason === 'task_intent_hold' || stopReason === 'task_intent_unresolved') {
@@ -322,24 +339,28 @@ type VerificationResult =
 
 async function runVerification(
   deps: TaskEngineDeps,
-  state: RunLoopState,
-  provider: VerdictProvider
+  state: RunLoopState
 ): Promise<VerificationResult> {
   const guard = deps.runTurn.captureAcceptanceGuard?.(state.taskId);
   return guard
-    ? withTaskExecutionGuard(guard, () => evaluateTaskVerification(deps, state, provider))
-    : evaluateTaskVerification(deps, state, provider);
+    ? withTaskExecutionGuard(guard, () => evaluateTaskVerification(deps, state))
+    : evaluateTaskVerification(deps, state);
 }
 
 async function evaluateTaskVerification(
   deps: TaskEngineDeps,
-  state: RunLoopState,
-  provider: VerdictProvider
+  state: RunLoopState
 ): Promise<VerificationResult> {
   const { workspaceDir } = deps;
   const before = await getTaskStateSnapshot(workspaceDir, state.taskId);
   if (!before) throw new TaskExecutionSupersededError('Task disappeared during verification.');
   const expectedRevision = before.revision;
+  await assertCurrentCommand(workspaceDir, state.taskId, state.command);
+  const failed = state.checks?.failure;
+  if (failed && (failed.taskRevision ?? expectedRevision) === expectedRevision) {
+    state.lastVerdict = failed;
+    return { kind: 'failed', verdict: failed };
+  }
   // Tolerant: the agent may already have entered verification via the
   // task_acceptance tool during its turn.
   await tryAppendTaskEvent(workspaceDir, state.taskId, 'verification_started', {
@@ -351,7 +372,7 @@ async function evaluateTaskVerification(
     turn: state.turns,
     detail: 'evaluating acceptance',
   });
-  const verdict = await provider.evaluate(state.taskId, deps.signal);
+  const verdict = await state.provider.evaluate(state.taskId, deps.signal);
   if (
     !isCommittedTaskVerdict(verdict) &&
     (await getTaskStateSnapshot(workspaceDir, state.taskId))?.revision !== expectedRevision
@@ -378,37 +399,28 @@ async function evaluateTaskVerification(
 async function verifyRepairLoop(
   deps: TaskEngineDeps,
   state: RunLoopState,
-  provider: VerdictProvider,
   maxRepairAttempts: number,
   maxTurnsOverride?: number,
   verifyFirst = false
-): Promise<'accepted' | 'failed' | 'blocked' | 'budget'> {
+): Promise<void> {
   const { workspaceDir } = deps;
-  // A resume may narrow the turn budget for this attempt (B114): retrying a
-  // failed goal should not silently grant the fresh-run default again.
   const maxTurns = maxTurnsOverride ?? deps.maxTurns ?? DEFAULT_MAX_TURNS;
-  // B116: the first pass of a resume checks the workspace as it stands before
-  // buying an agent turn (see resumeTask). Consumed after one use.
   let pendingVerifyFirst = verifyFirst;
 
   while (true) {
-    // Settled before abort: a turn can accept (or /goal clear) and the user
-    // can press Esc in the same beat. Writing task_failed from a terminal
-    // phase throws, and /goal reports "run crashed" for a task that finished.
+    // A committed verdict wins over cancellation arriving in the same turn.
     const current = await getTaskStateSnapshot(workspaceDir, state.taskId);
-    if (!current) return 'failed';
-    if (phaseIsSettled(current.phase)) return settledLoopOutcome(current.phase);
+    if (!current || phaseIsSettled(current.phase)) return;
     if (deps.signal?.aborted) {
       await appendTaskEvent(workspaceDir, state.taskId, 'task_failed', { detail: 'aborted' });
-      return 'failed';
+      return;
     }
     if (current.needsReplan) {
-      pendingVerifyFirst = false;
       if (state.turns + 1 > maxTurns) {
         await appendTaskEvent(workspaceDir, state.taskId, 'blocked_on_user', {
           reason: 'The revised task needs planning but the turn budget is exhausted.',
         });
-        return 'blocked';
+        return;
       }
       state.turns += 1;
       const replanned = await runAgentTurn(
@@ -421,30 +433,19 @@ async function verifyRepairLoop(
         ),
         'planning'
       );
-      if (replanned !== 'ok') return replanned === 'hold' ? 'blocked' : replanned;
+      if (replanned !== 'ok') return;
       await finishPlanningTurn(deps, state.taskId);
-      await acceptPlanningIfSatisfied(deps, state, provider);
+      pendingVerifyFirst = await readyToVerify(deps, state);
       continue;
     }
 
-    let verified: VerificationResult;
-    if (pendingVerifyFirst) {
-      // A resume retries a goal whose workspace is already attempted: verify it
-      // before spending a whole turn (a corrected oracle, or work that is in
-      // fact finished, must be accepted with zero turns). A red check still
-      // falls through to the normal diagnose → repair path below.
-      pendingVerifyFirst = false;
-      verified = await runVerification(deps, state, provider);
-    } else {
-      // B126: refuse before incrementing. `state.turns` is reported in the run
-      // summary and rollup, so incrementing first made a run that executed one
-      // turn (plus planning) print `turns: 2` next to "turn budget exhausted
-      // (1 turns)". Cheap check first, then the executed-turn counter moves.
+    if (!pendingVerifyFirst) {
+      // Check before counting: results include only turns actually executed.
       if (state.turns + 1 > maxTurns) {
         await appendTaskEvent(workspaceDir, state.taskId, 'task_failed', {
           detail: `turn budget exhausted (${maxTurns} turns)`,
         });
-        return 'budget';
+        return;
       }
       state.turns += 1;
       deps.onProgress?.({
@@ -460,24 +461,15 @@ async function verifyRepairLoop(
         'executing',
         current.goal
       );
-      if (executed !== 'ok') return executed === 'hold' ? 'blocked' : executed;
-
-      // The turn may already have accepted, failed, abandoned, or blocked the
-      // task (task_acceptance, /goal clear). Do not reopen it with
-      // verification_started — that would bump the attempt and, on a failing
-      // command, fall into repair.
-      const afterExecution = await getTaskStateSnapshot(workspaceDir, state.taskId);
-      // Loop top returns the settled outcome before it consults abort. An Esc
-      // during this turn returns normally; continuing into verification and
-      // then a repair turn would throw on the already-aborted signal and
-      // resumeTask would record that as "run crashed".
-      if (phaseIsSettled(afterExecution?.phase) || deps.signal?.aborted) continue;
-      verified = await runVerification(deps, state, provider);
+      if (executed !== 'ok') return;
+      // Reconcile task_acceptance, cancellation and revisions at the loop top.
+      pendingVerifyFirst = true;
+      continue;
     }
 
-    if (verified.kind === 'accepted') return 'accepted';
-    if (verified.kind === 'blocked') return 'blocked';
+    const verified = await runVerification(deps, state);
     if (verified.kind === 'aborted') continue;
+    if (verified.kind !== 'failed') return;
     const verdict = verified.verdict;
 
     if (state.repairsUsed >= maxRepairAttempts) {
@@ -491,7 +483,7 @@ async function verifyRepairLoop(
       await appendTaskEvent(workspaceDir, state.taskId, 'task_failed', {
         detail: `verification failed after ${attempts} attempt${attempts === 1 ? '' : 's'} (repair budget exhausted)`,
       });
-      return 'failed';
+      return;
     }
     state.repairsUsed += 1;
     // Same pre-check as the execution branch: the repair turn is only counted
@@ -500,7 +492,7 @@ async function verifyRepairLoop(
       await appendTaskEvent(workspaceDir, state.taskId, 'task_failed', {
         detail: `turn budget exhausted (${maxTurns} turns)`,
       });
-      return 'budget';
+      return;
     }
     state.turns += 1;
     deps.onProgress?.({
@@ -524,7 +516,7 @@ async function verifyRepairLoop(
       'repairing',
       current?.goal
     );
-    if (repaired !== 'ok') return repaired === 'hold' ? 'blocked' : repaired;
+    if (repaired !== 'ok') return;
     // task_acceptance during the repair turn can accept the task. repair_applied
     // is illegal from a terminal or blocked phase and would surface as
     // "run crashed" even though the goal already finished.
@@ -535,6 +527,7 @@ async function verifyRepairLoop(
     await appendTaskEvent(workspaceDir, state.taskId, 'repair_applied', {
       detail: `repair attempt ${state.repairsUsed}`,
     });
+    pendingVerifyFirst = Boolean(state.checks?.failure || (state.command && state.checks?.edited));
   }
 }
 
@@ -564,12 +557,6 @@ function isUserAbort(err: unknown): boolean {
   return err instanceof Error && err.name === 'AbortError';
 }
 
-function settledLoopOutcome(phase: TaskStateSnapshot['phase']): 'accepted' | 'failed' | 'blocked' {
-  if (phase === 'accepted') return 'accepted';
-  if (phase === 'blocked') return 'blocked';
-  return 'failed';
-}
-
 function isTaskEventLockTimeout(err: unknown): boolean {
   return err instanceof MossError && err.code === ErrorCode.EXECUTION_LEASE_HELD;
 }
@@ -577,7 +564,7 @@ function isTaskEventLockTimeout(err: unknown): boolean {
 async function buildRunResult(
   workspaceDir: string,
   taskId: string,
-  state: RunLoopState
+  state: Pick<RunLoopState, 'turns' | 'lastVerdict'>
 ): Promise<TaskRunResult> {
   const snapshot = await getTaskStateSnapshot(workspaceDir, taskId);
   if (!snapshot) throw new Error(`task ${taskId} disappeared from the store`);
@@ -609,34 +596,13 @@ function latestBlockedReason(
   return undefined;
 }
 
-/**
- * The planning turn already implements and verifies. If that work satisfies
- * acceptance, do not spend a second model turn on executionPrompt.
- * A command is not run here unless the contract is already satisfied — a red
- * command would only run again after the execution turn. A failing check is
- * not recorded here; the repair loop still owns the first red verdict.
- */
-async function acceptPlanningIfSatisfied(
-  deps: TaskEngineDeps,
-  state: RunLoopState,
-  provider: VerdictProvider
-): Promise<boolean> {
-  const current = await getTaskStateSnapshot(deps.workspaceDir, state.taskId);
-  if (!current || phaseIsSettled(current.phase)) return true;
-  if (!(await acceptanceAlreadySatisfied(deps.workspaceDir, state.taskId))) return false;
-  deps.signal?.throwIfAborted();
-  const verdict = await provider.evaluate(state.taskId, deps.signal);
-  if (!isCommittedTaskVerdict(verdict)) deps.signal?.throwIfAborted();
-  if (!verdict.passed && !verdict.blocked) return false;
-  state.lastVerdict = verdict;
-  await settleTaskVerification(deps.workspaceDir, current, verdict, deps.signal);
-  deps.onProgress?.({
-    taskId: state.taskId,
-    phase: verdict.blocked ? 'blocked' : 'accepted',
-    turn: state.turns,
-    detail: verdict.blocked?.kind ?? 'acceptance passed',
-  });
-  return true;
+// Planning includes implementation. The configured command can check that work
+// directly. A contract still needs evidence before skipping the execution turn.
+async function readyToVerify(deps: TaskEngineDeps, state: RunLoopState): Promise<boolean> {
+  return (
+    Boolean(state.checks?.failure || (state.command && state.checks?.edited)) ||
+    acceptanceAlreadySatisfied(deps.workspaceDir, state.taskId)
+  );
 }
 
 function defaultVerdictProvider(deps: TaskEngineDeps, command?: string): VerdictProvider {
@@ -675,7 +641,14 @@ export async function runTask(
     ...(options.acceptanceCommand ? { acceptanceCommand: options.acceptanceCommand } : {}),
   });
   const taskId = contract.taskId;
-  const state: RunLoopState = { taskId, turns: 0, repairsUsed: 0, userGoal: goal };
+  const state: RunLoopState = {
+    taskId,
+    provider,
+    command: options.acceptanceCommand,
+    turns: 0,
+    repairsUsed: 0,
+    userGoal: goal,
+  };
 
   await appendTaskEvent(deps.workspaceDir, taskId, 'task_understood');
   await appendTaskEvent(deps.workspaceDir, taskId, 'planning_started');
@@ -686,7 +659,7 @@ export async function runTask(
     detail: 'understanding goal, defining contract + plan',
   });
   state.turns += 1;
-  try {
+  return runWithRecovery(deps, state, async () => {
     const prompt = planningPrompt(goal, taskId, options.acceptanceCommand, options.capabilityLayer);
     const planning = await runAgentTurn(
       deps,
@@ -695,48 +668,43 @@ export async function runTask(
       'planning',
       goal
     );
-    // A budget stop must not open the execution or repair loop. A settled
-    // turn is not a budget stop. An aborted planning turn returns normally;
-    // do not hand off into execution or a repair turn.
-    if (planning === 'ok') {
-      if (deps.signal?.aborted) {
-        await failAborted(deps.workspaceDir, taskId);
-        return buildRunResult(deps.workspaceDir, taskId, state);
-      }
-      // Already-accepted is the only skipped transition. Anything else illegal
-      // (for example plan_ready from verifying) throws.
-      await finishPlanningTurn(deps, taskId);
-      if (deps.signal?.aborted) {
-        await failAborted(deps.workspaceDir, taskId);
-        return buildRunResult(deps.workspaceDir, taskId, state);
-      }
-      if (!(await acceptPlanningIfSatisfied(deps, state, provider))) {
-        await verifyRepairLoop(deps, state, provider, maxRepairAttempts);
-      }
-    }
+    if (planning !== 'ok') return;
+    deps.signal?.throwIfAborted();
+    await finishPlanningTurn(deps, taskId);
+    deps.signal?.throwIfAborted();
+    await verifyRepairLoop(
+      deps,
+      state,
+      maxRepairAttempts,
+      undefined,
+      await readyToVerify(deps, state)
+    );
+  });
+}
+
+async function runWithRecovery(
+  deps: TaskEngineDeps,
+  state: RunLoopState,
+  run: () => Promise<void>
+) {
+  const { workspaceDir } = deps;
+  const { taskId } = state;
+  try {
+    await run();
   } catch (err) {
-    if (isTaskExecutionSupersededError(err)) {
-      await pauseForNewInput(deps, taskId);
-      return buildRunResult(deps.workspaceDir, taskId, state);
+    if (isTaskExecutionSupersededError(err)) await pauseForNewInput(deps, taskId);
+    else if (isUserAbort(err) || deps.signal?.aborted) await failAborted(workspaceDir, taskId);
+    else {
+      // Preserve the original lock or IO error and leave a crashed task resumable.
+      if (!isTaskEventLockTimeout(err)) {
+        await tryAppendTaskEvent(workspaceDir, taskId, 'task_failed', {
+          detail: `run crashed: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200),
+        }).catch(() => {});
+      }
+      throw err;
     }
-    // A lock timeout is the error: wrapping it as task_failed "run crashed"
-    // hides the cause, and the wrap needs the same lock. A user abort is
-    // the same class of non-crash: the task stays resumable.
-    if (isUserAbort(err) || deps.signal?.aborted) {
-      await failAborted(deps.workspaceDir, taskId);
-      return buildRunResult(deps.workspaceDir, taskId, state);
-    }
-    if (!isTaskEventLockTimeout(err)) {
-      // A crashed run must stay resumable: mark the task failed (valid from any
-      // live phase) instead of leaving it stuck in planning/executing where
-      // `resumeTask` refuses to re-enter.
-      await tryAppendTaskEvent(deps.workspaceDir, taskId, 'task_failed', {
-        detail: `run crashed: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200),
-      }).catch(() => {}); // A failed store must not mask the original IO error.
-    }
-    throw err;
   }
-  return buildRunResult(deps.workspaceDir, taskId, state);
+  return buildRunResult(workspaceDir, taskId, state);
 }
 
 /**
@@ -758,7 +726,7 @@ export async function resumeTask(
   const snapshot = await getTaskStateSnapshot(deps.workspaceDir, taskId);
   if (!snapshot) throw new Error(`task ${taskId} not found`);
   if (snapshot.phase === 'blocked' && snapshot.blockedReason === INTENT_REVISED_REASON) {
-    return buildRunResult(deps.workspaceDir, taskId, { taskId, turns: 0, repairsUsed: 0 });
+    return buildRunResult(deps.workspaceDir, taskId, { turns: 0 });
   }
   if (snapshot.phase === 'accepted') throw new Error(`task ${taskId} is already accepted`);
   if (!isResumableTaskPhase(snapshot.phase)) {
@@ -790,36 +758,21 @@ export async function resumeTask(
   const originalGoal = creation?.data?.goal;
   const state: RunLoopState = {
     taskId,
+    provider,
+    command,
     turns: 0,
     repairsUsed: 0,
     userGoal: typeof originalGoal === 'string' ? originalGoal : snapshot.goal,
   };
-  try {
+  return runWithRecovery(deps, state, async () => {
     await verifyRepairLoop(
       deps,
       state,
-      provider,
       options.maxRepairAttempts ?? deps.maxRepairAttempts ?? DEFAULT_MAX_REPAIR_ATTEMPTS,
       options.maxTurns,
       !options.replan && !snapshot.needsReplan && !deps.runTurn.pendingUserInput?.()
     );
-  } catch (err) {
-    if (isTaskExecutionSupersededError(err)) {
-      await pauseForNewInput(deps, taskId);
-      return buildRunResult(deps.workspaceDir, taskId, state);
-    }
-    if (isUserAbort(err) || deps.signal?.aborted) {
-      await failAborted(deps.workspaceDir, taskId);
-      return buildRunResult(deps.workspaceDir, taskId, state);
-    }
-    if (!isTaskEventLockTimeout(err)) {
-      await tryAppendTaskEvent(deps.workspaceDir, taskId, 'task_failed', {
-        detail: `run crashed: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200),
-      }).catch(() => {}); // A failed store must not mask the original IO error.
-    }
-    throw err;
-  }
-  return buildRunResult(deps.workspaceDir, taskId, state);
+  });
 }
 
 /**

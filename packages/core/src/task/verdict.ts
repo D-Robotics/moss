@@ -9,6 +9,7 @@
 import type { AcceptanceVerdict, TaskContract } from '@rdk-moss/contracts/task.js';
 import type { TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
 import { evaluateAcceptance, formatAcceptanceVerdict } from '@rdk-moss/contracts/task.js';
+import { persistedAcceptanceCommand } from './acceptance-authority.js';
 import { runAcceptanceCommandInWorkspace } from './acceptance-command.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from './acceptance-command.js';
 import { recordHarnessSuiteEvidence } from './suite-evidence.js';
@@ -93,6 +94,12 @@ function commandVerdictProvider(
         : 0;
       if (workspaceDir && (await getTaskStateSnapshot(workspaceDir, taskId))?.needsReplan)
         throw new TaskExecutionSupersededError(`task ${taskId}: a current plan is required`);
+      // A resume may replace the oracle without changing the task revision.
+      // A one-off verify may deliberately use a different command, so compare
+      // the stored authority with itself across the actual execution.
+      const authority = workspaceDir
+        ? await persistedAcceptanceCommand(workspaceDir, taskId)
+        : undefined;
       const result = await runAcceptanceCommandInWorkspace(
         {
           command,
@@ -105,7 +112,11 @@ function commandVerdictProvider(
       );
       signal?.throwIfAborted();
       assertTaskExecutionCurrent();
-      if (workspaceDir) await assertCurrentRevision(workspaceDir, taskId, revision);
+      if (workspaceDir) {
+        await assertCurrentRevision(workspaceDir, taskId, revision);
+        if (authority !== (await persistedAcceptanceCommand(workspaceDir, taskId)))
+          throw new TaskExecutionSupersededError('Acceptance command changed during execution.');
+      }
       if (workspaceDir) assertTaskAppendScopeOpen(workspaceDir, true);
       if (workspaceDir && (result.passed || result.failureKind === 'exit_nonzero')) {
         await recordHarnessSuiteEvidence({

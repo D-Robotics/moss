@@ -21,7 +21,7 @@ const { runAcceptanceCommandInWorkspace } = await load(
   'packages/core/dist/task/acceptance-command.js'
 );
 const { runTask, resumeTask } = await load('packages/core/dist/task/task-engine.js');
-const { persistedAcceptanceCommand } = await load(
+const { persistedAcceptanceCommand, setPersistedAcceptanceCommand } = await load(
   'packages/core/dist/task/acceptance-authority.js'
 );
 const { recordGoalRun } = await load('packages/core/dist/task-runtime/goal-runs.js');
@@ -213,6 +213,92 @@ const { createAcceptanceCompletionGate, evaluateAcceptanceCompletionGate } = awa
 const { createTaskVerdictProvider, evaluateContractAcceptance } = await load(
   'packages/core/dist/task/verdict.js'
 );
+
+// A tool inside runTask must not reconstruct a different local authority.
+{
+  const observed = [];
+  const outcome = await runTask(
+    {
+      workspaceDir: ws,
+      verdictProvider: {
+        source: 'command',
+        async evaluate(id) {
+          observed.push('authority');
+          return {
+            taskId: id,
+            source: 'command',
+            passed: false,
+            detail: 'offline',
+            blocked: { kind: 'acceptance_timeout', detail: 'offline' },
+          };
+        },
+      },
+      async runTurn(_prompt, _phase, binding) {
+        return taskAcceptanceTool.execute(
+          {},
+          {
+            workspaceDir: ws,
+            taskId: binding.taskId,
+            acceptanceExecutor: async () => {
+              observed.push('wrong host');
+              return { passed: true, exitCode: 0, timedOut: false, tail: '', endedAt: Date.now() };
+            },
+          }
+        );
+      },
+    },
+    'bound check',
+    { acceptanceCommand: 'probe' }
+  );
+  assert.deepEqual(observed, ['authority']);
+  assert.equal(outcome.outcome, 'blocked');
+  ok('task_acceptance retains the engine verdict provider and cannot certify using another host');
+}
+
+// A command correction is an append-only note, not a task revision.
+{
+  let id;
+  const stale = await runTask(
+    {
+      workspaceDir: ws,
+      async runTurn(_prompt, _phase, binding) {
+        id = binding.taskId;
+        return 'implemented';
+      },
+      async acceptanceExecutor() {
+        await setPersistedAcceptanceCommand(ws, id, 'corrected');
+        return { passed: true, exitCode: 0, timedOut: false, tail: '', endedAt: Date.now() };
+      },
+    },
+    'stale command',
+    { acceptanceCommand: 'original' }
+  );
+  assert.equal(stale.outcome, 'blocked');
+  assert.ok(!(await listTaskEvents(ws, id)).some((e) => e.type === 'acceptance_pass'));
+  ok('an old in-flight command cannot settle a corrected oracle');
+}
+
+// A failed task_acceptance belongs to the repair loop, not an immediate second attempt.
+{
+  let calls = 0;
+  const failedOnce = await runTask(
+    {
+      workspaceDir: ws,
+      maxRepairAttempts: 0,
+      acceptanceExecutor: async () => {
+        const passed = ++calls > 1;
+        return { passed, exitCode: passed ? 0 : 1, timedOut: false, tail: '', endedAt: Date.now() };
+      },
+      runTurn: async (_prompt, _phase, binding) =>
+        taskAcceptanceTool.execute({}, { workspaceDir: ws, taskId: binding.taskId }),
+    },
+    'check once',
+    { acceptanceCommand: 'one-check' }
+  );
+  assert.equal(calls, 1, 'a failed check cannot turn green through automatic retries');
+  assert.equal(failedOnce.outcome, 'fail');
+  ok('one failed task_acceptance enters repair once');
+}
 
 // Fork the same accepted history for each recheck, including the original blocked attempt.
 const { taskId } = resumed.snapshot;

@@ -16,7 +16,10 @@ import {
   tryAppendTaskEvent,
 } from '@rdk-moss/core/task/task-store.js';
 import { createTaskVerdictProvider, settleTaskVerification } from '@rdk-moss/core/task/verdict.js';
-import { persistedAcceptanceCommand } from '@rdk-moss/core/task/acceptance-authority.js';
+import {
+  persistedAcceptanceCommand,
+  turnAuthority,
+} from '@rdk-moss/core/task/acceptance-authority.js';
 
 // Canonical artifact IO lives in core (shared task runtime); re-exported here
 // to keep the SDK surface stable.
@@ -245,14 +248,24 @@ export const taskAcceptanceTool: Tool = {
       return 'Error: task_acceptance: use the task_id of the current task.';
     const task = await getTaskStateSnapshot(ctx.workspaceDir, taskId);
     if (!task) return `Error: task_acceptance: no task contract with id ${taskId}.`;
-    const command = await persistedAcceptanceCommand(ctx.workspaceDir, taskId);
-    const result = await createTaskVerdictProvider({
-      workspaceDir: ctx.workspaceDir,
-      ...(command ? { command } : {}),
-      ...(ctx.acceptanceExecutor ? { acceptanceExecutor: ctx.acceptanceExecutor } : {}),
-      ...(ctx.acceptanceLocation ? { location: ctx.acceptanceLocation } : {}),
-    }).evaluate(task.taskId, ctx.abortSignal);
-    await settleTaskVerification(ctx.workspaceDir, task, result, ctx.abortSignal);
+    const active = await turnAuthority(ctx.workspaceDir, taskId);
+    const signal =
+      active?.signal && ctx.abortSignal
+        ? AbortSignal.any([active.signal, ctx.abortSignal])
+        : (active?.signal ?? ctx.abortSignal);
+    signal?.throwIfAborted();
+    const command = active ? undefined : await persistedAcceptanceCommand(ctx.workspaceDir, taskId);
+    const provider =
+      active?.provider ??
+      createTaskVerdictProvider({
+        workspaceDir: ctx.workspaceDir,
+        ...(command ? { command } : {}),
+        ...(ctx.acceptanceExecutor ? { acceptanceExecutor: ctx.acceptanceExecutor } : {}),
+        ...(ctx.acceptanceLocation ? { location: ctx.acceptanceLocation } : {}),
+      });
+    const result = await provider.evaluate(task.taskId, signal);
+    await settleTaskVerification(ctx.workspaceDir, task, result, signal);
+    if (active && !result.passed && !result.blocked) active.checks.failure = result;
     if (result.blocked)
       return `Task acceptance (${taskId}): BLOCKED — ${result.blocked.kind}\n${result.blocked.detail}`;
     return result.source === 'command'

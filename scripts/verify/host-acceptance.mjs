@@ -108,6 +108,7 @@ try {
   });
   assert.equal(running.outcome, 'pass');
   assert.deepEqual(engineCalls, ['engine-initial']);
+  assert.equal(running.turns, 2, 'planning prose alone cannot skip execution');
 
   enginePass = false;
   const failed = await runTask(engineDeps, 'fail then resume on the board', {
@@ -120,6 +121,46 @@ try {
   assert.equal(resumed.turns, 0);
   assert.deepEqual(engineCalls, ['engine-initial', 'engine-failing', 'engine-failing']);
   ok('runTask and resumeTask share the injected executor and preserve revision checks');
+
+  // A repair is followed by fresh machine verification. An accepted command
+  // never asks the model to confirm its own result.
+  let implementationTurns = 0;
+  let attempts = 0;
+  const repaired = await runTask(
+    {
+      workspaceDir: engineWorkspace,
+      runTurn: createAgentTurnRunner(
+        {
+          async *streamChat() {
+            implementationTurns++;
+            yield {
+              type: 'tool_end',
+              toolName: 'edit_file',
+              toolCallId: String(implementationTurns),
+              outcome: 'ok',
+              isError: false,
+              result: 'updated',
+            };
+            yield { type: 'done', result: { response: 'done' } };
+          },
+        },
+        'repair'
+      ),
+      acceptanceLocation: 'board',
+      acceptanceExecutor: async ({ location, command }) => {
+        assert.equal(location, 'board');
+        assert.equal(command, 'check-fix');
+        const passed = ++attempts === 2;
+        return { passed, exitCode: passed ? 0 : 1, tail: '', timedOut: false, endedAt: Date.now() };
+      },
+    },
+    'verify after repair',
+    { acceptanceCommand: 'check-fix' }
+  );
+  assert.equal(repaired.outcome, 'pass');
+  assert.equal(implementationTurns, 2, 'implementation and repair each take one model turn');
+  assert.equal(attempts, 2);
+  ok('an ordinary failure is repaired and verified once more');
 
   const agentWorkspace = path.join(temporary, 'agent');
   await fs.mkdir(agentWorkspace, { recursive: true });

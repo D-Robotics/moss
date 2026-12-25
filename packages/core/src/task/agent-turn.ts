@@ -3,6 +3,8 @@
  * MossAgent. Duck-types streamChat/chat so REPL / headless / SDK / TUI drive
  * identical behavior per interface parity, including the stop reason.
  */
+import { noteTaskEdit } from './acceptance-authority.js';
+import { isFileMutationTool } from '../tools/tool-classes.js';
 import type { MossAgentEvent } from '../agent/moss-agent-types.js';
 import type { HarnessAdapter } from '../agent/harness-adapter.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from './acceptance-command.js';
@@ -130,6 +132,15 @@ export function createAgentTurnRunner(
           ...(options.harnessAdapter ? { harnessAdapter: options.harnessAdapter } : {}),
           ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
         })) {
+          if (
+            binding &&
+            event.type === 'tool_end' &&
+            event.outcome === 'ok' &&
+            !event.isError &&
+            !event.aborted &&
+            isFileMutationTool(event.toolName)
+          )
+            noteTaskEdit(binding.taskId);
           options.onEvent?.(event);
           if (event.type === 'text_delta') accText += event.delta;
           if (event.type === 'done') {
