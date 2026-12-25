@@ -142,7 +142,7 @@ task、loop、workflow、superagent 和 headless chat 共用 `.moss/runs/` 账�
 | 项目规则       | `AGENTS.md` 与 `.moss/rules/*.md`，支持 always/globs/manual | `/rules`、`moss rules list`                                      |
 | Persona        | `.moss/soul.md` 或全局 soul 配置                            | 配置与提示词装配                                                 |
 
-Moss 默认提供按需连接的 `rdk-docs` MCP 配置，用官方文档服务供给 RDK 手册知识；可用 `MOSS_NO_RDK_DOCS=1` 或 `rdkDocs: false` 关闭。项目 hooks、项目 stdio MCP、写类 agents 和插件受工作区信任控制。本地能力包不是托管插件市场。
+选择 RDK 目标或显式配置文档服务后，Moss 会按需连接 `rdk-docs` MCP，查询官方手册。没有设备也可以用 `moss config set rdkDocs true` 启用它。可用 `MOSS_NO_RDK_DOCS=1` 或 `rdkDocs: false` 关闭。项目 hooks、项目 stdio MCP、写类 agents 和插件受工作区信任控制。本地能力包不是托管插件市场。
 
 规划期能力发现是另一层机制：它从目标和 skill/MCP 描述中选出少量相关候选，不替模型决定执行，也不绕过审批。实现与验证见 [Capability layer](capability-layer.md)。
 

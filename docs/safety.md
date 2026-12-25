@@ -127,7 +127,7 @@ Worktree 隔离只避免多个 worker 同时改一个 checkout，不是设备或
 | 配置模型 provider         | 每次模型请求                   | 发送生成所需的提示词、上下文和工具信息；选择可信 provider 与网关                     |
 | Web fetch/search          | 工具被调用时                   | 发送 URL、查询词及宿主配置 headers；可用权限规则和宿主网络策略约束                   |
 | 用户配置的 MCP            | 连接或调用时                   | stdio 可启动本地进程，HTTP 可发送工具输入；只信任已审查服务器                        |
-| 内置 rdk-docs             | 默认配置存在，按需启动/检索时  | 可通过 `MOSS_NO_RDK_DOCS=1` 或 `rdkDocs: false` 关闭；npm 包源与文档服务各有网络边界 |
+| 内置 rdk-docs             | RDK 目标或显式配置下按需启动   | 可通过 `MOSS_NO_RDK_DOCS=1` 或 `rdkDocs: false` 关闭；npm 包源与文档服务各有网络边界 |
 | Jev/System One            | 显式配置服务且触发判定时       | 发送经秘密脱敏、字符串限长的相关文本/状态；`MOSS_JEV_ENABLED=0` 全部关闭             |
 | HTTP hooks / 自定义宿主   | 配置的事件或宿主逻辑触发时     | 由操作者/宿主明确配置并负责目标端的数据策略                                          |
 | 更新/benchmark 等显式命令 | 命令实际访问 npm、模型或设备时 | 只按该命令的真实输出判断，不由本地安装推断                                           |

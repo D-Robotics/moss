@@ -130,7 +130,16 @@ await check('the builtin can be disabled or replaced by an ordinary user server'
   const options = { configDir, workspaceDir: ws, env: {}, loadOptions: { projectServers: false } };
   assert.deepEqual(effectiveMcpConfigs({ ...options, rdkDocs: false }), []);
   assert.deepEqual(effectiveMcpConfigs({ ...options, env: { MOSS_NO_RDK_DOCS: '1' } }), []);
-  const [builtin] = effectiveMcpConfigs(options);
+  assert.deepEqual(effectiveMcpConfigs(options), []);
+  assert.deepEqual(effectiveMcpConfigs({ ...options, env: { MOSS_DEVICE_HOST: 'offline' } }), []);
+  const board = { ...options, env: { MOSS_DEVICE_HOST: 'offline', MOSS_DEVICE_KIND: 'rdk' } };
+  assert.equal(effectiveMcpConfigs(board)[0].name, 'rdk-docs');
+  assert.deepEqual(effectiveMcpConfigs({ ...board, rdkDocs: false }), []);
+  assert.equal(
+    effectiveMcpConfigs({ ...options, rdkDocs: { package: 'rdk-docs-mcp@0.3.0' } })[0].name,
+    'rdk-docs'
+  );
+  const [builtin] = effectiveMcpConfigs({ ...options, rdkDocs: true });
   assert.equal(builtin.deferStart, true);
   assert.match(
     formatMcpStatusLine({ name: builtin.name, state: 'deferred' }),
@@ -141,7 +150,7 @@ await check('the builtin can be disabled or replaced by an ordinary user server'
     path.join(configDir, 'mcp.json'),
     JSON.stringify({ mcpServers: { 'rdk-docs': server } })
   );
-  const overrides = effectiveMcpConfigs(options);
+  const overrides = effectiveMcpConfigs({ ...options, rdkDocs: true });
   assert.equal(overrides.length, 1);
   assert.equal(overrides[0].command, process.execPath);
   assert.notEqual(overrides[0].deferStart, true);
@@ -186,6 +195,7 @@ await check('CLI only starts builtin rdk-docs on use, including when waiting at 
           SystemRoot: process.env.SystemRoot,
           MOSS_NO_TUI: '1',
           MOSS_WAIT_MCP_STARTUP: wait,
+          MOSS_RDK_DOCS_PACKAGE: 'rdk-docs-mcp@0.3.0',
           MOSS_JEV_ENABLED: '0',
         },
         timeoutMs: 30_000,

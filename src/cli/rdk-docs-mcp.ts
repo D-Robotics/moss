@@ -1,16 +1,18 @@
 /**
  * When the built-in rdk-docs server is part of a session.
  *
- * Enabled by default, even without a device. Connect on first use.
+ * Enabled for configured RDK targets or explicit docs configuration.
  * Opt out with MOSS_NO_RDK_DOCS=1 or `rdkDocs: false` (either
  * wins). A loaded mcp.json entry of the same name replaces the builtin. An
- * untrusted project entry is not loaded, so Moss still injects its own.
+ * untrusted project entry is not loaded.
  */
 import {
   DEFAULT_RDK_DOCS_MCP_PACKAGE,
   RDK_DOCS_SERVER_NAME,
   builtinRdkDocsServerConfig,
 } from '@rdk-moss/core/mcp/rdk-docs.js';
+import { isFolderTrusted } from '@rdk-moss/foundation/utils/folder-trust-store.js';
+import { loadDeviceRegistry } from '@rdk-moss/device/device-registry-file.js';
 import type { McpServerConfig } from '@rdk-moss/contracts/mcp.js';
 import { ErrorCode, throwMoss } from '@rdk-moss/foundation/errors.js';
 import { tui } from './ui-copy.js';
@@ -63,6 +65,8 @@ export function effectiveMcpConfigs(input: {
   configDir: string;
   env?: NodeJS.ProcessEnv;
   rdkDocs?: unknown;
+  /** Startup already resolved a target with the live workspace trust policy. */
+  rdkTarget?: boolean;
   /** Where mcp.json parse warnings go; the run logs them, listing does not. */
   onWarning?: (message: string) => void;
   /** Project trust decides whether workspace mcp.json and .mcp.json are read. */
@@ -84,6 +88,20 @@ export function effectiveMcpConfigs(input: {
     loaded.some((config) => config.name === RDK_DOCS_SERVER_NAME)
   )
     return loaded;
+  const configuredPackage = (input.rdkDocs as RdkDocsConfigValue | undefined)?.package;
+  if (
+    !rdkDocs &&
+    !env.MOSS_RDK_DOCS_PACKAGE?.trim() &&
+    !(typeof configuredPackage === 'string' && configuredPackage.trim())
+  ) {
+    const rdkTarget =
+      input.rdkTarget ??
+      (env.MOSS_DEVICE_HOST?.trim()
+        ? env.MOSS_DEVICE_KIND?.toLowerCase() === 'rdk'
+        : isFolderTrusted(input.configDir, input.workspaceDir) &&
+          loadDeviceRegistry(input.workspaceDir)[0]?.kind === 'rdk');
+    if (!rdkTarget) return loaded;
+  }
   return [builtinRdkDocsServerConfig(resolveRdkDocsPackage(input.rdkDocs, env)), ...loaded];
 }
 

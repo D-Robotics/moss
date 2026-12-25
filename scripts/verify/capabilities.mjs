@@ -285,7 +285,7 @@ try {
   // 2d. B291: with the builtin rdk-docs auto-connected, /capabilities and
   // `mcp list` must name the same servers (they used different resolvers).
   {
-    const rdkEnv = { ...env, MOSS_DEVICE_HOST: 'probe-host' };
+    const rdkEnv = { ...env, MOSS_DEVICE_HOST: 'probe-host', MOSS_DEVICE_KIND: 'rdk' };
     delete rdkEnv.MOSS_NO_RDK_DOCS;
     const cap = await captureProcess(
       process.execPath,

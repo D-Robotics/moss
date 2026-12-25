@@ -60,7 +60,7 @@ export interface ConfigFile {
   /** Network egress policy for web tools (hostname allowlist). */
   net?: { allowHosts?: string[] };
   /**
-   * Built-in rdk-docs MCP. On unless `enabled: false` or MOSS_NO_RDK_DOCS=1.
+   * Built-in rdk-docs MCP. Enable with an RDK target, `enabled: true` or a package spec.
    * The legacy boolean form remains supported. `package` accepts an npm spec
    * or a local directory/tarball. MOSS_RDK_DOCS_PACKAGE (process env only)
    * overrides `package`. A project config cannot set `package`.

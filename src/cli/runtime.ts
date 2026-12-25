@@ -701,6 +701,11 @@ export async function runCli(): Promise<void> {
       )
     );
   }
+  // Device targets resolve host > env > .moss/devices.json (registered via
+  // `moss device add`); declaring the workspace turns the registry tier on.
+  // A project's .moss/devices.json picks a host and an env var whose value is
+  // sent as the SSH password, so it waits for trust like project routing.
+  configureDeviceWorkspace(startup.trusted ? workspace : null);
   const deviceTarget = resolveDefaultDeviceTarget();
   if (deviceTarget) {
     promptLayers.set({
@@ -986,11 +991,6 @@ export async function runCli(): Promise<void> {
       );
     }
   }
-  // Device targets resolve host > env > .moss/devices.json (registered via
-  // `moss device add`); declaring the workspace turns the registry tier on.
-  // A project's .moss/devices.json picks a host and an env var whose value is
-  // sent as the SSH password, so it waits for trust like project routing.
-  configureDeviceWorkspace(startup.trusted ? workspace : null);
   const useTui =
     Boolean(process.stdout.isTTY) && process.env.MOSS_NO_TUI !== '1' && !parsedArgs.print;
   // O88: the TUI shows a blocked hook's reason in the tool row; `-p`/piped
@@ -1073,6 +1073,7 @@ export async function runCli(): Promise<void> {
     configDir,
     env: process.env,
     rdkDocs: loadedConfig.config.rdkDocs,
+    rdkTarget: deviceTarget?.kind === 'rdk',
     onWarning: (warning) => console.error(warning),
     loadOptions: projectCapabilities.mcp,
   });

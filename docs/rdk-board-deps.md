@@ -58,7 +58,7 @@ X5 的 `rdk_x5` 主交付分支推荐 RDK OS ≥ 3.5.0。历史 demo 的包和�
 - 相机/ROS 等可选硬件在实际存在时才纳入验收；
 - 证据记录包含 Expected、Observed 和 Result，而不是只有模型总结。
 
-Moss 默认通过 `rdk-docs` MCP 按需查询官方手册。可用以下命令核对当前 MCP 状态：
+选择 RDK 目标后，Moss 通过 `rdk-docs` MCP 按需查询官方手册。没有设备时，可用 `moss config set rdkDocs true` 启用。可用以下命令核对当前 MCP 状态：
 
 ```bash
 moss mcp list
