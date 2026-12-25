@@ -238,7 +238,7 @@ export interface HeadlessPrintState {
    * approval refusal happened). The JSON result then reports is_error +
    * recoverable: false with the same wording as the text last line.
    */
-  safetyBlockConclusion?: () => string | undefined;
+  safetyBlockConclusion?: (resultText: string) => string | undefined;
   /** O121: set when the result event was failed by {@link safetyBlockConclusion}. */
   outcomeConcluded?: boolean;
 }
@@ -466,7 +466,7 @@ function formatResult(
   const baseError = Boolean(errorMessage) || isErrorStopReason(result?.stopReason);
   // O121: only for runs that otherwise look successful; real errors (budget,
   // stall, max turns) keep their own subtype / error / exit code.
-  const blockLine = baseError ? undefined : state.safetyBlockConclusion?.();
+  const blockLine = baseError ? undefined : state.safetyBlockConclusion?.(resultText);
   const isError = baseError || Boolean(blockLine);
   const subtype: HeadlessResultSubtype = !isError
     ? 'success'

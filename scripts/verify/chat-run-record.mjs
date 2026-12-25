@@ -318,6 +318,39 @@ ok('non-completed outcomes keep the gate status, reason and an actionable next s
       assert.equal(record?.goal, 'hello', id);
     }
     assert.equal((await listRunRecords(ws)).length, 5);
+    delete process.env.MOSS_GOAL_VERIFY_CMD;
+    for (const outputFormat of ['json', 'stream-json']) {
+      for (const streamed of [true, false]) {
+        const id = `claim-${outputFormat}-${streamed}`;
+        const response = 'All tests passed.';
+        const agent = {
+          config: {},
+          tools: { getAll: () => [] },
+          gateBlocksFor: () => [],
+          async *streamChat() {
+            if (streamed) yield { type: 'text_delta', delta: response };
+            yield { type: 'done', result: { response, stopReason: 'end_turn' } };
+          },
+        };
+        let output = '';
+        process.exitCode = 0;
+        await runOneShot(agent, 'Run the tests.', {
+          runId: id,
+          headless: true,
+          cwd: ws,
+          outputFormat,
+          stdout: { write: (text) => (output += text) },
+        });
+        const result = JSON.parse(output.trim().split('\n').at(-1));
+        assert.equal(result.is_error, true, id);
+        assert.doesNotMatch(result.result, /All tests passed/);
+        assert.equal(process.exitCode, 9, id);
+        const record = await readRunRecord(ws, id);
+        assert.equal(record?.status, 'unverified', id);
+        assert.equal(record?.exitCode, process.exitCode, id);
+      }
+    }
+    ok('unverified claims agree across structured replies, exit codes and saved outcomes');
   } finally {
     process.stderr.write = writeError;
     process.exitCode = previousExit;

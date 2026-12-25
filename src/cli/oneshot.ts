@@ -192,14 +192,17 @@ export async function runOneShot(
   /** O165: the UserPromptSubmit hook rejected the prompt (blocked outcome). */
   let inputBlockedReason: string | undefined;
   const completionTracker = jsonProgress?.completionTracker() ?? createRunCompletionTracker();
-  // O121: JSON / stream-json derive failure straight from the same
-  // resolveRunOutcome the text last line uses, so every non-completed outcome
-  // (blocked, loop-guard stuck, unverified, …) is is_error + exit 9 there too.
-  state.safetyBlockConclusion = () => {
-    if (outputFormat === 'text') return undefined; // text: the O98 last line owns it
+  // Structured output replaces a rejected answer with a diagnostic. Keep
+  // the evidence for the ledger's later check, including done-only replies.
+  let structuredEvidence: string | undefined;
+  state.safetyBlockConclusion = (answer) => {
+    if (outputFormat === 'text') return undefined;
+    structuredEvidence = state.finalText.endsWith(answer)
+      ? state.finalText
+      : [state.finalText, answer].join('\n');
     const o = resolveRunOutcome({
       tracker: completionTracker,
-      finalText: state.finalText,
+      finalText: structuredEvidence,
       request: message,
     });
     return o.exitCode !== 0 ? formatOutcomeLine(o, isZhLocale() ? 'zh' : 'en') : undefined;
@@ -503,7 +506,7 @@ export async function runOneShot(
   // unified ledger, so the printed line and `moss runs` can never disagree.
   const outcome = resolveRunOutcome({
     tracker: completionTracker,
-    finalText: typeof finalResult?.result === 'string' ? finalResult.result : state.finalText,
+    finalText: structuredEvidence ?? finalResult?.result ?? state.finalText,
     request: message,
     ...(!state.outcomeConcluded && finalResult && isHeadlessResultError(finalResult)
       ? { runError: finalResult.error ?? String(finalResult.subtype) }
