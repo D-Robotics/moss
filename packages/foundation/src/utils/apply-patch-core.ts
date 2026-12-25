@@ -169,7 +169,6 @@ export function applyUpdateHunk(
 
   const result = [...origLines];
   let offset = 0;
-  const modifiedRanges: Array<[number, number]> = [];
 
   for (const group of contextGroups) {
     if (group.removes.length === 0 && group.adds.length === 0) continue;
@@ -191,41 +190,9 @@ export function applyUpdateHunk(
     const insertAt = anchor.index + group.contextLines.length;
     const removeCount = group.removes.length;
 
-    for (const [start, end] of modifiedRanges) {
-      if (anchor.index < end && insertAt + removeCount > start) {
-        return {
-          result: original,
-          error:
-            `hunks overlap: anchor [${String(anchor.index)}, ${String(insertAt + removeCount)}) ` +
-            `overlaps the range [${String(start)}, ${String(end)}) this patch already changed. ` +
-            'Send separate patches or merge the hunks.',
-        };
-      }
-    }
-
-    if (removeCount > 0) {
-      for (let r = 0; r < removeCount; r++) {
-        const actualIdx = insertAt + r;
-        if (actualIdx >= result.length) break;
-        const expected = group.removes[r].trimEnd();
-        const actual = result[actualIdx].trimEnd();
-        const matches = anchor.ignoreLeadingWhitespace
-          ? expected.trimStart() === actual.trimStart()
-          : expected === actual;
-        if (!matches) {
-          return {
-            result: original,
-            error:
-              `deletion does not match (line ${String(actualIdx + 1)}): expected "${expected}", ` +
-              `actual "${actual}". Re-read the file and rebuild the hunk from its exact text.`,
-          };
-        }
-      }
-    }
-
+    // Anchors match the entire deletion at or beyond the previous splice end.
     const adds = normalizeAddsForAnchor(group.adds, anchor);
     result.splice(insertAt, removeCount, ...adds);
-    modifiedRanges.push([insertAt, insertAt + adds.length]);
     offset = insertAt + adds.length;
   }
 
@@ -245,28 +212,14 @@ function findContextAnchor(
   removeLines: string[],
   startFrom: number
 ): { index: number; ignoreLeadingWhitespace: boolean; indentPrefix: string; error?: string } {
-  if (contextLines.length === 0 && removeLines.length > 0) {
-    const firstRemove = removeLines[0].trimEnd();
-    const exactMatches: number[] = [];
-    for (let i = startFrom; i < lines.length; i++) {
-      if (lines[i].trimEnd() === firstRemove) exactMatches.push(i);
-    }
-    const exact = uniqueAnchor(exactMatches, false, '');
-    if (exact.index >= 0 || exact.error) return exact;
-
-    const looseMatches: { index: number; indentPrefix: string }[] = [];
-    const firstRemoveTrimmed = firstRemove.trimStart();
-    for (let i = startFrom; i < lines.length; i++) {
-      const actual = lines[i].trimEnd();
-      if (actual.trim().length > 0 && actual.trimStart() === firstRemoveTrimmed) {
-        looseMatches.push({ index: i, indentPrefix: leadingWhitespace(lines[i]) });
-      }
-    }
-    return uniqueAnchor(looseMatches, true, '');
-  }
-
-  if (contextLines.length === 0)
+  // Without leading context, use the first deletion for indentation only.
+  // Uniqueness still depends on every line, including deletions at EOF.
+  if (!contextLines.length && !removeLines.length)
     return { index: startFrom, ignoreLeadingWhitespace: false, indentPrefix: '' };
+  if (!contextLines.length) {
+    contextLines = removeLines.slice(0, 1);
+    removeLines = removeLines.slice(1);
+  }
 
   const exactMatches: number[] = [];
   for (let i = startFrom; i <= lines.length - contextLines.length; i++) {

@@ -60,7 +60,7 @@ export function toolAllowedOnTinyWindow(name: string): boolean {
 const TINY_WINDOW_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   exec: 'Run a shell command (cwd does not persist; use absolute paths, no cd).',
   read_file:
-    'Read a file with line numbers; page with offset (1-based) and limit. Do not copy the line numbers into edits.',
+    'Read file after [full file]. Page with offset (1-based) and limit for numbered lines.',
   write_file: 'Create or overwrite a file with the full content.',
   edit_file:
     'Replace an exact string in an existing file. read_file it first; include no line-number prefixes.',

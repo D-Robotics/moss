@@ -25,7 +25,7 @@ const load = (file) =>
 const { MossAgent } = await load('core/agent/moss-agent.js');
 const { InMemorySessionStore } = await load('core/session/session.js');
 const { registerBuiltinTools } = await load('tools/builtin.js');
-const { readFileTool, editFileTool } = await load('tools/file-tools.js');
+const { readFileTool, editFileTool, applyPreciseEditToContent } = await load('tools/file-tools.js');
 const { createToolLoopGuardState, recordToolLoopOutcome, shouldShortCircuitToolCall } = await load(
   'core/tools/tool-loop-guard.js'
 );
@@ -84,6 +84,32 @@ const runPatches = async (key, calls) => {
 };
 
 try {
+  // A small hunk often starts with a repeated line. Validate all its deletions.
+  const { applyUpdateHunk, parsePatch } = await load('utils/apply-patch-core.js');
+  const update = (before, diff, expected) => {
+    const { hunks, errors } = parsePatch(
+      `*** Begin Patch\n*** Update File: ${file}\n@@\n${diff}\n*** End Patch`
+    );
+    assert.deepEqual(errors, []);
+    const { error, result } = applyUpdateHunk(before, hunks[0]);
+    assert.equal(Boolean(error), expected === undefined, error);
+    assert.equal(result, expected ?? before);
+  };
+  update('a\nb\na\nc\n', '-a\n-c\n+d', 'a\nb\nd\n');
+  update('a\nb\na\nb\n', '-a\n-b\n+d');
+  update('a\nb', '-b\n-c\n+d');
+  update('  a\n  b\n', '-a\n-b\n+d', '  d\n');
+  update('a\nb\n', '-a\n+x\n@@\n-x\n+y');
+  update('a\nb\nc\n', '-a\n+x\n@@\n-c\n+z', 'x\nb\nz\n');
+
+  // A leading number and tab can be real data, even in a replacement.
+  const row = (source, oldString, newString) =>
+    applyPreciseEditToContent(source, { oldString, newString, replaceAll: true });
+  assert.equal(row('1\tred\n2\tred\n', '2\tred', '3\tblue').content, '1\tred\n3\tblue\n');
+  assert.equal(row('red\n', 'red', '1\tblue').content, '1\tblue\n');
+  assert.equal(row('red\n', '2\tred', 'blue').ok, false, 'never drop a missing key');
+  assert.equal(row('red\n', '2\t', 'blue').ok, false, 'never search for an empty string');
+
   // --- Default: every attempt reaches the tool, the valid patch applies ---
   await fs.writeFile(fullPath, ORIGINAL);
   const wrong = patch('    return 101');
@@ -94,6 +120,11 @@ try {
     ['read_file', { path: fullPath }],
   ]);
   assert.equal(results.length, 7);
+  assert.equal(
+    results[0].content,
+    `[full file]\n${ORIGINAL}`,
+    'full reads expose source without artificial prefixes'
+  );
   for (const result of results.slice(1, 5)) {
     assert.equal(result.isError, true, 'a wrong patch fails in the tool');
     assert.doesNotMatch(

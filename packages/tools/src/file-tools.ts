@@ -38,11 +38,6 @@ function contentLines(content: string): string[] {
   return lines;
 }
 
-/** Drop the newline that terminates the last line, so numbering ends with it. */
-function withoutTrailingNewline(content: string): string {
-  return content.endsWith('\n') ? content.slice(0, -1) : content;
-}
-
 /** Strip read_file-style line-number prefixes the model often pastes back. */
 export function stripLineNumberPrefixes(s: string): string {
   return s.replace(/^[ \t]*\d{1,6}\t/gm, '');
@@ -265,12 +260,12 @@ export const readFileTool: Tool = {
   name: 'read_file',
   description:
     'Read a workspace file. Page large files with offset (1-based line) and limit. ' +
-    'Each line is prefixed with a line number and a tab that are NOT file content — do not copy them into edits. ' +
+    'Full reads start with [full file]. Only paged and truncated reads include line numbers and tabs. Keep these prefixes out of edits. ' +
     'An unchanged re-read returns a short stub. Paths outside the workspace are still read; secret-like values are removed. ' +
     'Not for directories (list_directory), images or screenshots (read_image), or finding unknown matches across files (search_code).',
   metadata: {
     leanDescription:
-      'Read a workspace file; page with offset/limit. Line-number+tab prefixes are not content. Not for dirs, images or search.',
+      'Read source after [full file]. Page with offset/limit for numbered lines. Omit headers and numbers in edits.',
     classification: { singleCallExempt: true, discovery: true },
     maxResultTokens: 10_000,
     truncationHint: 'the dropped region is not in context — re-read only it with offset/limit',
@@ -370,7 +365,8 @@ export const readFileTool: Tool = {
             : `\n\n[... truncated inside a single ${content.length}-char line — offset/limit cannot split a line; read a slice with exec: cut -c 1-2000 ${JSON.stringify(shown)}]`;
           return withLineNumbers(content.slice(0, 100_000)) + note;
         }
-        return withLineNumbers(withoutTrailingNewline(content));
+        // Keep source copyable and distinguish content from tool errors and unchanged stubs.
+        return `[full file]\n${content}`;
       })();
       // Record against the raw body size; credential paths are redacted below
       // so an unchanged re-read still short-circuits on disk state.
@@ -546,14 +542,14 @@ export interface PreciseEditFailure {
 
 /**
  * Core surgical-edit matcher shared by edit_file and multi_edit.
- * Handles line-number prefix stripping, quote normalization, and
+ * Handles quote normalization and
  * trailing-whitespace-tolerant multi-line windows.
  */
 export function applyPreciseEditToContent(
   content: string,
   request: PreciseEditRequest
 ): PreciseEditSuccess | PreciseEditFailure {
-  let oldStr = String(request.oldString ?? '');
+  const oldStr = String(request.oldString ?? '');
   let newStr = String(request.newString ?? '');
   if (oldStr === '') {
     return {
@@ -570,13 +566,8 @@ export function applyPreciseEditToContent(
     };
   }
 
-  const strippedOld = stripLineNumberPrefixes(oldStr);
-  const strippedNew = stripLineNumberPrefixes(newStr);
-  if (strippedOld !== oldStr || strippedNew !== newStr) {
-    oldStr = strippedOld;
-    newStr = strippedNew;
-  }
-
+  // A numeric column followed by a tab can be real data. Strip gutters
+  // for diagnostic hints only, never from the match or replacement.
   let matchMode: PreciseEditMatchMode = 'exact';
   let ranges: Array<{ start: number; end: number }> = [];
 
@@ -960,7 +951,7 @@ export const editFileTool: Tool = {
     'Use write_file for new files and apply_patch for cross-file patches with context hunks.',
   metadata: {
     leanDescription:
-      'Replace exact unique strings in an existing file (read first); empty new_string deletes. Not for new files.',
+      'Read first. Replace unique strings. Batch small changes as edits:[{path,old_string,new_string},...]. Empty new_string deletes.',
     promptGuidelines: [
       'After a successful file write or edit, do not re-read merely to confirm the write. Run the changed behavior.',
     ],

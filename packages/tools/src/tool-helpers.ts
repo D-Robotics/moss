@@ -241,10 +241,7 @@ export class ToolStateManager {
    * O97: a bare "re-read the full file" rejection made models thrash the edit
    * tool and finally bypass it with `node -e`. The edit is still rejected (the
    * read-scope check is unchanged), but the rejection now carries the full
-   * current file exactly as read_file would present it (same line numbers,
-   * same `presentToolOutput` redaction as a `read_file` result) and records a
-   * full read through `recordFileState` (the same call read_file makes), so
-   * the next edit can match.
+   * current file for reference. This does not unlock the file for edits.
    *
    * Nothing is attached (and the path stays locked) when: the file is a
    * credential-like file (`.env`, `.apikey-key`, Moss config — stricter than
@@ -280,13 +277,12 @@ export class ToolStateManager {
     const presented = presentToolOutput({
       toolName: 'read_file',
       input: { path: resolvedPath },
-      text: withLineNumbers(content),
+      text: content,
       workspaceDir: attach.workspaceDir,
     });
     const tail =
       ` The full current content of ${displayPath} is attached below for reference only — it does NOT ` +
-      `unlock editing (O128: resending the edit is refused until read_file reads the whole file; ` +
-      `line-number prefixes are NOT file content).\n` +
+      `unlock editing (O128: resending the edit is refused until read_file reads the whole file).\n` +
       `[full file: ${displayPath}]\n${presented}`;
     if (wouldTruncateToolOutput(attach.toolName, `Error: ${base}${tail}`)) {
       return ` The file is too large to attach within this tool's output budget (${content.length} chars).${reread}`;
