@@ -40,9 +40,8 @@ const { DEVICE_TOOL_NAMES, deviceTargetConfigured } = await load(
   'packages/device/dist/device-tool-offer.js'
 );
 const { toolVisibleForRun } = await load('packages/core/dist/agent/session-tool-offer.js');
-const { deviceExecTool, deviceFileReadTool, deviceProbeTool, deviceSyncTool } = await load(
-  'packages/tools/dist/device-tools.js'
-);
+const { deviceExecTool, deviceFileReadTool, deviceFileWriteTool, deviceProbeTool, deviceSyncTool } =
+  await load('packages/tools/dist/device-tools.js');
 const { grantDeviceOperation } = await load('packages/foundation/dist/safety/device-trust.js');
 const { INFO_PROBE_SCRIPT } = await load('packages/device/dist/observation.js');
 
@@ -914,6 +913,14 @@ try {
   assert.match(await sync(), /unchanged 1/);
   assert.equal(writes, 1);
   assert.equal(await ready(job), false, 'new sync must invalidate previous receipts');
+  await sample();
+  assert.equal(await ready(job), true);
+  await deviceFileWriteTool.execute(
+    { path: '/tmp/moss-check/sample.js', content: 'return 3;\n' },
+    syncCtx
+  );
+  assert.equal(await ready(job), false, 'a remote write must invalidate the earlier measurement');
+  await sync();
   await sample();
   assert.equal(await ready(job), true);
   fail = 'during';

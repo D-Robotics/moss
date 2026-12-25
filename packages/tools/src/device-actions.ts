@@ -309,6 +309,24 @@ export const deviceFileWrite: Tool['execute'] = async (input, ctx) => {
       ? input.mode
       : undefined;
   try {
+    // Invalidate before I/O: a lost connection can hide a completed write.
+    const current = (await listDeploymentRecords(ctx.workspaceDir, Number.MAX_SAFE_INTEGER)).find(
+      (d) => d.deviceId === resolved.target.deviceId
+    );
+    if (
+      current?.sync &&
+      (!path.posix.isAbsolute(remotePath) ||
+        path.posix.normalize(remotePath).startsWith(current.remotePath + '/'))
+    ) {
+      await appendDeploymentRecord(ctx.workspaceDir, {
+        ...current,
+        deploymentId: 'invalidated_' + randomUUID(),
+        status: 'stopped',
+        startedAt: Date.now(),
+        completedAt: Date.now(),
+        error: 'Direct write to synced workspace. Sync again before measuring.',
+      });
+    }
     await resolved.conn.writeFile(remotePath, {
       ...(input.content !== undefined ? { content: String(input.content) } : {}),
       ...(localAbs ? { localPath: localAbs } : {}),
