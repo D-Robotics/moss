@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import type { DeviceConnection } from '@rdk-moss/contracts/device.js';
 import fs from 'node:fs/promises';
+import type { DeploymentRecord } from '@rdk-moss/contracts/deployment.js';
 import path from 'node:path';
 
 /** Directory names excluded at any depth, and file suffixes / names excluded at any depth. */
@@ -231,6 +232,24 @@ export function workspaceVersion(files: SyncLocalEntry[]) {
   return createHash('sha256')
     .update(JSON.stringify(files.map((f) => [f.rel, f.executable, f.sha256])))
     .digest('hex');
+}
+
+// The ledger is workspace data, not authority to read arbitrary paths.
+export async function sourceMatchesDeployment(
+  root: string,
+  record: DeploymentRecord
+): Promise<boolean> {
+  if (!record.sync || !record.artifactPath) return false;
+  try {
+    const dir = await fs.realpath(record.artifactPath);
+    const rel = path.relative(await fs.realpath(root), dir);
+    if (path.isAbsolute(rel) || rel.split(path.sep)[0] === '..') return false;
+    const { excludes, maxFileBytes, version } = record.sync;
+    const { files } = await listLocalWorkspaceFiles(dir, excludes, maxFileBytes);
+    return files.every((f) => f.sha256) && workspaceVersion(files) === version;
+  } catch {
+    return false;
+  }
 }
 
 export function shellQuote(value: string): string {

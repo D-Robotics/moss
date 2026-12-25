@@ -216,7 +216,7 @@ export async function acceptanceAlreadySatisfied(
   const tasks = await listTaskRecords(workspaceDir, Number.MAX_SAFE_INTEGER);
   const task = tasks.find((candidate) => candidate.taskId === taskId);
   if (!task || task.acceptanceCriteria.length === 0) return false;
-  const evidence = await listTaskEvidenceRecords(workspaceDir, task.taskId);
+  const evidence = await listTaskEvidenceRecords(workspaceDir, task.taskId, true);
   return evaluateAcceptance(task, evidence).verdict === 'pass';
 }
 
@@ -246,7 +246,7 @@ async function evaluateContractWithAuthority(
   if ((await getTaskStateSnapshot(workspaceDir, task.taskId))?.needsReplan)
     throw new TaskExecutionSupersededError(`task ${task.taskId}: a current plan is required`);
 
-  const evidence = await listTaskEvidenceRecords(workspaceDir, task.taskId);
+  const evidence = await listTaskEvidenceRecords(workspaceDir, task.taskId, true);
   signal?.throwIfAborted();
   const verdict = evaluateAcceptance(task, evidence);
   // The last abort check is at append dispatch. Once the PASS commit starts,

@@ -887,6 +887,13 @@ try {
   assert.equal(writes, 1);
   assert.match(await sample(), /31/);
   assert.equal(await ready(job), true);
+  await fs.writeFile(localPath, 'return 3;\n');
+  assert.equal(
+    await ready(job),
+    false,
+    'a post-measurement source edit must invalidate acceptance'
+  );
+  await fs.writeFile(localPath, 'return 2;\n');
   assert.match(await sync(), /unchanged 1/);
   assert.equal(writes, 1);
   assert.equal(await ready(job), false, 'new sync must invalidate previous receipts');

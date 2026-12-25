@@ -397,7 +397,8 @@ export async function listEvidenceRecords(
 /** Filter by deployment before choosing the latest measurement for a criterion. */
 export async function listTaskEvidenceRecords(
   workspaceDir: string,
-  taskId: string | string[]
+  taskId: string | string[],
+  verifySource = false
 ): Promise<EvidenceRecord[]> {
   const ids = new Set(typeof taskId === 'string' ? [taskId] : taskId);
   if (!ids.size) return [];
@@ -407,11 +408,22 @@ export async function listTaskEvidenceRecords(
   if (!rows.some((row) => row.deviceExecution)) return rows;
   const deployments = await listDeploymentRecords(workspaceDir, Number.MAX_SAFE_INTEGER);
   const latest = new Map<string, string>();
-  for (const d of deployments) if (!latest.has(d.deviceId)) latest.set(d.deviceId, d.deploymentId);
+  const measured = new Set(rows.map((r) => r.deviceExecution?.deploymentId));
+  const stale = new Set<string>();
+  for (const d of deployments) {
+    if (latest.has(d.deviceId)) continue;
+    latest.set(d.deviceId, d.deploymentId);
+    if (verifySource && d.sync && measured.has(d.deploymentId)) {
+      const { sourceMatchesDeployment } = await import('@rdk-moss/device/workspace-sync.js');
+      if (!(await sourceMatchesDeployment(workspaceDir, d))) stale.add(d.deviceId);
+    }
+  }
   return rows.filter(
     (row) =>
       !row.deviceExecution ||
-      (row.deviceId && row.deviceExecution.deploymentId === (latest.get(row.deviceId) ?? null))
+      (row.deviceId &&
+        !stale.has(row.deviceId) &&
+        row.deviceExecution.deploymentId === (latest.get(row.deviceId) ?? null))
   );
 }
 
