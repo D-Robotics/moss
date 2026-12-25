@@ -19,6 +19,7 @@ import {
   createAssistantTextRedactor,
   createStreamingTextRedactor,
 } from '../../packages/foundation/dist/safety/redact-stream.js';
+import { bindRedactEgress } from '../../packages/foundation/dist/safety/redact-bind.js';
 import { redactEgress } from '../../packages/foundation/dist/safety/tool-output-redact.js';
 
 const known = 'boundary sample\nsecond line';
@@ -242,6 +243,41 @@ rejected.onMiniEvent({ type: 'turn_start', turn: 1 });
 rejected.onMiniEvent({ type: 'message_delta', delta: 'Visible sentence. ' + known.slice(0, 3) });
 const ended = rejected.onMiniEvent({ type: 'turn_end', turn: 1, stopReason: 'end_turn' });
 assert.ok(ended.every((event) => event.type !== 'text_delta'));
+
+// Count full-prefix work, not machine-dependent elapsed time.
+const burst = createAssistantTextRedactor();
+const pathChunk = 'a/b ';
+const burstText = pathChunk.repeat(2048);
+let checkedChars = 0;
+let burstLive = '';
+bindRedactEgress((text, env) => {
+  checkedChars += text.length;
+  return redactEgress(text, env);
+});
+try {
+  for (let i = 0; i < 2048; i++) {
+    const published = burst.push(pathChunk);
+    burstLive += published;
+    if (published) assert.ok(burstText.startsWith(burstLive));
+  }
+  assert.ok(burstLive.length > burstText.length / 2);
+  assert.equal(burstLive + burst.flush(), burstText);
+  assert.ok(checkedChars < burstText.length * 64, 'rescanned the full prefix on tiny updates');
+} finally {
+  bindRedactEgress(redactEgress);
+}
+for (const [index, text] of cases.entries()) {
+  const prefix = burstText + ' ';
+  verifyChunks([prefix, ...text.split('')], redactEgress(prefix + text), `burst ${index}`);
+}
+const initial = burst.push(burstText);
+assert.ok(initial);
+await delay(55);
+assert.equal(initial + burst.push('继续。'), burstText + '继续。');
+burst.push(known.slice(0, 3));
+burst.reset();
+assert.equal(burst.push('a/b.。'), 'a/b.。');
+assert.equal(burst.flush(), '');
 
 const formatted = createAssistantTextRedactor();
 assert.equal(

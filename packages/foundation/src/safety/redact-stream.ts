@@ -133,12 +133,15 @@ export function createAssistantTextRedactor(
   let held = false;
   let leading = options.normalizeLeadingWhitespace === true;
   let structured = false;
+  let nextCheckLength = 0;
+  let nextCheckTime = 0;
   let cutKnownSecrets: ReturnType<typeof createKnownSecretStreamCut> | undefined;
 
   const reset = () => {
     raw = '';
     scanned = proseEnd = emitted = 0;
     held = structured = false;
+    nextCheckLength = nextCheckTime = 0;
     leading = options.normalizeLeadingWhitespace === true;
     cutKnownSecrets = undefined;
   };
@@ -207,6 +210,9 @@ export function createAssistantTextRedactor(
         leading = false;
       }
       raw += chunk;
+      // Coalesce rapid structured bursts. Never publish an unchecked prefix.
+      // Slow arrivals resume on the next push, and flush always settles the tail.
+      if (held || (raw.length < nextCheckLength && performance.now() < nextCheckTime)) return '';
       advance();
       if (proseEnd <= emitted) return '';
       const prefix = raw.slice(0, proseEnd);
@@ -215,6 +221,10 @@ export function createAssistantTextRedactor(
       if (structured && callRedactEgress(prefix) !== prefix) {
         held = true;
         return '';
+      }
+      if (structured && proseEnd >= 256) {
+        nextCheckLength = proseEnd + Math.ceil(proseEnd / 8);
+        nextCheckTime = performance.now() + 40;
       }
       cutKnownSecrets ??= createKnownSecretStreamCut();
       const candidate = raw.slice(emitted, proseEnd);
