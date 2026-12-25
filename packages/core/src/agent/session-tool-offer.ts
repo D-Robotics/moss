@@ -121,9 +121,11 @@ export function toolVisibleForRun(
   if (tool.metadata?.hiddenFromModel === true) return false;
   if (hiddenToolNames().has(tool.name)) return false;
   if (tool.metadata?.planOnly === true && options.planMode !== true) return false;
-  const deviceConfigured =
-    options.deviceConfigured ?? deviceTargetConfigured(options.deviceTargetResolver);
-  if (isDeviceToolName(tool.name) && !deviceConfigured) return false;
+  if (
+    isDeviceToolName(tool.name) &&
+    !(options.deviceConfigured ?? deviceTargetConfigured(options.deviceTargetResolver))
+  )
+    return false;
   if (options.taskFlow === false && TASK_LEDGER_TOOL_NAMES.has(tool.name)) return false;
   if (tool.metadata?.requiresUserQuestion === true && options.userQuestions === false) return false;
   return true;

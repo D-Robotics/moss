@@ -21,13 +21,6 @@ export interface CapabilityCandidate {
 
 export interface TaskCapabilityMatch {
   candidates: CapabilityCandidate[];
-  /** True when the goal reads like a device/robotics task. */
-  deviceTask: boolean;
-  /**
-   * True when a device target is actually configured. A device-shaped goal
-   * must not be told to probe or record device evidence without one.
-   */
-  deviceConfigured?: boolean;
   /**
    * MCP servers that exposed their meta search tool in this run. They are
    * entry points, not candidates: a task with no name match still needs to know
@@ -115,30 +108,6 @@ const GENERIC_WORDS = new Set([
   'record',
   'report',
 ]);
-
-const DEVICE_SIGNALS = [
-  'rdk',
-  'robot',
-  'device',
-  'ssh',
-  'ros',
-  'ros2',
-  'camera',
-  'fps',
-  'isp',
-  'sensor',
-  'joint',
-  'chassis',
-  'lidar',
-  'tof',
-  'perception',
-  '模型部署',
-  '机器人',
-  '摄像头',
-  '设备',
-  '部署到板子',
-  '机械臂',
-];
 
 /**
  * zh document-shape bigrams — the Chinese face of GENERIC_WORDS. Without them
@@ -349,11 +318,6 @@ function isGlossarySingleton(score: { score: number; glossaryHits: number }): bo
   return score.glossaryHits === score.score && score.score < 2;
 }
 
-function isDeviceTask(goal: string): boolean {
-  const lower = goal.toLowerCase();
-  return DEVICE_SIGNALS.some((signal) => lower.includes(signal));
-}
-
 export interface CapabilityInventory {
   skills?: readonly SkillManifest[];
   /**
@@ -440,7 +404,6 @@ export function matchTaskCapabilities(
   }
   return {
     candidates: selected,
-    deviceTask: isDeviceTask(goal),
     mcpServers: [...mcpServers],
   };
 }
@@ -473,11 +436,6 @@ export function buildCapabilityPromptLayer(match: TaskCapabilityMatch): string {
   if (skills.length === 0 && mcp.length === 0 && mcpServers.length === 0) return '';
 
   const lines: string[] = ['## Task capability discovery'];
-  if (match.deviceTask && match.deviceConfigured) {
-    lines.push(
-      'This goal looks like a device/robotics task: use the device tools (device_probe with kind=info/processes/resources/temperature/network/cameras/robotics_status, device_exec, device_deploy…) and record device evidence.'
-    );
-  }
   if (skills.length > 0) {
     lines.push('Relevant skills (load with the skill tool if useful):');
     for (const skill of skills) {

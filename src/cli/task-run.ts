@@ -47,7 +47,6 @@ import {
 import type { GoalRunFailure } from './task-list.js';
 import { persistedAcceptanceCommand } from '@rdk-moss/core/task/acceptance-authority.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
-import { resolveDefaultDeviceTarget } from '@rdk-moss/device/device-target.js';
 import { isResumableTaskPhase, latestTaskFailureDetail } from '@rdk-moss/contracts/task-runtime.js';
 import type {
   TaskEvent,
@@ -572,10 +571,7 @@ export async function buildCapabilityLayerForGoal(
             ),
           };
 
-    return buildCapabilityPromptLayer({
-      ...honestMatch,
-      deviceConfigured: resolveDefaultDeviceTarget() !== null,
-    });
+    return buildCapabilityPromptLayer(honestMatch);
   } catch (error) {
     // Discovery stays best-effort (a broken layer must not break the task), but
     // degrading to "no capabilities" silently would also hide real bugs.

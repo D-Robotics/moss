@@ -68,7 +68,9 @@ export async function buildEnvironmentContextLayer(
     );
   }
   lines.push(`- Platform: ${process.platform}`);
-  lines.push(`- Device environment: ${formatDeviceEnvReport()}`);
+  if (process.env.MOSS_DEVICE_HOST?.trim()) {
+    lines.push(`- Device environment: ${formatDeviceEnvReport()}`);
+  }
   lines.push(`- Today's date: ${now().toISOString().slice(0, 10)}`);
 
   const entries = await topLevelEntries(workspaceDir);

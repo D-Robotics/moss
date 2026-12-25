@@ -55,7 +55,43 @@ for (const name of [
 assert.equal(toolVisibleForRun(byName.device_exec, { deviceConfigured: false }), false);
 assert.equal(toolVisibleForRun(byName.device_exec, { deviceConfigured: true }), true);
 assert.equal(toolVisibleForRun(byName.read_file), true);
+assert.equal(
+  toolVisibleForRun(byName.read_file, {
+    get deviceConfigured() {
+      throw new Error('ordinary tools must not consult device configuration');
+    },
+  }),
+  true
+);
 ok('question, task-ledger, device, and ordinary visibility keep their behavior');
+
+const { matchTaskCapabilities, buildCapabilityPromptLayer } = await load('core/task/capability.js');
+const matches = matchTaskCapabilities('robotics camera across modules', {
+  skills: [{ name: 'camera', description: 'camera data' }],
+  mcpTools: [{ name: 'mcp__catalog__camera' }],
+});
+assert.equal(Object.hasOwn(matches, 'deviceTask'), false);
+const hint = buildCapabilityPromptLayer({ ...matches, deviceConfigured: true });
+assert.match(hint, /camera data/);
+assert.match(hint, /mcp__catalog__camera/);
+assert.doesNotMatch(hint, /device_probe|device_exec|device_deploy/);
+ok('skill and MCP matches do not route a goal to device execution');
+
+const { buildEnvironmentContextLayer } = await load('context/environment.js');
+const previousHost = process.env.MOSS_DEVICE_HOST;
+try {
+  delete process.env.MOSS_DEVICE_HOST;
+  const context = () => buildEnvironmentContextLayer(root, { includeGit: false });
+  assert.doesNotMatch(await context(), /Device environment:/);
+  process.env.MOSS_DEVICE_HOST = 'offline-target.invalid';
+  const deviceContext = await context();
+  assert.match(deviceContext, /MOSS_DEVICE_HOST/);
+  assert.doesNotMatch(deviceContext, /offline-target\.invalid/);
+} finally {
+  if (previousHost === undefined) delete process.env.MOSS_DEVICE_HOST;
+  else process.env.MOSS_DEVICE_HOST = previousHost;
+}
+ok('no empty device environment, configured target names only');
 
 const custom = { name: 'host_only', metadata: { planOnly: true } };
 assert.equal(toolVisibleForRun(custom, { planMode: false }), false);
