@@ -14,6 +14,8 @@ npm run bench:device -- --dry --repeat 3
 npm run bench:device -- --dry --task report-identity
 ```
 
+For a comparison across tool versions, add `--neutral` to select the six tasks that used to name a particular device probe. This changes only the prompt. Task IDs, setup, independent checks, evidence and cleanup still come from the original JSON files. Use separate labels for each build and prompt set, for example `npm run bench:device -- --dry --neutral --label neutral-dry`. Dry results exercise the harness and provide no board evidence.
+
 In-process SSH, still on this machine. Needs a moss config (see below) and does not need the RDK:
 
 ```bash

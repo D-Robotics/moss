@@ -93,6 +93,16 @@ export function loadDeviceTasks(dir = DEVICE_TASK_DIR) {
   return tasks;
 }
 
+// Keep the original task file as the oracle. Only the model-facing prompt differs.
+export function neutralDeviceTasks() {
+  const prompts = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, 'bench/device-neutral-prompts.json'), 'utf8')
+  );
+  const tasks = loadDeviceTasks().filter((task) => Object.hasOwn(prompts, task.id));
+  if (tasks.length !== Object.keys(prompts).length) throw new Error('Unknown neutral device task');
+  return tasks.map((task) => ({ ...task, prompt: prompts[task.id] }));
+}
+
 function filterTasks(tasks, filters) {
   if (!filters || filters.length === 0) return tasks;
   const matched = tasks.filter((task) => filters.some((filter) => task.id.includes(filter)));

@@ -9,7 +9,12 @@
  * --dry needs no model key and no device. It still drives Moss's task engine
  * and command verdict. Results land in bench/results/ (not committed).
  */
-import { formatMissing, loadDeviceTasks, runDeviceBench } from './lib/device-bench.mjs';
+import {
+  formatMissing,
+  loadDeviceTasks,
+  neutralDeviceTasks,
+  runDeviceBench,
+} from './lib/device-bench.mjs';
 
 function usage() {
   return [
@@ -18,6 +23,7 @@ function usage() {
     'Flags:',
     '  --dry                 scripted oracle, no model, no SSH (default without MOSS_DEVICE_HOST)',
     '  --target <dry|sim|real>',
+    '  --neutral             six equivalent tasks without tool names',
     '  --task <substr>       only tasks whose id contains <substr> (repeatable)',
     '  --repeat <n>          run the suite n times and report mean and spread',
     '  --label <name>        result directory name under bench/results/',
@@ -46,7 +52,8 @@ function parseArgs(argv) {
       if (value === undefined) throw new Error(`${arg} requires a value`);
       return value;
     };
-    if (arg === '--dry') out.mode = 'dry';
+    if (arg === '--neutral') out.neutral = true;
+    else if (arg === '--dry') out.mode = 'dry';
     else if (arg === '--target') out.mode = next();
     else if (arg === '--task') out.filters.push(next());
     else if (arg === '--label') out.label = next();
@@ -73,8 +80,8 @@ if (args.help) {
   console.log(usage());
   process.exit(0);
 }
+const tasks = args.neutral ? neutralDeviceTasks() : loadDeviceTasks();
 if (args.list) {
-  const tasks = loadDeviceTasks();
   for (const task of tasks) {
     if (args.filters.length > 0 && !args.filters.some((filter) => task.id.includes(filter)))
       continue;
@@ -87,6 +94,7 @@ let result;
 try {
   result = await runDeviceBench({
     ...(args.mode ? { mode: args.mode } : {}),
+    tasks,
     filters: args.filters,
     ...(args.label ? { label: args.label } : {}),
     repeat: args.repeat,
