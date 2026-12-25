@@ -5,6 +5,11 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import {
+  createHeadlessPrintState,
+  formatHeadlessStreamEvent,
+  formatHeadlessThrownError,
+} from '../../dist/cli/print.js';
 import { MossAgent } from '../../packages/core/dist/agent/moss-agent.js';
 import { createMossAgentLoopEventAdapter } from '../../packages/core/dist/agent/moss-agent-loop-adapter.js';
 import { createInlineThinkingRouter } from '../../packages/ai/dist/llm/inline-thinking-stream.js';
@@ -83,6 +88,32 @@ try {
   else process.env.MOSS_CONFIG_DIR = previousConfig;
   await rm(isolatedConfig, { recursive: true, force: true });
 }
+
+// A headless assistant message is emitted at a boundary, independent of transport splits.
+const headless = createHeadlessPrintState({ sessionId: 'split-output' });
+const turnEnd = { type: 'turn_end', turn: 1, stopReason: 'end_turn' };
+for (const [index, text] of cases.entries()) {
+  for (const delta of text.split('')) {
+    assert.deepEqual(formatHeadlessStreamEvent(headless, { type: 'thinking_delta', delta }), []);
+  }
+  const [assistant] = formatHeadlessStreamEvent(headless, turnEnd);
+  assert.ok(assistant.message.thinking.join('') === redactEgress(text), `headless case ${index}`);
+  assert.deepEqual(formatHeadlessStreamEvent(headless, turnEnd), []);
+}
+for (const delta of ['before ', 'tool']) {
+  formatHeadlessStreamEvent(headless, { type: 'thinking_delta', delta });
+}
+const [beforeTool, result] = formatHeadlessStreamEvent(headless, {
+  type: 'tool_end',
+  toolCallId: 'probe',
+  result: 'ok',
+});
+assert.deepEqual(beforeTool.message.thinking, ['before tool']);
+assert.equal(result.type, 'user');
+formatHeadlessStreamEvent(headless, { type: 'thinking_delta', delta: 'after tool' });
+const [afterTool, failure] = formatHeadlessThrownError(headless, new Error('fixture'));
+assert.deepEqual(afterTool.message.thinking, ['after tool']);
+assert.equal(failure.is_error, true);
 
 // Reasoning is a separate public channel with the same cross-chunk egress boundary.
 for (const [index, text] of cases.entries()) {

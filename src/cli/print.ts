@@ -431,7 +431,8 @@ function flushAssistant(
     content,
   };
   if (state.pendingAssistantThinking.length > 0) {
-    message.thinking = state.pendingAssistantThinking.map(redactText);
+    // Transport deltas can split a sensitive value. Redact once per emitted message.
+    message.thinking = [redactText(state.pendingAssistantThinking.join(''))];
     state.pendingAssistantThinking = [];
   }
   const recordedModel = state.servedModel || state.model;
