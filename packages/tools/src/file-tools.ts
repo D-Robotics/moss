@@ -266,7 +266,7 @@ export const readFileTool: Tool = {
     'Not for directories (list_directory), images or screenshots (read_image), or finding unknown matches across files (search_code).',
   metadata: {
     leanDescription:
-      'Read source after [full file]. Page with offset/limit for numbered lines. Omit headers and numbers in edits.',
+      'Read source after [full file]. Use offset/limit for numbered lines. Not for directories or search.',
     classification: { singleCallExempt: true, discovery: true },
     maxResultTokens: 10_000,
     truncationHint: 'the dropped region is not in context — re-read only it with offset/limit',
@@ -952,7 +952,7 @@ export const editFileTool: Tool = {
     'Use write_file for new files and apply_patch for cross-file patches with context hunks.',
   metadata: {
     leanDescription:
-      'Read first. Replace unique strings. Batch small changes as edits:[{path,old_string,new_string},...]. Empty new_string deletes.',
+      'Read first. Replace unique strings. Prefer edits:[{path,old_string,new_string}] for batches. Empty new_string deletes.',
     promptGuidelines: [
       'After a successful file write or edit, do not re-read merely to confirm the write. Run the changed behavior.',
     ],

@@ -83,7 +83,7 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 - **运行 loop（SDK 的 `runAgentLoop`、端口绑定、后台完成提醒读取）**：`packages/core/src/loop-hooks/run-agent-loop.ts`（引擎入口是 `runTurnEngine`，产品实现只经 `LoopPorts` 传入；见 `docs/design/2026-12-01-loop-engine-hooks.md`）
 - **达标驱动自主执行（/goal 验收门）**：`packages/core/src/task/task-engine.ts`、`packages/core/src/task/acceptance-command.ts`
 - **MossAgent / 配置 / 事件**：`packages/core/src/agent/`
-- **工具注册与执行管线**：`packages/tools/src/builtin.ts`、`packages/core/src/tools/`
+- **工具注册与执行管线**：`packages/tools/src/builtin.ts`、`packages/core/src/tools/`。设备和任务工具声明在 `device-tools.ts` / `task-tools.ts`，执行时加载 `device-actions.ts` / `task-actions.ts`
 - **内置工具实现**：`packages/tools/src/*.ts`（`read_pdf` 在 `packages/tools/src/read-pdf.ts`，仅 Node 内置；`diagnostics` 在 `packages/tools/src/diagnostics.ts`）
 - **设备契约 / SSH 连接 / 观测解析**：`packages/contracts/src/device.ts`、`packages/device/src/`、`packages/tools/src/device-tools.ts`
 - **上下文 / 压缩 / token**：`packages/context/src/`
@@ -152,12 +152,12 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
   工具名已被 subagent scope、截断预算、loop-guard 等按保留名引用，改名等于破坏契约。
 - `device_exec` 默认跑在**每设备一个持久 shell**（`SshDeviceConnection.execPersistent`，无 PTY；帧协议在
   `packages/device/src/shell-protocol.ts`：`eval '<cmd>' 2>&1` + `<sentinel><exit>` 行，`eval` 让非交互 bash 遇到语法错误只返回 2
-  而不是退出；`cd`/`export`/`source` 跨调用保留；打开时自动 source 一次 `/opt/tros/humble/setup.bash`（找不到就不 source），
+  而不是退出；`cd`/`export`/`source` 跨调用保留；仅显式配置为 `kind=rdk` 的目标在需要时自动加载 ROS，通用 Linux 目标不自动加载，
   首个结果尾部带 `[ROS_ENV_SOURCED …]`；超时即拆 shell 重建，状态归零）。`persistent:false` 走一次性 exec。
-  `device_sync` 把本地工作区（默认排除 build/install/log/.git/node_modules 等）按 路径+size 增量打成一条 tar 流上传到板端
+  `device_sync` 把本地工作区（默认排除 build/install/log/.git/node_modules 等）按路径、大小、执行位和 SHA-256 比较，变更文件通过一条 tar 流上传到板端
   目录（`remote_dir` 必须是 ≥2 层的绝对路径；`delete_removed` 才镜像删除），然后 `device_exec` 在板端跑——
-  与 cargo-device / torq 的 rsync+ssh 模型一致，不再逐文件上传。离线探针 `scripts/verify/device-workspace.mjs`。
-- RDK 手册知识由内置 rdk-docs MCP 按需供给（默认无需 `moss mcp add`；`MOSS_NO_RDK_DOCS=1` 可关闭），
+  设备端需要 GNU realpath、find 和 sha256sum。绑定同步记录的指标测量在同步目录的一次性 shell 执行，前后复核版本。离线探针 `scripts/verify/device-workspace.mjs`。
+- RDK 手册知识由内置 rdk-docs MCP 按需供给（RDK 目标、显式配置或能力包启用，`MOSS_NO_RDK_DOCS=1` 可关闭），
   不把烧录、引脚、TROS / hobot_dnn 等手册复制进提示或 skill；提示只留连接、探测、安全与验收契约。
 - 设备链路的能力证明必须打真实设备；进程内 ssh2 夹具随 spec 套件于 2026-11-04 删除，需要时从
   git 历史取回（参照 `scratch/real-device-verify.mjs` 的做法）。
