@@ -33,15 +33,11 @@ import { createModelInfoTool } from './model-info-tool.js';
 import { buildAgentsMdLayer } from './project-instructions.js';
 import { buildAnswerLanguageLayer } from './cli-locale.js';
 import { CONSERVATIVE_DEFAULT_UNPROBED } from './config-types.js';
+import { contextWindowSection } from './context-window-probe.js';
 import { resolveConfigDir } from './config-env.js';
 
 export const FRESH_SESSION_USER_MESSAGE =
   'Fix the off-by-one in src/parse.js. Expected behavior is in src/parse.test.js.';
-
-export const CONTEXT_WINDOW_SECTION = (contextTokens: number): string => {
-  const ctxK = Math.round(contextTokens / 1000);
-  return `## Context Window\nYour context window is ${ctxK}k tokens. State this number accurately when the user asks about context size — do not guess from training knowledge.`;
-};
 
 export interface ContextReportSection {
   name: string;
@@ -162,7 +158,7 @@ export async function buildFreshSessionContextReport(
   const rdkLayer = rdkDocsConnected
     ? rdkDocsKnowledgeLayer([{ name: RDK_DOCS_SERVER_NAME, state: 'connected' }])
     : '';
-  const contextWindow = CONTEXT_WINDOW_SECTION(contextTokens);
+  const contextWindow = contextWindowSection(contextTokens);
 
   const reportOnly = async (): Promise<never> => {
     throw new Error('Context reports never run tools or send requests');

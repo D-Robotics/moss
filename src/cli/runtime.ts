@@ -25,7 +25,7 @@
 // Moss Agent CLI main — see --help for usage, config, and environment variables.
 
 import { runCommandWithoutAgent } from './command-phase.js';
-import { probeContextWindowAtStartup } from './context-window-probe.js';
+import { contextWindowSection, probeContextWindowAtStartup } from './context-window-probe.js';
 import { envBeforeDotenv } from '@rdk-moss/foundation/utils/startup-env.js';
 import {
   ensureKeepAliveDispatcherInstalled,
@@ -1362,7 +1362,7 @@ export async function runCli(): Promise<void> {
             id: 'cli:context-window',
             stability: 'dynamic',
             origin: 'environment',
-            text: `## Context Window\nYour context window is ${Math.round(corrected / 1000)}k tokens. State this number accurately when the user asks about context size — do not guess from training knowledge.`,
+            text: contextWindowSection(corrected),
           });
         }
         announceTinyWindowIfNeeded();
@@ -1386,12 +1386,11 @@ export async function runCli(): Promise<void> {
     // the unprobed 1M default to the probe value), so the LLM sees the truth.
     // It lives on the dynamic suffix: a late probe must not rewrite the cached prefix.
     if (resolvedConfig.contextTokens) {
-      const ctxK = Math.round(resolvedConfig.contextTokens / 1000);
       promptLayers.set({
         id: 'cli:context-window',
         stability: 'dynamic',
         origin: 'environment',
-        text: `## Context Window\nYour context window is ${ctxK}k tokens. State this number accurately when the user asks about context size — do not guess from training knowledge.`,
+        text: contextWindowSection(resolvedConfig.contextTokens),
       });
 
       // B66/B70: a window this small silently loses the standard tool set and the

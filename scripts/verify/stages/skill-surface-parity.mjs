@@ -67,8 +67,10 @@ export const stage = {
       const report = await buildFreshSessionContextReport({
         workspaceDir: workspace,
         configDir,
-        contextTokens: 128_000,
+        contextTokens: 131_072,
       });
+      if (!report.systemPrompt.includes('131072 tokens'))
+        throw new Error('Context report must preserve exact capacity');
       const withDocs = await buildFreshSessionContextReport({
         workspaceDir: workspace,
         configDir,

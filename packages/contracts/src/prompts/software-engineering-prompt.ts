@@ -48,6 +48,7 @@ export function buildSoftwareEngineeringPromptQuick(): string {
     '## Software Engineering (brief)',
     'Follow project instructions. Inspect the relevant code, callers and tests. Reproduce the bug, make a focused change and verify the changed behavior. Preserve unrelated work.',
     REQUIREMENT_CONFLICT,
-    'Batch independent reads and searches. When inputs are known, send edits and the direct test command together in execution order. Use installed tools directly, without downloading packages or wrapping the exit status. Check the results once. Prefer targeted edits over rewriting whole files.',
+    'Batch independent reads and searches. Use installed tools directly, without downloading packages or masking exit status.',
+    'Keep reasoning brief. Work in small, testable edits. For complex changes, implement the first clear fix immediately and iterate from real results. Reuse existing code. Send the final edits and the direct test command together in order.',
   ].join('\n');
 }

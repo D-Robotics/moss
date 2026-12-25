@@ -4,6 +4,10 @@ import { resolveContextTokensForModel } from './model-catalog.js';
 import type { ResolvedCliConfig } from './config-types.js';
 import type { StartupTiming } from './startup-timing.js';
 
+export function contextWindowSection(tokens: number): string {
+  return `Context window: ${tokens} tokens`;
+}
+
 /** How long the startup probe may take before the run keeps what it has. */
 export const STARTUP_CONTEXT_PROBE_TIMEOUT_MS = 1_500;
 
