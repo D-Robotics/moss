@@ -163,6 +163,8 @@ const optional = {
   background: ['exec_logs', 'exec_wait', 'exec_input', 'exec_stop'],
   review: ['review_changes'],
   checklist: ['todo_write'],
+  diagnostics: ['diagnostics'],
+  move: ['move_file'],
 };
 for (const [group, members] of Object.entries(optional)) {
   const seen = [];
@@ -183,7 +185,9 @@ for (const [group, members] of Object.entries(optional)) {
             ? ['tool_search', { group }]
             : seen.length === 2
               ? [target, {}]
-              : undefined;
+              : seen.length === 3 && target === 'move_file'
+                ? ['run_tests', { command: 'node --test move.test.js' }]
+                : undefined;
         return call
           ? {
               stopReason: 'tool_use',
@@ -206,6 +210,20 @@ for (const [group, members] of Object.entries(optional)) {
       return 'observed';
     },
   });
+  // The move fixture is a mutation even when stubbed. Verify that it
+  // reached the selected implementation before admitting a final reply.
+  if (target === 'move_file') {
+    client.tools.replace({
+      name: 'run_tests',
+      description: 'Check the simulated move',
+      metadata: { sideEffectClass: 'local_write' },
+      inputSchema: { type: 'object', properties: { command: { type: 'string' } } },
+      async execute() {
+        assert.ok(calls > 0);
+        return 'Move handler observed.';
+      },
+    });
+  }
   try {
     await client.chat('one', 'hello', { maxTurns: 4 });
     const names = (index) => seen[index].map((t) => t.name);

@@ -39,6 +39,8 @@ const ON_DEMAND_TOOLS = {
   background: ['exec_logs', 'exec_wait', 'exec_input', 'exec_stop'],
   review: ['review_changes'],
   checklist: ['todo_write'],
+  diagnostics: ['diagnostics'],
+  move: ['move_file'],
 } as const;
 
 export const DEFAULT_DEFERRED_TOOL_GROUPS = {
