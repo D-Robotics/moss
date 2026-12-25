@@ -102,6 +102,14 @@ try {
   update('a\nb\n', '-a\n+x\n@@\n-x\n+y');
   update('a\nb\nc\n', '-a\n+x\n@@\n-c\n+z', 'x\nb\nz\n');
 
+  update(
+    'if x:\n    if y:\n        f()\n    g()\n',
+    '-    if y:\n-        f()\n-        g()\n+    pass'
+  );
+  update('  a\n    b\n', '-a\n-  b\n+c\n+  d', '  c\n    d\n');
+  update('  a\n    b\n', '-a\n-b\n+c');
+  update('a\nb\n  a\n  c\n', '-a\n-c\n+d');
+
   // A leading number and tab can be real data, even in a replacement.
   const row = (source, oldString, newString) =>
     applyPreciseEditToContent(source, { oldString, newString, replaceAll: true });
@@ -278,7 +286,12 @@ try {
         'partial, failed, unrelated or truncated reads must not unlock edits'
       );
     }
-    recordToolLoopOutcome(state, 'read_file', false, 'full current content', { path: fullPath });
+    const source = '[full file]\nexample:\n[... truncated example]\n';
+    recordToolLoopOutcome(state, 'read_file', false, source, { path: fullPath }, process.platform, {
+      outputTruncated: true,
+    });
+    assert.match(blocked(), /^edit thrash/, 'a clipped source cannot release the lock');
+    recordToolLoopOutcome(state, 'read_file', false, source, { path: fullPath });
     assert.equal(blocked(), null, 'a complete read unlocks matching relative-path edits');
     fail();
     assert.match(blocked(), /^edit thrash/, 'new failed edits must re-arm the protection');

@@ -16,7 +16,10 @@ import {
   canonicalPath,
   findProtectedWrite,
 } from '@rdk-moss/foundation/safety/shell-write-detect.js';
-import { FILE_UNCHANGED_TRUNCATED_STUB } from '@rdk-moss/contracts/file-read-observation.js';
+import {
+  FILE_UNCHANGED_TRUNCATED_STUB,
+  FULL_FILE_HEADER,
+} from '@rdk-moss/contracts/file-read-observation.js';
 
 // No limit in this file has a default. Each one is the harness deciding that
 // the model has repeated, failed, re-read or searched enough, and the call it
@@ -205,7 +208,8 @@ function trackReadScopeLocks(
     const complete =
       typeof resultText === 'string' &&
       resultText !== FILE_UNCHANGED_TRUNCATED_STUB &&
-      !/(?:^|\n)\[\.\.\.(?: truncated\b|输出已)/.test(resultText) &&
+      (resultText.startsWith(FULL_FILE_HEADER) ||
+        !/(?:^|\n)\[\.\.\.(?: truncated\b|输出已)/.test(resultText)) &&
       !outputTruncated;
     if (full && !isError && complete && typeof readPath === 'string') {
       const readKey = lockKey(state, readPath);

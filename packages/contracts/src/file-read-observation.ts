@@ -1,3 +1,6 @@
+/** Native, complete read; its body may itself contain examples of truncation notices. */
+export const FULL_FILE_HEADER = '[full file]\n';
+
 /** Claude Code FileRead "unchanged since last read" stub — saves context. */
 export const FILE_UNCHANGED_STUB =
   'File unchanged since last read. The content from the earlier read_file result in this conversation is still current — refer to that instead of re-reading.';

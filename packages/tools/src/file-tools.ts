@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { FULL_FILE_HEADER } from '@rdk-moss/contracts/file-read-observation.js';
 import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { ErrorCode, wrapAsMoss } from '@rdk-moss/foundation/errors.js';
 import { atomicWriteBytes } from '@rdk-moss/foundation/utils/atomic-write.js';
@@ -366,7 +367,7 @@ export const readFileTool: Tool = {
           return withLineNumbers(content.slice(0, 100_000)) + note;
         }
         // Keep source copyable and distinguish content from tool errors and unchanged stubs.
-        return `[full file]\n${content}`;
+        return FULL_FILE_HEADER + content;
       })();
       // Record against the raw body size; credential paths are redacted below
       // so an unchanged re-read still short-circuits on disk state.

@@ -191,7 +191,9 @@ export function applyUpdateHunk(
     const removeCount = group.removes.length;
 
     // Anchors match the entire deletion at or beyond the previous splice end.
-    const adds = normalizeAddsForAnchor(group.adds, anchor);
+    const adds = anchor.indent
+      ? group.adds.map((line) => (line.trim() ? anchor.indent + line : line))
+      : group.adds;
     result.splice(insertAt, removeCount, ...adds);
     offset = insertAt + adds.length;
   }
@@ -211,110 +213,35 @@ function findContextAnchor(
   contextLines: string[],
   removeLines: string[],
   startFrom: number
-): { index: number; ignoreLeadingWhitespace: boolean; indentPrefix: string; error?: string } {
-  // Without leading context, use the first deletion for indentation only.
-  // Uniqueness still depends on every line, including deletions at EOF.
-  if (!contextLines.length && !removeLines.length)
-    return { index: startFrom, ignoreLeadingWhitespace: false, indentPrefix: '' };
-  if (!contextLines.length) {
-    contextLines = removeLines.slice(0, 1);
-    removeLines = removeLines.slice(1);
+): { index: number; indent: string; error?: string } {
+  const block = [...contextLines, ...removeLines].map((line) => line.trimEnd());
+  if (!block.length) return { index: startFrom, indent: '' };
+
+  // Never redirect a near miss to a different scope. Only when the first
+  // line is absent may a whole block have one missing indentation prefix.
+  const first = block[0];
+  const exact: { index: number; indent: string }[] = [];
+  const shifted: typeof exact = [];
+  let sawFirst = false;
+  for (let i = startFrom; i <= lines.length - block.length; i++) {
+    const actual = lines[i].trimEnd();
+    if (actual === first) sawFirst = true;
+    else if (!first || sawFirst || !actual.endsWith(first)) continue;
+    const indent = actual.slice(0, actual.length - first.length);
+    if (/[^ \t]/.test(indent)) continue;
+    const matches = block.every(
+      (line, j) => lines[i + j].trimEnd() === (line ? indent + line : '')
+    );
+    if (matches) (indent ? shifted : exact).push({ index: i, indent });
   }
 
-  const exactMatches: number[] = [];
-  for (let i = startFrom; i <= lines.length - contextLines.length; i++) {
-    let match = true;
-    for (let j = 0; j < contextLines.length; j++) {
-      if (lines[i + j].trimEnd() !== contextLines[j].trimEnd()) {
-        match = false;
-        break;
-      }
-    }
-    if (match && removesMatchAt(lines, i + contextLines.length, removeLines, false)) {
-      exactMatches.push(i);
-    }
-  }
-  const exact = uniqueAnchor(exactMatches, false, '');
-  if (exact.index >= 0 || exact.error) return exact;
-
-  const looseMatches: { index: number; indentPrefix: string }[] = [];
-  for (let i = startFrom; i <= lines.length - contextLines.length; i++) {
-    let match = true;
-    let indentPrefix = '';
-    for (let j = 0; j < contextLines.length; j++) {
-      const actual = lines[i + j].trimEnd();
-      const expected = contextLines[j].trimEnd();
-      if (actual.trim().length === 0 || actual.trimStart() !== expected.trimStart()) {
-        match = false;
-        break;
-      }
-      if (!indentPrefix) indentPrefix = leadingWhitespace(lines[i + j]);
-    }
-    if (match && removesMatchAt(lines, i + contextLines.length, removeLines, true)) {
-      looseMatches.push({ index: i, indentPrefix });
-    }
-  }
-  return uniqueAnchor(looseMatches, true, '');
-}
-
-function removesMatchAt(
-  lines: string[],
-  startAt: number,
-  removeLines: string[],
-  ignoreLeadingWhitespace: boolean
-): boolean {
-  for (let r = 0; r < removeLines.length; r++) {
-    const actual = lines[startAt + r];
-    if (actual === undefined) return false;
-    const expected = removeLines[r].trimEnd();
-    const actualTrimmed = actual.trimEnd();
-    if (ignoreLeadingWhitespace) {
-      if (expected.trimStart() !== actualTrimmed.trimStart()) return false;
-    } else if (expected !== actualTrimmed) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function uniqueAnchor(
-  matches: Array<number | { index: number; indentPrefix: string }>,
-  ignoreLeadingWhitespace: boolean,
-  defaultIndentPrefix: string
-): { index: number; ignoreLeadingWhitespace: boolean; indentPrefix: string; error?: string } {
-  if (matches.length === 0) {
-    return { index: -1, ignoreLeadingWhitespace: false, indentPrefix: '' };
-  }
+  const matches = sawFirst ? exact : shifted;
   if (matches.length > 1) {
     return {
       index: -1,
-      ignoreLeadingWhitespace,
-      indentPrefix: '',
+      indent: '',
       error: `上下文匹配到 ${matches.length} 处，无法唯一定位；请提供更多上下文行。`,
     };
   }
-  const match = matches[0];
-  if (typeof match === 'number') {
-    return { index: match, ignoreLeadingWhitespace, indentPrefix: defaultIndentPrefix };
-  }
-  return { index: match.index, ignoreLeadingWhitespace, indentPrefix: match.indentPrefix };
-}
-
-function normalizeAddsForAnchor(
-  adds: string[],
-  anchor: { ignoreLeadingWhitespace: boolean; indentPrefix: string }
-): string[] {
-  if (!anchor.ignoreLeadingWhitespace || !anchor.indentPrefix) return adds;
-  const nonBlankAdds = adds.filter((line) => line.trim().length > 0);
-  if (
-    nonBlankAdds.length === 0 ||
-    nonBlankAdds.some((line) => leadingWhitespace(line).length > 0)
-  ) {
-    return adds;
-  }
-  return adds.map((line) => (line.trim().length > 0 ? `${anchor.indentPrefix}${line}` : line));
-}
-
-function leadingWhitespace(line: string): string {
-  return line.match(/^[\t ]*/)?.[0] ?? '';
+  return matches[0] ?? { index: -1, indent: '' };
 }
