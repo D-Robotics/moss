@@ -100,7 +100,11 @@ try {
         endedAt: Date.now(),
       };
     },
-    runTurn: async () => 'implemented',
+    runTurn: async (prompt) => {
+      assert.doesNotMatch(prompt, /device_exec|target_device|camera_fps|build\/deploy/);
+      assert.doesNotMatch(prompt, /run_tests|report its verdict/);
+      return 'implemented';
+    },
     maxRepairAttempts: 0,
   };
   const running = await runTask(engineDeps, 'verify through the engine', {

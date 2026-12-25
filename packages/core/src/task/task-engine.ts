@@ -1,9 +1,7 @@
 /**
  * Task engine (Task OS M3) — drives one task from natural-language goal to a
  * verified result. The engine owns every phase-moving lifecycle event; the
- * agent (via tools) owns evidence, failures and repairs as records. Goal
- * loop and robotics acceptance stop being two systems here: both are just a
- * verdict provider consulted in the VERIFYING phase.
+ * agent records evidence, failures and repairs. A VerdictProvider decides acceptance.
  */
 import {
   isResumableTaskPhase,
@@ -67,7 +65,7 @@ export interface TaskEngineDeps {
   };
   /** Defaults to contract acceptance; a command provider overrides it. */
   verdictProvider?: VerdictProvider;
-  /** Host-owned command execution, for example SSH on a bound board. */
+  /** Host-owned command execution. */
   acceptanceExecutor?: AcceptanceExecutor;
   acceptanceLocation?: AcceptanceLocation;
   /** Repair cycles before the task is declared failed (default 5). */
@@ -113,41 +111,31 @@ function planningPrompt(
   acceptanceCommand?: string,
   capabilityLayer?: string
 ): string {
-  const authority = acceptanceCommand
-    ? `Acceptance authority: the command "${acceptanceCommand}" must exit 0. Define acceptance criteria that mirror what it checks, then make that command pass.`
-    : 'Acceptance authority: criteria × recorded evidence. Define machine-checkable acceptance criteria (metric + expectation, e.g. camera_fps >=30).';
   return [
     '[task-phase:planning]',
-    'You are working one moss goal. Complete it in order: plan, then implement, then verify.',
-    'Do not stop after the plan. Do not ask the user whether to continue — this goal already includes implementation and verification.',
-    'Do not call ask_user_question to ask permission to proceed.',
-    '',
     `Goal: ${goal}`,
-    authority,
-    ...(capabilityLayer ? ['', capabilityLayer] : []),
-    '',
-    'Keep the change minimal and scoped to the request: do not add features, files, or refactors that were not asked for.',
-    'Plan as a short list, not a design document.',
-    '',
-    'Do all of the following in this turn:',
-    `1. task_define with task_id="${taskId}" — goal, acceptance_criteria, target_device if a device is involved, verification_plan.`,
-    `2. task_plan_update with task_id="${taskId}" — small code changes: 1–3 steps; when a device or deployment is involved: inspect → change → build/deploy → verify, at most 8 steps.`,
-    '3. Implement only that change now.',
-    '4. run_tests with file or command records tests_pass. Use device_exec with task_id and metric for device criteria, record_evidence for other local measurements. Run task_acceptance and report its verdict.',
+    acceptanceCommand
+      ? `The runtime checks "${acceptanceCommand}" for exit 0. Define criteria that mirror it.`
+      : 'Define machine-checkable criteria with metrics and expected values.',
+    ...(capabilityLayer ? [capabilityLayer] : []),
+    `Use task_define then task_plan_update with task_id="${taskId}". Keep the plan short and scoped to the goal.`,
+    'Implement the requested change in this turn. Do not pause for plan approval.',
+    verificationInstruction(acceptanceCommand),
   ].join('\n');
 }
 
-function executionPrompt(goal: string, taskId: string, round: number): string {
-  const evidenceLine =
-    round === 1
-      ? 'Work through the plan. Use run_tests with file or command for tests_pass, device_exec with task_id and metric for device checks, and record_evidence for other local measurements.'
-      : 'Continue from where you left off. Re-measure changed criteria on the same target.';
+function verificationInstruction(command?: string): string {
+  return command
+    ? 'Leave final verification to the runtime. Avoid duplicating the acceptance command or predicting its result.'
+    : 'Collect fresh evidence on the same target. Use run_tests for tests_pass and record_evidence for other local measurements, then call task_acceptance.';
+}
+
+function executionPrompt(goal: string, taskId: string, command?: string): string {
   return [
     '[task-phase:executing]',
-    `Continue the same goal: implement, then verify. Goal: ${goal}`,
-    `task_id: ${taskId} — pass it to record_evidence / task tools.`,
-    evidenceLine,
-    'When the acceptance items are covered, run task_acceptance and report its verdict verbatim.',
+    `Goal: ${goal}`,
+    `Continue implementing the plan for task_id="${taskId}".`,
+    verificationInstruction(command),
   ].join('\n');
 }
 
@@ -181,7 +169,8 @@ function repairPrompt(
   goal: string,
   verdictDetail: string,
   attempt: number,
-  history: RepairHistory = { repairs: [], openFailures: [] }
+  history: RepairHistory,
+  command?: string
 ): string {
   const lines = [
     '[task-phase:repairing]',
@@ -213,7 +202,7 @@ function repairPrompt(
     '1. Identify the root cause from the verdict and any logs/probes you need — state it as a hypothesis you can check before editing.',
     '2. record_failure with the symptom and your diagnosis (include task_id).',
     '3. Apply the minimal fix; record_repair with what you changed (include task_id).',
-    '4. Re-run the failing check and record fresh task evidence on the same target.',
+    verificationInstruction(command),
     'Do not work around or weaken the acceptance criteria. Do not claim success without recorded evidence.'
   );
   return lines.join('\n');
@@ -426,11 +415,7 @@ async function verifyRepairLoop(
       const replanned = await runAgentTurn(
         deps,
         state,
-        planningPrompt(
-          current.goal,
-          state.taskId,
-          await persistedAcceptanceCommand(workspaceDir, state.taskId)
-        ),
+        planningPrompt(current.goal, state.taskId, state.command),
         'planning'
       );
       if (replanned !== 'ok') return;
@@ -457,7 +442,7 @@ async function verifyRepairLoop(
       const executed = await runAgentTurn(
         deps,
         state,
-        executionPrompt(current.goal ?? '', state.taskId, state.repairsUsed + 1),
+        executionPrompt(current.goal, state.taskId, state.command),
         'executing',
         current.goal
       );
@@ -511,7 +496,8 @@ async function verifyRepairLoop(
         current?.goal ?? '',
         verdict.detail,
         state.repairsUsed,
-        repairHistoryFrom(historySnapshot)
+        repairHistoryFrom(historySnapshot),
+        state.command
       ),
       'repairing',
       current?.goal
