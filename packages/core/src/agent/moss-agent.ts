@@ -420,6 +420,7 @@ export class MossAgent {
   private readonly activeStreamAdvances = new Set<Promise<unknown>>();
   private readonly remoteCompactProvider: ReturnType<typeof createRemoteCompactProviderFromEnv>;
   private readonly toolHooks: ToolHookRegistry;
+  private readonly fileReadScope = {};
   private readonly inboxes = new Map<string, SessionInbox>();
   private readonly inboxProducer = {
     host: os.hostname(),
@@ -1949,6 +1950,7 @@ ${result.stderr ?? ''}`.trim();
       ...(nativeTaskId ? { taskId: nativeTaskId } : {}),
       ...(options?.goalExecWait === true ? { goalExecWait: true as const } : {}),
       ...(this.config.execWriteRoots ? { execWriteRoots: this.config.execWriteRoots } : {}),
+      fileReadScope: this.config.fileReadScope ?? this.fileReadScope,
       ...(this.config.fileWriteRoots ? { fileWriteRoots: this.config.fileWriteRoots } : {}),
       ...(this.config.osSandbox ? { osSandbox: true } : {}),
       mergeWorkspacePatch: async (leaseId, patchId) => {
@@ -2182,6 +2184,9 @@ ${result.stderr ?? ''}`.trim();
               sessionKey: approvalSessionKey,
               runId: approvalRunId,
               toolCallId: call.id,
+              ...(call.fileChanges
+                ? { fileChanges: call.fileChanges, prepareFileChanges: call.prepareFileChanges }
+                : {}),
               abortSignal: call.abortSignal,
               ...(runtimeJudge &&
               this.config.runtimeJudge?.modes.approval &&

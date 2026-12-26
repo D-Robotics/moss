@@ -1108,12 +1108,14 @@ export function createCliToolApprovalHook(
         {
           workspaceDir: options.workspaceDir,
           device: options.device,
+          fileChanges: request.fileChanges,
         },
         taskCtx,
         { persistTrust: options.persistTrust, allowTrust }
       );
     const prompt = hookLines.length > 0 ? `${hookLines.join('\n')}\n${basePrompt}` : basePrompt;
     const baseDialog = describeApprovalDialog(preview, request.input, {
+      fileChanges: request.fileChanges,
       workspaceDir: options.workspaceDir,
       device: options.device,
     });

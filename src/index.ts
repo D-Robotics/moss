@@ -87,6 +87,7 @@ export {
   builtinTools,
   registerBuiltinTools,
   readFileTool,
+  editFileTool,
   writeFileTool,
   moveFileTool,
   listDirectoryTool,
@@ -98,6 +99,10 @@ export {
   webSearchTool,
   applyPatchTool,
 } from '@rdk-moss/tools/builtin.js';
+
+export { readWorkspaceFile } from '@rdk-moss/tools/file-tools.js';
+export type { FileChangePreview } from '@rdk-moss/core/tools/tool-types.js';
+export type { WorkspaceFileContext } from '@rdk-moss/tools/tool-helpers.js';
 
 export {
   deviceTools,

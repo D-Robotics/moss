@@ -1,3 +1,4 @@
+import type { ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -146,12 +147,17 @@ export class ToolStateManager {
   }
 
   /** Record state after a successful mutation (keeps the full-read scope). */
-  async recordMutation(resolvedPath: string): Promise<void> {
-    await this.recordFileState(resolvedPath);
+  async recordMutation(resolvedPath: string, version?: string): Promise<void> {
+    await this.recordFileState(resolvedPath, 'full', false, version);
     if (this.fileReadState.has(resolvedPath)) this.fileMutatedSinceRead.add(resolvedPath);
   }
 
-  async recordFileState(resolvedPath: string, rangeKey = 'full', truncated = false): Promise<void> {
+  async recordFileState(
+    resolvedPath: string,
+    rangeKey = 'full',
+    truncated = false,
+    version?: string
+  ): Promise<void> {
     try {
       const st = await fs.stat(resolvedPath);
       this.fileReadState.set(resolvedPath, st.mtimeMs);
@@ -159,12 +165,16 @@ export class ToolStateManager {
       this.fileReadTruncated.set(resolvedPath, truncated);
       this.fileMutatedSinceRead.delete(resolvedPath);
       this.fileReadDropped.delete(resolvedPath);
-      const hash = await hashFile(resolvedPath);
+      const hash = version ?? (await hashFile(resolvedPath));
       if (hash) this.fileReadHash.set(resolvedPath, hash);
       else this.fileReadHash.delete(resolvedPath);
     } catch {
       // File may not exist yet; ignore
     }
+  }
+
+  recordedVersion(resolvedPath: string): string | undefined {
+    return this.fileReadHash.get(resolvedPath);
   }
 
   /** True when read_file (or a successful write/edit) recorded this path. */
@@ -302,7 +312,8 @@ export class ToolStateManager {
     } catch {
       return null; // File deleted or inaccessible
     }
-    if (current > seen + 1) {
+    const recorded = this.fileReadHash.get(resolvedPath);
+    if (current > seen + 1 || (recorded && recorded !== (await hashFile(resolvedPath, true)))) {
       return (
         `File has been modified since you last read it: ${displayPath}. ` +
         `Another process (editor, linter, or a concurrent task) changed it on disk. ` +
@@ -358,6 +369,9 @@ export class ToolStateManager {
     this.fileReadRange.delete(resolvedPath);
     this.fileReadTruncated.delete(resolvedPath);
     this.fileReadHash.delete(resolvedPath);
+    this.fileReadDropped.delete(resolvedPath);
+    this.fileMutatedSinceRead.delete(resolvedPath);
+    this.fileFullReadTruncated.delete(resolvedPath);
     return hadReadCredit;
   }
 
@@ -426,7 +440,7 @@ export async function findSimilarFileName(
 }
 
 /**
- * O86: files larger than this are never hashed, so they never get the
+ * O86: files larger than this skip the reuse hash, so they never get the
  * "unchanged" reuse stub — every read returns real content. 2 MiB keeps the
  * extra pre-stub hash to a few milliseconds of local IO, while any file this
  * big is far beyond what one read result can usefully carry anyway, so the
@@ -435,20 +449,48 @@ export async function findSimilarFileName(
  */
 export const READ_REUSE_HASH_MAX_BYTES = 2 * 1024 * 1024;
 
-async function hashFile(resolvedPath: string): Promise<string | undefined> {
+export function fileVersion(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+async function hashFile(resolvedPath: string, checkWrite = false): Promise<string | undefined> {
   try {
-    const st = await fs.stat(resolvedPath);
-    if (st.size > READ_REUSE_HASH_MAX_BYTES) return undefined;
-    return createHash('sha256')
-      .update(await fs.readFile(resolvedPath))
-      .digest('hex');
+    if (!checkWrite && (await fs.stat(resolvedPath)).size > READ_REUSE_HASH_MAX_BYTES)
+      return undefined;
+    return fileVersion(await fs.readFile(resolvedPath));
   } catch {
     return undefined;
   }
 }
 
-// Global instance for now; enables future injection per agent/session
-export const globalToolStateManager = new ToolStateManager();
+export type WorkspaceFileContext = Pick<
+  ToolContext,
+  'workspaceDir' | 'sessionKey' | 'sessionId' | 'fileReadScope' | 'fileWriteRoots'
+>;
+
+// Never retain the host or its store. Eviction may require another read, never grants one.
+const owners = new WeakMap<object, number>();
+let nextOwner = 0;
+const scopes = new Map<string, ToolStateManager>();
+
+export function fileState(ctx: WorkspaceFileContext): ToolStateManager {
+  const owner = ctx.fileReadScope;
+  if (owner && !owners.has(owner)) owners.set(owner, ++nextOwner);
+  const key = JSON.stringify([
+    owner ? owners.get(owner) : 0,
+    path.resolve(ctx.workspaceDir),
+    ctx.sessionKey,
+    ctx.sessionId,
+  ]);
+  const state = scopes.get(key) ?? new ToolStateManager();
+  scopes.delete(key);
+  scopes.set(key, state);
+  if (scopes.size > 256) {
+    const oldest = scopes.keys().next().value;
+    if (oldest !== undefined) scopes.delete(oldest);
+  }
+  return state;
+}
 
 function foldedReadPath(input: Record<string, unknown>): string | null {
   const filePath = input.file_path;
@@ -464,10 +506,12 @@ setFoldedResultListener((toolName, input) => {
   if (toolName !== 'read' && toolName !== 'read_file') return;
   const hint = foldedReadPath(input);
   if (!hint) return;
-  globalToolStateManager.markFoldedReadTruncated(hint);
+  for (const state of scopes.values()) state.markFoldedReadTruncated(hint);
 });
 
-onReadContextDropped((hint) => globalToolStateManager.markReadContextDropped(hint));
+onReadContextDropped((hint) => {
+  for (const state of scopes.values()) state.markReadContextDropped(hint);
+});
 
 /**
  * Detect whether captured stdout looks like binary data (e.g. `cat /bin/ls`).

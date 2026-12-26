@@ -2,6 +2,11 @@ import type { Tool, ToolContext, ToolCall, ToolResult } from '../tools/tool-type
 import type { LLMStreamEvent, LLMResponse } from '@rdk-moss/ai/llm/llm-provider.js';
 
 export interface ToolApprovalRequest {
+  fileChanges?: readonly import('../tools/tool-types.js').FileChangePreview[];
+  /** Resolve a replacement input before approving a PreToolUse rewrite. */
+  prepareFileChanges?: (
+    replacement: Record<string, unknown>
+  ) => Promise<readonly import('../tools/tool-types.js').FileChangePreview[]>;
   tool: Tool;
   /** The host's run binding, independent of model-supplied arguments. */
   taskId?: string;

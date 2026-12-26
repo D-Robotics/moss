@@ -44,7 +44,19 @@ export interface ProtectedPathChangeReport {
 
 export type ProcessExit = Pick<CommandExecutionResult, 'exitCode' | 'timedOut'>;
 
+export interface FileChangePreview {
+  readonly path: string;
+  readonly kind: 'create' | 'update' | 'delete' | 'move';
+  readonly source?: string;
+  readonly beforeVersion?: string;
+  readonly afterVersion?: string;
+  /** Display-only diff, sanitized for approval. Null when no text preview is available. */
+  readonly diff: string | null;
+}
+
 export interface ToolContext {
+  /** The exact proposal approved by the host, rechecked by the file tool before writing. */
+  approvedFileChanges?: readonly FileChangePreview[];
   /** Let the loop acknowledge inline process output with its containing tool result. */
   onInlineBackgroundResult?: (id: string) => void;
   /** For embedded hosts whose interactive approval gate runs inside a wrapped tool. */
@@ -151,6 +163,8 @@ export interface ToolContext {
   /** Extra directories (`--add-dir`) the file tools may read and write, in
    *  addition to `workspaceDir`. Undefined = workspace only. */
   fileWriteRoots?: string[];
+  /** Share an opaque identity with readWorkspaceFile. Defaults to one scope per agent. */
+  fileReadScope?: object;
   asyncTaskRegistry?: MossAsyncTaskRegistry;
   toolCallId?: string;
   /** Optional callback for live tool output — the TUI / headless renderer
@@ -406,6 +420,11 @@ export interface Tool<TInput = any> {
     required?: string[];
   };
 
+  /** Validate file conditions without writing. A string rejects the request before prompting. */
+  prepareFileChanges?: (
+    input: TInput,
+    ctx: ToolContext
+  ) => Promise<readonly FileChangePreview[] | string>;
   normalizeInput?: (input: TInput, ctx?: Pick<ToolContext, 'sessionKey' | 'sessionId'>) => TInput;
   execute: (input: TInput, ctx: ToolContext) => Promise<string>;
   executeStructured?: (input: TInput, ctx: ToolContext) => Promise<StructuredToolResult>;

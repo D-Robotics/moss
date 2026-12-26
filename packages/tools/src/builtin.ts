@@ -35,7 +35,7 @@ import { taskTools } from './task-tools.js';
 import {
   EXEC_MAX_FOREGROUND_TIMEOUT_MS,
   execCwdRefusal,
-  globalToolStateManager,
+  fileState,
   looksBinary,
   openChildEnv,
   resolveForegroundTimeoutMs,
@@ -444,7 +444,7 @@ export const execTool: Tool = {
         const cleared: string[] = [];
         for (const rel of paths) {
           const abs = path.isAbsolute(rel) ? rel : path.resolve(ctx.workspaceDir, rel);
-          if (globalToolStateManager.invalidateFileState(abs)) cleared.push(rel);
+          if (fileState(ctx).invalidateFileState(abs)) cleared.push(rel);
         }
         if (cleared.length > 0) {
           text +=

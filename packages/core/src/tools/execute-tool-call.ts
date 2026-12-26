@@ -391,6 +391,8 @@ export interface ExecuteToolCallDeps {
     name: string;
     input: unknown;
     abortSignal: AbortSignal;
+    fileChanges?: import('../agent/agent-hooks.js').ToolApprovalRequest['fileChanges'];
+    prepareFileChanges?: import('../agent/agent-hooks.js').ToolApprovalRequest['prepareFileChanges'];
     /** Set when the executor already resolved the tool, including a late MCP tool. */
     tool?: Tool;
   }) => Promise<{
@@ -555,10 +557,37 @@ async function executeOneToolCallInner(
     if (deps.checkToolApproval) {
       if (effectiveAbortSignal.aborted)
         throw new MossError({ code: ErrorCode.USER_ABORTED, message: 'Cancelled before approval' });
+      const prepare = tool.prepareFileChanges;
+      let approvedFileChanges: ToolContext['approvedFileChanges'];
+      const prepareFileChanges =
+        prepare &&
+        (async (input: Record<string, unknown>) => {
+          const validated = validateToolInputObject(tool, input);
+          if (!validated.ok)
+            throw new MossError({ code: ErrorCode.USER_INPUT_INVALID, message: validated.message });
+          const changes = await abortable(
+            prepare(validated.value, callToolCtx),
+            effectiveAbortSignal
+          );
+          if (typeof changes === 'string')
+            throw new MossError({ code: ErrorCode.USER_INPUT_INVALID, message: changes });
+          approvedFileChanges = Object.freeze(
+            changes.map((change) => Object.freeze({ ...change }))
+          );
+          return approvedFileChanges;
+        });
+      const fileChanges = await prepareFileChanges?.(call.input);
+      effectiveAbortSignal.throwIfAborted();
       const approval = await abortable(
-        deps.checkToolApproval({ ...call, abortSignal: effectiveAbortSignal, tool }),
+        deps.checkToolApproval({
+          ...call,
+          abortSignal: effectiveAbortSignal,
+          tool,
+          ...(fileChanges ? { fileChanges, prepareFileChanges } : {}),
+        }),
         effectiveAbortSignal
       );
+      if (approvedFileChanges) callToolCtx = { ...callToolCtx, approvedFileChanges };
       if (approval !== null) {
         approvalTriggered = true;
         const decision = approval.decision as 'allow-once' | 'allow-always' | 'deny';

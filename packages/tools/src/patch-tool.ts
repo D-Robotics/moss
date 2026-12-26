@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { fileMutation, stageTextFile } from './file-mutation.js';
 import { TextDecoder } from 'node:util';
 import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
 import {
@@ -8,7 +9,7 @@ import {
 } from '@rdk-moss/foundation/utils/apply-patch-core.js';
 import { atomicWriteFile } from '@rdk-moss/foundation/utils/atomic-write.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
-import { globalToolStateManager, safePath } from './tool-helpers.js';
+import { fileState, safePath } from './tool-helpers.js';
 import { redactedPlaceholderPatchLineError } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 
 export interface PatchFileState {
@@ -16,6 +17,7 @@ export interface PatchFileState {
   displayPath: string;
   originalExists: boolean;
   originalContent: string | null;
+  bom?: boolean;
   nextContent?: string | null;
 }
 
@@ -69,7 +71,7 @@ export const applyPatchTool: Tool = {
     },
     required: ['patch'],
   },
-  async execute(input, ctx) {
+  ...fileMutation(async (input, ctx) => {
     const parsed = parsePatch(String(input.patch ?? ''));
     if (parsed.errors.length > 0) return `Patch rejected:\n${parsed.errors.join('\n')}`;
     if (parsed.hunks.length === 0) return 'Patch rejected: no hunks found.';
@@ -86,6 +88,7 @@ export const applyPatchTool: Tool = {
           displayPath,
           originalExists: true,
           originalContent: decodePatchTarget(bytes, displayPath),
+          bom: bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf,
         };
         states.set(filePath, state);
         return state;
@@ -128,14 +131,14 @@ export const applyPatchTool: Tool = {
           }
           // Existing files: require prior read_file (Claude FileEdit parity).
           if (state.originalExists) {
-            const unread = await globalToolStateManager.requirePriorReadError(filePath, hunk.path, {
+            const unread = await fileState(ctx).requirePriorReadError(filePath, hunk.path, {
               toolName: 'apply_patch',
               workspaceDir: ctx.workspaceDir,
             });
             if (unread) {
               return `Patch rejected for ${hunk.path}: ${unread}`;
             }
-            const stale = await globalToolStateManager.staleWriteError(filePath, hunk.path);
+            const stale = await fileState(ctx).staleWriteError(filePath, hunk.path);
             if (stale) {
               return `Patch rejected for ${hunk.path}: ${stale}`;
             }
@@ -154,7 +157,7 @@ export const applyPatchTool: Tool = {
         // Existing files (or files already staged in this patch as content): require
         // a prior read_file before the first update of an on-disk file.
         if (state.originalExists && state.nextContent === undefined) {
-          const unread = await globalToolStateManager.requirePriorReadError(filePath, hunk.path, {
+          const unread = await fileState(ctx).requirePriorReadError(filePath, hunk.path, {
             toolName: 'apply_patch',
             workspaceDir: ctx.workspaceDir,
           });
@@ -162,7 +165,7 @@ export const applyPatchTool: Tool = {
             return `Patch rejected for ${hunk.path}: ${unread}`;
           }
           // Concurrent mtime change since last full read (editor/linter/other tool).
-          const stale = await globalToolStateManager.staleWriteError(filePath, hunk.path);
+          const stale = await fileState(ctx).staleWriteError(filePath, hunk.path);
           if (stale) {
             return `Patch rejected for ${hunk.path}: ${stale}`;
           }
@@ -191,84 +194,88 @@ export const applyPatchTool: Tool = {
       }
 
       const changedStates = [...states.values()].filter((state) => state.nextContent !== undefined);
-      const applied: PatchFileState[] = [];
-      try {
-        for (const state of changedStates) {
-          const nextContent = state.nextContent;
-          if (nextContent === undefined) continue;
-          if (nextContent === null) {
-            await fs.rm(state.path, { force: false });
-          } else {
-            await atomicWriteFile(state.path, nextContent);
+      return {
+        files: changedStates.map((s) =>
+          stageTextFile(
+            s.displayPath,
+            s.originalContent,
+            s.nextContent ?? null,
+            s.bom ? 'utf8bom' : 'utf8'
+          )
+        ),
+        commit: async () => {
+          const applied: PatchFileState[] = [];
+          try {
+            for (const state of changedStates) {
+              const nextContent = state.nextContent;
+              if (nextContent === undefined) continue;
+              if (nextContent === null) {
+                await fs.rm(state.path, { force: false });
+              } else {
+                await atomicWriteFile(state.path, state.bom ? '\uFEFF' + nextContent : nextContent);
+              }
+              applied.push(state);
+            }
+          } catch (err) {
+            for (const state of applied.reverse()) {
+              if (state.originalExists && state.originalContent !== null) {
+                await atomicWriteFile(
+                  state.path,
+                  state.bom ? '\uFEFF' + state.originalContent : state.originalContent
+                );
+              } else {
+                await fs.rm(state.path, { force: true });
+              }
+            }
+            throw err;
           }
-          applied.push(state);
-        }
-      } catch (err) {
-        for (const state of applied.reverse()) {
-          if (state.originalExists && state.originalContent !== null) {
-            await atomicWriteFile(state.path, state.originalContent);
-          } else {
-            await fs.rm(state.path, { force: true });
-          }
-        }
-        throw err;
-      }
 
-      // Record on-disk mtime for every file we wrote (add/update). This keeps
-      // the stale-write detector (edit_file's staleWriteError) in sync so a
-      // follow-up edit_file on a patched file does not falsely report
-      // "modified since you last read it". Deleted files no longer exist, so
-      // there is nothing to stat — recordFileState would no-op anyway.
-      for (const state of applied) {
-        if (state.nextContent !== null) {
-          await globalToolStateManager.recordMutation(state.path);
-        }
-      }
+          const summary = changedStates.map((state) => {
+            if (!state.originalExists && state.nextContent !== null) {
+              return `add ${state.displayPath}`;
+            }
+            if (state.originalExists && state.nextContent === null) {
+              return `delete ${state.displayPath}`;
+            }
+            if (state.originalExists && state.nextContent !== undefined) {
+              return `update ${state.displayPath}`;
+            } else {
+              return `change ${state.displayPath}`;
+            }
+          });
 
-      const summary = changedStates.map((state) => {
-        if (!state.originalExists && state.nextContent !== null) {
-          return `add ${state.displayPath}`;
-        }
-        if (state.originalExists && state.nextContent === null) {
-          return `delete ${state.displayPath}`;
-        }
-        if (state.originalExists && state.nextContent !== undefined) {
-          return `update ${state.displayPath}`;
-        } else {
-          return `change ${state.displayPath}`;
-        }
-      });
+          // Embed a compact patch body so transcript/TUI always shows what changed
+          // even when UI tool rows collapse inputRaw (parity with edit_file previews).
+          const patchBody = String(input.patch ?? '');
+          const previewLines = patchBody
+            .split('\n')
+            .filter((l) => {
+              const t = l.trimEnd();
+              return (
+                t.startsWith('***') ||
+                t.startsWith('@@') ||
+                (t.startsWith('+') && !t.startsWith('+++')) ||
+                (t.startsWith('-') && !t.startsWith('---'))
+              );
+            })
+            .slice(0, 32);
+          const preview =
+            previewLines.length > 0
+              ? `\n--- patch preview ---\n${previewLines.join('\n')}${
+                  patchBody.split('\n').length > previewLines.length
+                    ? `\n… (${patchBody.split('\n').length - previewLines.length} more lines)`
+                    : ''
+                }`
+              : '';
 
-      // Embed a compact patch body so transcript/TUI always shows what changed
-      // even when UI tool rows collapse inputRaw (parity with edit_file previews).
-      const patchBody = String(input.patch ?? '');
-      const previewLines = patchBody
-        .split('\n')
-        .filter((l) => {
-          const t = l.trimEnd();
           return (
-            t.startsWith('***') ||
-            t.startsWith('@@') ||
-            (t.startsWith('+') && !t.startsWith('+++')) ||
-            (t.startsWith('-') && !t.startsWith('---'))
+            `Patch applied:\n${summary.map((line) => `- ${line}`).join('\n')}` +
+            `${preview}\n(write complete — verify with tests instead of re-reading patched files)`
           );
-        })
-        .slice(0, 32);
-      const preview =
-        previewLines.length > 0
-          ? `\n--- patch preview ---\n${previewLines.join('\n')}${
-              patchBody.split('\n').length > previewLines.length
-                ? `\n… (${patchBody.split('\n').length - previewLines.length} more lines)`
-                : ''
-            }`
-          : '';
-
-      return (
-        `Patch applied:\n${summary.map((line) => `- ${line}`).join('\n')}` +
-        `${preview}\n(write complete — verify with tests instead of re-reading patched files)`
-      );
+        },
+      };
     } catch (err) {
       return `Error: Patch failed: ${errorMessage(err)}`;
     }
-  },
+  }),
 };

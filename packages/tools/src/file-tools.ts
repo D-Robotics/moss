@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { fileMutation, stageTextFile, stageMove, type FileMutation } from './file-mutation.js';
 import { FULL_FILE_HEADER } from '@rdk-moss/contracts/file-read-observation.js';
 import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { ErrorCode, wrapAsMoss } from '@rdk-moss/foundation/errors.js';
@@ -11,7 +12,9 @@ import {
   type TextEncoding,
 } from '@rdk-moss/foundation/utils/text-encoding.js';
 import {
-  globalToolStateManager,
+  fileState,
+  fileVersion,
+  type WorkspaceFileContext,
   findSimilarFileName,
   safePath,
   toolError,
@@ -257,6 +260,45 @@ function readRangeKey(input: { offset?: unknown; limit?: unknown }): string {
   return `${start}:${limit}`;
 }
 
+/** Complete, fresh workspace text. Pin a write receipt's version to verify readback. */
+export async function readWorkspaceFile(
+  displayPath: string,
+  ctx: WorkspaceFileContext,
+  expectedVersion?: string
+) {
+  try {
+    const filePath = await safePath(displayPath, ctx.workspaceDir, ctx.fileWriteRoots);
+    const stat = await fs.stat(filePath);
+    if (!stat.isFile() || stat.size > READ_MAX_FILE_BYTES)
+      throw new Error('Expected a regular text file up to 50 MiB.');
+    const raw = await fs.readFile(filePath);
+    const version = fileVersion(raw);
+    if (expectedVersion !== undefined && version !== expectedVersion)
+      throw new Error('Workspace file version changed.');
+    const { text: content, encoding } = decodeTextBytes(raw);
+    if (content.includes('\0') || !encodeTextBytes(content, encoding).equals(raw))
+      throw new Error('Expected losslessly decodable workspace text.');
+    if (
+      isMossCredentialPath(filePath) ||
+      presentToolOutput({
+        toolName: 'read_file',
+        input: { path: filePath },
+        text: content,
+        workspaceDir: ctx.workspaceDir,
+      }) !== content
+    )
+      throw new Error('Cannot provide a complete read of a protected or redacted file.');
+    const state = fileState(ctx);
+    await state.recordFileState(filePath, 'full', false, version);
+    state.markFullReadTruncation(filePath, 'full', false);
+    // The host saw the body. The model has not seen it yet.
+    state.markReadContextDropped(filePath);
+    return { path: displayPath, content, encoding, version };
+  } catch (err) {
+    throw wrapAsMoss(err, ErrorCode.TOOL_EXECUTION_FAILED);
+  }
+}
+
 export const readFileTool: Tool = {
   name: 'read_file',
   description:
@@ -296,9 +338,13 @@ export const readFileTool: Tool = {
       const rangeKey = readRangeKey(input);
       // Claude Code FileRead parity: skip re-dumping an unchanged window — but
       // only when the earlier body actually survived the output budget.
-      const reuse = await globalToolStateManager.readReuseState(filePath, rangeKey);
-      if (reuse === 'fresh') return FILE_UNCHANGED_STUB;
-      if (reuse === 'truncated') return FILE_UNCHANGED_TRUNCATED_STUB;
+      const state = fileState(ctx);
+      const reuse = await state.readReuseState(filePath, rangeKey);
+      const report = ctx.reportExecutionFacts;
+      if (reuse !== 'miss') {
+        report?.({ target: String(input.path), version: state.recordedVersion(filePath) });
+        return reuse === 'fresh' ? FILE_UNCHANGED_STUB : FILE_UNCHANGED_TRUNCATED_STUB;
+      }
       const stat = await fs.stat(filePath);
       if (stat.isDirectory()) {
         const shown = String(input.path ?? '').trim() || 'the workspace root';
@@ -370,16 +416,12 @@ export const readFileTool: Tool = {
       })();
       // Record against the raw body size; credential paths are redacted below
       // so an unchanged re-read still short-circuits on disk state.
-      await globalToolStateManager.recordFileState(
-        filePath,
-        rangeKey,
-        wouldTruncateToolOutput('read_file', result)
-      );
-      globalToolStateManager.markFullReadTruncation(
-        filePath,
-        rangeKey,
-        wouldTruncateToolOutput('read_file', result)
-      );
+      const truncated =
+        (!hasRange && content.length > 100_000) || wouldTruncateToolOutput('read_file', result);
+      const version = fileVersion(raw);
+      await state.recordFileState(filePath, rangeKey, truncated, version);
+      state.markFullReadTruncation(filePath, rangeKey, truncated);
+      report?.({ target: String(input.path), version });
       // O105: defense in depth — even a direct execute (no agent post-hook)
       // must not return Moss credential plaintext. Same path as presentToolOutput.
       if (isMossCredentialPath(filePath)) {
@@ -428,14 +470,14 @@ export const writeFileTool: Tool = {
     },
     required: ['path', 'content'],
   },
-  async execute(input, ctx) {
+  ...fileMutation(async (input, ctx) => {
     try {
       const displayPath = String(input.path ?? '');
       if (!displayPath.trim()) {
         return 'Error: write_file needs a path. Nothing was written.';
       }
       const filePath = await safePath(displayPath, ctx.workspaceDir, ctx.fileWriteRoots);
-      const stale = await globalToolStateManager.staleWriteError(filePath, displayPath);
+      const stale = await fileState(ctx).staleWriteError(filePath, displayPath);
       if (stale) return `Error: ${stale}`;
 
       // Existing files: require prior read so full rewrites cannot bypass
@@ -459,7 +501,7 @@ export const writeFileTool: Tool = {
         );
       }
       if (existed) {
-        const unread = await globalToolStateManager.requirePriorReadError(filePath, displayPath, {
+        const unread = await fileState(ctx).requirePriorReadError(filePath, displayPath, {
           toolName: 'write_file',
           workspaceDir: ctx.workspaceDir,
         });
@@ -471,7 +513,7 @@ export const writeFileTool: Tool = {
         }
       }
       if (existed) {
-        const truncated = globalToolStateManager.truncatedOverwriteError(filePath, displayPath);
+        const truncated = fileState(ctx).truncatedOverwriteError(filePath, displayPath);
         if (truncated) return `Error: ${truncated}`;
       }
 
@@ -490,17 +532,23 @@ export const writeFileTool: Tool = {
 
       // A parent path is a file (`f.txt/x`): the sandbox walk lstat fails here
       // with a raw ENOTDIR. The outer catch names the caller's path instead.
-      await fs.mkdir(path.dirname(filePath), { recursive: true });
-      await fs.writeFile(filePath, encodeTextBytes(contentStrEarly, encoding));
-      await globalToolStateManager.recordMutation(filePath);
-      const contentLines = contentStrEarly.split('\n');
-      const previewLines = contentLines.slice(0, 12).map((l) => `+ ${l}`);
-      if (contentLines.length > 12) {
-        previewLines.push(`+ … (${contentLines.length - 12} more lines)`);
-      }
-      const preview =
-        contentStrEarly.length > 0 ? `\n--- write preview ---\n${previewLines.join('\n')}` : '';
-      return `Successfully wrote ${contentStrEarly.length} chars to ${displayPath}.${preview}`;
+      return {
+        files: [stageTextFile(displayPath, originalBody, contentStrEarly, encoding)],
+        commit: async () => {
+          await fs.mkdir(path.dirname(filePath), { recursive: true });
+          await fs.writeFile(filePath, encodeTextBytes(contentStrEarly, encoding), {
+            flag: existed ? 'w' : 'wx',
+          });
+          const contentLines = contentStrEarly.split('\n');
+          const previewLines = contentLines.slice(0, 12).map((l) => `+ ${l}`);
+          if (contentLines.length > 12) {
+            previewLines.push(`+ … (${contentLines.length - 12} more lines)`);
+          }
+          const preview =
+            contentStrEarly.length > 0 ? `\n--- write preview ---\n${previewLines.join('\n')}` : '';
+          return `Successfully wrote ${contentStrEarly.length} chars to ${displayPath}.${preview}`;
+        },
+      };
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOTDIR') {
         return (
@@ -510,7 +558,7 @@ export const writeFileTool: Tool = {
       }
       throw toolError('Error writing file', err);
     }
-  },
+  }),
 };
 
 export type PreciseEditMatchMode = 'exact' | 'quotes' | 'trailing-ws' | 'indent';
@@ -838,7 +886,11 @@ function snapEditEntryAliases(entry: unknown): unknown {
  * edit is matched in memory first and files are written only when all of them
  * succeeded. Backs `edit_file`'s `edits[]` form and the `multi_edit` alias.
  */
-async function applyEditBatch(raw: unknown[], ctx: ToolContext, toolName: string): Promise<string> {
+async function applyEditBatch(
+  raw: unknown[],
+  ctx: ToolContext,
+  toolName: string
+): Promise<string | FileMutation> {
   try {
     if (raw.length === 0) return 'Error: edits array is empty.';
     if (raw.length > 40)
@@ -863,9 +915,9 @@ async function applyEditBatch(raw: unknown[], ctx: ToolContext, toolName: string
       const newStr = String(item?.new_string ?? '');
       const replaceAll = item?.replace_all === true;
 
-      let buf = buffers.get(displayPath);
+      const filePath = await safePath(displayPath, ctx.workspaceDir, ctx.fileWriteRoots);
+      let buf = buffers.get(filePath);
       if (!buf) {
-        const filePath = await safePath(displayPath, ctx.workspaceDir, ctx.fileWriteRoots);
         let content: string;
         let encoding: TextEncoding = 'utf8';
         try {
@@ -881,15 +933,15 @@ async function applyEditBatch(raw: unknown[], ctx: ToolContext, toolName: string
           }
           throw err;
         }
-        const stale = await globalToolStateManager.staleWriteError(filePath, displayPath);
+        const stale = await fileState(ctx).staleWriteError(filePath, displayPath);
         if (stale) return `Error: edits[${i}] ${stale}`;
-        const unread = await globalToolStateManager.requirePriorReadError(filePath, displayPath, {
+        const unread = await fileState(ctx).requirePriorReadError(filePath, displayPath, {
           toolName,
           workspaceDir: ctx.workspaceDir,
         });
         if (unread) return `Error: edits[${i}] ${unread}`;
         buf = { displayPath, filePath, content, original: content, encoding };
-        buffers.set(displayPath, buf);
+        buffers.set(filePath, buf);
       }
 
       const result = applyPreciseEditToContent(buf.content, {
@@ -924,17 +976,23 @@ async function applyEditBatch(raw: unknown[], ctx: ToolContext, toolName: string
     }
 
     // Commit all files only after every edit succeeded.
-    for (const buf of buffers.values()) {
-      if (buf.content === buf.original) continue;
-      await atomicWriteBytes(buf.filePath, encodeTextBytes(buf.content, buf.encoding));
-      await globalToolStateManager.recordMutation(buf.filePath);
-    }
+    const changed = [...buffers.values()].filter((buf) => buf.content !== buf.original);
+    return {
+      files: changed.map((buf) =>
+        stageTextFile(buf.displayPath, buf.original, buf.content, buf.encoding)
+      ),
+      commit: async () => {
+        for (const buf of changed) {
+          await atomicWriteBytes(buf.filePath, encodeTextBytes(buf.content, buf.encoding));
+        }
 
-    return (
-      `Applied ${raw.length} edit(s) across ${buffers.size} file(s) (all-or-nothing commit).\n` +
-      summaries.join('\n') +
-      '\nVerify with tests instead of re-reading every file.'
-    );
+        return (
+          `Applied ${raw.length} edit(s) across ${buffers.size} file(s) (all-or-nothing commit).\n` +
+          summaries.join('\n') +
+          '\nVerify with tests instead of re-reading every file.'
+        );
+      },
+    };
   } catch (err) {
     throw toolError(`Error applying ${toolName}`, err);
   }
@@ -982,7 +1040,7 @@ export const editFileTool: Tool = {
       },
     },
   },
-  async execute(input, ctx) {
+  ...fileMutation(async (input, ctx) => {
     if (Array.isArray(input.edits))
       return applyEditBatch(inheritBatchPath(input.edits, input.path), ctx, 'edit_file');
     try {
@@ -1011,9 +1069,9 @@ export const editFileTool: Tool = {
         }
         throw err;
       }
-      const stale = await globalToolStateManager.staleWriteError(filePath, displayPath);
+      const stale = await fileState(ctx).staleWriteError(filePath, displayPath);
       if (stale) return `Error: ${stale}`;
-      const unread = await globalToolStateManager.requirePriorReadError(filePath, displayPath, {
+      const unread = await fileState(ctx).requirePriorReadError(filePath, displayPath, {
         toolName: 'edit_file',
         workspaceDir: ctx.workspaceDir,
       });
@@ -1035,29 +1093,33 @@ export const editFileTool: Tool = {
       const redactedWrite = redactedPlaceholderEditError(oldStr, newStr);
       if (redactedWrite) return `Error: ${redactedWrite}`;
 
-      await atomicWriteBytes(filePath, encodeTextBytes(result.content, encoding));
-      await globalToolStateManager.recordMutation(filePath);
-      const label =
-        input.replace_all && result.occurrences > 1
-          ? `${result.occurrences} occurrences`
-          : '1 occurrence';
-      const modeNote =
-        result.matchMode === 'exact'
-          ? ''
-          : result.matchMode === 'quotes'
-            ? '; matched after normalizing quote characters'
-            : '; matched after ignoring trailing whitespace per line';
-      // Embed a compact unified-ish preview so TUI/oneshot transcript always
-      // shows what changed (even if UI collapse hides inputRaw-based diffs).
-      const preview = formatCompactEditPreview(oldStr, newStr, 12);
-      return (
-        `Edited ${displayPath} (replaced ${label}${modeNote}; write complete — verify with tests instead of re-reading the file).` +
-        (preview ? `\n${preview}` : '')
-      );
+      return {
+        files: [stageTextFile(displayPath, content, result.content, encoding)],
+        commit: async () => {
+          await atomicWriteBytes(filePath, encodeTextBytes(result.content, encoding));
+          const label =
+            input.replace_all && result.occurrences > 1
+              ? `${result.occurrences} occurrences`
+              : '1 occurrence';
+          const modeNote =
+            result.matchMode === 'exact'
+              ? ''
+              : result.matchMode === 'quotes'
+                ? '; matched after normalizing quote characters'
+                : '; matched after ignoring trailing whitespace per line';
+          // Embed a compact unified-ish preview so TUI/oneshot transcript always
+          // shows what changed (even if UI collapse hides inputRaw-based diffs).
+          const preview = formatCompactEditPreview(oldStr, newStr, 12);
+          return (
+            `Edited ${displayPath} (replaced ${label}${modeNote}; write complete — verify with tests instead of re-reading the file).` +
+            (preview ? `\n${preview}` : '')
+          );
+        },
+      };
     } catch (err) {
       throw toolError('Error editing file', err);
     }
-  },
+  }),
 };
 
 /**
@@ -1093,13 +1155,13 @@ export const multiEditTool: Tool = {
     },
     required: ['edits'],
   },
-  async execute(input, ctx) {
+  ...fileMutation(async (input, ctx) => {
     return applyEditBatch(
       inheritBatchPath(Array.isArray(input.edits) ? input.edits : [], input.path),
       ctx,
       'multi_edit'
     );
-  },
+  }),
 };
 
 export const moveFileTool: Tool = {
@@ -1126,7 +1188,7 @@ export const moveFileTool: Tool = {
     },
     required: ['source', 'destination'],
   },
-  async execute(input, ctx) {
+  ...fileMutation(async (input, ctx) => {
     try {
       const srcDisplay = String(input.source ?? '');
       const destDisplay = String(input.destination ?? '');
@@ -1155,7 +1217,7 @@ export const moveFileTool: Tool = {
       // Overwriting an existing destination requires prior read (same discipline
       // as write_file on existing files) so unread content is not destroyed.
       if (destExists && input.overwrite) {
-        const unread = await globalToolStateManager.requirePriorReadError(dest, destDisplay, {
+        const unread = await fileState(ctx).requirePriorReadError(dest, destDisplay, {
           toolName: 'move_file',
           workspaceDir: ctx.workspaceDir,
         });
@@ -1163,23 +1225,29 @@ export const moveFileTool: Tool = {
           return `Error: ${unread} Destination exists and overwrite=true — read it first or choose a new path.`;
         }
       }
-      await fs.mkdir(path.dirname(dest), { recursive: true });
-      await fs.rename(src, dest);
-      // Destination is the surviving path; drop source read credit and stamp dest.
-      globalToolStateManager.invalidateFileState(src);
-      await globalToolStateManager.recordMutation(dest);
-      // Explicit move preview so transcripts show the rename without expanding input.
-      return (
-        `Moved ${srcDisplay} -> ${destDisplay}\n` +
-        `--- move preview ---\n` +
-        `- ${srcDisplay}\n` +
-        `+ ${destDisplay}` +
-        (input.overwrite ? '\n(overwrite)' : '')
-      );
+      if (destExists) {
+        const stale = await fileState(ctx).staleWriteError(dest, destDisplay);
+        if (stale) return 'Error: ' + stale;
+      }
+      return {
+        files: [await stageMove(srcDisplay, destDisplay, src, dest)],
+        commit: async () => {
+          await fs.mkdir(path.dirname(dest), { recursive: true });
+          await fs.rename(src, dest);
+          // Explicit move preview so transcripts show the rename without expanding input.
+          return (
+            `Moved ${srcDisplay} -> ${destDisplay}\n` +
+            `--- move preview ---\n` +
+            `- ${srcDisplay}\n` +
+            `+ ${destDisplay}` +
+            (input.overwrite ? '\n(overwrite)' : '')
+          );
+        },
+      };
     } catch (err) {
       throw toolError('Error moving file', err);
     }
-  },
+  }),
 };
 
 const LIST_DIR_IGNORE = new Set([

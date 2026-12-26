@@ -11,7 +11,7 @@
  * results that fit the preview verbatim get no headline — otherwise every tool
  * row would say the same thing twice.
  */
-import { diffLinesForApproval } from '../approval-detail.js';
+import { diffLinesForApproval } from '@rdk-moss/foundation/utils/approval-diff.js';
 import { tui } from '../ui-copy.js';
 import {
   extractCommandFailurePreview,

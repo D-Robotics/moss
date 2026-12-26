@@ -243,6 +243,8 @@ export interface MossAgentConfig
    *  workspace. Shell confinement uses `execWriteRoots`, which the CLI extends
    *  with the same directories. */
   fileWriteRoots?: string[];
+  /** Share an opaque identity with readWorkspaceFile. Defaults to one scope per agent. */
+  fileReadScope?: object;
   /** D14: pass the opt-in OS sandbox flag to exec tools (see docs/design/os-sandbox.md). */
   osSandbox?: boolean;
 
