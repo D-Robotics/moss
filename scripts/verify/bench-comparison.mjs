@@ -1,0 +1,176 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { captureProcess } from './lib/proc.mjs';
+
+const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'moss-score-')));
+const script = path.resolve(import.meta.dirname, '../compare-bench-results.mjs');
+const row = (sample, fields = {}) => ({
+  task: 'edit',
+  sample,
+  pass: true,
+  mossExitCode: 0,
+  timedOut: false,
+  wallMs: 1000,
+  numTurns: 1,
+  toolCalls: 1,
+  tokensIn: 10,
+  tokensOut: 3,
+  cacheRead: 0,
+  ...fields,
+});
+async function compare(control, head, status = 0) {
+  for (const [label, rows] of Object.entries({ control, head })) {
+    fs.mkdirSync(path.join(root, label), { recursive: true });
+    fs.writeFileSync(path.join(root, label, 'summary.json'), JSON.stringify({ rows }));
+  }
+  const result = await captureProcess(process.execPath, [script, 'control', 'head'], {
+    cwd: root,
+    timeoutMs: 30000,
+  });
+  assert.equal(result.status, status, result.stderr);
+  assert.doesNotMatch(result.stdout, /NaN|Infinity|undefined/);
+  return result.stdout + result.stderr;
+}
+
+async function interleave() {
+  const repo = path.resolve(import.meta.dirname, '../..');
+  for (const file of [
+    'package.json',
+    'scripts/interleave-bench.mjs',
+    'scripts/run-benchmark.mjs',
+    'scripts/lib/bench-summary.mjs',
+    'scripts/lib/bench-flake.mjs',
+    'scripts/lib/bench-artifacts.mjs',
+    'scripts/verify/lib/dist-resolve.mjs',
+    'bench/tasks/single-edit',
+  ])
+    fs.cpSync(path.join(repo, file), path.join(root, file), { recursive: true });
+  // No provider: an isolated CLI fixture fails before model usage, then passes the real task check.
+  fs.writeFileSync(
+    path.join(root, 'fixture.mjs'),
+    `
+    import fs from 'node:fs';
+    const first = process.env.MOSS_BENCH_RETRY_ATTEMPT === '1';
+    if (!first) {
+      fs.writeFileSync('math.js', 'export const clamp = (n,lo,hi) => Math.max(lo,Math.min(hi,n));');
+      console.log(JSON.stringify({type:'llm_usage',input_tokens:12,output_tokens:4}));
+    }
+    console.log(JSON.stringify({type:'result',subtype:first?'error_during_execution':'success',num_turns:first?0:1}));
+    if (first) process.exitCode = 1;
+  `
+  );
+  const result = await captureProcess(
+    process.execPath,
+    [
+      'scripts/interleave-bench.mjs',
+      'fixture.mjs',
+      'a',
+      'fixture.mjs',
+      'b',
+      '2',
+      'merged',
+      'single-edit',
+    ],
+    {
+      cwd: root,
+      timeoutMs: 30000,
+      env: {
+        PATH: process.env.PATH,
+        HOME: root,
+        TMPDIR: root,
+        MOSS_BENCH_API_KEY: 'unused',
+        MOSS_BENCH_MODEL: 'offline',
+        MOSS_BENCH_BASE_URL: 'https://invalid.invalid',
+      },
+    }
+  );
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const read = (...parts) => JSON.parse(fs.readFileSync(path.join(root, ...parts), 'utf8'));
+  const { ledger } = read('merged', 'ledger.json');
+  assert.equal(ledger.length, 4);
+  for (const arm of ['a', 'b']) {
+    const merged = read('merged', arm, 'summary.json');
+    assert.equal(merged.overall.runs, 2);
+    assert.equal(merged.delivery.delivered, 2);
+    assert.equal(merged.delivery.attempts, 4);
+    assert.equal(merged.delivery.inputPerDelivery, 12);
+    assert.deepEqual(
+      merged.rows,
+      ledger.filter((entry) => entry.arm === arm).map((entry) => entry.row)
+    );
+  }
+  for (const { label, row, sample } of ledger) {
+    const dir = path.join('bench/results', label);
+    assert.deepEqual(row, { ...read(dir, 'summary.json').rows[0], sample });
+    assert.equal(read(dir, 'single-edit-01-attempt-01.jsonl').num_turns, 0);
+    assert.equal(row.totalWallMs, row.wallMs + row.harnessFlakeAttempts[0].wallMs);
+    const raw = fs.readFileSync(path.join(root, dir, 'single-edit-01-attempt-02.jsonl'), 'utf8');
+    assert.equal(raw, fs.readFileSync(path.join(root, dir, 'single-edit-01.jsonl'), 'utf8'));
+    assert.equal(JSON.parse(raw.split('\n')[0]).input_tokens, row.tokensIn);
+  }
+}
+
+try {
+  const failed = { pass: false, mossExitCode: 1 };
+  const retry = row(1, {
+    ...failed,
+    numTurns: 0,
+    tokensIn: 0,
+    tokensOut: 0,
+    toolCalls: 0,
+    wallMs: 8000,
+  });
+  const report = await compare(
+    [row(1), row(2, failed), row(3), row(4, failed)],
+    [
+      row(1, { totalWallMs: 9000, attempt: 2, harnessFlakeAttempts: [retry] }),
+      row(2, { mossExitCode: 1 }),
+      row(4, { ...failed, timedOut: true }),
+      row(5, {
+        ...failed,
+        attempt: 3,
+        totalWallMs: 3000,
+        excludedAsHarnessFlake: true,
+        tokensIn: 0,
+        tokensOut: 0,
+      }),
+    ]
+  );
+  assert.match(report, /pass, two-sided exact over discordant pairs: p=1\.0000/);
+  assert.match(report, /missing in head: edit#3/);
+  assert.match(report, /missing in control: edit#5/);
+  assert.match(
+    report,
+    /head: checks=2\/4 exit0=1\/4 delivered=1\/4 attempts=7 timeouts=1 exhausted=1/
+  );
+  assert.match(
+    report,
+    /head: totalWallMs=14000 wallMs\/delivery=14000 input\/delivery=30 output\/delivery=9/
+  );
+  assert.match(report, /both pass: 1 pairs/);
+  const none = await compare([row(1, failed)], [row(1, failed)]);
+  assert.match(none, /wallMs\/delivery=n\/a/);
+  assert.match(none, /both pass: 0 pairs/);
+  assert.match(await compare([row(1)], []), /missing in head: edit#1/);
+  assert.match(await compare([row(1), row(1)], [], 2), /duplicate/);
+  assert.match(await compare([], [row(1), row(1)], 2), /duplicate/);
+  const many = Array.from({ length: 2000 }, (_, i) => row(i, i < 1000 ? failed : {}));
+  assert.match(
+    await compare(
+      many,
+      [...many].reverse().map((r, i) => ({ ...r, sample: i }))
+    ),
+    /pass, two-sided exact over discordant pairs: p=1\.0000/
+  );
+  await interleave();
+  assert.match(
+    await compare([row(1)], [row(1, { tokensOut: undefined })]),
+    /output tokens \| n\/a/
+  );
+  console.log('[bench-comparison] paired significance, coverage, attempts and delivery verified');
+} finally {
+  fs.rmSync(root, { recursive: true, force: true });
+}

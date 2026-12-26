@@ -12,6 +12,7 @@
 // --merge-only rebuilds <outDir> from runs that already exist.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { delivered, summarizeBenchmark } from './lib/bench-summary.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,8 +22,9 @@ const resultsDir = path.join(repoRoot, 'bench/results');
 const args = process.argv.slice(2);
 const mergeOnly = args[0] === '--merge-only';
 const rest = mergeOnly ? args.slice(1) : args;
-const cliCount = mergeOnly ? 0 : 2;
-const [labelA, labelB, samplesText, outDir, ...tasks] = rest.slice(cliCount);
+const [cliA, labelA, cliB, labelB, samplesText, outDir, ...tasks] = mergeOnly
+  ? [null, rest[0], null, ...rest.slice(1)]
+  : rest;
 const samples = Number(samplesText);
 if (
   !labelA ||
@@ -31,7 +33,8 @@ if (
   !Number.isInteger(samples) ||
   samples < 1 ||
   !outDir ||
-  tasks.length === 0
+  tasks.length === 0 ||
+  new Set(tasks).size !== tasks.length
 ) {
   console.error(
     'usage: interleave-bench.mjs [--merge-only] <cliA> <labelA> <cliB> <labelB> <samplesPerTask> <outDir> <task...>'
@@ -39,14 +42,15 @@ if (
   process.exit(2);
 }
 const arms = [
-  { label: labelA, cli: mergeOnly ? null : path.resolve(rest[0]) },
-  { label: labelB, cli: mergeOnly ? null : path.resolve(rest[1]) },
+  { label: labelA, cli: mergeOnly ? null : path.resolve(cliA) },
+  { label: labelB, cli: mergeOnly ? null : path.resolve(cliB) },
 ];
 
 const summaryPath = (label) => path.join(resultsDir, label, 'summary.json');
 const readRun = (label) => JSON.parse(fs.readFileSync(summaryPath(label), 'utf8'));
 
 const problems = [];
+const failedRuns = new Set();
 if (!mergeOnly) {
   for (const task of tasks) {
     for (let n = 1; n <= samples; n++) {
@@ -64,30 +68,32 @@ if (!mergeOnly) {
           }
         );
         if (result.status !== 0 || !fs.existsSync(summaryPath(label))) {
+          failedRuns.add(label);
           problems.push(`${label}: runner exited ${result.status}`);
           console.log(`${label}: runner exited ${result.status}`);
           continue;
         }
         const row = readRun(label).rows[0];
+        if (!row) continue;
         console.log(
           `${label}: ${row.pass ? 'PASS' : 'FAIL'} ${row.numTurns} turns ` +
             `${(row.wallMs / 1000).toFixed(1)}s out=${row.tokensOut}`
         );
-        if (row.pass !== true) problems.push(`${label}: check failed`);
       }
     }
   }
 }
 
 const ledger = [];
+const tags = new Map();
 for (const task of tasks) {
   for (let n = 1; n <= samples; n++) {
     const runs = {};
     for (const arm of arms) {
       const label = `il-${arm.label}-${task}-${n}`;
+      if (failedRuns.has(label)) continue;
       if (!fs.existsSync(summaryPath(label))) {
-        if (!problems.some((problem) => problem.startsWith(label)))
-          problems.push(`${label}: missing`);
+        problems.push(`${label}: missing`);
         continue;
       }
       const summary = readRun(label);
@@ -95,7 +101,13 @@ for (const task of tasks) {
         problems.push(`${label}: ${summary.rows.length} rows, expected 1`);
         continue;
       }
+      if (summary.rows[0].task !== task) {
+        problems.push(`${label}: unexpected task ${summary.rows[0].task}`);
+        continue;
+      }
+      tags.set(task, summary.perTask?.find((t) => t.task === task)?.tags ?? []);
       const row = { ...summary.rows[0], sample: n };
+      if (!delivered(row)) problems.push(`${label}: delivery failed`);
       ledger.push({
         task,
         sample: n,
@@ -131,9 +143,20 @@ for (const arm of arms) {
     path.join(dir, 'summary.json'),
     `${JSON.stringify(
       {
-        ...first,
-        meta: { ...first.meta, mergedFrom: arm.label, runs: rows.length, startedAt, finishedAt },
-        rows,
+        meta: {
+          ...first.meta,
+          protocol: undefined,
+          taskSample: undefined,
+          samples,
+          mergedFrom: arm.label,
+          runs: rows.length,
+          startedAt,
+          finishedAt,
+        },
+        ...summarizeBenchmark(
+          tasks.map((id) => ({ id, tags: tags.get(id) })),
+          rows
+        ),
       },
       null,
       2
