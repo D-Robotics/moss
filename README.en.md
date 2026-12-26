@@ -104,6 +104,7 @@ npm install @rdk-moss/agent
 New integrations can import `createMossRuntime` from `@rdk-moss/agent`. Existing hosts can keep using `MossAgent`. Use a locally packed build to try APIs on main before the next npm release.
 
 - [Embedded runtime, public APIs and migration](docs/embedded-runtime.md) · [Minimal runnable example](examples/embedded-runtime.mjs)
+- [Let users choose project commands and files for incremental transfer](docs/embedded-runtime.md#让用户选择命令和传输文件)
 - [Run a headless session](examples/headless-run.mjs) · [Register a tool and control approvals](examples/custom-tool-approval.mjs)
 - [Suspend and resume a tool](examples/tool-continuation.mjs) · [Combine local and device checks](examples/joint-acceptance.mjs)
 - [SDK integration guide](docs/sdk-host-integration.md) · [Acceptance protocol](docs/studio-sdk-task-acceptance.md)

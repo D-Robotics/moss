@@ -58,6 +58,8 @@ export const mossRuntimeCapabilities = Object.freeze({
   initialToolDecision: 1,
   subagentAssessment: 1,
   skillSearch: 1,
+  projectCommands: 1,
+  projectTransfer: 1,
 });
 
 export interface MossRuntimeOptions extends Omit<MossAgentConfig, 'sessionStore'> {

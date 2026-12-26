@@ -188,6 +188,93 @@ assert.equal(
 );
 ok('sync: planner uploads changed only, keeps stale unless mirror, excludes build/, caps size');
 
+const { discoverProjectCommands, planProjectTransfer, mossRuntimeCapabilities } =
+  await load('dist/index.js');
+assert.equal(mossRuntimeCapabilities.projectCommands, 1);
+assert.equal(mossRuntimeCapabilities.projectTransfer, 1);
+const commands = discoverProjectCommands({
+  'package.json': JSON.stringify({
+    scripts: {
+      'dev:server': 'node server.mjs',
+      test: 'node --test',
+      'bad;exit': 'x',
+      '--silent': 'x',
+      'test\n': 'x',
+      empty: ' ',
+      invalid: [],
+    },
+  }),
+});
+assert.deepEqual(commands, [
+  { label: 'dev:server', command: 'npm run dev:server', source: 'package.json' },
+  { label: 'test', command: 'npm run test', source: 'package.json' },
+]);
+for (const raw of ['', '{', 'null', '{}', '{"scripts":["run"]}', '{"scripts":null}']) {
+  assert.deepEqual(discoverProjectCommands({ 'package.json': raw }), []);
+}
+assert.deepEqual(discoverProjectCommands({}), []);
+ok('sdk: only explicit package scripts with safe names become command choices');
+
+const file = (path, content) => ({ path, sha256: digest(content) });
+const code = file('src/app.js', 'const x = 1');
+const edited = file(code.path, 'const x = 2');
+const config = file('settings.json', '{}');
+const previous = [code, config];
+const first = planProjectTransfer({ source: previous, destination: [] });
+assert.deepEqual(first.upload, [config.path, code.path]);
+assert.match(first.version, /^[a-f0-9]{64}$/);
+assert.deepEqual(planProjectTransfer({ source: [config, code], destination: [] }), first);
+const retry = planProjectTransfer({
+  source: [edited, config],
+  previous,
+  destination: [...previous, file('out.log', 'unused')],
+});
+assert.deepEqual(retry.upload, [code.path]);
+assert.deepEqual(retry.unchanged, [config.path]);
+assert.notEqual(retry.version, first.version);
+const repeat = planProjectTransfer({ source: previous, previous, destination: previous });
+assert.deepEqual(repeat.upload, []);
+assert.deepEqual(repeat.unchanged, [config.path, code.path]);
+assert.equal(repeat.version, first.version);
+const reduced = planProjectTransfer({ source: [code], previous, destination: previous });
+assert.deepEqual(reduced.removed, [config.path]);
+assert.deepEqual(reduced.conflicts, []);
+for (const inputs of [
+  { destination: [edited] },
+  { destination: [code] },
+  { previous: [code], destination: [edited] },
+  { previous: [code], destination: [] },
+]) {
+  const plan = planProjectTransfer({ source: [edited], ...inputs });
+  assert.deepEqual(plan.conflicts, [code.path]);
+  assert.deepEqual(plan.upload, []);
+}
+for (const path of [
+  '../x',
+  'a/../x',
+  './x',
+  '/x',
+  'C:/x',
+  'x\\y',
+  'a//x',
+  'a\0b',
+  '.env',
+  '.git/config',
+]) {
+  for (const key of ['source', 'previous', 'destination']) {
+    assert.throws(
+      () => planProjectTransfer({ source: [], destination: [], [key]: [file(path, 'x')] }),
+      { code: 'USER_INPUT_INVALID' }
+    );
+  }
+}
+for (const source of [[code, edited], [{ path: code.path, sha256: 'invalid' }]]) {
+  assert.throws(() => planProjectTransfer({ source, destination: [] }), {
+    code: 'USER_INPUT_INVALID',
+  });
+}
+ok('sdk: selected-file transfer is stable, non-destructive and requires a matching baseline');
+
 const listing = parseRemoteFileListing('12\t644\tREADME.md\0' + '7\t755\tsrc/main\n.py\0END\0');
 assert.deepEqual(listing, [
   { rel: 'README.md', sizeBytes: 12, executable: false },

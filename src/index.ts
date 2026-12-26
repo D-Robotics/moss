@@ -108,6 +108,8 @@ export {
 
 export { readWorkspaceFile } from '@rdk-moss/tools/file-tools.js';
 export { testReportStatus } from '@rdk-moss/tools/test-runners.js';
+export { discoverProjectCommands } from '@rdk-moss/tools/project-commands.js';
+export { planProjectTransfer } from '@rdk-moss/device/project-transfer.js';
 export type { FileChangePreview } from '@rdk-moss/core/tools/tool-types.js';
 export type { WorkspaceFileContext } from '@rdk-moss/tools/tool-helpers.js';
 

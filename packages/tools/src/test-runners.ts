@@ -22,6 +22,7 @@ import {
   verificationCommands,
 } from '@rdk-moss/foundation/utils/verification-commands.js';
 import { pathExists } from '@rdk-moss/foundation/utils/workspace-paths.js';
+import { packageScripts } from './project-commands.js';
 
 export interface TestResult {
   testFiles?: number;
@@ -82,19 +83,8 @@ function readText(filePath: string): Promise<string | null> {
 export async function readPackageScripts(
   workspaceDir: string
 ): Promise<Record<string, string> | null> {
-  try {
-    const raw = await fs.readFile(path.join(workspaceDir, 'package.json'), 'utf8');
-    const parsed = JSON.parse(raw) as { scripts?: Record<string, unknown> };
-    if (!parsed.scripts || typeof parsed.scripts !== 'object') return {};
-    return Object.fromEntries(
-      Object.entries(parsed.scripts).filter(
-        (entry): entry is [string, string] =>
-          typeof entry[1] === 'string' && entry[1].trim().length > 0
-      )
-    );
-  } catch {
-    return null;
-  }
+  const raw = await readText(path.join(workspaceDir, 'package.json'));
+  return raw === null ? null : packageScripts(raw);
 }
 
 function blank(output: string): TestResult {

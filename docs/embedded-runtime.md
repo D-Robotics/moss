@@ -69,6 +69,28 @@ try {
 | 多 Agent     | 声明式工作流与子 Agent                                         | `runWorkflow`、`workflows`、`runAgentWorkflow`、`parseWorkflowPlan`、`planWaves`、`loadWorkflowState`、`listWorkflowStates`、`summarizeWorkflow`     | 资源上限、可选专家、未知写入的人工核对             |
 | 统一入口     | `MossAgent`、原生 CLI、SDK 根导出                              | `createMossRuntime`、`MossRuntimeOptions`、`MossRuntimeEvent`、`subscribe`、`close`、`mossRuntimeCapabilities`                                       | 版本选择、账号权限、交互和产品数据管理             |
 
+## 让用户选择命令和传输文件
+
+这两个根导出都是纯函数。可通过 `mossRuntimeCapabilities.projectCommands` 和 `mossRuntimeCapabilities.projectTransfer` 检查是否支持版本 1。
+
+```ts
+import { discoverProjectCommands, planProjectTransfer } from '@rdk-moss/agent';
+
+const choices = discoverProjectCommands({ 'package.json': '{"scripts":{"check":"node --test"}}' });
+// [{ label: 'check', command: 'npm run check', source: 'package.json' }]
+const plan = planProjectTransfer({ source, destination, previous });
+```
+
+`discoverProjectCommands` 只读取传入的根 `package.json`，返回脚本名适合作为单个命令行参数的候选项。未找到脚本时返回空数组。没有默认动作。脚本可以执行任意代码，宿主应在执行前展示目标、目录和命令并核对授权。
+
+`planProjectTransfer` 接受三个 `{ path: string, sha256: string }[]` 清单。使用以 `/` 分隔的相对路径和 64 位十六进制内容摘要。路径重复、包含上级目录、指向凭据文件或摘要格式错误时抛出 `USER_INPUT_INVALID`。
+
+- `source` 是用户选择的源文件，`destination` 是目标上这些路径的实况，缺失的文件不列入。读取失败时停止，不可视为文件缺失。
+- `previous` 是同一用户、项目、目标和目录上次核实传输完成的清单，首次省略。目标已有未受管文件、受管文件被修改或消失时，`conflicts` 列出冲突路径。请在传输前解决冲突。
+- `upload` 列出新增或变更路径，`unchanged` 列出未变路径。先前有、当前未选的文件列入 `removed`，不要据此删除目标文件。`version` 只标识所选源路径和内容，与清单顺序无关。
+
+宿主负责核对实际目录边界、符号链接和写入前版本。传输后读回核实，再更新基线。即使命令失败，已核实的副本仍可供下次复测。把命令、目标、目录、版本和实际退出状态一起记录。重新打开项目时只恢复配置与结果，等待用户明确重跑。
+
 ## 如何判定完成
 
 `TaskConclusion` 按 `taskId` 和 `revision` 标识。普通对话的 `taskId` 是本次运行 ID。`criteria` 给出各项 `metric/expected/observed/required/result/evidenceId`，`unmet` 也包含可选项，`evidenceIds` 指向回执或账本记录。`reason` 给出停止或失败原因，`recovery` 给出能否继续、是否要重新规划以及可用的会话或挂起标识。
