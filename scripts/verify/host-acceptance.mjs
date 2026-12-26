@@ -28,6 +28,59 @@ const workspace = path.join(temporary, 'provider');
 await fs.mkdir(workspace, { recursive: true });
 
 try {
+  // A provider error can follow streamed output and precede a terminal event.
+  // Neither partial text nor the trailing done may authorize verification.
+  const seen = [];
+  let checksAfterError = 0;
+  const broken = createAgentTurnRunner(
+    {
+      async *streamChat() {
+        yield { type: 'text_delta', delta: 'partial' };
+        yield {
+          type: 'error',
+          error: 'upstream rejected request',
+          errorDetails: {
+            code: 'PROVIDER_UPSTREAM_ERROR',
+            message: 'upstream rejected request',
+            recoverable: false,
+          },
+        };
+        yield { type: 'done', result: { response: '', stopReason: 'error' } };
+      },
+    },
+    'failed-stream',
+    { onEvent: (event) => seen.push(event.type) }
+  );
+  await assert.rejects(
+    runTask(
+      {
+        workspaceDir: temporary,
+        runTurn: broken,
+        verdictProvider: {
+          source: 'command',
+          async evaluate(taskId) {
+            checksAfterError++;
+            return { taskId, source: 'command', passed: true, detail: 'must not run' };
+          },
+        },
+      },
+      'Fail before implementation'
+    ),
+    { code: 'PROVIDER_UPSTREAM_ERROR', message: 'upstream rejected request' }
+  );
+  assert.deepEqual(seen, ['text_delta', 'error', 'done']);
+  assert.equal(checksAfterError, 0);
+  const interrupted = createAgentTurnRunner(
+    {
+      async *streamChat() {
+        yield { type: 'text_delta', delta: 'incomplete' };
+      },
+    },
+    'cut-stream'
+  );
+  await assert.rejects(interrupted('prompt', 'planning'), /without done/);
+  ok('stream errors and missing terminal events cannot enter acceptance or repair');
+
   assert.equal(typeof createDraftTask, 'function');
   const task = await createDraftTask(workspace, 'board acceptance', {
     acceptanceCommand: 'probe-board',

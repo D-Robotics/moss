@@ -3,6 +3,7 @@
  * MossAgent. Duck-types streamChat/chat so REPL / headless / SDK / TUI drive
  * identical behavior per interface parity, including the stop reason.
  */
+import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 import { noteTaskEdit } from './acceptance-authority.js';
 import { isFileMutationTool } from '../tools/tool-classes.js';
 import type { MossAgentEvent } from '../agent/moss-agent-types.js';
@@ -129,21 +130,22 @@ export function createAgentTurnRunner(
     runner.acceptanceLocation = duck.config?.acceptanceLocation;
     return runner;
   };
-  if (typeof duck.streamChat === 'function') {
-    return bind(
-      stringRunner(async (prompt, binding) => {
+  if (typeof duck.streamChat !== 'function' && typeof duck.chat !== 'function')
+    throw new Error('task engine agent must implement streamChat or chat');
+  return bind(
+    stringRunner(async (prompt, binding) => {
+      const chatOptions = {
+        ...taskInputOptions(binding),
+        taskFlow: true,
+        goalExecWait: true,
+        ...(options.harnessAdapter ? { harnessAdapter: options.harnessAdapter } : {}),
+        ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
+      };
+      let result: Awaited<ReturnType<ChatFn>> | undefined;
+      if (typeof duck.streamChat === 'function') {
         let accText = '';
-        let doneResponse: string | undefined;
-        let stopReason: string | undefined;
-        // Method call on the agent (never a detached binding) — moss-agent
-        // internals rely on `this`.
-        for await (const event of duck.streamChat!(sessionKey, prompt, {
-          ...taskInputOptions(binding),
-          taskFlow: true,
-          goalExecWait: true,
-          ...(options.harnessAdapter ? { harnessAdapter: options.harnessAdapter } : {}),
-          ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
-        })) {
+        let failure: MossError | undefined;
+        for await (const event of duck.streamChat(sessionKey, prompt, chatOptions)) {
           if (
             binding &&
             event.type === 'tool_end' &&
@@ -155,33 +157,30 @@ export function createAgentTurnRunner(
             noteTaskEdit(binding.taskId);
           options.onEvent?.(event);
           if (event.type === 'text_delta') accText += event.delta;
-          if (event.type === 'done') {
-            const response = event.result?.response;
-            if (typeof response === 'string' && response.trim()) doneResponse = response;
-            const stop = event.result?.stopReason;
-            if (typeof stop === 'string') stopReason = stop;
-          }
+          if (event.type === 'error')
+            failure ??= new MossError(
+              event.errorDetails ?? {
+                code: ErrorCode.INTERNAL_INVARIANT_VIOLATED,
+                message: event.error,
+              }
+            );
+          if (event.type === 'done') result = event.result;
         }
-        const text = (doneResponse && doneResponse.trim()) || accText;
-        return stopReason ? { text, stopReason } : { text };
-      })
-    );
-  }
-  if (typeof duck.chat === 'function') {
-    return bind(
-      stringRunner(async (prompt, binding) => {
-        const result = await duck.chat!(sessionKey, prompt, {
-          ...taskInputOptions(binding),
-          taskFlow: true,
-          goalExecWait: true,
-          ...(options.harnessAdapter ? { harnessAdapter: options.harnessAdapter } : {}),
-          ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
+        // Drain the stream so the host sees terminal events even after an error.
+        if (failure) throw failure;
+        if (!result)
+          throw new MossError({
+            code: ErrorCode.INTERNAL_INVARIANT_VIOLATED,
+            message: 'agent stream ended without done or error event',
+          });
+        result = { ...result, response: result.response?.trim() || accText };
+      } else result = await duck.chat!(sessionKey, prompt, chatOptions);
+      if (result.stopReason === 'error')
+        throw new MossError({
+          code: ErrorCode.INTERNAL_INVARIANT_VIOLATED,
+          message: 'agent turn failed without error details',
         });
-        return result.stopReason
-          ? { text: result.response, stopReason: result.stopReason }
-          : { text: result.response };
-      })
-    );
-  }
-  throw new Error('task engine agent must implement streamChat or chat');
+      return { text: result.response, stopReason: result.stopReason };
+    })
+  );
 }
