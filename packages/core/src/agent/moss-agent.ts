@@ -1846,7 +1846,8 @@ ${result.stderr ?? ''}`.trim();
         full: dynamic ? `${composed.stable}\n\n${dynamic}` : composed.stable,
       };
     };
-    let composedPrompt = composeRunPrompt();
+    const legacySuffix =
+      !versionedStore && !continuingTool ? composeRunPrompt().dynamic.trim() : '';
     let extraContext = options?.extraContext ?? '';
     if (isFirstUserTurn && experienceEnabled()) {
       const experience = await buildExperienceBlock(
@@ -1871,23 +1872,13 @@ ${result.stderr ?? ''}`.trim();
         extraContext = extraContext ? `${extraContext}\n\n${turnWatch.notice}` : turnWatch.notice;
       }
     }
-    // Prefix cache matches the messages array from the front. The stable system
-    // text stays byte-identical. The dynamic suffix (environment, MCP connect,
-    // skills) is stored on the user message that introduces it, and again only
-    // when that text changes, so older messages are not rewritten. Per-turn
-    // extraContext (git snapshot) is NOT stored: it rides the current user
-    // message in memory only.
-    const dynamic = composedPrompt.dynamic.trim();
+    // Legacy history preserves the cached prefix by storing a changed suffix
+    // only on the message introducing it. Per-turn extraContext stays in memory.
     let persistedMsg = userMsg;
-    if (
-      !versionedStore &&
-      !continuingTool &&
-      dynamic &&
-      lastSentTurnContextBody(messages.slice(0, -1)) !== dynamic
-    ) {
+    if (legacySuffix && lastSentTurnContextBody(messages.slice(0, -1)) !== legacySuffix) {
       persistedMsg = {
         ...userMsg,
-        content: appendTurnExtraContext(userMsg.content, dynamic),
+        content: appendTurnExtraContext(userMsg.content, legacySuffix),
       };
       messages[messages.length - 1] = persistedMsg;
     }
@@ -1921,15 +1912,7 @@ ${result.stderr ?? ''}`.trim();
         observeIntent({ source: 'prompt', text: intentText }, abortSignal);
       }
     }
-    let systemPrompt = composedPrompt.full;
     const promptCacheEnabled = this.config.promptCache?.enabled !== false;
-    let systemPromptParts =
-      promptCacheEnabled && composedPrompt.stable
-        ? {
-            stable: composedPrompt.stable,
-            ...(composedPrompt.dynamic ? { dynamic: composedPrompt.dynamic } : {}),
-          }
-        : undefined;
     if (!continuingTool && extraContext) {
       messages[messages.length - 1] = {
         ...persistedMsg,
@@ -2060,9 +2043,9 @@ ${result.stderr ?? ''}`.trim();
       return [...tools.filter((tool) => !names.has(tool.name)), ...declarations];
     };
     const allTools = resolveRunTools();
-    composedPrompt = composeRunPrompt(allTools);
-    systemPrompt = composedPrompt.full;
-    systemPromptParts =
+    const composedPrompt = composeRunPrompt(allTools);
+    const systemPrompt = composedPrompt.full;
+    const systemPromptParts =
       promptCacheEnabled && composedPrompt.stable
         ? {
             stable: composedPrompt.stable,
