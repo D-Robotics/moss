@@ -10,6 +10,7 @@
  * engine short-circuit.
  */
 import assert from 'node:assert/strict';
+import { AsyncResource } from 'node:async_hooks';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -464,6 +465,58 @@ for (const change of ['missing', 'replan', 'restore', 'progress', 'standalone'])
   }
 }
 ok('only the dispatching plan, command and contract may record the result');
+
+// Queue another writer while the evidence lock is held. An ordinary note
+// preserves authority. Even replacing a command with itself starts a new check.
+for (const change of ['replace', 'same', 'progress']) {
+  const workspaceDir = await fs.mkdtemp(path.join(tmp, 'commit-authority-'));
+  const { taskId } = await createDraftTask(workspaceDir, 'commit', { acceptanceCommand: 'saved' });
+  const provider = createTaskVerdictProvider({
+    workspaceDir,
+    command: 'once',
+    location: 'board',
+    acceptanceExecutor: async () => ({
+      passed: true,
+      exitCode: 0,
+      timedOut: false,
+      tail: 'once',
+      endedAt: Date.now(),
+    }),
+  });
+  const writer = new AsyncResource('independent-writer');
+  const append = fs.appendFile;
+  const next = change === 'replace' ? 'new' : 'saved';
+  let update;
+  try {
+    fs.appendFile = async (file, ...args) => {
+      await append(file, ...args);
+      if (path.basename(String(file)) === 'evidence.jsonl') {
+        update = writer.runInAsyncScope(() =>
+          change === 'progress'
+            ? appendTaskEvent(workspaceDir, taskId, 'note', { kind: 'progress' })
+            : setPersistedAcceptanceCommand(workspaceDir, taskId, next)
+        );
+      }
+    };
+    const result = provider.evaluate(taskId);
+    if (change === 'progress') assert.equal((await result).passed, true);
+    else await assert.rejects(result, { name: 'TaskExecutionSupersededError' });
+  } finally {
+    fs.appendFile = append;
+    await update;
+    writer.emitDestroy();
+  }
+  assert.ok(update);
+  assert.equal(await persistedAcceptanceCommand(workspaceDir, taskId), next);
+  const current = await getTaskStateSnapshot(workspaceDir, taskId);
+  assert.equal(current.evidenceCount, 1, 'the measurement belongs to history');
+  assert.equal(current.phase === 'accepted', change === 'progress');
+  assert.equal(
+    (await listAcceptanceVerdicts(workspaceDir, taskId)).length,
+    change === 'progress' ? 1 : 0
+  );
+}
+ok('a replacement queued during evidence recording retires the old check before commit');
 
 // An accepted event alone cannot restore a lost task journal.
 {
