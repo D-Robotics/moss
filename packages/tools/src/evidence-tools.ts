@@ -3,7 +3,7 @@ import type {
   EvidenceResult,
   EvidenceStoreSummary,
 } from '@rdk-moss/contracts/evidence.js';
-import { evaluateExpectation } from '@rdk-moss/contracts/evidence.js';
+import { evaluateExpectation, isEvidenceValue } from '@rdk-moss/contracts/evidence.js';
 import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import {
   appendEvidenceRecord,
@@ -120,7 +120,7 @@ export const recordEvidenceTool: Tool = {
       observed: {
         type: 'string',
         description:
-          'The observed value (numbers as strings are compared numerically, e.g. "31.2")',
+          'Measured value, e.g. "31.2". For exists, a measured boolean or count. Details do not supply this value.',
       },
       result: {
         type: 'string',
@@ -137,18 +137,13 @@ export const recordEvidenceTool: Tool = {
     },
     required: ['metric', 'source'],
   },
-  normalizeInput(input, _ctx) {
-    if (input && typeof input === 'object' && input.observed === null) {
+  normalizeInput(input) {
+    if (input?.observed === null) {
       const normalized = { ...input };
       delete normalized.observed;
       return normalized;
     }
-    if (
-      input &&
-      typeof input === 'object' &&
-      input.observed !== undefined &&
-      typeof input.observed !== 'string'
-    ) {
+    if (typeof input?.observed !== 'string' && isEvidenceValue(input?.observed)) {
       return { ...input, observed: String(input.observed) };
     }
     return input;
@@ -171,14 +166,9 @@ export const recordEvidenceTool: Tool = {
     )
       return 'Error: record_evidence: use device_exec with task_id and metric for target measurements.';
     if (metric === 'tests_pass') return 'Error: record_evidence: use run_tests for tests_pass.';
-    const observed =
-      input.observed === undefined || input.observed === null
-        ? undefined
-        : typeof input.observed === 'string' ||
-            typeof input.observed === 'number' ||
-            typeof input.observed === 'boolean'
-          ? input.observed
-          : String(input.observed);
+    const observed = input.observed ?? undefined;
+    if (observed !== undefined && !isEvidenceValue(observed))
+      return 'Error: record_evidence: observed must be a string, finite number or boolean.';
 
     const explicitResult =
       input.result === 'pass' || input.result === 'fail' || input.result === 'inconclusive'

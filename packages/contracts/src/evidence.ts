@@ -133,9 +133,13 @@ function booleanPolarity(value: string | number | boolean | undefined): boolean 
   return undefined;
 }
 
-function numericValue(value: string | number | boolean | undefined): number {
-  if (typeof value === 'string' && value.trim() === '') return Number.NaN;
-  return Number(value);
+export function isEvidenceValue(value: unknown): value is string | number | boolean {
+  return typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value);
+}
+
+function numericValue(value: EvidenceRecord['observed']): number {
+  if (typeof value === 'number') return value;
+  return typeof value === 'string' && value.trim() ? Number(value) : Number.NaN;
 }
 
 function booleanEquality(
@@ -178,18 +182,25 @@ export function evaluateExpectation(
   const match = COMPARATOR_PATTERN.exec(expected.trim());
   const comparator = (match?.[1] ?? '').toLowerCase() as EvidenceComparator | '';
   const operand = (match?.[2] ?? '').trim();
-  if ((observed === undefined || observed === null) && comparator !== 'exists') {
+  if (observed === undefined || observed === null) {
+    if (comparator === 'exists')
+      return { comparator, result: 'fail', explanation: 'nothing observed → fail' };
     return {
       comparator: comparator || '==',
       result: 'inconclusive',
-      explanation: 'no observation given',
+      explanation: 'missing observed value (result and details do not supply it)',
     };
   }
+  if (!isEvidenceValue(observed))
+    return {
+      comparator: comparator || '==',
+      result: 'inconclusive',
+      explanation: 'invalid observed value',
+    };
   if (comparator && comparator !== 'exists' && !operand) {
     return { comparator, result: 'inconclusive', explanation: 'no comparison operand given' };
   }
-  const observedText =
-    observed === undefined ? '' : typeof observed === 'string' ? observed : String(observed);
+  const observedText = String(observed);
 
   if (!comparator) {
     // Bare expected value: equality on strings, numeric equality on numbers.
@@ -291,9 +302,6 @@ export function evaluateExpectation(
       };
     }
     case 'exists': {
-      if (observed === undefined) {
-        return { comparator, result: 'fail', explanation: 'nothing observed → fail' };
-      }
       const text = observedText.trim();
       if (text === '') {
         return { comparator, result: 'fail', explanation: 'observed empty → fail' };
@@ -327,7 +335,7 @@ export function evaluateExpectation(
       return {
         comparator,
         result: 'inconclusive',
-        explanation: `cannot determine presence from observed "${text.slice(0, 120)}" → inconclusive (never a silent pass)`,
+        explanation: `cannot determine presence from observed "${text.slice(0, 120)}" → inconclusive (exists accepts a measured boolean or count)`,
       };
     }
     case 'matches': {
