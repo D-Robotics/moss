@@ -159,12 +159,12 @@ export function parseWorkflowPlan(raw: unknown): WorkflowPlanParse {
  * earlier waves. `skip` (resume) filters out steps that already passed, but a
  * skipped step still satisfies the dependencies of later steps.
  */
-export function planWaves(
-  plan: WorkflowPlan,
+export function planWaves<T extends Pick<WorkflowStep, 'id' | 'dependsOn'> = WorkflowStep>(
+  plan: { steps: readonly T[] },
   skip: ReadonlySet<string> = new Set()
-): WorkflowStep[][] {
+): T[][] {
   const done = new Set(skip);
-  const waves: WorkflowStep[][] = [];
+  const waves: T[][] = [];
   for (;;) {
     const wave = plan.steps.filter(
       (step) => !done.has(step.id) && step.dependsOn.every((dep) => done.has(dep))

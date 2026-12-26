@@ -412,6 +412,8 @@ export {
   loadWorkflowState,
   listWorkflowStates,
   summarizeWorkflow,
+  scheduleWorkflowSteps,
+  type WorkflowScheduleOptions,
   type WorkflowAttempt,
   type WorkflowState,
   type WorkflowStepState,

@@ -5,6 +5,48 @@ import os from 'node:os';
 import * as sdk from '@rdk-moss/agent';
 
 assert.equal(typeof sdk.runAgentWorkflow, 'function');
+const schedule = sdk.scheduleWorkflowSteps;
+const steps = [
+  { id: 'A', dependsOn: [] },
+  { id: 'B', dependsOn: [] },
+  { id: 'C', dependsOn: ['A'] },
+  { id: 'D', dependsOn: ['C'] },
+];
+const started = [];
+const blocked = [];
+await assert.rejects(
+  schedule({
+    steps: [...steps, { id: 'X', dependsOn: ['X'] }],
+    concurrency: 2,
+    run: async (step) => started.push(step.id),
+  }),
+  /dependency/
+);
+assert.deepEqual(started, []);
+const outcome = await schedule({
+  steps,
+  concurrency: 2,
+  run: async (step) => {
+    started.push(step.id);
+    return step.id !== 'A';
+  },
+  onBlocked: (step) => blocked.push(step.id),
+});
+assert.deepEqual(started, ['A', 'B']);
+assert.deepEqual(blocked, ['C', 'D']);
+assert.equal(outcome.waves, 1);
+const queued = [];
+const stopped = await schedule({
+  steps,
+  concurrency: 1,
+  failFast: true,
+  run: async (step) => {
+    queued.push(step.id);
+    return false;
+  },
+});
+assert.deepEqual(queued, ['A']);
+assert.equal(stopped.failedAt, 'A');
 const workspaceDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'moss-agent-dag-')));
 let active = 0,
   peak = 0;

@@ -136,4 +136,6 @@ const reply = await runtime.chat('提高质量评分', {
 
 如果最终人工授权必须在工具实现内完成，且尚未派发任何操作，可抛出 `new MossError({ code: ErrorCode.TOOL_NOT_ALLOWED, message, context: { denialClass: 'user', deviceDispatch: 'not_started' } })`。只有明确的人工拒绝适用。设备传输已经开始、退出码已知或有变更证据时，保留实际执行事实。
 
+已有子任务执行端与持久化服务的产品可用 `scheduleWorkflowSteps({ steps, concurrency, signal, failFast, run, onBlocked })`。每个节点提供唯一 `id` 和 `dependsOn`。执行端在子任务真正结算后返回布尔结果，失败会阻止下游节点启动。调度器等待进行中的节点释放资源，返回执行轮数、失败位置和未通过数量。需要模型拆分、会话和恢复时直接使用 `runAgentWorkflow`。
+
 参阅 [详细宿主端口](sdk-host-integration.md)、[运行时](runtime.md) 和 [挂起工具示例](../examples/tool-continuation.mjs)。

@@ -296,103 +296,165 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<Workflow
   }
 }
 
+type DependencyStep = Pick<WorkflowStep, 'id' | 'dependsOn'>;
+
+export interface WorkflowScheduleOptions<T extends DependencyStep> {
+  steps: readonly T[];
+  concurrency: number;
+  signal?: AbortSignal;
+  failFast?: boolean;
+  /** Return true only after the child has settled and passed its checks. */
+  run: (step: T) => Promise<boolean>;
+  onBlocked?: (
+    step: T,
+    reason: 'cancelled' | 'fail_fast' | 'dependency',
+    dependencies: string[]
+  ) => void;
+}
+
+/** Schedule host-owned workers without requiring a second session or storage backend.
+ * A thrown observer error stops new dispatch, but siblings must release their leases. */
+export async function scheduleWorkflowSteps<T extends DependencyStep>(
+  options: WorkflowScheduleOptions<T>
+) {
+  return schedule(options, new Set());
+}
+
+async function schedule<T extends DependencyStep>(
+  options: WorkflowScheduleOptions<T>,
+  passed: Set<string>
+) {
+  const { steps, concurrency, signal, onBlocked } = options;
+  const waves = planWaves({ steps }, passed);
+  if (
+    !Number.isSafeInteger(concurrency) ||
+    concurrency < 1 ||
+    new Set(steps.map((s) => s.id)).size !== steps.length ||
+    waves.flat().length + passed.size !== steps.length
+  )
+    throw new MossError({
+      code: ErrorCode.USER_INPUT_INVALID,
+      message: 'Invalid dependency graph or concurrency',
+    });
+  const failed = new Set<string>();
+  let failedAt: string | undefined;
+  let count = 0;
+  for (const wave of waves) {
+    let ran = false;
+    let interrupted = false;
+    const queue = wave.values();
+    const worker = async () => {
+      try {
+        while (!interrupted) {
+          const item = queue.next();
+          if (item.done) return;
+          const step = item.value;
+          const deps = step.dependsOn.filter((id) => failed.has(id));
+          const reason = signal?.aborted
+            ? 'cancelled'
+            : failedAt !== undefined
+              ? 'fail_fast'
+              : deps.length
+                ? 'dependency'
+                : undefined;
+          if (reason) {
+            failed.add(step.id);
+            onBlocked?.(step, reason, deps);
+            continue;
+          }
+          ran = true;
+          if ((await options.run(step)) !== true) {
+            failed.add(step.id);
+            if (options.failFast) failedAt ??= step.id;
+          }
+        }
+      } catch (error) {
+        interrupted = true;
+        throw error;
+      }
+    };
+    const settled = await Promise.allSettled(
+      Array.from({ length: Math.min(wave.length, concurrency) }, worker)
+    );
+    const failure = settled.find((row) => row.status === 'rejected');
+    if (failure) throw failure.reason;
+    if (ran) count++;
+  }
+  return { waves: count, failedAt, cancelled: signal?.aborted === true, incomplete: failed.size };
+}
+
 async function executeWaves(options: RunWorkflowOptions, plan: WorkflowPlan): Promise<void> {
   const { state, workspaceDir, runner, onProgress } = options;
   const indices = new Map(state.steps.map(({ id }, i) => [id, i]));
-  const failedOrBlocked = new Set<string>();
-  const waves = planWaves(plan, passedStepIds(state));
-
-  for (const wave of waves) {
-    const runnable: WorkflowStep[] = [];
-    for (const step of wave) {
-      const blockedBy = step.dependsOn.filter((dep) => failedOrBlocked.has(dep));
-      if (blockedBy.length > 0) {
-        const previous = state.steps[indices.get(step.id)!];
-        failedOrBlocked.add(step.id);
-        if (previous.status === 'running') continue;
-        state.steps[indices.get(step.id)!] = {
+  const result = await schedule(
+    {
+      steps: plan.steps,
+      concurrency: Math.min(state.concurrency, options.maxConcurrency ?? state.concurrency),
+      signal: options.signal,
+      onBlocked(step, reason, deps) {
+        const index = indices.get(step.id)!;
+        const previous = state.steps[index]!;
+        if (previous.status === 'running') return;
+        const entry: WorkflowStepState = {
           ...(previous.attempts ? { attempts: previous.attempts } : {}),
           id: step.id,
           status: 'blocked',
-          error: `blocked by incomplete step(s): ${blockedBy.join(', ')}`,
+          error:
+            reason === 'dependency'
+              ? 'blocked by incomplete step(s): ' + deps.join(', ')
+              : 'cancelled',
         };
-        options.onStep?.(structuredClone(state.steps[indices.get(step.id)!]));
-        onProgress?.(`  ${step.id}: blocked (${blockedBy.join(', ')} incomplete)`);
-        continue;
-      }
-      runnable.push(step);
-    }
-    // Bounded concurrency inside a wave.
-    const concurrency = Math.max(
-      1,
-      Math.min(state.concurrency, options.maxConcurrency ?? state.concurrency, runnable.length || 1)
-    );
-    for (let index = 0; index < runnable.length; index += concurrency) {
-      const batch = runnable.slice(index, index + concurrency);
-      // An observer can throw while a sibling still owns an in-flight child.
-      const results = await Promise.allSettled(
-        batch.map(async (step) => {
-          const previous = state.steps[indices.get(step.id)!];
-          if (options.signal?.aborted) {
-            if (previous.status !== 'running') {
-              const entry: WorkflowStepState = {
-                ...previous,
-                status: 'blocked',
-                error: 'cancelled',
-              };
-              state.steps[indices.get(step.id)!] = entry;
-              options.onStep?.(structuredClone(entry));
-            }
-            failedOrBlocked.add(step.id);
-            return;
-          }
-          const attemptId = randomUUID();
-          const entry: WorkflowStepState = {
-            ...(previous.attempts ? { attempts: previous.attempts } : {}),
-            id: step.id,
-            status: 'running',
-            startedAt: new Date().toISOString(),
-            attemptId,
+        state.steps[index] = entry;
+        options.onStep?.(structuredClone(entry));
+        onProgress?.(`  ${step.id}: blocked (${entry.error})`);
+      },
+      async run(step) {
+        const previous = state.steps[indices.get(step.id)!]!;
+        const attemptId = randomUUID();
+        const entry: WorkflowStepState = {
+          ...(previous.attempts ? { attempts: previous.attempts } : {}),
+          id: step.id,
+          status: 'running',
+          startedAt: new Date().toISOString(),
+          attemptId,
+        };
+        state.steps[indices.get(step.id)!] = entry;
+        saveWorkflowState(workspaceDir, state);
+        options.onStep?.(structuredClone(entry));
+        onProgress?.(`  ${step.id}: running`);
+        const startedMs = Date.now();
+        let result: WorkflowStepResult;
+        try {
+          result = await runner(step, attemptId);
+        } catch (err) {
+          result = {
+            passed: null,
+            output: '',
+            error: err instanceof Error ? err.message : String(err),
           };
-          state.steps[indices.get(step.id)!] = entry;
-          saveWorkflowState(workspaceDir, state);
-          options.onStep?.(structuredClone(entry));
-          onProgress?.(`  ${step.id}: running`);
-          const startedMs = Date.now();
-          let result: WorkflowStepResult;
-          try {
-            result = await runner(step, attemptId);
-          } catch (err) {
-            result = {
-              passed: null,
-              output: '',
-              error: err instanceof Error ? err.message : String(err),
-            };
-          }
-          if (result.passed !== null) entry.finishedAt = new Date().toISOString();
-          entry.durationMs = result.durationMs ?? Date.now() - startedMs;
-          entry.exitCode = result.exitCode;
-          entry.outputTail = tail(result.output);
-          entry.sessionKey = result.sessionKey ?? entry.sessionKey;
-          entry.usage = result.usage;
-          entry.model = result.model;
-          if (result.passed && (result.exitCode ?? 0) === 0) entry.status = 'passed';
-          else {
-            entry.status = result.passed === null ? 'running' : 'failed';
-            entry.error = result.error ?? 'step failed';
-            failedOrBlocked.add(step.id);
-          }
-          saveWorkflowState(workspaceDir, state);
-          options.onStep?.(structuredClone(entry));
-          const status = entry.status === 'running' ? 'interrupted' : entry.status;
-          onProgress?.(`  ${step.id}: ${status}`);
-        })
-      );
-      const failed = results.find((result) => result.status === 'rejected');
-      if (failed) throw failed.reason;
-    }
-  }
-  if (failedOrBlocked.size) saveWorkflowState(workspaceDir, state);
+        }
+        if (result.passed !== null) entry.finishedAt = new Date().toISOString();
+        entry.durationMs = result.durationMs ?? Date.now() - startedMs;
+        entry.exitCode = result.exitCode;
+        entry.outputTail = tail(result.output);
+        entry.sessionKey = result.sessionKey ?? entry.sessionKey;
+        entry.usage = result.usage;
+        entry.model = result.model;
+        if (result.passed && (result.exitCode ?? 0) === 0) entry.status = 'passed';
+        else {
+          entry.status = result.passed === null ? 'running' : 'failed';
+          entry.error = result.error ?? 'step failed';
+        }
+        saveWorkflowState(workspaceDir, state);
+        options.onStep?.(structuredClone(entry));
+        const status = entry.status === 'running' ? 'interrupted' : entry.status;
+        onProgress?.(`  ${step.id}: ${status}`);
+        return entry.status === 'passed';
+      },
+    },
+    passedStepIds(state)
+  );
+  if (result.incomplete) saveWorkflowState(workspaceDir, state);
 }
 
 export function workflowExitCode(state: WorkflowState, plan: WorkflowPlan): number {
