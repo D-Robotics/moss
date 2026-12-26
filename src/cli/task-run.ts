@@ -933,72 +933,30 @@ export async function runTaskCommand(
     return 0;
   }
 
-  if (sub === 'status') {
-    const json = ctx.outputJson === true || commandArgs.includes('--json');
-    const rawTaskId = commandArgs.slice(1).find((arg) => !arg.startsWith('-'));
-    // B253: `latest` is the word every other read path accepts (`runs show
-    // latest`, `loop show latest`, `workflow status latest`); with no id the
-    // command already means the newest task.
-    const state = await statusState(ctx.workspace, rawTaskId);
-    if (!state) {
-      if (json) {
-        output('stdout', `${JSON.stringify(null, null, 2)}\n`);
-        return 0;
-      }
-      output(
-        'stdout',
-        zh
-          ? '本工作区尚无任务。开始一个：moss task run <目标>\n'
-          : 'No tasks in this workspace. Start one: moss task run <goal>\n'
-      );
-      return 0;
-    }
-    const { snapshot, events } = state;
-    if (json) {
-      const status = await buildTaskStatusJson(ctx.workspace, snapshot, events);
-      output('stdout', `${JSON.stringify(status, null, 2)}\n`);
-      return 0;
-    }
-    output(
-      'stdout',
-      formatTaskStatus(snapshot, formatTaskTimeline(buildTaskTimeline(events))) + '\n'
-    );
-    return 0;
-  }
-
-  if (sub === 'timeline') {
-    const json = ctx.outputJson === true || commandArgs.includes('--json');
-    const state = await statusState(ctx.workspace, commandArgs[1]);
-    if (!state) {
-      if (json) {
-        // B333: --json must stay JSON even when there is nothing to show.
-        output(
-          'stdout',
-          `${JSON.stringify({ schema: 'moss_task_timeline.v1', taskId: null, events: [] }, null, 2)}\n`
-        );
-      } else {
-        output('stdout', zh ? '本工作区尚无任务。\n' : 'No tasks in this workspace.\n');
-      }
-      return 0;
-    }
-    const { snapshot, events } = state;
-    if (json) {
-      output(
-        'stdout',
-        `${JSON.stringify(
-          {
+  if (sub === 'status' || sub === 'timeline') {
+    const target = commandArgs.slice(1).find((arg) => !arg.startsWith('-'));
+    const state = await statusState(ctx.workspace, target);
+    const status = sub === 'status';
+    if (ctx.outputJson || commandArgs.includes('--json')) {
+      const view = status
+        ? state
+          ? await buildTaskStatusJson(ctx.workspace, state.snapshot, state.events)
+          : null
+        : {
             schema: 'moss_task_timeline.v1',
-            taskId: snapshot.taskId,
-            phase: snapshot.phase,
-            events,
-          },
-          null,
-          2
-        )}\n`
-      );
-      return 0;
+            taskId: state?.snapshot.taskId ?? null,
+            phase: state?.snapshot.phase,
+            events: state?.events ?? [],
+          };
+      output('stdout', JSON.stringify(view, null, 2) + '\n');
+    } else if (state) {
+      const timeline = formatTaskTimeline(buildTaskTimeline(state.events));
+      output('stdout', (status ? formatTaskStatus(state.snapshot, timeline) : timeline) + '\n');
+    } else {
+      const empty = zh ? '本工作区尚无任务。' : 'No tasks in this workspace.';
+      const hint = zh ? '开始一个：moss task run <目标>' : ' Start one: moss task run <goal>';
+      output('stdout', empty + (status ? hint : '') + '\n');
     }
-    output('stdout', formatTaskTimeline(buildTaskTimeline(events)) + '\n');
     return 0;
   }
 
