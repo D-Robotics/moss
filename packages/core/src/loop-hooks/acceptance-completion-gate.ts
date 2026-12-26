@@ -200,7 +200,7 @@ export function parseAcceptanceVerdictText(
 ): { taskId: string; outcome: 'FAIL' | 'PASS' | 'PARTIAL' | 'BLOCKED' } | undefined {
   const match = /^Task acceptance \(([^)]*)\): (FAIL|PASS|PARTIAL)(?:\r?\n|$)/.exec(text);
   const blocked =
-    /^Task acceptance \(([^)]*)\): BLOCKED — (?:acceptance_timeout|acceptance_command_unavailable)(?:\r?\n|$)/.exec(
+    /^Task acceptance \(([^)]*)\): BLOCKED — (?:acceptance_timeout|acceptance_command_unavailable|workspace_unconfirmed)(?:\r?\n|$)/.exec(
       text
     );
   if (blocked && (!taskId || blocked[1] === taskId))

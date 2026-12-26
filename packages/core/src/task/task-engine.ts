@@ -31,6 +31,7 @@ import {
 import type { TaskVerdict, VerdictProvider } from './verdict.js';
 import { withTaskExecutionGuard } from './task-execution-guard.js';
 import type { AgentTurnResult } from './agent-turn.js';
+import { UNSTABLE_INPUTS } from './acceptance-inputs.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from './acceptance-command.js';
 import {
   acceptanceAlreadySatisfied,
@@ -784,6 +785,12 @@ function runNextStepLines(result: TaskRunResult, zh: boolean): string[] {
     return line.trim().slice(0, max);
   };
   if (outcome === 'blocked') {
+    if (blockedReason === UNSTABLE_INPUTS) {
+      return [
+        zh ? '验收期间工作区输入有变化或无法确认，请在工作区稳定后续验。' : UNSTABLE_INPUTS,
+        zh ? `下一步：moss task resume ${id}` : `next: moss task resume ${id}`,
+      ];
+    }
     if (blockedReason === INTENT_REVISED_REASON) {
       return [zh ? '目标意图已更新。请以更正后的要求和验收条件启动新目标。' : blockedReason];
     }

@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { captureAcceptanceInputs, UNSTABLE_INPUTS } from '@rdk-moss/core/task/acceptance-inputs.js';
 import type { ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import { ProcessError, runProcess } from '@rdk-moss/foundation/utils/run-process.js';
@@ -33,6 +34,7 @@ export interface PlannedTestRun {
 }
 
 interface SuiteOutcome {
+  failureKind?: 'workspace_unconfirmed';
   text: string;
   status: 'passed' | 'failed' | 'blocked';
 }
@@ -832,10 +834,16 @@ export async function runWorkspaceTests(
   const deadline = Date.now() + timeoutMs;
   const plan = await planFromInput(ctx, input, deadline);
   const target = typeof input?.file === 'string' ? input.file : undefined;
-  const outcome: SuiteOutcome =
-    'message' in plan
-      ? { text: plan.message, status: 'blocked' }
-      : await executePlan(ctx, plan, Math.max(0, deadline - Date.now()));
+  let outcome: SuiteOutcome;
+  if ('message' in plan) {
+    outcome = { text: plan.message, status: 'blocked' };
+  } else {
+    const unchanged = await captureAcceptanceInputs(ctx.workspaceDir, ctx.abortSignal);
+    outcome = await executePlan(ctx, plan, Math.max(0, deadline - Date.now()));
+    if (outcome.status === 'passed' && !(await unchanged())) {
+      outcome = { text: UNSTABLE_INPUTS, status: 'blocked', failureKind: 'workspace_unconfirmed' };
+    }
+  }
   ctx.reportVerification?.(target, outcome.status);
   if (outcome.status !== 'passed') ctx.markResultError?.();
   return outcome;

@@ -4,6 +4,7 @@
  */
 import { ErrorCode, errorMessage, MossError } from '@rdk-moss/foundation/errors.js';
 import { runProcess } from '@rdk-moss/foundation/utils/run-process.js';
+import { captureAcceptanceInputs, UNSTABLE_INPUTS } from './acceptance-inputs.js';
 import { assertTaskExecutionCurrent } from './task-execution-guard.js';
 
 export type AcceptanceLocation = 'workspace' | 'board';
@@ -23,7 +24,11 @@ export interface AcceptanceSpec {
  * infrastructure problem the agent cannot repair — Cursor's hooks and Claude's
  * hook exit codes make the same distinction, so it must not burn repair turns.
  */
-export type AcceptanceFailureKind = 'exit_nonzero' | 'timeout' | 'command_unavailable';
+export type AcceptanceFailureKind =
+  | 'exit_nonzero'
+  | 'timeout'
+  | 'command_unavailable'
+  | 'workspace_unconfirmed';
 
 export interface AcceptanceResult {
   passed: boolean;
@@ -155,6 +160,7 @@ export async function runAcceptanceCommandInWorkspace(
       const result = await executor(effectiveSpec, signal);
       signal?.throwIfAborted();
       const { timedOut, exitCode, failureKind } = result;
+      if (failureKind === 'workspace_unconfirmed') return { ...result, passed: false };
       if (timedOut || failureKind === 'timeout')
         return { ...result, passed: false, timedOut: true, failureKind: 'timeout' };
       if (
@@ -188,6 +194,8 @@ async function runLocalAcceptanceCommandInWorkspace(
 ): Promise<AcceptanceResult> {
   const shell = acceptanceShell(spec.command);
   const env = process.platform === 'win32' ? undefined : await acceptanceEnv();
+  const unchanged = workspaceDir ? await captureAcceptanceInputs(workspaceDir, signal) : undefined;
+  signal?.throwIfAborted();
   // Environment discovery may yield after the plan was authorized. Check at
   // the actual process-start boundary, outside the command-failure catch.
   assertTaskExecutionCurrent();
@@ -201,7 +209,18 @@ async function runLocalAcceptanceCommandInWorkspace(
       ...(shell.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
     const combined = `${res.stdout}\n${res.stderr}`.trim();
+    signal?.throwIfAborted();
     const passed = res.exitCode === 0;
+    if (passed && unchanged && !(await unchanged())) {
+      return {
+        passed: false,
+        exitCode: res.exitCode,
+        tail: UNSTABLE_INPUTS,
+        timedOut: false,
+        endedAt: Date.now(),
+        failureKind: 'workspace_unconfirmed',
+      };
+    }
     return {
       passed,
       exitCode: res.exitCode,

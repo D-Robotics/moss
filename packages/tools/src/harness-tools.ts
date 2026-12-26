@@ -91,7 +91,8 @@ async function runTests(input: Record<string, unknown>, ctx: ToolContext) {
       taskRevision: task.revision ?? 0,
       signal: ctx.abortSignal,
       source: 'run_tests',
-      testsPassed: outcome.status === 'passed',
+      testsPassed:
+        outcome.failureKind === 'workspace_unconfirmed' ? null : outcome.status === 'passed',
       output: outcome.text,
     });
   }

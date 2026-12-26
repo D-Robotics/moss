@@ -19,7 +19,8 @@ export async function recordHarnessSuiteEvidence(input: {
   taskRevision?: number;
   /** `verify_fix` stays accepted so evidence files written before the merge still parse. */
   source: 'run_tests' | 'verify_fix' | 'acceptance_command';
-  testsPassed?: boolean;
+  /** null supersedes a prior observation when this run could not confirm a result. */
+  testsPassed?: boolean | null;
   buildPassed?: boolean;
   typecheckPassed?: boolean;
   output?: string;
@@ -29,7 +30,7 @@ export async function recordHarnessSuiteEvidence(input: {
     input.signal?.throwIfAborted();
     const { taskId } = input;
     if (!taskId) return 0;
-    const rows: Array<{ metric: string; passed: boolean }> = [];
+    const rows: Array<{ metric: string; passed: boolean | null }> = [];
     if (input.testsPassed !== undefined) {
       rows.push({ metric: 'tests_pass', passed: input.testsPassed });
     }
@@ -50,8 +51,8 @@ export async function recordHarnessSuiteEvidence(input: {
         source: input.source,
         metric: row.metric,
         expected: '==true',
-        observed: row.passed,
-        result: row.passed ? 'pass' : 'fail',
+        ...(row.passed === null ? {} : { observed: row.passed }),
+        result: row.passed === null ? 'inconclusive' : row.passed ? 'pass' : 'fail',
         timestamp: base + index,
         ...(output ? { details: output } : {}),
       };

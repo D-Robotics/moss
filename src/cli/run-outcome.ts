@@ -127,6 +127,12 @@ function goalVerifyFailReason(
   if (!gv || gv.passed) return undefined;
   const cmd = gv.command.replace(/\s+/g, ' ').trim().slice(0, 120);
   const detail = (gv.error ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (gv.failureKind === 'workspace_unconfirmed') {
+    const en =
+      'Workspace inputs changed or could not be confirmed during verification. Rerun after the workspace is stable.';
+    const zh = '验收期间工作区输入有变化或无法确认，请在工作区稳定后重新验证。';
+    return { en, zh, stuckEn: en, stuckZh: zh };
+  }
   if (gv.failureKind === 'timeout') {
     const en = detail
       ? `verification command timed out: ${cmd} (${detail})`

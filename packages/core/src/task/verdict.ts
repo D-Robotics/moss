@@ -10,6 +10,7 @@ import type { AcceptanceVerdict, TaskContract } from '@rdk-moss/contracts/task.j
 import type { TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
 import { evaluateAcceptance, formatAcceptanceVerdict } from '@rdk-moss/contracts/task.js';
 import { assertCurrentCommand, persistedAcceptanceCommand } from './acceptance-authority.js';
+import { UNSTABLE_INPUTS } from './acceptance-inputs.js';
 import { runAcceptanceCommandInWorkspace } from './acceptance-command.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from './acceptance-command.js';
 import { recordHarnessSuiteEvidence } from './suite-evidence.js';
@@ -44,7 +45,10 @@ export interface TaskVerdict {
    * Repair turns cannot fix that, so the engine blocks the task and asks the
    * user instead of spending the repair budget on the same failure.
    */
-  blocked?: { kind: 'acceptance_timeout' | 'acceptance_command_unavailable'; detail: string };
+  blocked?: {
+    kind: 'acceptance_timeout' | 'acceptance_command_unavailable' | 'workspace_unconfirmed';
+    detail: string;
+  };
   /** Present when source is 'contract'. */
   verdict?: AcceptanceVerdict;
 }
@@ -117,6 +121,15 @@ function commandVerdictProvider(
         if (authority !== (await persistedAcceptanceCommand(workspaceDir, taskId)))
           throw new TaskExecutionSupersededError('Acceptance command changed during execution.');
       }
+      if (result.failureKind === 'workspace_unconfirmed')
+        return {
+          taskId,
+          taskRevision: revision,
+          passed: false,
+          source: 'command',
+          detail: UNSTABLE_INPUTS,
+          blocked: { kind: 'workspace_unconfirmed', detail: UNSTABLE_INPUTS },
+        };
       if (workspaceDir) assertTaskAppendScopeOpen(workspaceDir, true);
       if (workspaceDir && (result.passed || result.failureKind === 'exit_nonzero')) {
         await recordHarnessSuiteEvidence({

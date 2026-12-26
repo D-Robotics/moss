@@ -38,6 +38,102 @@ const ws = path.join(tmp, 'ws');
 await fs.mkdir(path.join(ws, '.git'), { recursive: true });
 await fs.writeFile(path.join(ws, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8');
 
+// A zero exit describes the inputs the process loaded, not a later edit.
+{
+  const project = path.join(tmp, 'changing');
+  await fs.mkdir(project);
+  await fs.writeFile(path.join(project, 'dep.cjs'), 'module.exports = 1;');
+  await fs.writeFile(
+    path.join(project, 'verify.cjs'),
+    [
+      "const value = require('./dep.cjs');",
+      "const fs = require('node:fs');",
+      "if (fs.existsSync('change')) fs.writeFileSync('dep.cjs', 'module.exports = 2;');",
+      'process.exitCode = value === 1 ? 0 : 1;',
+    ].join('\n')
+  );
+  await fs.writeFile(path.join(project, 'change'), '');
+  const deps = { workspaceDir: project, runTurn: async () => 'ready', maxRepairAttempts: 2 };
+  const drift = await runTask(deps, 'Check dependency', { acceptanceCommand: 'node verify.cjs' });
+  assert.equal(drift.outcome, 'blocked');
+  assert.equal(drift.snapshot.evidenceCount, 0);
+  assert.equal(drift.snapshot.lastVerdict, undefined);
+  assert.equal(drift.snapshot.attempt, 1);
+  assert.equal(drift.snapshot.repairs.length, 0);
+  assert.match(drift.blockedReason, /workspace/i);
+  const failed = await runAcceptanceCommandInWorkspace(
+    { command: 'node verify.cjs' },
+    undefined,
+    project
+  );
+  assert.equal(failed.passed, false);
+  assert.equal(failed.failureKind, 'exit_nonzero');
+  await fs.unlink(path.join(project, 'change'));
+  await fs.writeFile(path.join(project, 'dep.cjs'), 'module.exports = 1;');
+  const recovered = await resumeTask(
+    { ...deps, runTurn: async () => assert.fail('unnecessary turn') },
+    drift.snapshot.taskId
+  );
+  assert.equal(recovered.outcome, 'pass');
+  assert.equal(recovered.turns, 0);
+  ok('same-size dependency drift cannot certify a task and resume rechecks without a model turn');
+  // run_tests has a separate tool path and can finalize the turn via on_pass.
+  // A stale green must invalidate earlier tests_pass without claiming failure.
+  const { runTestsTool } = await load('packages/tools/dist/harness-tools.js');
+  const { listEvidenceRecords } = await load('packages/core/dist/task-runtime/artifacts.js');
+  const { evaluateAcceptance } = await load('packages/contracts/dist/task.js');
+  const taskId = drift.snapshot.taskId;
+  const reported = [];
+  const context = {
+    workspaceDir: project,
+    taskId,
+    sessionKey: 'suite',
+    abortSignal: new AbortController().signal,
+    reportVerification: (_target, status) => reported.push(status),
+  };
+  const check = () => runTestsTool.executeStructured({ command: 'node verify.cjs' }, context);
+  assert.equal((await check()).verification, 'passed');
+  await fs.writeFile(path.join(project, 'change'), '');
+  const stale = await check();
+  assert.equal(stale.isError, true);
+  assert.equal(stale.verification, 'blocked');
+  assert.deepEqual(reported, ['passed', 'blocked']);
+  const rows = await listEvidenceRecords(project);
+  assert.equal(rows[0].source, 'run_tests');
+  assert.equal(rows[0].result, 'inconclusive');
+  assert.equal(rows[0].observed, undefined);
+  const contract = { taskId, acceptanceCriteria: [{ metric: 'tests_pass', expected: '==true' }] };
+  const verdict = evaluateAcceptance(contract, rows.reverse());
+  assert.equal(verdict.criteriaResults[0].result, 'no-evidence');
+  assert.notEqual(verdict.verdict, 'pass');
+  assert.equal((await check()).verification, 'failed');
+  ok('run_tests refuses stale success and supersedes previous PASS with an unknown result');
+}
+
+// Exercise the Git inventory too. Include tracked and new source, skip generated output.
+{
+  const { captureAcceptanceInputs } = await load('packages/core/dist/task/acceptance-inputs.js');
+  const { runProcess } = await load('packages/foundation/dist/utils/run-process.js');
+  const repo = path.join(tmp, 'repo');
+  await fs.mkdir(repo);
+  await runProcess('git', { cwd: repo, args: ['init', '-q'] });
+  await fs.writeFile(path.join(repo, '.gitignore'), 'out/\n');
+  await fs.writeFile(path.join(repo, 'tracked.js'), 'a');
+  await runProcess('git', { cwd: repo, args: ['add', 'tracked.js'] });
+  await fs.writeFile(path.join(repo, 'draft.js'), 'b');
+  await fs.mkdir(path.join(repo, 'out'));
+  await fs.writeFile(path.join(repo, 'out', 'result'), 'old');
+  const unchanged = await captureAcceptanceInputs(repo);
+  await fs.writeFile(path.join(repo, 'out', 'result'), 'new');
+  assert.equal(await unchanged(), true);
+  await fs.rename(path.join(repo, 'draft.js'), path.join(repo, 'renamed.js'));
+  assert.equal(await unchanged(), false);
+  const next = await captureAcceptanceInputs(repo);
+  await fs.unlink(path.join(repo, 'tracked.js'));
+  assert.equal(await next(), false);
+  ok('Git inputs include untracked code, detect renames/deletions and skip ignored reports');
+}
+
 const pass = await runAcceptanceCommandInWorkspace({ command: 'true' }, undefined, ws);
 assert.equal(pass.passed, true);
 assert.equal(pass.failureKind, undefined);

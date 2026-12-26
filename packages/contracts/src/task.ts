@@ -112,7 +112,7 @@ export function evaluateAcceptance(
       if (criterion.scope === 'local' && row.deviceId) continue;
       if (!record || row.timestamp >= record.timestamp) record = row;
     }
-    if (!record)
+    if (!record || (record.result === 'inconclusive' && record.observed === undefined))
       return {
         ...base,
         result: 'no-evidence' as const,
