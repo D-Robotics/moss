@@ -143,7 +143,11 @@ try {
   assert.equal(observations, 1);
   assert.equal(receipts[7].dispatched, false);
   assert.equal(receipts[7].verification, undefined);
-  const veto = await agent.chat('late', 'Ask the host before changing the file.');
+  const lateEvents = [];
+  const veto = await agent.chat('late', 'Ask the host before changing the file.', {
+    onEvent: (event) => lateEvents.push(event.type),
+  });
+  assert.equal(lateEvents.filter((type) => type === 'tool_start').length, 1);
   assert.equal(veto.conclusion.status, 'denied');
   assert.equal(index, 10, 'a final host refusal must also stop the loop');
   assert.equal(veto.toolResults[0].receipt.status, 'denied');

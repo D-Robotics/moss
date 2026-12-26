@@ -250,6 +250,7 @@ export type ExecuteToolCallOutcome =
     }
   | {
       kind: 'denied';
+      startEmitted?: boolean;
       denial?: ToolResult['denial'];
       text: string;
       error?: ToolResult['error'];

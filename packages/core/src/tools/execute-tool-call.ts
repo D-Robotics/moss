@@ -1047,7 +1047,7 @@ async function executeOneToolCallInner(
             !deadlineElapsed &&
             err.context?.denialClass === 'user'
           )
-            return refused(err.message, 'user');
+            return { ...refused(err.message, 'user'), startEmitted };
           attemptText = policyBlockedToolResult(err);
           attemptError = err;
         } else if (failureClassification.kind === 'timeout') {
