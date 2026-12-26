@@ -237,7 +237,8 @@ try {
      console.log('setup complete\\n'.repeat(stream === 'stderr' ? 12500 : 240));
      try { total(15, value => assert.equal(value, 1500, 'conversion in cart')); }
      catch (error) {
-       write(stream === 'color' ? '\\x1b[31m' + error.stack + '\\x1b[0m' : error.stack);
+       write(stream === 'color' ? '\\x1b[31m' + error.stack + '\\x1b[0m'
+         : stream === 'label' ? error.stack.replace('AssertionError', '\\x1b[31mAssertionError\\x1b[0m') : error.stack);
        write('api_key=fixture-needle-5591916');
        write('断言失败'.repeat(180));
        write('passing sibling\\n'.repeat(250));
@@ -249,7 +250,7 @@ try {
   const raw = await runAcceptanceCommandInWorkspace({ command }, undefined, project);
   assert.equal(raw.failureKind, 'exit_nonzero');
   assert.equal(raw.tail, ('passing sibling\n'.repeat(250) + '\nsuite ended').slice(-2000));
-  for (const stream of ['stdout', 'color']) {
+  for (const stream of ['stdout', 'color', 'label']) {
     const provider = createCommandVerdictProvider('node check.cjs ' + stream, {
       workspaceDir: project,
     });

@@ -246,7 +246,7 @@ function commandFailure(err: unknown, repair?: AcceptanceSpec): CommandResult {
   if (!repair || failureKind !== 'exit_nonzero' || text.length <= tail.length) return result;
   // A verbose stdout can fill the entire search window before stderr starts.
   const diagnostic =
-    /^(?:(?:[ \t]|\x1b\[[0-9;]*m)*(?:not ok \d+ - |\w*Error(?: \[\w+\])?:|Traceback \(most recent call last\):)|.{1,512}\(\d+,\d+\): error TS\d+:)/m;
+    /^(?:(?:[ \t]|\x1b\[[0-9;]*m)*(?:not ok \d+ - |\w*Error(?:\x1b\[[0-9;]*m)*(?: \[\w+\])?:|Traceback \(most recent call last\):)|.{1,512}\(\d+,\d+\): error TS\d+:)/m;
   const { command, workspaceDir } = repair;
   const clean = (raw: string) =>
     presentToolOutput({ toolName: 'exec', input: { command }, text: stripVT(raw), workspaceDir });
