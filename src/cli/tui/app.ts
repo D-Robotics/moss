@@ -1259,13 +1259,7 @@ export function TuiAppRoot({
     [handle, store]
   );
 
-  /**
-   * Run through the RECORDED stream when the agent offers it, so the TUI's
-   * turns land in `.moss/events/<sessionKey>.jsonl` (steps · tool calls ·
-   * retries · failures) next to the conversation log — post-hoc analysis of a
-   * stalled or duplicated run has ground truth instead of screenshots. Spec
-   * mock agents only implement `streamChat` and fall back cleanly.
-   */
+  // Prefer the recorded stream so tool calls, retries and failures remain inspectable.
   const streamTurn = useCallback(
     (message: string, abortSignal: AbortSignal, extraContext?: string, userIntentText?: string) => {
       const agent = options.agent as MossAgent & {
@@ -1273,6 +1267,7 @@ export function TuiAppRoot({
       };
       const runOptions = {
         abortSignal,
+        streamVersionedDrafts: true,
         taskFlow: messageRequestsTaskLedger(message),
         toolFilter: oneShotToolFilterForMessage(message),
         ...sessionReasoningOption(),
@@ -4374,7 +4369,7 @@ export function TuiAppRoot({
     running,
     startedAt: runStartedAtRef.current,
     toolLine: store.run.toolLine,
-    streaming: liveAssistantText(store.run.streamingText),
+    streaming: liveAssistantText(store.run.draftText ?? store.run.streamingText),
     thinking: showThinking ? store.run.thinkingText : '',
     tokensOut: store.usage.runTokensOut,
     queued: queueRef.current.length,
@@ -4383,7 +4378,10 @@ export function TuiAppRoot({
     ...(store.run.lastEventAt !== undefined ? { lastEventAt: store.run.lastEventAt } : {}),
     waitingForDevice: (store.run.deviceCallIds?.size ?? 0) > 0,
     blocked: Boolean(approval),
-    thinkingActive: store.run.thinkingText.trim() !== '' && !store.run.streamingText.trim(),
+    thinkingActive:
+      store.run.thinkingText.trim() !== '' &&
+      !store.run.draftText &&
+      !store.run.streamingText.trim(),
   };
   const actualModel = currentModel || store.usage.sessionModel || store.usage.lastModel;
   const home = process.env.HOME ?? '';
@@ -4781,11 +4779,7 @@ export function TuiAppRoot({
   // narrower so no projected line can wrap into it.
   const bodyWidth = fullscreen ? Math.max(1, columns - 1) : columns;
   const activityLines = fullscreen
-    ? renderScrollableActivity(
-        showThinking ? store.run.thinkingText : '',
-        liveAssistantText(store.run.streamingText),
-        bodyWidth
-      )
+    ? renderScrollableActivity(live.thinking, live.streaming, bodyWidth)
     : [];
   const liveLines = renderLive(
     fullscreen ? { ...live, thinking: '', streaming: '' } : live,

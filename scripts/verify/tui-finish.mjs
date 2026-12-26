@@ -501,6 +501,26 @@ ok('a non-zero exec exit reads as failed and lifts the error line');
 }
 ok('prompt history is per workspace (no shared config-dir merge)');
 
+for (const accepted of [false, true]) {
+  const store = renderBridge.createTuiStore();
+  renderBridge.beginRun(store);
+  const draft = 'Provisional paragraph\n\n';
+  renderBridge.applyAgentEvent(store, { type: 'text_draft_delta', delta: draft });
+  assert.equal(store.run.draftText, draft);
+  assert.equal(store.run.streamingText, '');
+  assert.equal(store.rows.length, 0);
+  renderBridge.applyAgentEvent(store, { type: 'text_draft_end', accepted });
+  assert.ok(!store.run.draftText);
+  if (accepted)
+    renderBridge.applyAgentEvent(store, { type: 'text_delta', delta: 'Canonical answer\n\n' });
+  renderBridge.endRun(store, !accepted);
+  assert.deepEqual(
+    store.rows.map((row) => row.text.trim()),
+    accepted ? ['Canonical answer'] : []
+  );
+}
+ok('provisional paragraphs can be withdrawn and never commit alongside a final answer');
+
 // 5i. B237: the bridge folds the earlier of two fresh answer blocks (a model
 // turn nudged into answering again must not print two full answers).
 {

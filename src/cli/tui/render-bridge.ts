@@ -101,17 +101,15 @@ export interface TranscriptRow {
 
 export interface TuiRunState {
   running: boolean;
-  /**
-   * Reasoning stream (thinking). Kept OUT of `streamingText`: thinking is
-   * activity only, and merging the two put the model's inner monologue inside
-   * the final answer row that the canvas then shows as the answer.
-   */
+  /** Reasoning is activity only and must never enter an answer row. */
   thinkingText: string;
   /** When the current reasoning stream started, and how long it lasted once it ended. */
   thinkingStartedAt?: number;
   thinkingMs?: number;
   /** Live tail of the streaming assistant response. */
   streamingText: string;
+  /** A retractable preview. Only text_delta can enter the transcript. */
+  draftText?: string;
   toolLine?: string;
   halted?: boolean;
   /** B259: last error row of this run, so the run summary can say failed. */
@@ -187,16 +185,20 @@ export interface TuiStore {
   version: number;
 }
 
+function emptyRun(): TuiRunState {
+  return {
+    running: false,
+    thinkingText: '',
+    streamingText: '',
+    toolInputs: new Map(),
+    deviceCallIds: new Set(),
+  };
+}
+
 export function createTuiStore(): TuiStore {
   return {
     rows: [],
-    run: {
-      running: false,
-      thinkingText: '',
-      streamingText: '',
-      toolInputs: new Map(),
-      deviceCallIds: new Set(),
-    },
+    run: emptyRun(),
     todos: [],
     usage: {
       tokensIn: 0,
@@ -541,6 +543,15 @@ export function errorDetailSuffix(raw: unknown, message: string): string {
 export function applyAgentEvent(store: TuiStore, event: MossAgentEvent): void {
   store.run.lastEventAt = Date.now();
   switch (event.type) {
+    case 'text_draft_delta':
+      store.run.retry = undefined;
+      store.run.draftText = (store.run.draftText ?? '') + event.delta;
+      store.version++;
+      break;
+    case 'text_draft_end':
+      store.run.draftText = undefined;
+      store.version++;
+      break;
     case 'text_delta': {
       closeThinking(store);
       store.run.retry = undefined;
@@ -859,12 +870,9 @@ export function toTodos(raw: readonly unknown[]): TuiTodo[] {
 
 export function beginRun(store: TuiStore, options: { resumeHint?: boolean } = {}): void {
   store.run = {
+    ...emptyRun(),
     running: true,
-    thinkingText: '',
-    streamingText: '',
     committedText: '',
-    toolInputs: new Map(),
-    deviceCallIds: new Set(),
     lastEventAt: Date.now(),
     rowStart: store.rows.length,
     resumeHint: options.resumeHint === true,
@@ -957,14 +965,7 @@ export function endRun(store: TuiStore, halted: boolean): void {
       });
     }
   }
-  store.run = {
-    running: false,
-    thinkingText: '',
-    streamingText: '',
-    committedText: '',
-    toolInputs: new Map(),
-    halted: halted || undefined,
-  };
+  store.run = { ...emptyRun(), committedText: '', halted: halted || undefined };
   store.usage.runs += 1;
   store.version++;
 }
