@@ -6,6 +6,15 @@ import { tokenize } from '../safety/shell-write-detect.js';
  * Keep quoted arguments intact while recognizing real shell operators.
  */
 export function verificationCommands(command: string): string[] {
+  return parseSteps(command, false);
+}
+
+/** Only for recording outstanding checks. A pipeline can never prove success. */
+export function blockedVerificationCommands(command: string): string[] {
+  return parseSteps(command, true);
+}
+
+function parseSteps(command: string, includePipelines: boolean): string[] {
   const { balanced, tokens } = tokenize(command);
   if (!balanced) return [];
   const steps: string[] = [];
@@ -29,7 +38,11 @@ export function verificationCommands(command: string): string[] {
   };
   for (const token of tokens) {
     if (token.kind === 'word') words.push(token.text);
-    else if (token.text === '&&') finish();
+    else if (
+      token.text === '&&' ||
+      (includePipelines && (token.text === '|' || token.text === '|&'))
+    )
+      finish();
     else return [];
   }
   finish();

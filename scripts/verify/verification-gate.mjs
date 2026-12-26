@@ -335,6 +335,53 @@ check(
     assert.equal(assess(writeFile(), missing, testRun()).finish().exitCode, 0);
   }
 );
+check('a rejected pipeline needs a real retry without inventing a failed test', () => {
+  const blocked = testRun('error', 'tsc --noEmit | head');
+  blocked.result.content[0].verification = 'blocked';
+  const direct = testRun('ok', 'tsc --noEmit');
+  direct.result.content[0].verification = 'passed';
+  const repaired = assess(writeFile(), blocked, direct);
+  assert.equal(repaired.gate.ok, true);
+  assert.equal(repaired.finish({ finalText: 'Typecheck passed.' }).exitCode, 0);
+  assert.equal(repaired.finish({ finalText: 'Tests passed.' }).exitCode, 9);
+  for (const steps of [
+    [blocked],
+    [blocked, readFile()],
+    [blocked, testRun()],
+    [blocked, receipt('run_tests', 'tsc --noEmit', 'replayed')],
+    [testRun('error', 'node other.test.js'), blocked, direct],
+    [testRun('error', 'npm run lint'), blocked, direct],
+    [blocked, testRun('error', 'tsc --noEmit')],
+  ]) {
+    const rejected = assess(writeFile(), ...steps);
+    assert.equal(rejected.gate.ok, false);
+    assert.equal(rejected.finish().exitCode, 9);
+  }
+  assert.equal(assess(writeFile(), blocked, direct, writeFile()).gate.ok, false);
+});
+
+check('blocked pipelines keep normalized check kinds on both sides of the pipe', () => {
+  function rejected(command) {
+    const call = testRun('error', command);
+    call.result.content[0].verification = 'blocked';
+    return call;
+  }
+  const direct = testRun('ok', 'tsc --noEmit');
+  for (const command of [
+    'npx --no-install tsc --noEmit 2>&1 | head',
+    '"/work/my tools/tsc" --noEmit | tail',
+  ]) {
+    assert.equal(assess(writeFile(), rejected(command), direct).finish().exitCode, 0, command);
+    assert.equal(assess(writeFile(), rejected(command), testRun()).gate.ok, false, command);
+  }
+  for (const command of ['tsc && npm test | head', 'tsc | npm test', 'npm test | tsc']) {
+    const blocked = rejected(command);
+    assert.equal(assess(writeFile(), blocked, direct).gate.ok, false, command);
+    assert.equal(assess(writeFile(), blocked, testRun()).gate.ok, false, command);
+    assert.equal(assess(writeFile(), blocked, direct, testRun()).finish().exitCode, 0, command);
+  }
+});
+
 check(
   'a failed unrelated command chain is not a verification, a failed test chain can recover',
   () => {

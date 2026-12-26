@@ -1,5 +1,6 @@
 import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import {
+  blockedVerificationCommands,
   informationalCommand,
   verificationCommands,
 } from '@rdk-moss/foundation/utils/verification-commands.js';
@@ -179,7 +180,16 @@ export class VerificationEvidence {
     // components succeeded. Never use a green legacy receipt to clear a failure.
     if (command && !parts.length && !(runner && input.file)) {
       this.maskedExit = true;
-      if (runner && !passed) this.checks.set('test', false);
+      if (runner && !passed) {
+        // A rejected command never ran. Require its check category on retry,
+        // without recording a failed test for e.g. a piped typecheck.
+        const kinds =
+          verification === 'blocked'
+            ? blockedVerificationCommands(command).flatMap(checkKinds)
+            : [];
+        if (!kinds.length) kinds.push('test');
+        for (const kind of kinds) this.checks.set(kind, false);
+      }
       return false;
     }
     let lastWrite = changed ? parts.length - 1 : -1;
