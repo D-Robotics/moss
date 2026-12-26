@@ -14,39 +14,38 @@ export function blockedVerificationCommands(command: string): string[] {
   return parseSteps(command, true).map((step) => step.text);
 }
 
-function parseSteps(command: string, includePipelines: boolean) {
+type Step = { text: string; words: string[] };
+
+function parseSteps(command: string, includePipelines: boolean, depth = 0): Step[] {
   const { balanced, tokens } = tokenize(command);
-  if (!balanced) return [];
-  const steps: { text: string; words: string[] }[] = [];
+  if (!balanced || depth > 4) return [];
+  const steps: Step[] = [];
   let words: string[] = [];
-  const finish = () => {
+  tokens.push({ kind: 'op', text: '&&' });
+  for (const token of tokens) {
+    if (token.kind === 'word') {
+      words.push(token.text);
+      continue;
+    }
+    if (token.text !== '&&' && !(includePipelines && ['|', '|&'].includes(token.text))) return [];
+    if (!words.length) continue;
     let start = 0;
     while (/^\w+=/.test(words[start] ?? '')) start++;
-    if (words[start] === 'npx') {
-      start++;
-      if (words[start] === '--no-install') start++;
-    }
-    // Classify the executable token before joining: a quoted path can
-    // contain spaces, and arguments printed by echo must never count.
+    if (words[start] === 'npx') start += words[start + 1] === '--no-install' ? 2 : 1;
     const args = words.slice(start);
-    const executable = args[0];
-    if (executable && /(?:^|[\\/])tsc(?:\.cmd|\.exe)?$/.test(executable)) {
-      args[0] = 'tsc';
-    }
-    // Keep argument boundaries and the actual launcher for retry matching.
-    if (words.length) steps.push({ text: args.join(' '), words });
+    const [executable = '', flag = '', script = ''] = args;
+    if (/(?:^|[\\/])tsc(?:\.cmd|\.exe)?$/.test(executable)) args[0] = 'tsc';
+    // Classify the script, but retries must still match the original launcher and arguments.
+    if (
+      /(?:^|[\\/])(?:ba|da|a|z|k)?sh(?:\.exe)?$/i.test(executable) &&
+      /^-[a-zA-Z]*c[a-zA-Z]*$/.test(flag)
+    ) {
+      const nested = parseSteps(script, includePipelines, depth + 1);
+      if (!nested.length || flag.includes('n')) return [];
+      for (const { text } of nested) steps.push({ text, words });
+    } else steps.push({ text: args.join(' '), words });
     words = [];
-  };
-  for (const token of tokens) {
-    if (token.kind === 'word') words.push(token.text);
-    else if (
-      token.text === '&&' ||
-      (includePipelines && (token.text === '|' || token.text === '|&'))
-    )
-      finish();
-    else return [];
   }
-  finish();
   return steps;
 }
 
