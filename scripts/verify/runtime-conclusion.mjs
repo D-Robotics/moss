@@ -124,3 +124,47 @@ try {
 } finally {
   await fs.rm(base, { recursive: true, force: true });
 }
+
+const testA = { name: 'run_tests', input: { file: 'a.js' }, ok: true };
+const local = async (...rows) =>
+  sdk.evaluateChatConclusion(
+    {
+      response: 'pass',
+      stopReason: 'end_turn',
+      toolCalls: rows.map(({ name, input }, i) => ({ id: String(i), name, input })),
+      toolResults: rows.map(({ ok, changes }, i) => ({
+        toolUseId: String(i),
+        content: '',
+        isError: !ok,
+        outcome: ok ? 'ok' : 'error',
+        receipt: { status: ok ? 'succeeded' : 'failed', receiptId: String(i), changes },
+      })),
+    },
+    {
+      runId: 'check',
+      sessionKey: 'chat',
+      acceptance: { criteria: [{ metric: 'tests_pass', expected: '==true', scope: 'local' }] },
+    }
+  );
+assert.equal(
+  (
+    await local(testA, {
+      name: 'custom',
+      input: {},
+      ok: true,
+      changes: [{ path: 'src.js', kind: 'update' }],
+    })
+  ).status,
+  'incomplete'
+);
+assert.equal(
+  (await local({ name: 'device_exec', input: { command: 'npm test' }, ok: true })).status,
+  'incomplete'
+);
+const outstanding = await local({ ...testA, ok: false }, { ...testA, input: { file: 'b.js' } });
+assert.equal(outstanding.status, 'failed');
+assert.deepEqual(
+  outstanding.unmet.map((c) => c.evidenceId),
+  ['0']
+);
+assert.equal((await local({ ...testA, ok: false }, testA)).status, 'accepted');

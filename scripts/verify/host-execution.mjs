@@ -62,6 +62,31 @@ try {
   await untouched();
   assert.equal(test.verification, 'passed');
   assert.equal(calls.at(-1).purpose, 'test');
+  const routes = [];
+  const destination = {
+    async execute(spec) {
+      routes.push(['B', spec.command]);
+      return { stdout: '', stderr: '', exitCode: 0, timedOut: false };
+    },
+  };
+  const source = {
+    async execute(spec) {
+      routes.push(['A', spec.command]);
+      if (spec.command === 'npm test')
+        await runAcceptanceCommandInWorkspace({
+          workspaceDir: root,
+          command: 'inner-check',
+          executionAdapter: destination,
+          requireExecutionAdapter: true,
+        });
+      return { stdout: '', stderr: '', exitCode: 0, timedOut: false };
+    },
+  };
+  await tests.executeStructured({ command: 'npm test' }, { ...ctx, executionAdapter: source });
+  assert.deepEqual(routes, [
+    ['A', 'npm test'],
+    ['B', 'inner-check'],
+  ]);
   for (const input of [{ file: 'remote-only.cjs' }, { suite: true }]) {
     assert.equal((await tests.executeStructured(input, ctx)).verification, 'passed');
     assert.deepEqual(

@@ -156,7 +156,10 @@ export async function evaluateChatConclusion(
     else if (!stop && (row.outcome === 'blocked' || row.verification === 'blocked'))
       stop = 'blocked';
     else if (!stop && row.aborted) stop = row.aborted.by === 'user' ? 'cancelled' : 'blocked';
-    if (stop && row.error?.code) reason = row.error.code;
+    else if (!stop && row.receipt?.status === 'cancelled') stop = 'cancelled';
+    else if (!stop && row.receipt?.status === 'not_executed') stop = 'incomplete';
+    if (stop && (!reason || reason === 'end_turn' || reason === 'stop'))
+      reason = row.error?.code ?? row.receipt?.status ?? stop;
     if (
       !tool ||
       !executed(row.outcome) ||
@@ -166,13 +169,16 @@ export async function evaluateChatConclusion(
       continue;
     const call = {
       ...tool,
+      receipt: row.receipt,
       outcome: row.outcome,
       verification: row.verification,
       isError:
         !!row.isError || !!row.aborted || (!!row.receipt && row.receipt.status !== 'succeeded'),
     };
     changed ||= isMutation(call);
-    verification.observe(call, index);
+    // An arbitrary remote command cannot establish a local result or a
+    // particular device identity. Device evidence goes through the contract.
+    if (tool.name !== 'device_exec') verification.observe(call, index);
   }
   const suspended = result.suspendedTool;
   if (suspended) stop = 'blocked';
@@ -182,9 +188,8 @@ export async function evaluateChatConclusion(
     stop = reason === 'error' ? 'failed' : 'incomplete';
   const evidence: EvidenceRecord[] = [];
   const criteria = [...(acceptance?.criteria ?? [])];
-  for (const [kind, passed] of verification.checks) {
+  for (const [kind, { ordinal, passed }] of verification.results) {
     const metric = metrics[kind];
-    const ordinal = verification.sources.get(kind)!;
     const row = result.toolResults[ordinal]!;
     if (!criteria.some((c) => c.metric === metric && c.scope !== 'device'))
       criteria.push({ metric, expected: '==true', scope: 'local' });

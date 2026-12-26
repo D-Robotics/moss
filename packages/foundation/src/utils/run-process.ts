@@ -28,7 +28,9 @@ const commandScope = new AsyncLocalStorage<CommandExecutionPolicy>();
 
 export function commandPolicy(policy: CommandExecutionPolicy): CommandExecutionPolicy {
   const parent = commandScope.getStore();
-  const executionAdapter = parent?.executionAdapter ?? policy.executionAdapter;
+  // A nested host may explicitly address a different environment. It may
+  // never relax the enclosing ban on local execution.
+  const executionAdapter = policy.executionAdapter ?? parent?.executionAdapter;
   return {
     ...(executionAdapter && { executionAdapter }),
     ...((parent?.requireExecutionAdapter || policy.requireExecutionAdapter) && {

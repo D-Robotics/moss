@@ -222,6 +222,7 @@ async function exercise(run) {
   assert.equal(fixed.conclusion.criteria[0].result, 'pass');
   assert.ok(fixed.conclusion.criteria[0].evidenceId);
   assert.ok(fixed.conclusion.evidenceIds.includes(fixed.conclusion.criteria[0].evidenceId));
+  assert.equal(fixed.conclusion.criteria[0].evidenceId, fixed.receipts.at(-1).receiptId);
   await runProcess(process.execPath, {
     args: ['--test', 'cart.test.mjs'],
     cwd: dir,

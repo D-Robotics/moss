@@ -365,6 +365,7 @@ export function noteRunCompletionEvent(tracker: RunCompletionTracker, event: Mos
       input,
       isError: failed,
       ...(event.verification ? { verification: event.verification } : {}),
+      ...(event.receipt ? { receipt: event.receipt } : {}),
     };
     if (toolName === 'task_define' && !failed) {
       const id = taskContractId(event.result ?? '');

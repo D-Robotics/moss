@@ -15,6 +15,7 @@ export interface VerificationCall {
   isError: boolean;
   outcome?: ContentBlock['outcome'];
   verification?: ContentBlock['verification'];
+  receipt?: ContentBlock['receipt'];
 }
 
 /** A replay or an approval decision proves nothing about this edit. */
@@ -87,13 +88,15 @@ export function collectCalls({
           result.outcome === 'error',
         ...(result?.outcome ? { outcome: result.outcome } : {}),
         ...(result?.verification ? { verification: result.verification } : {}),
+        ...(result?.receipt ? { receipt: result.receipt } : {}),
       });
     }
   }
   return totalToolCalls === undefined ? calls : calls.slice(-totalToolCalls);
 }
 
-export function isMutation({ name, input }: VerificationCall): boolean {
+export function isMutation({ name, input, receipt }: VerificationCall): boolean {
+  if (receipt?.changes?.length) return true;
   if (isFileMutationTool(name) || name === 'device_file_write' || name === 'delete_file')
     return true;
   if ((name !== 'exec' && name !== 'shell') || typeof input.command !== 'string') return false;
@@ -153,10 +156,23 @@ export class VerificationEvidence {
   /** Index into this run's structured tool results, including a still-open failure. */
   readonly sources = new Map<VerificationCheck, number>();
   maskedExit = false;
-  private readonly openFailures = new Map<string, number>();
+  private readonly openFailures = new Map<
+    string,
+    { ordinal: number; kinds: VerificationCheck[] }
+  >();
 
   get pendingCalls(): number[] {
-    return [...new Set(this.openFailures.values())];
+    return [...new Set([...this.openFailures.values()].map(({ ordinal }) => ordinal))];
+  }
+
+  /** A green check on B cannot supply the evidence for a still-failing A. */
+  get results() {
+    const results = new Map<VerificationCheck, { ordinal: number; passed: boolean }>();
+    for (const [kind, passed] of this.checks)
+      results.set(kind, { ordinal: this.sources.get(kind)!, passed });
+    for (const { ordinal, kinds } of this.openFailures.values())
+      for (const kind of kinds) results.set(kind, { ordinal, passed: false });
+    return results;
   }
 
   get failed(): boolean {
@@ -262,7 +278,7 @@ export class VerificationEvidence {
         this.sources.set(kind, ordinal);
       }
       if (passed) this.openFailures.delete(key);
-      else if (verification !== 'blocked') this.openFailures.set(key, ordinal);
+      else if (verification !== 'blocked') this.openFailures.set(key, { ordinal, kinds });
     }
     return passed;
   }
