@@ -543,6 +543,14 @@ ok('no-runner and not-started guards are unchanged');
   await checkReceipt({ command: 'node custom-red.mjs' }, false);
   await checkReceipt({ command: 'echo "npm test"' }, null);
   for (const command of [
+    "bash --version -c 'node custom-red.mjs'",
+    "bash --help -c 'node custom-red.mjs'",
+    "bash +e -c 'node custom-red.mjs; echo ok'",
+    "env -- sh -c 'node custom-red.mjs; echo ok'",
+    "env -i sh -c 'node custom-red.mjs; echo ok'",
+    "sh -c 'echo ok # skipped && node custom-red.mjs'",
+    `sh -c 'node "$1"' sh custom-red.mjs`,
+    `sh -c "node '$1'" sh custom-red.mjs`,
     "bash -o noexec -c 'node custom-red.mjs'",
     "sh -c -- 'node custom-red.mjs | cat'",
     "bash -c -e 'node custom-red.mjs | cat'",
@@ -570,9 +578,9 @@ ok('no-runner and not-started guards are unchanged');
   }
   if (process.platform !== 'win32') {
     await checkReceipt({ command: "sh -c 'node custom-green.mjs && node custom-red.mjs'" }, false);
-    await checkReceipt({ command: `sh -c 'node -e "console.log(1 | 2)"'` }, true);
+    await checkReceipt({ command: `sh -c 'node -e "console.log(1 | 2) /* # */"'` }, true);
   }
-  await checkReceipt({ command: `node -e "console.log('a|b; c')"` }, true);
+  await checkReceipt({ command: `node -e "console.log('a|b; # c')"` }, true);
   await checkReceipt({ command: 'node custom-green.mjs 2>&1 && node custom-green.mjs' }, true);
   await checkReceipt({ command: 'node -e "require(\'node:assert\').ok(true);"' }, true);
   await checkReceipt({ command: 'node forged-green.mjs' }, false);

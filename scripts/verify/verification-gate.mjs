@@ -636,6 +636,8 @@ check(
       'tsc --noEmit 2>&1',
       'npx --no-install tsc --noEmit',
       'node test.js 2>&1',
+      "sh -c 'tsc --noEmit'",
+      "bash --noprofile --norc -lc 'node test.js'",
     ]) {
       assert.equal(assess(writeFile(), exec(command)).gate.ok, true, command);
     }
@@ -646,6 +648,14 @@ check(
       'tsc --noEmit 2>&1 | head',
       'tsc --noEmit; echo done',
       'node test.js 2>&1 || true',
+      "sh -c 'echo ok # skipped && tsc --noEmit'",
+      'echo ok # skipped && tsc --noEmit',
+      "bash --version -c 'node test.js'",
+      "bash --help -c 'node test.js'",
+      "bash +e -c 'node test.js; echo ok'",
+      "env -- sh -c 'node test.js; echo ok'",
+      `sh -c 'node test.js "$1"' sh one`,
+      `sh -c "node test.js '$1'" sh one`,
       "sh -c 'exit 0 && node test.js'",
       "sh -c 'node test.js | cat'",
     ]) {
