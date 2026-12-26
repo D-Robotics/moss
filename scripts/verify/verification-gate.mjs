@@ -414,6 +414,30 @@ check(
     assert.equal(assess(error(test), writeFile(), exec(test)).finish().exitCode, 0);
   }
 );
+check('a failed mixed test chain retains its custom check until the same check passes', () => {
+  const measured = (command, passed) => {
+    const entry = testRun(passed ? 'ok' : 'error', command);
+    entry.result.content[0].verification = passed ? 'passed' : 'failed';
+    return entry;
+  };
+  for (const [chain, known] of [
+    ['npm test && node custom.mjs', 'npm test'],
+    ['node custom.mjs && tsc --noEmit', 'tsc --noEmit'],
+  ]) {
+    const history = [writeFile(), measured(chain, false), measured(known, true)];
+    const incomplete = assess(...history);
+    assert.equal(incomplete.gate.ok, false, chain);
+    assert.equal(incomplete.finish().exitCode, 9);
+    for (const retry of [chain, 'node custom.mjs']) {
+      const complete = assess(...history, measured(retry, true));
+      assert.equal(complete.gate.ok, true);
+      assert.equal(complete.finish().exitCode, 0);
+    }
+  }
+  const chain = 'cd a && cat readme && rm old.js && npm test';
+  const rerun = assess(writeFile(), measured(chain, false), measured('cd a && npm test', true));
+  assert.equal(rerun.finish().exitCode, 0);
+});
 check('each compiler, lint and build failure requires its own invocation', () => {
   for (const [a, b] of [
     ['tsc --noEmit -p packages/a', 'tsc --noEmit -p packages/b'],

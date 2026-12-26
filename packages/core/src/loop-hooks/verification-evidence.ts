@@ -176,8 +176,7 @@ export class VerificationEvidence {
     const command = typeof input.command === 'string' ? input.command.trim() : '';
     const runner = name === 'run_tests';
     const parts = runner && input.file ? [] : verificationCommands(command);
-    // A pipeline, a background job, or a command list cannot prove its
-    // components succeeded. Never use a green legacy receipt to clear a failure.
+    // A masked exit cannot clear a failure.
     if (command && !parts.length && !(runner && input.file)) {
       this.maskedExit = true;
       if (runner && !passed) {
@@ -205,14 +204,23 @@ export class VerificationEvidence {
         scope.push(normalizedWords(words));
         continue;
       }
-      if (index <= lastWrite) continue;
+      if (index <= lastWrite || informationalCommand(text)) continue;
       if (
         /^(?:cat|head|tail|less|ls|stat|diff|git\s+(?:diff|status|show)|moss\s+(?:verify|check|bench))\b/.test(
           text
         )
-      )
+      ) {
         inspected = true;
+        continue;
+      }
       const kinds = checkKinds(text);
+      if (
+        runner &&
+        !kinds.length &&
+        !/^(?:echo|printf|pwd|true|:)(?:\s|$)/.test(text) &&
+        !writes(text)
+      )
+        kinds.push('test');
       if (kinds.length) checks.push({ key: keyFor(normalizedWords(words)), kinds });
     }
     // A host test runner can use an arbitrary reporter, a single file, or a suite.
@@ -223,8 +231,7 @@ export class VerificationEvidence {
     }
     if (!checks.length) return passed && inspected;
 
-    // A failed && chain cannot tell us which checks actually ran. Require
-    // proof of each check, never a replay of an earlier mutation.
+    // A failed && chain requires proof of each check, never replay of a mutation.
     for (const { key, kinds } of checks) {
       for (const kind of kinds) this.checks.set(kind, passed);
       if (passed) this.openFailures.delete(key);

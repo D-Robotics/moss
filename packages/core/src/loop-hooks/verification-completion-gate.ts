@@ -268,11 +268,7 @@ export function evaluateVerificationCompletionGate(request: {
   };
 }
 
-/**
- * B238: a gate correction buys one more turn, and the model used to spend it on
- * a second full answer (same facts, second code block) — the transcript cannot
- * retract the first one, so the duplication is permanent. Ask for the delta.
- */
+/** The transcript cannot retract an earlier answer. Request only the change. */
 export const GATE_ANSWER_RULE =
   'Answer in the same message as the work: report only what changed since your previous message ' +
   '(a line or two, e.g. the observed check output) and do not restate or re-print the earlier answer.';
@@ -280,10 +276,7 @@ export const GATE_ANSWER_RULE =
 /** Review-repair cycles allowed per run (Bugbot's autofix cap is 3). */
 const REVIEW_REPAIR_LIMIT = 3;
 
-/**
- * A gate can request another attempt or reject completion. Running out of
- * retries must never change the truth of an outstanding verification.
- */
+/** Exhausting the retry budget cannot clear an outstanding verification. */
 export function createVerificationCompletionGate(
   options: {
     reviewMode?: 'off' | 'manual' | 'auto';
