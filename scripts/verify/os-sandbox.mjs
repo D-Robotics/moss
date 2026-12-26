@@ -215,7 +215,8 @@ if (!hasSeatbelt) {
 
   await check('background exec also runs sandboxed', async () => {
     const text = await bgTool.execute(
-      { command: 'printf bg-ok > bg-inside.txt', settle_ms: 300 },
+      // The exit event resolves immediately. Allow a slow spawn under the parallel gate.
+      { command: 'printf bg-ok > bg-inside.txt', settle_ms: 10_000 },
       {
         workspaceDir: workspace,
         sessionKey: 'os-sandbox-probe',
@@ -224,6 +225,7 @@ if (!hasSeatbelt) {
       }
     );
     assert.match(String(text), /\[os-sandbox\] seatbelt/);
+    assert.match(String(text), /\(exit 0\)/);
     assert.equal(fs.readFileSync(path.join(workspace, 'bg-inside.txt'), 'utf8'), 'bg-ok');
   });
 
