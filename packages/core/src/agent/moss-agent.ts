@@ -345,7 +345,11 @@ export class MossAgent {
         options?.onEvent?.(settled);
         yield settled;
       }
-      yield* this.streamChatViaAgentLoop(sessionKey, '', options, delivery);
+      const taskId = result.receipt?.taskId;
+      const resumed = taskId
+        ? { taskFlow: true, goalExecWait: true, ...options, taskId, userInput: false as const }
+        : options;
+      yield* this.streamChatViaAgentLoop(sessionKey, '', resumed, delivery);
     } finally {
       this.resumingTools.delete(sessionKey);
     }

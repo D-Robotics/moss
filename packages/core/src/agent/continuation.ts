@@ -1,4 +1,4 @@
-import type { Message } from '@rdk-moss/contracts/messages.js';
+import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 import type { SessionStore } from '../session/session.js';
 import { createToolReceipt } from '../tools/message-convert.js';
@@ -7,6 +7,8 @@ import type { ToolResult } from '../tools/tool-types.js';
 export interface ToolContinuation {
   continuationId: string;
   toolCallId: string;
+  /** Copy from the pending call to reject stale replies if the model reuses an ID. */
+  runId?: string;
   result: ToolResult;
 }
 
@@ -22,48 +24,36 @@ export async function deliverContinuation(
   continuation: ToolContinuation
 ) {
   const { continuationId, toolCallId, result } = continuation;
-  for (const [index, message] of history.entries()) {
-    if (message.role !== 'assistant' || !Array.isArray(message.content)) continue;
-    const block = message.content.find(
+  // A provider can reuse call IDs. Only the most recent assistant turn can resume.
+  let prior: ContentBlock | undefined;
+  let advanced = false;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const message = history[i]!;
+    const blocks = Array.isArray(message.content) ? message.content : [];
+    if (message.role === 'user') {
+      prior ??= blocks.find((b) => b.type === 'tool_result' && b.tool_use_id === toolCallId);
+      continue;
+    }
+    const block = blocks.find(
       (b) =>
         b.type === 'tool_use' &&
         b.id === toolCallId &&
         b.continuation?.continuationId === continuationId
     );
-    if (!block?.continuation || !block.name) continue;
+    if (!block?.continuation || !block.name) {
+      advanced = true;
+      continue;
+    }
+    if (advanced)
+      invalid('Continuation has already advanced; reload the session instead of resuming again');
     const binding = block.continuation;
-    if (result.toolUseId !== toolCallId)
+    if (
+      result.toolUseId !== toolCallId ||
+      (continuation.runId !== undefined && continuation.runId !== binding.runId)
+    )
       invalid('Continuation does not match the persisted tool call');
     const toolName = block.name;
     const call = { id: toolCallId, name: toolName, input: block.input ?? {} };
-    for (const later of history.slice(index + 1)) {
-      if (later.role === 'assistant')
-        invalid('Continuation has already advanced; reload the session instead of resuming again');
-      if (!Array.isArray(later.content)) continue;
-      const prior = later.content.find(
-        (b) => b.type === 'tool_result' && b.tool_use_id === toolCallId
-      );
-      if (prior) {
-        if (prior.content !== result.content || Boolean(prior.is_error) !== Boolean(result.isError))
-          invalid('Continuation result already delivered');
-        if (history.slice(index + 1).some((m) => m.role === 'assistant'))
-          invalid(
-            'Continuation has already advanced; reload the session instead of resuming again'
-          );
-        return {
-          call,
-          result: {
-            toolUseId: toolCallId,
-            content: prior.content,
-            receipt: prior.receipt,
-            isError: prior.is_error,
-            outcome: prior.outcome,
-            verification: prior.verification,
-          },
-          inserted: false,
-        };
-      }
-    }
     const identity = {
       sessionKey,
       toolCallId,
@@ -74,9 +64,11 @@ export async function deliverContinuation(
       mutating: binding.mutating ?? true,
       dispatched: true,
     };
+    const expected = createToolReceipt(identity, result);
     if (
       result.receipt &&
-      (result.receipt.runId !== identity.runId ||
+      (result.receipt.receiptId !== expected.receiptId ||
+        result.receipt.runId !== identity.runId ||
         result.receipt.toolCallId !== toolCallId ||
         result.receipt.sessionKey !== sessionKey ||
         result.receipt.toolName !== toolName ||
@@ -84,7 +76,24 @@ export async function deliverContinuation(
         result.receipt.turn !== identity.turn)
     )
       invalid('Continuation receipt does not match the persisted tool call');
-    const receipt = result.receipt ?? createToolReceipt(identity, result);
+    if (prior) {
+      if (prior.content !== result.content || Boolean(prior.is_error) !== Boolean(result.isError))
+        invalid('Continuation result already delivered');
+      return {
+        call,
+        result: {
+          toolUseId: toolCallId,
+          content: prior.content,
+          structuredContent: prior.structuredContent,
+          receipt: prior.receipt,
+          isError: prior.is_error,
+          outcome: prior.outcome,
+          verification: prior.verification,
+        },
+        inserted: false,
+      };
+    }
+    const receipt = result.receipt ?? expected;
     const resolved = {
       ...result,
       receipt,
@@ -93,7 +102,7 @@ export async function deliverContinuation(
     if (!store.appendMessageOnce) invalid('Continuation requires an idempotent session store');
     const inserted = await store.appendMessageOnce(
       sessionKey,
-      `tool-continuation:${continuationId}:${toolCallId}`,
+      `tool-continuation:${receipt.receiptId}`,
       {
         role: 'user',
         content: [

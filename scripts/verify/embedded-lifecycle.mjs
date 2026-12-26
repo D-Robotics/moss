@@ -72,6 +72,108 @@ try {
     await fs.stat(path.join(workspaceDir, '.moss', 'tasks.jsonl')).catch(() => null),
     null
   );
+  await runtime.close();
+
+  const question = 'Which file?';
+  const answers = [{ question, answer: 'report.txt' }];
+  const receipts = [];
+  let requests = 0;
+  const deferred = {
+    ...options,
+    sessionKey: 'deferred',
+    userQuestionMode: 'deferred',
+    maxLLMRetries: 0,
+    hooks: { ...options.hooks, onToolResult: (_, result) => receipts.push(result.receipt) },
+    llmProvider: {
+      ...options.llmProvider,
+      async complete() {
+        requests++;
+        if (requests === 1 || requests === 4)
+          return {
+            stopReason: 'tool_use',
+            content: [
+              {
+                type: 'tool_use',
+                id: 'ask',
+                name: 'ask_user_question',
+                input: { questions: [{ question }] },
+              },
+            ],
+          };
+        if (requests === 2)
+          return {
+            stopReason: 'tool_use',
+            content: [
+              { type: 'tool_use', id: 'read', name: 'read_file', input: { path: 'report.txt' } },
+            ],
+          };
+        return { stopReason: 'end_turn', content: [{ type: 'text', text: 'resolved' }] };
+      },
+    },
+  };
+  await fs.writeFile(path.join(workspaceDir, 'report.txt'), 'verified');
+  runtime = createMossRuntime(deferred);
+  const held = await runtime.runTask('Ask which file and read it.', { acceptanceCommand: 'check' });
+  assert.equal(held.snapshot.blockedKind, 'suspended');
+  const pending = await runtime.pendingTool();
+  assert.equal(pending.taskId, held.snapshot.taskId);
+  assert.equal(checks, 1);
+  await runtime.close();
+  runtime = createMossRuntime(deferred);
+  assert.equal((await runtime.pendingQuestion()).questions[0].question, question);
+  const resumed = [],
+    observed = [];
+  runtime.subscribe((event) => resumed.push(event));
+  const answered = await runtime.answer(answers, { onEvent: (event) => observed.push(event) });
+  assert.deepEqual(resumed, observed);
+  assert.equal(resumed[0].type, 'tool_end');
+  assert.equal(resumed.at(-1).result, answered);
+  assert.ok(resumed.some((event) => event.type === 'text_delta'));
+  assert.deepEqual(
+    receipts.map((r) => r.toolCallId),
+    ['ask', 'read']
+  );
+  assert.deepEqual(
+    receipts,
+    resumed.filter((e) => e.type === 'tool_end').map((e) => e.receipt)
+  );
+  assert.deepEqual(
+    receipts,
+    answered.toolResults.map((r) => r.receipt)
+  );
+  assert.deepEqual(
+    receipts,
+    (await runtime.history()).flatMap(({ message }) =>
+      Array.isArray(message.content) ? message.content.flatMap((b) => b.receipt ?? []) : []
+    )
+  );
+  assert.equal(receipts[0].runId, pending.runId);
+  assert.equal(receipts[1].taskId, held.snapshot.taskId);
+  assert.equal(await runtime.pendingQuestion(), undefined);
+  await assert.rejects(runtime.answer(answers), /No pending user question/);
+  await assert.rejects(
+    runtime.resumeTool({ ...pending, result: answered.toolResults[0] }),
+    /already advanced/
+  );
+  assert.equal((await runtime.resumeTask(held.snapshot.taskId)).conclusion.status, 'accepted');
+  assert.equal(requests, 3);
+  assert.equal(checks, 2);
+  // Model call IDs can repeat on another run. Only its own receipt may settle it.
+  assert.equal((await runtime.chat('Ask again')).stopReason, 'suspended');
+  await assert.rejects(
+    runtime.resumeTool({ ...pending, result: { toolUseId: 'ask', content: 'stale' } })
+  );
+  await assert.rejects(
+    runtime.resumeTool({
+      continuationId: 'ask',
+      toolCallId: 'ask',
+      result: answered.toolResults[0],
+    })
+  );
+  assert.equal((await runtime.answer(answers)).response, 'resolved');
+  assert.equal(requests, 5);
+  assert.equal(receipts.length, 3);
+  assert.notEqual(receipts[0].receiptId, receipts[2].receiptId);
   console.log('Runtime lifecycle passed', calls, checks);
 } finally {
   await runtime?.close();
