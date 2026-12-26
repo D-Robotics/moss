@@ -37,21 +37,19 @@ function parseSteps(command: string, includePipelines: boolean, depth = 0): Step
     if (/^(?:!|exit|return|exec)(?:\s|$)/.test(executable)) return [];
     if (/(?:^|[\\/])tsc(?:\.cmd|\.exe)?$/.test(executable)) args[0] = 'tsc';
     // Classify the script, but retries must still match the original launcher and arguments.
-    let script: string | undefined;
+    let inline = false;
+    let index = 1;
     if (/(?:^|[\\/])(?:sh|bash|dash|ash|zsh|ksh)(?:\.exe)?$/i.test(executable)) {
-      for (let i = 1; i < args.length; i++) {
-        const flag = args[i]!;
-        if (!flag.startsWith('-') || flag === '--') break;
-        if (/^-[a-zA-Z]*n/.test(flag)) return [];
-        if (/^-[a-zA-Z]*c/.test(flag)) {
-          script = args[i + 1] ?? '';
-          break;
-        }
-        if (flag === '-o' || flag === '-O') i++;
+      while (args[index]?.startsWith('-')) {
+        const flag = args[index++]!;
+        if (flag === '--') break;
+        if (/^-[a-zA-Z]*n/.test(flag) || (flag === '-o' && args[index] === 'noexec')) return [];
+        if (/^-[a-zA-Z]*c/.test(flag)) inline = true;
+        if (flag === '-o' || flag === '-O') index++;
       }
     }
-    if (script !== undefined) {
-      const nested = parseSteps(script, includePipelines, depth + 1);
+    if (inline) {
+      const nested = parseSteps(args[index] ?? '', includePipelines, depth + 1);
       if (!nested.length) return [];
       for (const { text } of nested) steps.push({ text, words });
     } else steps.push({ text: args.join(' '), words });
