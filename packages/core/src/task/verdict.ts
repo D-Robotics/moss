@@ -5,7 +5,7 @@ import type { TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
 import { evaluateAcceptance, formatAcceptanceVerdict } from '@rdk-moss/contracts/task.js';
 import { acceptanceCommandFromEvents, assertCurrentCommand } from './acceptance-authority.js';
 import { UNSTABLE_INPUTS, workspaceInputVersion } from './acceptance-inputs.js';
-import { runAcceptanceCommandInWorkspace } from './acceptance-command.js';
+import { executeAcceptance } from './acceptance-command.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from './acceptance-command.js';
 import { recordHarnessSuiteEvidence } from './suite-evidence.js';
 import {
@@ -65,7 +65,7 @@ export function isCommittedTaskVerdict(verdict: TaskVerdict): boolean {
   return committedVerdicts.has(verdict);
 }
 
-/** Exit-code acceptance with a combined output tail on failure. */
+/** Command verdicts preserve the evidence tail separately from repair diagnostics. */
 export interface CommandVerdictProviderOptions {
   timeoutMs?: number;
   workspaceDir?: string;
@@ -95,15 +95,16 @@ export function createCommandVerdictProvider(
       // revision and command together, across (never locked during) execution.
       const before = workspaceDir ? await readTaskHistorySnapshot(workspaceDir, taskId) : null;
       const { revision, command: saved } = commandAuthority(taskId, before);
-      const result = await runAcceptanceCommandInWorkspace(
+      const result = await executeAcceptance(
         {
           command,
+          ...(workspaceDir !== undefined ? { workspaceDir } : {}),
           ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
           ...(options.location ? { location: options.location } : {}),
         },
         signal,
-        workspaceDir,
-        options.acceptanceExecutor
+        options.acceptanceExecutor,
+        'repair'
       );
       signal?.throwIfAborted();
       assertTaskExecutionCurrent();
@@ -137,9 +138,12 @@ export function createCommandVerdictProvider(
       }
       signal?.throwIfAborted();
       if (workspaceDir) assertTaskAppendScopeOpen(workspaceDir, true);
+      const output = options.acceptanceExecutor
+        ? result.tail
+        : (result.repairDetail ?? result.tail);
       const detail = result.passed
         ? `acceptance command exited 0${result.tail ? `\n${result.tail}` : ''}`
-        : `acceptance command failed (exit ${result.exitCode}${result.timedOut ? ', timed out' : ''})\n${result.tail}`;
+        : `acceptance command failed (exit ${result.exitCode}${result.timedOut ? ', timed out' : ''})\n${output}`;
       const blocked =
         result.failureKind === 'timeout'
           ? {

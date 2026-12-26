@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { estimateTokensForText } from '@rdk-moss/context/tokens.js';
 import {
   createAcceptanceCompletionGate,
   createAgent,
@@ -10,6 +11,7 @@ import {
   createDraftTask,
   createTaskVerdictProvider,
   InMemorySessionStore,
+  listEvidenceRecords,
   recordAcceptanceVerdict,
   registerBuiltinTools,
   runAcceptanceCommandInWorkspace,
@@ -218,6 +220,64 @@ try {
   assert.equal(implementationTurns, 2, 'implementation and repair each take one model turn');
   assert.equal(attempts, 2);
   ok('an ordinary failure is repaired and verified once more');
+
+  // A verbose test runner can bury the only source frames before a long passing tail.
+  const project = path.join(temporary, 'cross-file');
+  await fs.mkdir(project);
+  const save = (file, code) => fs.writeFile(path.join(project, file), code);
+  await save('units.cjs', 'exports.cents = dollars => dollars * 10;');
+  await save('cart.cjs', "exports.total = (n, check) => check(require('./units.cjs').cents(n));");
+  await save(
+    'check.cjs',
+    `const assert = require('node:assert/strict');
+     const { total } = require('./cart.cjs');
+     console.log('setup complete\\n'.repeat(240));
+     try { total(15, value => assert.equal(value, 1500, 'conversion in cart')); }
+     catch (error) {
+       console.log(error.stack);
+       console.log('api_key=fixture-needle-5591916');
+       console.log('断言失败'.repeat(180));
+       console.log('passing sibling\\n'.repeat(250));
+       console.log('suite ended');
+       process.exitCode = 1;
+     }`
+  );
+  const command = 'node check.cjs';
+  const raw = await runAcceptanceCommandInWorkspace({ command }, undefined, project);
+  assert.equal(raw.failureKind, 'exit_nonzero');
+  assert.equal(raw.tail.length, 2000);
+  assert.doesNotMatch(raw.tail, /conversion in cart/);
+  let repairs = 0;
+  const fixed = await runTask(
+    {
+      workspaceDir: project,
+      maxRepairAttempts: 1,
+      async runTurn(prompt, phase) {
+        if (phase !== 'repairing') return 'ready';
+        repairs++;
+        const verdict = prompt.split('Verdict:\n')[1].split('\n\nGoal:')[0];
+        assert.match(verdict, /conversion in cart/, 'repair lost the buried assertion');
+        assert.match(verdict, /check\.cjs:\d+:\d+/);
+        assert.match(verdict, /cart\.cjs:\d+:\d+/);
+        assert.match(verdict, /150 !== 1500/);
+        assert.match(verdict, /suite ended$/);
+        assert.doesNotMatch(verdict, /fixture-needle/);
+        const output = verdict.slice(verdict.indexOf('\n') + 1);
+        assert.ok(estimateTokensForText(output) <= estimateTokensForText(raw.tail));
+        assert.ok(verdict.length <= 'acceptance command failed (exit 1)\n'.length + 2000);
+        await save('units.cjs', 'exports.cents = dollars => dollars * 100;');
+        return 'updated';
+      },
+    },
+    'Restore the cart total',
+    { acceptanceCommand: command }
+  );
+  assert.equal(repairs, 1);
+  assert.equal(fixed.outcome, 'pass');
+  assert.equal(fixed.snapshot.attempt, 2);
+  const failedSuite = (await listEvidenceRecords(project)).find((row) => row.result === 'fail');
+  assert.equal(failedSuite.details, raw.tail.slice(0, 500));
+  ok('repair gets the original assertion and output tail within the existing budget');
 
   const agentWorkspace = path.join(temporary, 'agent');
   await fs.mkdir(agentWorkspace, { recursive: true });
