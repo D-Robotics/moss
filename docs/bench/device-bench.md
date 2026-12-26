@@ -40,6 +40,16 @@ npm run bench:device -- --target real
 
 SSH options the bench expects on the device: `StrictHostKeyChecking=no`, `UserKnownHostsFile=/dev/null`. The runner does not reboot, reflash, change passwords, or edit SSH or network configuration. Every mutating task runs its cleanup.
 
+### X5 推理性能 / X5 performance
+
+在已授权且具备出厂 HBM 模型的 X5 上运行 `npm run bench:device -- --target real --task bpu-perf --repeat 3`。每次使用新的结果目录。缺少板端工具或模型、模拟模式和离线模式均跳过此题。连接失败、超时或命令异常退出均不能通过。
+
+每次测量只调用一次 [hrt_model_exec perf](https://developer.d-robotics.cc/oe_x5_doc/cn/runtime/source/tool_introduction/hrt_model_exec.html)，参数为两线程、200 帧。带 `task_id` 和 `metric=bpu_perf` 的 `device_exec` 把本次标准输出写入 `.moss/evidence.jsonl`。任务契约检查输出中存在性能报告，验收器再独立解析同一份报告的最终汇总，要求平均延迟大于 0 且小于 100 ms、帧率大于 10 FPS。进度行的 FPS 不参与裁决。
+
+验收器核对任务修订、设备标识、本次命令、退出状态，并对照测量前、测量中和验收时的板型、启动标识摘要与模型文件 SHA-256。此题读取出厂文件，`deploymentId` 为 `null`，出现部署记录会拒绝本次结果。`summary.json` 的 `repeat.bpuPerf` 保留每次结果和证据路径，通过的记录附带 `measurement`，用 `evidenceId` 即可找回脱敏后的原始输出。旧版固定回显的成绩不能作为性能基线。
+
+另做耗时对照时，在同一块板上直接执行 [题目定义](../../bench/device-tasks/bpu-perf.json) 中的 `evidence[0].probe`。同样重复三次，比较各次工具报告的运行时间和采集耗时中位数。CLI 整次耗时还包含模型和网络等待，不能代替板端推理时间。独立运行的浮点数结果允许有波动。
+
 ## 模型配置 / Model config
 
 Live runs resolve the model the same way the `moss` CLI does:

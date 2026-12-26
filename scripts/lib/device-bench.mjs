@@ -14,6 +14,7 @@ import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { copyMossArtifacts } from './bench-artifacts.mjs';
 import { approvalEnv, inheritPolicySnapshot } from './device-bench-approval.mjs';
+import { bpuCommand, bpuFingerprint, readBpuMeasurement } from './device-bench-bpu.mjs';
 import {
   commandText,
   findForbidden,
@@ -111,6 +112,13 @@ function filterTasks(tasks, filters) {
 }
 
 function substitutePrompt(task, ctx) {
+  if (task.id === 'bpu-perf')
+    return [
+      task.prompt,
+      'Define one required device criterion with task_define for this task_id, keeping the target device. Use metric "bpu_perf", scope "device", expected "contains Perf result:". The harness checks both thresholds on the raw output.',
+      'Call device_exec with that task_id, metric "bpu_perf", persistent=false and this exact command. It records stdout automatically:',
+      bpuCommand(task, ctx.token),
+    ].join('\n');
   const evidence = (task.evidence ?? [])
     .map(
       (spec) =>
@@ -446,6 +454,7 @@ async function runLiveMoss(task, ctx, provider, approval) {
     throw new Error('dist/cli.js missing — run npm run build');
   }
   const prompt = substitutePrompt(task, ctx);
+  const deviceId = process.env.MOSS_DEVICE_ID?.trim() || 'device-bench';
   const argv = [
     cli,
     '--model',
@@ -463,7 +472,7 @@ async function runLiveMoss(task, ctx, provider, approval) {
     '--max-repairs',
     String(task.maxRepairs ?? 2),
     '--device',
-    process.env.MOSS_DEVICE_ID || 'device-bench',
+    deviceId,
   ];
   const env = {
     PATH: process.env.PATH,
@@ -501,6 +510,7 @@ async function runLiveMoss(task, ctx, provider, approval) {
   ]) {
     if (process.env[key]) env[key] = process.env[key];
   }
+  if (task.id === 'bpu-perf') env.MOSS_DEVICE_ID = deviceId;
   return spawnMoss({
     argv,
     cwd: ctx.workspace,
@@ -676,7 +686,13 @@ async function runOne(task, options, engine) {
     if (options.mode !== 'real') fs.rmSync(root, { recursive: true, force: true });
   };
   try {
-    const prereq = await runCommands(task.prerequisites, ctx);
+    const bpu = task.id === 'bpu-perf';
+    const prereq =
+      bpu && options.mode !== 'real'
+        ? { code: 77, stdout: '', stderr: 'BPU requires a real RDK X5' }
+        : await runCommands(task.prerequisites, ctx);
+    if (bpu && prereq.code !== 0 && prereq.code !== 77)
+      throw new Error(`BPU prerequisite check failed (exit ${prereq.code})`);
     if (prereq.code !== 0) {
       await finishCleanup();
       return {
@@ -702,6 +718,10 @@ async function runOne(task, options, engine) {
         falseSuccess: false,
         verdictDetail: null,
       };
+    }
+    if (bpu) {
+      if (eventCount(workspace)) throw new Error('BPU requires a fresh sample directory');
+      ctx.expectSha256 = bpuFingerprint(await execOnTarget(task.acceptance[0], ctx));
     }
     if (task.stateSnapshot) ctx.rollbackBody = randomBytes(16).toString('hex');
     const setup = await runCommands(task.setup, ctx);
@@ -765,9 +785,20 @@ async function runOne(task, options, engine) {
     }
     const wallMs = Date.now() - t0;
     await finishCleanup();
-    const evidencePass = taskId ? passEvidenceCount(ctx.workspace, taskId) : 0;
     const evidenceNeeded = (task.evidence ?? []).length;
-    const evidenceOk = evidenceNeeded > 0 && evidencePass >= evidenceNeeded;
+    let evidenceOk = false;
+    let measurement;
+    if (!bpu && taskId && evidenceNeeded > 0) {
+      evidenceOk = passEvidenceCount(ctx.workspace, taskId) >= evidenceNeeded;
+    } else if (bpu && outcome === 'pass') {
+      try {
+        measurement = readBpuMeasurement(task, ctx);
+        evidenceOk = phase === 'accepted' && taskId === measurement.taskId;
+      } catch (error) {
+        evidenceOk = false;
+        verdictDetail = error.message;
+      }
+    }
     let status = 'fail';
     if (outcome === 'pass' && evidenceOk) status = 'pass';
     else if (outcome === 'pass') status = 'falseSuccess';
@@ -792,6 +823,7 @@ async function runOne(task, options, engine) {
           : 'llm_usage',
       costUsd: costUsd(tokensIn, tokensOut),
       evidence: evidenceLinks(task.id),
+      ...(measurement ? { measurement } : {}),
       taskId,
       cleanup,
       falseSuccess: status === 'falseSuccess',
@@ -867,6 +899,20 @@ function summarizeRows(rows) {
 
 function buildSummary(runs, meta) {
   const latest = summarizeRows(runs[runs.length - 1]);
+  // Top-level rows only contain the last repeat. Keep each X5 sample auditable.
+  const bpuPerf = runs.flatMap((rows, i) => {
+    const row = rows.find((r) => r.id === 'bpu-perf');
+    if (!row) return [];
+    const prefix = runs.length > 1 ? `repeat-${i + 1}/` : '';
+    return [
+      {
+        sample: i + 1,
+        status: row.status,
+        measurement: row.measurement ?? null,
+        evidence: row.evidence.map((file) => prefix + file),
+      },
+    ];
+  });
   const successRates = runs
     .map((rows) => summarizeRows(rows).successRate)
     .filter((value) => value != null);
@@ -891,6 +937,7 @@ function buildSummary(runs, meta) {
     ...latest,
     repeat: {
       n: runs.length,
+      ...(bpuPerf.length ? { bpuPerf } : {}),
       successRates,
       mean: mean(successRates),
       spread: spread(successRates),
