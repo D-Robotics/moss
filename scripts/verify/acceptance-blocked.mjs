@@ -323,6 +323,7 @@ const { createCommandVerdictProvider, createTaskVerdictProvider, evaluateContrac
 {
   const { taskId } = await createDraftTask(ws, 'command history', { acceptanceCommand: 'saved' });
   const reads = [0, 0];
+  const evidenceReads = [0, 0];
   let side = 0;
   const provider = createCommandVerdictProvider('once', {
     workspaceDir: ws,
@@ -336,6 +337,7 @@ const { createCommandVerdictProvider, createTaskVerdictProvider, evaluateContrac
   try {
     fs.readFile = (file, ...args) => {
       if (path.basename(String(file)) === 'task-events.jsonl') reads[side]++;
+      if (path.basename(String(file)) === 'evidence.jsonl') evidenceReads[side]++;
       return read(file, ...args);
     };
     assert.equal((await provider.evaluate(taskId)).blocked?.kind, 'acceptance_command_unavailable');
@@ -343,6 +345,11 @@ const { createCommandVerdictProvider, createTaskVerdictProvider, evaluateContrac
     fs.readFile = read;
   }
   assert.deepEqual(reads, [1, 1]);
+  assert.deepEqual(
+    evidenceReads,
+    [1, 0],
+    'preflight checks storage, command recheck only needs history'
+  );
   const interrupted = createCommandVerdictProvider('saved', {
     workspaceDir: ws,
     location: 'board',
@@ -354,6 +361,46 @@ const { createCommandVerdictProvider, createTaskVerdictProvider, evaluateContrac
   await assert.rejects(interrupted.evaluate(taskId), /current plan is required/);
   await assert.rejects(provider.evaluate(taskId), /current plan is required/);
   ok('command checks replay once on either side and reject replanning during execution');
+}
+
+// An accepted event alone cannot restore a lost task journal.
+{
+  const workspaceDir = await fs.mkdtemp(path.join(tmp, 'lost-contract-'));
+  const { taskId } = await createDraftTask(workspaceDir, 'interrupted settlement');
+  const file = path.join(workspaceDir, '.moss', 'tasks.jsonl');
+  const provider = createTaskVerdictProvider({
+    workspaceDir,
+    command: 'check',
+    location: 'board',
+    async acceptanceExecutor() {
+      return { passed: true, exitCode: 0, timedOut: false, tail: '', endedAt: Date.now() };
+    },
+  });
+  const read = fs.readFile;
+  let moved = false;
+  try {
+    fs.readFile = async (name, ...args) => {
+      const value = await read(name, ...args);
+      if (
+        !moved &&
+        path.basename(String(name)) === 'task-events.jsonl' &&
+        String(value)
+          .trim()
+          .split('\n')
+          .some((line) => JSON.parse(line).type === 'acceptance_pass')
+      ) {
+        await fs.rename(file, file + '.saved');
+        moved = true;
+      }
+      return value;
+    };
+    await assert.rejects(provider.evaluate(taskId), /Acceptance was not committed/);
+  } finally {
+    fs.readFile = read;
+  }
+  assert.equal(moved, true);
+  await assert.rejects(fs.stat(file), { code: 'ENOENT' });
+  ok('a missing contract cannot attest PASS or be recreated by compensation');
 }
 
 // A tool inside runTask must not reconstruct a different local authority.

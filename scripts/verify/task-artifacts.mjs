@@ -56,6 +56,9 @@ try {
     const { getTaskStateSnapshot, appendTaskEvent } = await import(
       pathToFileURL(path.join(root, 'packages/core/dist/task/task-store.js')).href
     );
+    const { createCommandVerdictProvider } = await import(
+      pathToFileURL(path.join(root, 'packages/core/dist/task/verdict.js')).href
+    );
     const dir = path.join(ws, '.moss');
     await fs.mkdir(dir, { recursive: true });
     const file = path.join(dir, 'task-events.jsonl');
@@ -107,7 +110,23 @@ try {
     } finally {
       fs.readFile = read;
     }
+    let dispatched = 0;
+    const check = createCommandVerdictProvider('probe', {
+      workspaceDir: ws,
+      location: 'board',
+      async acceptanceExecutor() {
+        dispatched++;
+        return { passed: false, exitCode: 127, timedOut: false, tail: '', endedAt: Date.now() };
+      },
+    });
+    assert.equal(
+      (await check.evaluate(taskId)).taskRevision,
+      0,
+      'pending revision stays invisible'
+    );
     await fs.unlink(file + '.pending');
+    await assert.rejects(check.evaluate(taskId), /current plan is required/);
+    assert.equal(dispatched, 1);
     const after = await getTaskStateSnapshot(ws, taskId);
     assert.equal(after.goal, 'after');
     assert.equal(after.needsReplan, true);
@@ -123,6 +142,22 @@ try {
     assert.equal(view.acceptanceCommand, 'second');
     ok('one event replay respects pending prefix, revision, torn tail and fresh CLI command');
     await appendTaskEvent(ws, taskId, 'plan_ready', { taskRevision: 1 });
+    const marker = path.join(dir, 'evidence.jsonl.pending');
+    await fs.writeFile(marker, '{"originalSize":-1}');
+    await assert.rejects(check.evaluate(taskId), /unconfirmed task append/);
+    await fs.unlink(marker);
+    assert.equal(dispatched, 1, 'unreadable evidence must block dispatch');
+    assert.equal((await check.evaluate(taskId)).taskRevision, 1);
+    const interrupted = createCommandVerdictProvider('probe', {
+      workspaceDir: ws,
+      location: 'board',
+      async acceptanceExecutor() {
+        await fs.writeFile(marker, '{"originalSize":-1}');
+        return { passed: true, exitCode: 0, timedOut: false, tail: '', endedAt: Date.now() };
+      },
+    });
+    await assert.rejects(interrupted.evaluate(taskId), /unconfirmed task append/);
+    await fs.unlink(marker);
     await appendTaskEvent(ws, taskId, 'execution_started');
     await appendTaskEvent(ws, taskId, 'blocked_on_user', { reason: 'waiting' });
     const blocked = await getTaskStateSnapshot(ws, taskId);

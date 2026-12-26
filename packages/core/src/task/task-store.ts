@@ -106,25 +106,14 @@ export async function listTaskEvents(workspaceDir: string, taskId?: string): Pro
 /** eventIds already warned about. Later replays in this process only debug. */
 const replayWarnedEventIds = new Set<string>();
 
-/**
- * Phase reconstructed by folding events through the machine (audit path).
- * An illegal event is skipped so one bad sequence cannot break /task status
- * or /goal clear for the whole workspace. The first sight of an eventId warns
- * once; every later replay only debugs, so a status refresh does not write
- * stderr under the TUI. New writes still go through appendTaskEvent, which
- * rejects illegal transitions.
- *
- * Tolerant replay can move a task that was mis-ordered while
- * `verification_started` from `accepted` was still legal (the P2 window):
- * those later fail/repair events no longer apply, so the fold stops on the
- * earlier acceptance.
- */
+/** Skip illegal transitions in old journals. New writes still reject them. */
 export function replayTaskPhase(events: TaskEvent[]): TaskPhase {
   return foldTaskEvents(events).phase;
 }
 
-function foldTaskEvents(events: TaskEvent[]): { phase: TaskPhase; applied: TaskEvent[] } {
+function foldTaskEvents(events: TaskEvent[], revision = 0) {
   let phase: TaskPhase = 'draft';
+  let needsReplan = false;
   const applied: TaskEvent[] = [];
   for (const event of events) {
     const next = nextTaskPhase(phase, event.type, resumePhaseFromEvent(event), event.data);
@@ -133,9 +122,12 @@ function foldTaskEvents(events: TaskEvent[]): { phase: TaskPhase; applied: TaskE
       continue;
     }
     phase = next;
+    if (event.type === 'task_revised' || event.type === 'replanning_started') needsReplan = true;
+    if (event.type === 'plan_ready' && (event.data?.taskRevision ?? 0) === revision)
+      needsReplan = false;
     applied.push(event);
   }
-  return { phase, applied };
+  return { phase, applied, needsReplan };
 }
 
 function reportSkippedReplayEvent(event: TaskEvent, phase: TaskPhase): void {
@@ -445,7 +437,22 @@ export async function readTaskState(workspaceDir: string, taskId: string) {
   return state.snapshot ? state : null;
 }
 
-/** Command checks also need the saved oracle when there is no contract yet. */
+/** Read lifecycle and revision together. Evidence is checked separately at verdict time. */
+export async function readTaskControl(workspaceDir: string, taskId: string) {
+  return withTaskArtifactReadLock(workspaceDir, { snapshot: null, events: [] }, async () => {
+    // An interrupted append needs the full committed-prefix checks, even for a phase read.
+    const files = await fs.readdir(path.join(workspaceDir, '.moss'));
+    if (files.some((file) => file.toLowerCase().endsWith('.jsonl.pending')))
+      return readTaskHistorySnapshot(workspaceDir, taskId);
+    const { events, contract } = await readTaskHistory(workspaceDir, taskId);
+    if (!contract) return { snapshot: null, events };
+    const revision = contract.revision ?? 0;
+    const { phase, needsReplan } = foldTaskEvents(events, revision);
+    return { contract, events, snapshot: { revision, phase, needsReplan } };
+  });
+}
+
+/** Command preflight also needs the saved oracle when there is no contract yet. */
 export async function readTaskHistorySnapshot(workspaceDir: string, taskId: string) {
   return withTaskArtifactReadLock(workspaceDir, { snapshot: null, events: [] }, async () => {
     const { events, contract } = await readTaskHistory(workspaceDir, taskId);
@@ -465,16 +472,15 @@ export async function readTaskHistorySnapshot(workspaceDir: string, taskId: stri
       }
     );
 
-    const { phase, applied } = foldTaskEvents(events);
+    const revision = contract.revision ?? 0;
+    const { phase, applied, needsReplan } = foldTaskEvents(events, revision);
     const aborted = phase === 'failed' && latestTaskFailureDetail(applied) === 'aborted';
     const outcome = aborted ? 'aborted' : deriveTaskOutcome(phase);
-    const revision = contract.revision ?? 0;
     const lastVerdict = latestAcceptanceVerdict(
       verdicts.filter((verdict) => (verdict.taskRevision ?? 0) === revision)
     );
     let attempt = 0;
     let updatedAt = Math.max(contract.updatedAt, 0);
-    let needsReplan = false;
     let taskSession: string | undefined;
     for (const { type, timestamp, data } of applied) {
       if (
@@ -486,8 +492,6 @@ export async function readTaskHistorySnapshot(workspaceDir: string, taskId: stri
         taskSession = data.taskSession;
       updatedAt = Math.max(updatedAt, timestamp);
       if (type === 'verification_started') attempt++;
-      if (type === 'task_revised' || type === 'replanning_started') needsReplan = true;
-      if (type === 'plan_ready' && (data?.taskRevision ?? 0) === revision) needsReplan = false;
     }
 
     const snapshot: TaskStateSnapshot = {

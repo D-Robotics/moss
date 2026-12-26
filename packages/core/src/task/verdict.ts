@@ -24,7 +24,7 @@ import {
   emitAcceptanceLifecycle,
   getTaskStateSnapshot,
   readTaskHistorySnapshot,
-  readTaskState,
+  readTaskControl,
 } from './task-store.js';
 import {
   assertTaskExecutionCurrent,
@@ -65,10 +65,7 @@ export function isCommittedTaskVerdict(verdict: TaskVerdict): boolean {
   return committedVerdicts.has(verdict);
 }
 
-/**
- * Exit-code acceptance: pass = exit 0, fail detail = combined output tail.
- * Used as-is by the engine's VERIFYING phase.
- */
+/** Exit-code acceptance with a combined output tail on failure. */
 export interface CommandVerdictProviderOptions {
   timeoutMs?: number;
   workspaceDir?: string;
@@ -76,15 +73,8 @@ export interface CommandVerdictProviderOptions {
   location?: AcceptanceLocation;
 }
 
-export function createCommandVerdictProvider(
-  command: string,
-  options: CommandVerdictProviderOptions = {}
-): VerdictProvider {
-  return commandVerdictProvider(command, options, options.workspaceDir);
-}
-
-async function commandAuthority(workspaceDir: string | undefined, taskId: string) {
-  const state = workspaceDir ? await readTaskHistorySnapshot(workspaceDir, taskId) : null;
+type TaskControl = Awaited<ReturnType<typeof readTaskControl>>;
+function commandAuthority(taskId: string, state: TaskControl | null) {
   if (state?.snapshot?.needsReplan)
     throw new TaskExecutionSupersededError(`task ${taskId}: a current plan is required`);
   return {
@@ -93,17 +83,18 @@ async function commandAuthority(workspaceDir: string | undefined, taskId: string
   };
 }
 
-function commandVerdictProvider(
+export function createCommandVerdictProvider(
   command: string,
-  options: CommandVerdictProviderOptions,
-  workspaceDir?: string
+  options: CommandVerdictProviderOptions = {}
 ): VerdictProvider {
+  const { workspaceDir } = options;
   return {
     source: 'command',
     async evaluate(taskId, signal) {
       // A one-off verify may differ from the saved oracle. Compare the stored
       // revision and command together, across (never locked during) execution.
-      const { revision, command: saved } = await commandAuthority(workspaceDir, taskId);
+      const before = workspaceDir ? await readTaskHistorySnapshot(workspaceDir, taskId) : null;
+      const { revision, command: saved } = commandAuthority(taskId, before);
       const result = await runAcceptanceCommandInWorkspace(
         {
           command,
@@ -117,7 +108,7 @@ function commandVerdictProvider(
       signal?.throwIfAborted();
       assertTaskExecutionCurrent();
       if (workspaceDir) {
-        const after = await commandAuthority(workspaceDir, taskId);
+        const after = commandAuthority(taskId, await readTaskControl(workspaceDir, taskId));
         if (after.revision !== revision)
           throw new TaskExecutionSupersededError(`task ${taskId}: acceptance revision changed`);
         if (after.command !== saved)
@@ -298,9 +289,9 @@ export async function acceptanceAlreadySatisfied(
   signal?: AbortSignal
 ): Promise<boolean> {
   signal?.throwIfAborted();
-  const state = await readTaskState(workspaceDir, taskId);
+  const state = await readTaskControl(workspaceDir, taskId);
   signal?.throwIfAborted();
-  if (!state || state.snapshot.needsReplan || !state.contract.acceptanceCriteria.length)
+  if (!state.snapshot || state.snapshot.needsReplan || !state.contract.acceptanceCriteria.length)
     return false;
   return (await currentVerdict(workspaceDir, state.contract, signal)).verdict === 'pass';
 }
@@ -322,9 +313,9 @@ async function evaluateContractWithAuthority(
   expectedRevision?: number
 ): Promise<{ verdict: AcceptanceVerdict; task: TaskContract } | null> {
   signal?.throwIfAborted();
-  const state = await readTaskState(workspaceDir, taskId);
+  const state = await readTaskControl(workspaceDir, taskId);
   signal?.throwIfAborted();
-  if (!state) return null;
+  if (!state.snapshot) return null;
   const task = state.contract;
   if (expectedRevision !== undefined && (task.revision ?? 0) !== expectedRevision)
     throw new TaskExecutionSupersededError(`task ${task.taskId}: acceptance revision changed`);
@@ -357,37 +348,41 @@ async function settleAcceptedContract(
   source: VerdictSource,
   detail: string
 ): Promise<void> {
+  const { taskId, revision: taskRevision = 0 } = result.task;
+  const currentPhase = async () => {
+    const { snapshot } = await readTaskControl(workspaceDir, taskId);
+    if (snapshot?.revision !== taskRevision)
+      throw new TaskExecutionSupersededError('Acceptance was not committed.');
+    return snapshot.phase;
+  };
   try {
-    const before = await getTaskStateSnapshot(workspaceDir, result.task.taskId);
+    const before = await currentPhase();
     // A planning turn can already implement and measure the goal. Complete the
     // existing legal phase path before publishing its acceptance barrier.
-    if (before && ['draft', 'understanding', 'planning'].includes(before.phase)) {
-      await appendTaskEvent(workspaceDir, result.task.taskId, 'plan_ready');
-      await appendTaskEvent(workspaceDir, result.task.taskId, 'execution_started');
-    } else if (before && ['failed', 'abandoned', 'blocked'].includes(before.phase)) {
-      await appendTaskEvent(workspaceDir, result.task.taskId, 'task_resumed', {
+    if (['draft', 'understanding', 'planning'].includes(before)) {
+      await appendTaskEvent(workspaceDir, taskId, 'plan_ready', { taskRevision });
+      await appendTaskEvent(workspaceDir, taskId, 'execution_started', { taskRevision });
+    } else if (['failed', 'abandoned', 'blocked'].includes(before)) {
+      await appendTaskEvent(workspaceDir, taskId, 'task_resumed', {
+        taskRevision,
         reason: 'acceptance re-evaluation',
       });
     }
     await emitAcceptanceLifecycle(
       workspaceDir,
-      result.task.taskId,
+      taskId,
       true,
       detail,
       source,
       undefined,
-      result.task.revision ?? 0
+      taskRevision
     );
-    const after = await getTaskStateSnapshot(workspaceDir, result.task.taskId);
-    if (after && after.phase !== 'accepted') {
-      throw new Error(`task ${result.task.taskId} cannot accept from ${after.phase}`);
-    }
+    if ((await currentPhase()) !== 'accepted')
+      throw new TaskExecutionSupersededError('Acceptance was not committed.');
   } catch (error) {
-    // These are separate durable appends, not a transaction. Retain the audit
-    // trail, but compensate only this incomplete settlement; a prior completed
-    // lifecycle acceptance must never be undone.
-    const current = await getTaskStateSnapshot(workspaceDir, result.task.taskId).catch(() => null);
-    if (current?.phase !== 'accepted') {
+    // Only compensate a known incomplete settlement on this same revision.
+    const current = await currentPhase().catch(() => null);
+    if (current && current !== 'accepted') {
       await appendTaskRecord(workspaceDir, {
         ...result.task,
         status: result.task.status === 'accepted' ? 'active' : result.task.status,
@@ -492,16 +487,12 @@ export function createTaskVerdictProvider(options: {
   acceptanceExecutor?: AcceptanceExecutor;
   location?: AcceptanceLocation;
 }): VerdictProvider {
-  const contract = createContractVerdictProvider(options.workspaceDir);
-  if (!options.command) return contract;
-  const command = commandVerdictProvider(
-    options.command,
-    {
-      ...(options.acceptanceExecutor ? { acceptanceExecutor: options.acceptanceExecutor } : {}),
-      ...(options.location ? { location: options.location } : {}),
-    },
-    options.workspaceDir
-  );
+  if (!options.command) return createContractVerdictProvider(options.workspaceDir);
+  const command = createCommandVerdictProvider(options.command, {
+    workspaceDir: options.workspaceDir,
+    ...(options.acceptanceExecutor ? { acceptanceExecutor: options.acceptanceExecutor } : {}),
+    ...(options.location ? { location: options.location } : {}),
+  });
   return {
     source: 'command',
     async evaluate(taskId, signal) {
