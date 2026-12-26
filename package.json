@@ -101,12 +101,12 @@
     "@types/react": "^19.3.0",
     "@types/ssh2": "^1.15.6",
     "@types/turndown": "^5.0.5",
-    "eslint": "10.8.1",
+    "eslint": "10.17.0",
     "globals": "17.9.0",
     "js-tiktoken": "^1.0.21",
     "prettier": "3.8.3",
     "typescript": "^5.7.3",
-    "typescript-eslint": "8.66.0"
+    "typescript-eslint": "8.77.0"
   },
   "engines": {
     "node": ">=22.19.0"
