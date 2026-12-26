@@ -24,25 +24,18 @@ export function suspendToolCall(
 }
 
 export function pendingToolInMessages(messages: readonly Message[]): SuspendedToolCall | undefined {
-  const completed = new Set<string>();
+  const pending = new Map<string, SuspendedToolCall>();
   for (const message of messages) {
     if (!Array.isArray(message.content)) continue;
     for (const block of message.content) {
-      if (block.type === 'tool_result' && block.tool_use_id) completed.add(block.tool_use_id);
+      if (block.type === 'tool_result' && block.tool_use_id) pending.delete(block.tool_use_id);
+      if (block.type === 'tool_use' && block.id && block.name && block.continuation)
+        pending.set(block.id, {
+          ...block.continuation,
+          toolCallId: block.id,
+          toolName: block.name,
+        });
     }
   }
-  for (const message of messages) {
-    if (!Array.isArray(message.content)) continue;
-    for (const block of message.content) {
-      if (
-        block.type === 'tool_use' &&
-        block.id &&
-        block.name &&
-        block.continuation &&
-        !completed.has(block.id)
-      )
-        return { ...block.continuation, toolCallId: block.id, toolName: block.name };
-    }
-  }
-  return undefined;
+  return pending.values().next().value;
 }

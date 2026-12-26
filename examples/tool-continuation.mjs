@@ -146,7 +146,8 @@ try {
       result: { toolUseId: 'wait-call', content: 'bad' },
     })
   );
-  const result = await restarted.resumePendingTool(
+  const resumed = [];
+  for await (const event of restarted.streamResumePendingTool(
     'example',
     {
       continuationId: 'wait-1',
@@ -154,7 +155,13 @@ try {
       result: { toolUseId: 'wait-call', content: 'answer from peer', isError: false },
     },
     { taskFlow: false }
-  );
+  ))
+    resumed.push(event);
+  const result = resumed.at(-1).result;
+  assert.equal(resumed[0].type, 'tool_end');
+  assert.equal(resumed[0].receipt.toolCallId, 'wait-call');
+  assert.deepEqual(result.toolResults[0].receipt, resumed[0].receipt);
+  assert.ok(resumed.some((event) => event.type === 'text_delta'));
   assert.equal(result.response, 'answer from peer');
   assert.equal(writes, 1);
   assert.equal(await restarted.getPendingTool('example'), undefined);

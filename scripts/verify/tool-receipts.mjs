@@ -12,12 +12,12 @@ const calls = [
   ['exec', { command: 'node -v' }, 'succeeded'],
   ['exec', { command: 'node -v' }, 'failed'],
   ['exec', { command: 'node -v' }, 'timed_out'],
-  ['refused', {}, 'denied'],
+  ['cancelled', {}, 'cancelled'],
   ['invalid', {}, 'not_executed'],
   ['uncertain', {}, 'unknown'],
   ['observation', {}, 'succeeded'],
   ['observation', {}, 'replayed'],
-  ['cancelled', {}, 'cancelled'],
+  ['refused', {}, 'denied'],
 ];
 let index = 0;
 let observations = 0;
@@ -96,7 +96,7 @@ for (const name of ['refused', 'invalid', 'uncertain', 'observation', 'cancelled
 try {
   for await (const event of agent.streamChat(session, 'Run probes', {
     maxTurns: 14,
-    toolAbortSignalFor: (id) => (id === 'call-9' ? AbortSignal.abort() : undefined),
+    toolAbortSignalFor: (id) => (id === 'call-4' ? AbortSignal.abort() : undefined),
   })) {
     if (event.type === 'tool_end') events.push(event);
     if (event.type === 'done') done = event.result;
@@ -116,11 +116,13 @@ try {
     receipts
   );
   assert.deepEqual(hooks[1].execution, { exitCode: 17, timedOut: false });
-  assert.deepEqual(hooks[3].denial, { denialClass: 'user' });
+  assert.deepEqual(hooks[8].denial, { denialClass: 'user' });
+  assert.equal(index, 9, 'no new request after refusal');
+  assert.equal(done.conclusion.status, 'denied');
   assert.equal(receipts[1].exitCode, 17);
   assert.equal(receipts[1].target, 'receipt-target');
   assert.equal(receipts[2].exitCode, null);
-  assert.equal(receipts[3].dispatched, false);
+  assert.equal(receipts[8].dispatched, false);
   assert.equal(receipts[5].mutationOutcome, 'unknown');
   assert.equal(receipts[6].verification, 'passed');
   assert.equal(receipts[6].version, 'v2');

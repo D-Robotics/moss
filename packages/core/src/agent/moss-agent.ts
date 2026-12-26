@@ -1,3 +1,5 @@
+import { deliverContinuation, type ToolContinuation } from './continuation.js';
+import { pendingToolInMessages } from '../tools/tool-suspension.js';
 import { COMPACTION_SUMMARY_PREFIX, type Message } from '@rdk-moss/contracts/messages.js';
 import { lstatSync } from 'node:fs';
 import { taskStorageRoot } from '@rdk-moss/foundation/utils/task-storage.js';
@@ -11,7 +13,7 @@ import {
   listSessionMessages as listStoredSessionMessages,
   type ForkSessionInput,
 } from '../session/fork-session.js';
-import type { Tool, ToolContext, ToolResult } from '../tools/tool-types.js';
+import type { Tool, ToolContext } from '../tools/tool-types.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { buildExperienceBlock, experienceEnabled } from '../experience/experience-library.js';
 
@@ -283,7 +285,6 @@ export class MossAgent {
   ): Promise<import('../tools/tool-suspension.js').SuspendedToolCall | undefined> {
     const store = this.versionedStore;
     if (store && !(await store.mayHaveSuspendedTool(sessionKey))) return;
-    const { pendingToolInMessages } = await import('../tools/tool-suspension.js');
     const history = await this.config.sessionStore.loadMessages(sessionKey);
     return pendingToolInMessages(history as unknown as Message[]);
   }
@@ -291,9 +292,23 @@ export class MossAgent {
   /** Resume the original tool call; never introduces a fresh user instruction. */
   async resumePendingTool(
     sessionKey: string,
-    continuation: { continuationId: string; toolCallId: string; result: ToolResult },
+    continuation: ToolContinuation,
     options?: ChatOptions
-  ): Promise<ChatResult> {
+  ) {
+    return this.collectResult(this.streamResumePendingTool(sessionKey, continuation, options));
+  }
+  async *streamResumePendingTool(
+    sessionKey: string,
+    continuation: ToolContinuation,
+    options?: ChatOptions
+  ): AsyncGenerator<MossAgentEvent> {
+    yield* this.continueTool(sessionKey, () => continuation, options);
+  }
+  private async *continueTool(
+    sessionKey: string,
+    resolve: (history: Message[]) => ToolContinuation,
+    options?: ChatOptions
+  ): AsyncGenerator<MossAgentEvent> {
     this.assertOpen();
     if (this.resumingTools.has(sessionKey) || this.activeRunIds.get(sessionKey)?.size)
       throw new MossError({
@@ -304,69 +319,21 @@ export class MossAgent {
     try {
       const store = this.config.sessionStore;
       const history = (await store.loadMessages(sessionKey)) as unknown as Message[];
-      const callIndex = history.findIndex(
-        (m) =>
-          Array.isArray(m.content) &&
-          m.content.some(
-            (block) =>
-              block.type === 'tool_use' &&
-              block.id === continuation.toolCallId &&
-              block.continuation?.continuationId === continuation.continuationId
-          )
-      );
-      if (callIndex < 0 || continuation.result.toolUseId !== continuation.toolCallId)
-        throw new MossError({
-          code: ErrorCode.TOOL_EXECUTION_FAILED,
-          message: 'Continuation does not match the persisted tool call',
-        });
-      const resultIndex = history.findIndex(
-        (m, i) =>
-          i > callIndex &&
-          Array.isArray(m.content) &&
-          m.content.some(
-            (block) => block.type === 'tool_result' && block.tool_use_id === continuation.toolCallId
-          )
-      );
-      if (resultIndex >= 0 && history.slice(resultIndex + 1).some((m) => m.role === 'assistant'))
-        throw new MossError({
-          code: ErrorCode.TOOL_EXECUTION_FAILED,
-          message:
-            'Continuation has already advanced; reload the session instead of resuming again',
-        });
-      if (resultIndex < 0) {
-        if (!store.appendMessageOnce)
-          throw new MossError({
-            code: ErrorCode.INTERNAL_INVARIANT_VIOLATED,
-            message: 'Continuation requires an idempotent session store',
-          });
-        await store.appendMessageOnce(
-          sessionKey,
-          `tool-continuation:${continuation.continuationId}:${continuation.toolCallId}`,
-          {
-            role: 'user',
-            content: [
-              {
-                type: 'tool_result',
-                tool_use_id: continuation.toolCallId,
-                content: continuation.result.content,
-                is_error: continuation.result.isError,
-              },
-            ],
-          }
-        );
+      options?.abortSignal?.throwIfAborted();
+      const delivery = await deliverContinuation(store, sessionKey, history, resolve(history));
+      const { call, result } = delivery;
+      if (delivery.inserted) {
+        this.config.hooks?.onToolResult?.(call, result);
+        yield {
+          type: 'tool_end',
+          toolName: call.name,
+          toolCallId: call.id,
+          ...result,
+          result: result.content,
+          isError: !!result.isError,
+        };
       }
-      let result: ChatResult | undefined;
-      for await (const event of this.streamChatViaAgentLoop(sessionKey, '', options, true)) {
-        if (event.type === 'done') result = event.result;
-        else if (event.type === 'error')
-          throw new MossError({ code: ErrorCode.TOOL_EXECUTION_FAILED, message: event.error });
-      }
-      if (!result)
-        throw new MossError({
-          code: ErrorCode.INTERNAL_INVARIANT_VIOLATED,
-          message: 'Continuation ended without a result',
-        });
-      return result;
+      yield* this.streamChatViaAgentLoop(sessionKey, '', options, delivery);
     } finally {
       this.resumingTools.delete(sessionKey);
     }
@@ -401,31 +368,37 @@ export class MossAgent {
     sessionKey: string,
     answers: readonly UserQuestionAnswer[],
     options?: ChatOptions
-  ): Promise<ChatResult> {
-    this.assertOpen();
-    const pending = await this.getPendingUserQuestion(sessionKey);
-    if (!pending) {
-      throw new MossError({
-        code: ErrorCode.TOOL_EXECUTION_FAILED,
-        message: 'No pending user question in this session; nothing to answer.',
-      });
-    }
-    if (!pending.toolCallId) {
-      throw new MossError({
-        code: ErrorCode.INTERNAL_INVARIANT_VIOLATED,
-        message: 'The pending user question has no tool call id to resume.',
-      });
-    }
-    return this.resumePendingTool(
+  ) {
+    return this.collectResult(this.streamAnswerUserQuestion(sessionKey, answers, options));
+  }
+  async *streamAnswerUserQuestion(
+    sessionKey: string,
+    answers: readonly UserQuestionAnswer[],
+    options?: ChatOptions
+  ): AsyncGenerator<MossAgentEvent> {
+    yield* this.continueTool(
       sessionKey,
-      {
-        continuationId: pending.questionId,
-        toolCallId: pending.toolCallId,
-        result: {
-          toolUseId: pending.toolCallId,
-          content: formatUserQuestionAnswerMessage(answers),
-          isError: false,
-        },
+      (history) => {
+        const pending = pendingToolInMessages(history);
+        if (
+          !pending ||
+          pending.toolName !== 'ask_user_question' ||
+          !parseDeferredUserQuestionPayload(pending.payload)
+        ) {
+          throw new MossError({
+            code: ErrorCode.TOOL_EXECUTION_FAILED,
+            message: 'No pending user question in this session; nothing to answer.',
+          });
+        }
+        return {
+          continuationId: pending.continuationId,
+          toolCallId: pending.toolCallId,
+          result: {
+            toolUseId: pending.toolCallId,
+            content: formatUserQuestionAnswerMessage(answers),
+            isError: false,
+          },
+        };
       },
       options
     );
@@ -883,10 +856,13 @@ export class MossAgent {
   }
 
   async chat(sessionKey: string, userMessage: string, options?: ChatOptions): Promise<ChatResult> {
+    return this.collectResult(this.streamChat(sessionKey, userMessage, options));
+  }
+  private async collectResult(stream: AsyncIterable<MossAgentEvent>): Promise<ChatResult> {
     let finalResult: ChatResult | undefined;
     let firstError: unknown;
     let sawError = false;
-    for await (const event of this.streamChat(sessionKey, userMessage, options)) {
+    for await (const event of stream) {
       if (event.type === 'done') {
         finalResult = event.result;
       } else if (event.type === 'error' && !sawError) {
@@ -1654,7 +1630,10 @@ ${result.stderr ?? ''}`.trim();
       throw createPreAbortedRunError(sessionKey, abortSignal.reason);
     }
     let activeUserMessage = userMessage;
-    if (!continuingTool && (await this.getPendingTool(sessionKey))) {
+    if (
+      !continuingTool &&
+      (this.resumingTools.has(sessionKey) || (await this.getPendingTool(sessionKey)))
+    ) {
       throw new MossError({
         code: ErrorCode.TOOL_EXECUTION_FAILED,
         message: 'Session has a suspended tool; resume it before admitting another user turn',
@@ -2916,7 +2895,7 @@ ${result.stderr ?? ''}`.trim();
     sessionKey: string,
     userMessage: string,
     options?: ChatOptions,
-    continuingTool = false
+    continuation?: Awaited<ReturnType<typeof deliverContinuation>>
   ): AsyncGenerator<MossAgentEvent> {
     // A new run starts with no gate history: the ledger row is per run.
     this.gateBlocksBySession.delete(sessionKey);
@@ -2954,7 +2933,7 @@ ${result.stderr ?? ''}`.trim();
         sessionKey,
         userMessage,
         options,
-        continuingTool,
+        !!continuation,
         observeIntent
       );
       this.noteRunStarted(sessionKey, run.params.runId);
@@ -2967,6 +2946,10 @@ ${result.stderr ?? ''}`.trim();
       }
       const miniResult = await miniStream.result();
       done = run.adapter.getDoneEvent(miniResult);
+      if (continuation) {
+        done.result.toolCalls.unshift(continuation.call);
+        done.result.toolResults.unshift(continuation.result);
+      }
       if (
         options?.goalExecWait &&
         !run.abortSignal.aborted &&

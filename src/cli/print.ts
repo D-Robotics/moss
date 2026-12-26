@@ -82,6 +82,7 @@ export type HeadlessCompactionEvent = {
 };
 
 export type HeadlessToolResultBlock = {
+  receipt?: ChatResult['toolResults'][number]['receipt'];
   type: 'tool_result';
   tool_use_id: string;
   content: string;
@@ -571,6 +572,7 @@ export function formatHeadlessStreamEvent(
         content: redactText(event.result),
       };
       if (event.isError) toolResult.is_error = true;
+      if (event.receipt) toolResult.receipt = event.receipt;
       if (event.outcome === 'denied' && event.denial) {
         const denial = toolDenial(event.denial.denialClass, event.denial.kind);
         if (denial) toolResult.denial = denial;
