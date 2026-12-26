@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { captureProcess } from './lib/proc.mjs';
+import { benchmarkProtocol } from '../lib/bench-summary.mjs';
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'moss-score-')));
 const script = path.resolve(import.meta.dirname, '../compare-bench-results.mjs');
@@ -238,6 +239,17 @@ async function interleave() {
   assert.equal(fs.existsSync(path.join(last.config, 'config.json')), false);
   for (const arm of ['a', 'b']) {
     const merged = read('merged', arm, 'summary.json');
+    const single = read(
+      'bench/results',
+      ledger.find((entry) => entry.arm === arm).label,
+      'summary.json'
+    );
+    assert.equal(merged.meta.protocol?.homePolicy, single.meta.protocol.homePolicy);
+    assert.notEqual(merged.meta.protocol.protocolId, single.meta.protocol.protocolId);
+    assert.equal(
+      merged.meta.protocol.protocolId,
+      read('merged', 'a', 'summary.json').meta.protocol.protocolId
+    );
     assert.equal(merged.overall.runs, 2);
     assert.equal(merged.delivery.delivered, 2);
     assert.equal(merged.delivery.attempts, 4);
@@ -261,6 +273,31 @@ async function interleave() {
     assert.ok(t.resultMs >= t.firstTextMs && t.closeMs >= t.resultMs);
     assert.equal(row.harnessFlakeAttempts[0].timing.firstTextMs, null);
   }
+  const source = path.join('bench/results', ledger.at(-1).label, 'summary.json');
+  const mixed = read(source);
+  mixed.meta.protocol = benchmarkProtocol(['single-edit'], 1, 0, 'isolated-per-attempt-and-check');
+  fs.writeFileSync(path.join(root, source), JSON.stringify(mixed));
+  const rejected = await captureProcess(
+    process.execPath,
+    ['scripts/interleave-bench.mjs', '--merge-only', 'a', 'b', '2', 'mixed', 'single-edit'],
+    { cwd: root, timeoutMs: 30000 }
+  );
+  assert.notEqual(rejected.status, 0);
+  assert.match(rejected.stdout + rejected.stderr, /protocol mismatch/);
+  assert.equal(fs.existsSync(path.join(root, 'mixed/a/summary.json')), false);
+  for (const { label } of ledger) {
+    const file = path.join('bench/results', label, 'summary.json');
+    const old = read(file);
+    delete old.meta.protocol;
+    fs.writeFileSync(path.join(root, file), JSON.stringify(old));
+  }
+  const legacy = await captureProcess(
+    process.execPath,
+    ['scripts/interleave-bench.mjs', '--merge-only', 'a', 'b', '2', 'legacy', 'single-edit'],
+    { cwd: root, timeoutMs: 30000 }
+  );
+  assert.equal(legacy.status, 0, legacy.stderr);
+  assert.equal(read('legacy/a/summary.json').meta.protocol, undefined);
 }
 
 try {

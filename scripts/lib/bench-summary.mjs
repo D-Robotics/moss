@@ -1,4 +1,29 @@
-import { HARNESS_FLAKE_RETRY_LIMIT, scoredBenchmarkRows } from './bench-flake.mjs';
+import { createHash } from 'node:crypto';
+import {
+  HARNESS_FLAKE_RETRY_LIMIT,
+  MINIMUM_GATED_SAMPLES,
+  scoredBenchmarkRows,
+} from './bench-flake.mjs';
+
+// Keep the serialization order stable so direct runs and interleaved runs agree.
+export function benchmarkProtocol(taskSet, samples, temperature, homePolicy) {
+  const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const harnessFlakeRetryLimit = HARNESS_FLAKE_RETRY_LIMIT;
+  return {
+    homePolicy,
+    harnessFlakeRetryLimit,
+    minimumGatedSamples: MINIMUM_GATED_SAMPLES,
+    taskSet,
+    taskSetSha256: hash(taskSet),
+    protocolId: hash({
+      taskSet,
+      samples,
+      temperature: temperature ?? null,
+      harnessFlakeRetryLimit,
+      homePolicy,
+    }),
+  };
+}
 
 export function delivered(row) {
   return (

@@ -14,7 +14,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
@@ -24,7 +23,7 @@ import {
   MINIMUM_GATED_SAMPLES,
   isHarnessFlakeSample,
 } from './lib/bench-flake.mjs';
-import { summarizeBenchmark } from './lib/bench-summary.mjs';
+import { benchmarkProtocol, summarizeBenchmark } from './lib/bench-summary.mjs';
 import { distResolve } from './verify/lib/dist-resolve.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -501,19 +500,12 @@ async function main() {
   }
 
   const taskSet = tasks.map((task) => task.id);
-  const homePolicy = 'isolated-home-tmp-config-v2';
-  const taskSetSha256 = createHash('sha256').update(JSON.stringify(taskSet)).digest('hex');
-  const protocolId = createHash('sha256')
-    .update(
-      JSON.stringify({
-        taskSet,
-        samples: args.samples,
-        temperature: args.temperature ?? null,
-        harnessFlakeRetryLimit: HARNESS_FLAKE_RETRY_LIMIT,
-        homePolicy,
-      })
-    )
-    .digest('hex');
+  const protocol = benchmarkProtocol(
+    taskSet,
+    args.samples,
+    args.temperature,
+    'isolated-home-tmp-config-v2'
+  );
 
   const label = args.label ?? `run-${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 13)}`;
   const runDir = path.join(resultsRoot, label);
@@ -776,14 +768,7 @@ async function main() {
       baseUrl: '[omitted]',
       temperature: args.temperature ?? 'not-pinned',
       samples: args.samples,
-      protocol: {
-        homePolicy,
-        harnessFlakeRetryLimit: HARNESS_FLAKE_RETRY_LIMIT,
-        minimumGatedSamples: MINIMUM_GATED_SAMPLES,
-        taskSet,
-        taskSetSha256,
-        protocolId,
-      },
+      protocol,
       ...(args.tasks
         ? {
             taskSample: { count: tasks.length, seed: args.seed, ids: tasks.map((task) => task.id) },
