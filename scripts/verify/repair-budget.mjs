@@ -165,7 +165,11 @@ ok('max-repairs N spends N repair turns and reports N+1 attempts');
 // necessary observations, even after a failed in-turn contract check.
 {
   const criterion = { metric: 'quality', expected: '>=30' };
-  async function lastRepair(goal, observations, { checkFirst = false, command = false } = {}) {
+  async function lastRepair(
+    goal,
+    observations,
+    { checkFirst = false, command = false, redefine } = {}
+  ) {
     const workspaceDir = path.join(tmp, goal);
     await fs.mkdir(workspaceDir);
     const phases = [];
@@ -184,7 +188,10 @@ ok('max-repairs N spends N repair turns and reports N+1 attempts');
           const ctx = { workspaceDir, taskId };
           if (phase === 'planning')
             return taskDefineTool.execute({ goal, acceptance_criteria: [criterion] }, ctx);
+          if (phase === 'executing' && redefine)
+            return recordEvidenceTool.execute({ ...criterion, source: 'probe', observed: 22 }, ctx);
           if (phase === 'repairing') {
+            if (redefine) await redefine(ctx, goal);
             if (checkFirst) assert.match(await taskAcceptanceTool.execute({}, ctx), /FAIL/);
             for (const observed of observations) {
               const receipt = await recordEvidenceTool.execute(
@@ -226,6 +233,47 @@ ok('max-repairs N spends N repair turns and reports N+1 attempts');
     ]
   );
   ok('a last-turn repair must earn a fresh verdict without retrying a failed command');
+
+  const rejected = [];
+  const weakened = await lastRepair('weakened', [], {
+    async redefine(ctx, goal) {
+      for (const change of [
+        { required: false },
+        { metric: 'other' },
+        { scope: 'local' },
+        { expected: '>=10' },
+      ]) {
+        rejected.push(
+          await taskDefineTool.execute(
+            {
+              goal,
+              acceptance_criteria: [{ ...criterion, ...change }],
+            },
+            ctx
+          )
+        );
+      }
+    },
+  });
+  assert.deepEqual(weakened, ['fail', 'failed', ['fail']]);
+  for (const reply of rejected) assert.match(reply, /^Error: task_define:/);
+  const expanded = await lastRepair('expanded', [31], {
+    async redefine(ctx, goal) {
+      const reply = await taskDefineTool.execute(
+        {
+          goal,
+          acceptance_criteria: [
+            { ...criterion, expected: '<40' },
+            { ...criterion, description: 'floor' },
+          ],
+        },
+        ctx
+      );
+      assert.doesNotMatch(reply, /^Error:/);
+    },
+  });
+  assert.deepEqual(expanded, ['pass', 'accepted', ['fail', 'pass']]);
+  ok('a repair can add checks and remeasure but cannot lower the bar for old observations');
 }
 
 // 4. CLI help defaults come from the engine constants, not stale literals.
