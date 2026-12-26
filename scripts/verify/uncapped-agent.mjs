@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { parseCliArgs } from '../../dist/cli/args.js';
+import { resolveCliConfig } from '../../dist/cli/config.js';
 import { MossAgent, InMemorySessionStore, resolveToolFollowupBypassCap } from '../../dist/index.js';
 
 assert.equal(resolveToolFollowupBypassCap(2), 4);
@@ -89,6 +91,21 @@ async function run(target, limit, repeated = false, budget) {
     await agent.close();
   }
 }
+// The SDK's follow-up allowance must not expand an explicit CLI ceiling.
+const { configOverrides } = parseCliArgs(['-p', '--max-turns', '2', 'Observe.']);
+const cli = resolveCliConfig({}, {}, configOverrides);
+const capped = await run(6, cli.maxAgentTurns, false, cli.budget);
+assert.equal(capped.calls, 2);
+assert.equal(capped.executed, 2);
+assert.equal(
+  resolveCliConfig({ MOSS_BUDGET_MAX_TURNS: '1' }, {}, configOverrides).budget.maxTurns,
+  1
+);
+assert.equal(
+  resolveCliConfig({}, { agent: { budget: { maxTurns: 9, maxToolCalls: 3 } } }, configOverrides)
+    .budget.maxToolCalls,
+  3
+);
 const long = await run(300, 'unlimited');
 assert.equal(
   long.calls,

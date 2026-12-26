@@ -544,8 +544,14 @@ export function resolveCliConfig(
     envBudgetNum('MOSS_BUDGET_MAX_TOKENS') ?? activeConfig.agent?.budget?.maxTokens;
   const budgetMaxToolCalls =
     envBudgetNum('MOSS_BUDGET_MAX_TOOL_CALLS') ?? activeConfig.agent?.budget?.maxToolCalls;
-  const budgetMaxTurns =
+  const configuredTurnBudget =
     envBudgetNum('MOSS_BUDGET_MAX_TURNS') ?? activeConfig.agent?.budget?.maxTurns;
+  // An explicit CLI limit includes follow-ups after tools. The SDK's
+  // maxAgentTurns alone allows extra rounds while a tool result is pending.
+  const budgetMaxTurns =
+    overrides.maxAgentTurns === undefined
+      ? configuredTurnBudget
+      : Math.min(maxAgentTurns, configuredTurnBudget ?? maxAgentTurns);
   const budgetMaxWallMs =
     envBudgetNum('MOSS_BUDGET_MAX_WALL_MS') ?? activeConfig.agent?.budget?.maxWallMs;
   const reviewModeRaw = String(env.MOSS_REVIEW_MODE ?? activeConfig.review?.mode ?? '')
