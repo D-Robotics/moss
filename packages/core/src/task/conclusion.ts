@@ -146,17 +146,30 @@ export async function evaluateChatConclusion(
   let reason = result.stopReason;
   for (const [index, row] of result.toolResults.entries()) {
     const tool = calls.get(row.toolUseId)?.shift();
-    if (row.outcome === 'denied') stop = 'denied';
+    if (row.outcome === 'denied' || row.receipt?.status === 'denied') stop = 'denied';
+    else if (
+      !stop &&
+      (row.receipt?.status === 'unknown' || row.receipt?.mutationOutcome === 'unknown')
+    )
+      stop = 'unknown';
+    else if (!stop && row.receipt?.status === 'timed_out') stop = 'blocked';
     else if (!stop && (row.outcome === 'blocked' || row.verification === 'blocked'))
       stop = 'blocked';
     else if (!stop && row.aborted) stop = row.aborted.by === 'user' ? 'cancelled' : 'blocked';
     if (stop && row.error?.code) reason = row.error.code;
-    if (!tool || !executed(row.outcome)) continue;
+    if (
+      !tool ||
+      !executed(row.outcome) ||
+      row.receipt?.status === 'replayed' ||
+      row.receipt?.status === 'not_executed'
+    )
+      continue;
     const call = {
       ...tool,
       outcome: row.outcome,
       verification: row.verification,
-      isError: !!row.isError || !!row.aborted,
+      isError:
+        !!row.isError || !!row.aborted || (!!row.receipt && row.receipt.status !== 'succeeded'),
     };
     changed ||= isMutation(call);
     verification.observe(call, index);
@@ -179,7 +192,10 @@ export async function evaluateChatConclusion(
       taskId,
       taskRevision: revision,
       metric,
-      evidenceId: `${taskId}:${ordinal}:${row.toolUseId}`,
+      evidenceId:
+        row.receipt?.evidenceIds?.[0] ??
+        row.receipt?.receiptId ??
+        `${taskId}:${ordinal}:${row.toolUseId}`,
       source: 'tool',
       observed: passed,
       result: passed ? 'pass' : 'fail',

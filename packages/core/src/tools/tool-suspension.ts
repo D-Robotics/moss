@@ -4,6 +4,10 @@ export interface SuspendedToolCall {
   continuationId: string;
   toolCallId: string;
   toolName: string;
+  runId?: string;
+  turn?: number;
+  taskId?: string;
+  mutating?: boolean;
   payload?: Record<string, unknown>;
 }
 

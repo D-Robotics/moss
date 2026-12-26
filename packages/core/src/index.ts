@@ -303,6 +303,15 @@ export {
   isTaskSettled,
 } from './task/task-store.js';
 export type { TaskTimelineEntry } from './task/task-store.js';
+export type {
+  TaskEvent,
+  TaskEventType,
+  TaskPhase,
+  TaskStateSnapshot,
+  TaskPlanStep,
+  FailureRecord,
+  RepairRecord,
+} from '@rdk-moss/contracts/task-runtime.js';
 export {
   createCommandVerdictProvider,
   createContractVerdictProvider,

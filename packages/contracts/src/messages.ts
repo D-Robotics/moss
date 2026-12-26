@@ -26,6 +26,8 @@ export interface ToolExecutionFacts {
 
 /** A single terminal tool result, independent of rendered output or model text. */
 export interface ToolExecutionReceipt extends ToolExecutionFacts {
+  /** Stable across delivery surfaces, including history. */
+  receiptId: string;
   schemaVersion: 1;
   runId: string;
   sessionKey: string;

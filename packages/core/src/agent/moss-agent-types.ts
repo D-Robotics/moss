@@ -350,6 +350,8 @@ export interface MossAgentConfig
 }
 
 export interface ChatOptions {
+  /** Same public events whether the caller consumes the stream or awaits a result. */
+  onEvent?: (event: MossAgentEvent) => void;
   /** Optional run-local acceptance. This alone never creates a task ledger. */
   acceptance?: import('../task/conclusion.js').ChatAcceptance;
   /** Opt in to provisional text events that a host can retract. Canonical text is still guarded. */

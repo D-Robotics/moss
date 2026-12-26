@@ -348,6 +348,12 @@ export function createToolReceipt(
   );
   return Object.freeze({
     schemaVersion: 1,
+    receiptId: JSON.stringify([
+      invocation.sessionKey,
+      invocation.runId,
+      invocation.turn,
+      invocation.toolCallId,
+    ]),
     ...invocation,
     status,
     durationMs: result.durationMs ?? 0,

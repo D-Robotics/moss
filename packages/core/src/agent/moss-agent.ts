@@ -328,7 +328,7 @@ export class MossAgent {
       const { call, result } = delivery;
       if (delivery.inserted) {
         this.config.hooks?.onToolResult?.(call, result);
-        yield {
+        const settled: MossAgentEvent = {
           type: 'tool_end',
           toolName: call.name,
           toolCallId: call.id,
@@ -336,6 +336,8 @@ export class MossAgent {
           result: result.content,
           isError: !!result.isError,
         };
+        options?.onEvent?.(settled);
+        yield settled;
       }
       yield* this.streamChatViaAgentLoop(sessionKey, '', options, delivery);
     } finally {
@@ -2966,6 +2968,7 @@ ${result.stderr ?? ''}`.trim();
       }
       miniStream = runAgentLoop(run.params);
       for await (const ev of this.adaptMiniStreamEvents(miniStream, run)) {
+        options?.onEvent?.(ev);
         yield ev;
       }
       const miniResult = await miniStream.result();
@@ -2997,6 +3000,7 @@ ${result.stderr ?? ''}`.trim();
       acceptance: options?.acceptance,
       signal: run!.abortSignal,
     });
+    options?.onEvent?.(done!);
     yield done!;
   }
 

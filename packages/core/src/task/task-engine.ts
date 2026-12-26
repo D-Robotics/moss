@@ -431,7 +431,7 @@ async function verifyRepairLoop(
     if (!record || phaseIsSettled(record.snapshot.phase)) return;
     const current = record.snapshot;
     if (deps.signal?.aborted) {
-      await appendTaskEvent(workspaceDir, state.taskId, 'task_failed', { detail: 'aborted' });
+      await failAborted(workspaceDir, state.taskId, deps.signal);
       return;
     }
     if (current.needsReplan) {
@@ -554,10 +554,31 @@ function outcomeFromSnapshot(
   return 'fail';
 }
 
-/** Esc: mark a live task failed with detail `aborted` so /goal resume can re-enter. */
-async function failAborted(workspaceDir: string, taskId: string): Promise<void> {
+/** Explicit host control is distinct from a raw abort (e.g. Esc). */
+export const TASK_PAUSE = Symbol('pause');
+export const TASK_CANCEL = Symbol('cancel');
+async function failAborted(
+  workspaceDir: string,
+  taskId: string,
+  signal?: AbortSignal
+): Promise<void> {
   const current = await getTaskStateSnapshot(workspaceDir, taskId);
   if (!current || phaseIsSettled(current.phase)) return;
+  if (signal?.reason === TASK_PAUSE) {
+    await appendTaskEvent(workspaceDir, taskId, 'blocked_on_user', {
+      kind: 'paused',
+      reason: 'Paused by host.',
+      taskRevision: current.revision,
+    });
+    return;
+  }
+  if (signal?.reason === TASK_CANCEL) {
+    await appendTaskEvent(workspaceDir, taskId, 'task_abandoned', {
+      reason: 'Cancelled by host.',
+      taskRevision: current.revision,
+    });
+    return;
+  }
   await appendTaskEvent(workspaceDir, taskId, 'task_failed', { detail: 'aborted' });
 }
 
@@ -725,7 +746,8 @@ async function runWithRecovery(
     await run();
   } catch (err) {
     if (isTaskExecutionSupersededError(err)) await pauseForNewInput(deps, taskId);
-    else if (isUserAbort(err) || deps.signal?.aborted) await failAborted(workspaceDir, taskId);
+    else if (isUserAbort(err) || deps.signal?.aborted)
+      await failAborted(workspaceDir, taskId, deps.signal);
     else {
       // Preserve the original lock or IO error and leave a crashed task resumable.
       if (!isTaskEventLockTimeout(err)) {
