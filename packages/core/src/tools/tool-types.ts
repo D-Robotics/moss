@@ -4,7 +4,7 @@ import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import type { TaskObservationPolicy, ToolWaitProgress } from './task-observation.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from '../task/acceptance-command.js';
 import type {
-  CommandExecutionAdapter,
+  CommandExecutionPolicy,
   CommandExecutionResult,
 } from '@rdk-moss/contracts/execution.js';
 import type {
@@ -54,7 +54,7 @@ export interface FileChangePreview {
   readonly diff: string | null;
 }
 
-export interface ToolContext {
+export interface ToolContext extends CommandExecutionPolicy {
   /** The exact proposal approved by the host, rechecked by the file tool before writing. */
   approvedFileChanges?: readonly FileChangePreview[];
   /** Let the loop acknowledge inline process output with its containing tool result. */
@@ -117,8 +117,6 @@ export interface ToolContext {
   /** Host-owned acceptance command execution for task_acceptance. */
   acceptanceExecutor?: AcceptanceExecutor;
   acceptanceLocation?: AcceptanceLocation;
-  /** Host-selected local command execution. Device tools keep their own adapter. */
-  executionAdapter?: CommandExecutionAdapter;
   /** Record observed execution facts, never raw output or credentials. */
   reportExecutionFacts?: (
     facts: import('@rdk-moss/contracts/messages.js').ToolExecutionFacts

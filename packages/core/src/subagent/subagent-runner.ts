@@ -24,6 +24,7 @@ import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import { PROTECTED_PATH_MOD_MARKER } from '@rdk-moss/foundation/safety/protected-path-snapshot.js';
 import type { HarnessAdapterReceipt } from '../agent/harness-adapter.js';
+import type { ToolContext } from '../tools/tool-types.js';
 
 const log = getRootLogger().child('subagent-runner');
 
@@ -63,7 +64,16 @@ async function prepareWorkspaceDir(
   return { workspaceDir: lease.worktreePath, isolated: true, lease, parentDir: parent };
 }
 
-export interface SubAgentRunnerDeps {
+export interface SubAgentRunnerDeps extends Pick<
+  ToolContext,
+  | 'executionAdapter'
+  | 'requireExecutionAdapter'
+  | 'acceptanceExecutor'
+  | 'acceptanceLocation'
+  | 'execWriteRoots'
+  | 'fileWriteRoots'
+  | 'osSandbox'
+> {
   harnessAdapterReceipt?: HarnessAdapterReceipt;
   parentTools: Tool[];
 
@@ -367,6 +377,13 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
         getToolsForRun: () => filteredTools,
         toolCtx: {
           workspaceDir,
+          executionAdapter: deps.executionAdapter,
+          requireExecutionAdapter: deps.requireExecutionAdapter,
+          acceptanceExecutor: deps.acceptanceExecutor,
+          acceptanceLocation: deps.acceptanceLocation,
+          execWriteRoots: deps.execWriteRoots,
+          fileWriteRoots: deps.fileWriteRoots,
+          osSandbox: deps.osSandbox,
           ...(!isolated && deps.taskId ? { taskId: deps.taskId } : {}),
           ...(deps.protectedConfigPaths
             ? {

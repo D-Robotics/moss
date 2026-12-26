@@ -6,6 +6,7 @@
  * the writer.
  */
 import { runProcessSync, type ChildProcess } from '@rdk-moss/foundation/utils/run-process.js';
+import type { CommandExecutionAdapter } from '@rdk-moss/contracts/execution.js';
 
 export const IS_WIN = process.platform === 'win32';
 
@@ -34,6 +35,8 @@ export interface BackgroundProcSnapshot {
   pid?: number;
   status: BackgroundStatus;
   exitCode: number | null;
+  timedOut?: boolean;
+  target?: string;
   signal: NodeJS.Signals | null;
   startedAt: number;
   endedAt?: number;
@@ -68,7 +71,13 @@ export interface BackgroundProc {
   label?: string;
   /** Session that started the process, when the host provided one. */
   sessionKey?: string;
-  child: ChildProcess;
+  child?: ChildProcess;
+  host?: {
+    adapter: WeakRef<CommandExecutionAdapter>;
+    target?: string;
+    controller: AbortController;
+  };
+  timedOut?: boolean;
   /** SDK-owned Windows Job bootstrap; user code cannot dispatch before Assign succeeds. */
   windowsJobOwner?: boolean;
   pid?: number;
@@ -112,6 +121,8 @@ export function toSnapshot(proc: BackgroundProc): BackgroundProcSnapshot {
     pid: proc.pid,
     status: proc.status,
     exitCode: proc.exitCode,
+    ...(proc.timedOut && { timedOut: true }),
+    ...(proc.host?.target && { target: proc.host.target }),
     signal: proc.signal,
     startedAt: proc.startedAt,
     endedAt: proc.endedAt,
@@ -319,6 +330,10 @@ export function tailLines(text: string, n: number): string {
 
 export function killProc(proc: BackgroundProc): void {
   proc.killRequested = true;
+  if (!proc.child) {
+    proc.host?.controller.abort();
+    return;
+  }
   const pid = proc.child.pid;
   try {
     if (IS_WIN && pid) {
@@ -357,7 +372,7 @@ function scheduleSigkillEscalation(proc: BackgroundProc, pid: number | undefined
     if (proc.status !== 'running') return;
     try {
       if (pid) process.kill(-pid, 'SIGKILL');
-      else proc.child.kill('SIGKILL');
+      else proc.child?.kill('SIGKILL');
     } catch {}
   }, KILL_ESCALATION_MS);
   if (typeof timer.unref === 'function') timer.unref();

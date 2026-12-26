@@ -5,7 +5,11 @@ import { presentToolOutput } from '@rdk-moss/foundation/safety/tool-output-redac
 import { captureAcceptanceInputs, UNSTABLE_INPUTS } from '@rdk-moss/core/task/acceptance-inputs.js';
 import type { ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
-import { ProcessError, runProcess } from '@rdk-moss/foundation/utils/run-process.js';
+import {
+  ProcessError,
+  runProcess,
+  withCommandPolicy,
+} from '@rdk-moss/foundation/utils/run-process.js';
 import {
   UNITTEST_IMPORT,
   pythonBin,
@@ -387,6 +391,16 @@ async function exitsZero(
 ): Promise<boolean> {
   if (timeout <= 0 || ctx.abortSignal?.aborted) return false;
   try {
+    if (ctx.executionAdapter) {
+      const result = await ctx.executionAdapter.execute({
+        purpose: 'test-discovery',
+        command: [cmd, ...args].join(' '),
+        workspaceDir: ctx.workspaceDir,
+        timeoutMs: timeout,
+        signal: ctx.abortSignal,
+      });
+      return result.exitCode === 0 && !result.timedOut;
+    }
     const result = await runProcess(cmd, {
       args,
       timeout,
@@ -690,22 +704,46 @@ async function spawnOne(
       ? ['/d', '/s', '/c', `"${command}"`]
       : ['-c', command];
   try {
-    const result = await runProcess(direct ? direct.cmd : shellOf(), {
-      args,
-      timeout: timeoutMs,
-      maxBuffer: 10 * 1024 * 1024,
-      signal: ctx.abortSignal,
-      env,
-      cwd: ctx.workspaceDir,
-      windowsVerbatimArguments: !direct && process.platform === 'win32',
-    });
+    const result = ctx.executionAdapter
+      ? await ctx.executionAdapter.execute({
+          purpose: 'test',
+          command,
+          workspaceDir: ctx.workspaceDir,
+          timeoutMs,
+          signal: ctx.abortSignal,
+        })
+      : await runProcess(direct ? direct.cmd : shellOf(), {
+          args,
+          timeout: timeoutMs,
+          maxBuffer: 10 * 1024 * 1024,
+          signal: ctx.abortSignal,
+          env,
+          cwd: ctx.workspaceDir,
+          windowsVerbatimArguments: !direct && process.platform === 'win32',
+        });
+    const timedOut = 'timedOut' in result && result.timedOut;
+    ctx.reportProcessExit?.(result.exitCode, timedOut);
+    if (result.exitCode === null && !timedOut)
+      return {
+        status: 'blocked' as const,
+        unmeasured: true,
+        text: notRunText(command, 'Execution adapter did not confirm an exit.'),
+      };
     return report(
       command,
-      result.exitCode ?? 0,
-      `${result.stdout || ''}\n${result.stderr || ''}`.trim()
+      result.exitCode ?? 1,
+      `${result.stdout || ''}\n${result.stderr || ''}`.trim(),
+      timedOut
     );
   } catch (err) {
     const failed = err instanceof ProcessError ? err : null;
+    if (failed) ctx.reportProcessExit?.(failed.exitCode, failed.timedOut);
+    else if (ctx.executionAdapter)
+      return {
+        status: 'blocked' as const,
+        unmeasured: true,
+        text: notRunText(command, errorMessage(err)),
+      };
     const timedOut = failed?.timedOut === true;
     const raw = failed ? `${failed.stdout}\n${failed.stderr}`.trim() : '';
     const neverStarted =
@@ -784,7 +822,9 @@ async function planFromInput(
   input: Record<string, unknown> | undefined,
   deadline: number
 ): Promise<Plan> {
-  const env = childEnv();
+  if (ctx.requireExecutionAdapter && !ctx.executionAdapter)
+    return { message: notRunText('', 'A host execution adapter is required.') };
+  const env = ctx.executionAdapter ? {} : childEnv();
   {
     const fileRaw = input?.file ? String(input.file).trim() : '';
     const command = typeof input?.command === 'string' ? input.command.trim() : '';
@@ -800,6 +840,30 @@ async function planFromInput(
       if (abs !== root && !abs.startsWith(root + path.sep)) {
         return { message: `Test file path escapes workspace: ${fileRaw}` };
       }
+    }
+    if ((fileRaw || input?.suite === true) && ctx.executionAdapter?.discoverTests) {
+      const plan = await ctx.executionAdapter.discoverTests({
+        workspaceDir: ctx.workspaceDir,
+        signal: ctx.abortSignal,
+        timeoutMs: Math.max(0, deadline - Date.now()),
+        ...(fileRaw && { file: fileRaw }),
+      });
+      if (!plan.run.length || plan.run.some((command) => !command.trim()))
+        return { message: noRunnerMessage() };
+      return { commands: [...plan.run], skipped: [...(plan.skipped ?? [])], env, direct: null };
+    }
+    if (fileRaw) {
+      const abs = path.resolve(ctx.workspaceDir, fileRaw);
+      if (
+        ctx.executionAdapter &&
+        (!/^[a-zA-Z0-9_./\\-]+$/.test(fileRaw) || fileRaw.startsWith('-'))
+      )
+        return {
+          message: notRunText(
+            '',
+            'Use adapter.discoverTests for file names requiring target-specific quoting.'
+          ),
+        };
       // A mistyped spec path used to reach node as a test file: node printed
       // "Could not find ..." and the caller read it as a failing suite. Stat
       // first, so a wrong path is not mistaken for a red test.
@@ -872,6 +936,13 @@ export async function runWorkspaceTests(
   input: Record<string, unknown> | undefined,
   timeoutMs: number
 ): Promise<SuiteOutcome> {
+  return withCommandPolicy(ctx, () => executeWorkspaceTests(ctx, input, timeoutMs));
+}
+async function executeWorkspaceTests(
+  ctx: ToolContext,
+  input: Record<string, unknown> | undefined,
+  timeoutMs: number
+): Promise<SuiteOutcome> {
   const deadline = Date.now() + timeoutMs;
   const plan = await planFromInput(ctx, input, deadline);
   const target = typeof input?.file === 'string' ? input.file : undefined;
@@ -891,7 +962,13 @@ export async function runWorkspaceTests(
         outcome.status === 'failed'
           ? { ...outcome, unmeasured: true }
           : { text: UNSTABLE_INPUTS, status: 'blocked' };
-    } else if (ctx.taskId && !outcome.unmeasured) outcome.testInputVersion = unchanged.version;
+    } else if (!outcome.unmeasured) {
+      outcome.testInputVersion = unchanged.version;
+      ctx.reportExecutionFacts?.({
+        target: ctx.executionAdapter ? (ctx.executionAdapter.target ?? 'adapter') : 'local',
+        version: unchanged.version,
+      });
+    }
   }
   ctx.reportVerification?.(target, outcome.status);
   if (outcome.status !== 'passed') ctx.markResultError?.();

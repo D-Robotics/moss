@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { PostToolUseHook } from './tool-hooks.js';
+import type { ToolContext } from './tool-types.js';
 import { runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 
 const MUTATING_TOOLS = new Set(['write_file', 'edit_file', 'multi_edit', 'apply_patch']);
@@ -30,7 +31,7 @@ function editedPaths(toolName: string, input: Record<string, unknown>): string[]
 async function checkOne(
   absPath: string,
   relPath: string,
-  workspaceDir: string
+  ctx: ToolContext
 ): Promise<string | null> {
   const ext = path.extname(absPath).toLowerCase();
   try {
@@ -40,12 +41,24 @@ async function checkOne(
       return null;
     }
     if (ext === '.js' || ext === '.mjs' || ext === '.cjs') {
-      const result = await runProcess('node', {
-        args: ['--check', absPath],
-        cwd: workspaceDir,
-        timeout: CHECK_TIMEOUT_MS,
-      });
-      if (result.exitCode === 0) return null;
+      const workspaceDir = ctx.workspaceDir;
+      if (ctx.requireExecutionAdapter && !ctx.executionAdapter) return null;
+      const file = path.relative(workspaceDir, absPath).split(path.sep).join('/');
+      if (ctx.executionAdapter && (!/^[\w./-]+$/.test(file) || file.startsWith('..'))) return null;
+      const result = ctx.executionAdapter
+        ? await ctx.executionAdapter.execute({
+            purpose: 'diagnostics',
+            command: `node --check ./${file}`,
+            workspaceDir,
+            signal: ctx.abortSignal,
+            timeoutMs: CHECK_TIMEOUT_MS,
+          })
+        : await runProcess('node', {
+            args: ['--check', absPath],
+            cwd: workspaceDir,
+            timeout: CHECK_TIMEOUT_MS,
+          });
+      if (result.exitCode === 0 && !('timedOut' in result && result.timedOut)) return null;
       const firstLine = result.stderr.split('\n').find((l) => l.trim()) ?? 'syntax error';
       return `${relPath}: ${firstLine.trim().slice(0, 200)}`;
     }
@@ -76,7 +89,7 @@ export function createEditSyntaxCheckHook(): PostToolUseHook {
       const failures: string[] = [];
       for (const relPath of relPaths.slice(0, 5)) {
         const abs = path.isAbsolute(relPath) ? relPath : path.join(ctx.workspaceDir, relPath);
-        const failure = await checkOne(abs, relPath, ctx.workspaceDir);
+        const failure = await checkOne(abs, relPath, ctx);
         if (failure) failures.push(failure);
       }
       if (failures.length === 0) return null;

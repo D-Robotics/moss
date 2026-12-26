@@ -10,6 +10,8 @@ import {
   type TaskStateSnapshot,
 } from '@rdk-moss/contracts/task-runtime.js';
 import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
+import type { CommandExecutionPolicy } from '@rdk-moss/contracts/execution.js';
+import { withCommandPolicy } from '@rdk-moss/foundation/utils/run-process.js';
 import {
   appendTaskEvent,
   buildTaskTimeline,
@@ -49,7 +51,7 @@ import {
   TaskExecutionSupersededError,
 } from './task-execution-guard.js';
 
-export interface TaskEngineDeps {
+export interface TaskEngineDeps extends CommandExecutionPolicy {
   workspaceDir: string;
   /**
    * One agent turn. A string is the assistant text; `runTurn.stopReason` may
@@ -642,6 +644,21 @@ export async function runTask(
     capabilityLayer?: string;
   } = {}
 ): Promise<TaskRunResult> {
+  return withCommandPolicy(taskExecutionPolicy(deps), () => startTask(deps, goal, options));
+}
+
+function taskExecutionPolicy(deps: TaskEngineDeps): CommandExecutionPolicy {
+  return {
+    executionAdapter: deps.executionAdapter ?? deps.runTurn.executionAdapter,
+    requireExecutionAdapter: deps.requireExecutionAdapter || deps.runTurn.requireExecutionAdapter,
+  };
+}
+
+async function startTask(
+  deps: TaskEngineDeps,
+  goal: string,
+  options: NonNullable<Parameters<typeof runTask>[2]>
+) {
   const maxRepairAttempts = deps.maxRepairAttempts ?? DEFAULT_MAX_REPAIR_ATTEMPTS;
 
   const contract = await createDraftTask(deps.workspaceDir, goal, {
@@ -737,6 +754,14 @@ export async function resumeTask(
     maxTurns?: number;
     replan?: boolean;
   } = {}
+): Promise<TaskRunResult> {
+  return withCommandPolicy(taskExecutionPolicy(deps), () => continueTask(deps, taskId, options));
+}
+
+async function continueTask(
+  deps: TaskEngineDeps,
+  taskId: string,
+  options: NonNullable<Parameters<typeof resumeTask>[2]>
 ): Promise<TaskRunResult> {
   const initial = await readTaskState(deps.workspaceDir, taskId);
   if (!initial) throw new Error(`task ${taskId} not found`);

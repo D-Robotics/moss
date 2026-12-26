@@ -1,5 +1,6 @@
 /** Explicit acceptance commands outrank evidence-based contract verdicts. */
 import { isDeepStrictEqual } from 'node:util';
+import type { CommandExecutionPolicy } from '@rdk-moss/contracts/execution.js';
 import type { AcceptanceVerdict, TaskContract } from '@rdk-moss/contracts/task.js';
 import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
 import type {
@@ -81,7 +82,7 @@ export function isCommittedTaskVerdict(verdict: TaskVerdict): boolean {
 }
 
 /** Command verdicts preserve the evidence tail separately from repair diagnostics. */
-export interface CommandVerdictProviderOptions {
+export interface CommandVerdictProviderOptions extends CommandExecutionPolicy {
   timeoutMs?: number;
   workspaceDir?: string;
   acceptanceExecutor?: AcceptanceExecutor;
@@ -138,6 +139,8 @@ async function evaluateCommand(
   const result = await executeAcceptance(
     {
       command,
+      ...(options.executionAdapter && { executionAdapter: options.executionAdapter }),
+      ...(options.requireExecutionAdapter && { requireExecutionAdapter: true }),
       ...(workspaceDir !== undefined && { workspaceDir }),
       ...(timeoutMs && { timeoutMs }),
       ...(location && { location }),

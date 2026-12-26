@@ -3,13 +3,19 @@ import { stripVTControlCharacters as stripVT } from 'node:util';
 import { estimateTokensForText } from '@rdk-moss/context/tokens.js';
 import { ErrorCode, errorMessage, MossError } from '@rdk-moss/foundation/errors.js';
 import { presentToolOutput } from '@rdk-moss/foundation/safety/tool-output-redact.js';
-import { runProcess, type ProcessError } from '@rdk-moss/foundation/utils/run-process.js';
+import type { CommandExecutionPolicy } from '@rdk-moss/contracts/execution.js';
+import {
+  commandPolicy,
+  runProcess,
+  withCommandPolicy,
+  type ProcessError,
+} from '@rdk-moss/foundation/utils/run-process.js';
 import { captureAcceptanceInputs, UNSTABLE_INPUTS } from './acceptance-inputs.js';
 import { assertTaskExecutionCurrent } from './task-execution-guard.js';
 
 export type AcceptanceLocation = 'workspace' | 'board';
 
-export interface AcceptanceSpec {
+export interface AcceptanceSpec extends CommandExecutionPolicy {
   /** Shell command that must exit 0 for the goal to be complete. */
   command: string;
   timeoutMs?: number;
@@ -197,25 +203,43 @@ export async function executeAcceptance(
     });
   }
   const { workspaceDir } = spec;
+  const { executionAdapter, requireExecutionAdapter } = commandPolicy(spec);
+  if (!executionAdapter && requireExecutionAdapter)
+    return unavailableAdapter('Acceptance requires a host execution adapter.');
   const shell = acceptanceShell(spec.command);
-  const env = process.platform === 'win32' ? undefined : await acceptanceEnv();
-  const unchanged = workspaceDir ? await captureAcceptanceInputs(workspaceDir, signal) : undefined;
+  const env = executionAdapter || process.platform === 'win32' ? undefined : await acceptanceEnv();
+  const unchanged = workspaceDir
+    ? await withCommandPolicy(spec, () => captureAcceptanceInputs(workspaceDir, signal))
+    : undefined;
   signal?.throwIfAborted();
   // Environment discovery may yield after the plan was authorized. Check at
   // the actual process-start boundary, outside the command-failure catch.
   assertTaskExecutionCurrent();
   try {
-    const res = await runProcess(shell.cmd, {
-      ...(env ? { env } : {}),
-      args: shell.args,
-      timeout: spec.timeoutMs ?? DEFAULT_ACCEPTANCE_TIMEOUT_MS,
-      signal,
-      ...(workspaceDir ? { cwd: workspaceDir } : {}),
-      ...(shell.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
-    });
+    const res = executionAdapter
+      ? await executionAdapter.execute({
+          command: spec.command,
+          workspaceDir: workspaceDir ?? process.cwd(),
+          purpose: 'acceptance',
+          timeoutMs: spec.timeoutMs ?? DEFAULT_ACCEPTANCE_TIMEOUT_MS,
+          signal,
+        })
+      : await runProcess(shell.cmd, {
+          ...(env ? { env } : {}),
+          args: shell.args,
+          timeout: spec.timeoutMs ?? DEFAULT_ACCEPTANCE_TIMEOUT_MS,
+          signal,
+          ...(workspaceDir ? { cwd: workspaceDir } : {}),
+          ...(shell.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+        });
     signal?.throwIfAborted();
-    // runProcess rejects nonzero exits and signals.
-    const passed = !unchanged || (await unchanged());
+    const timedOut = 'timedOut' in res && res.timedOut;
+    if (timedOut || res.exitCode !== 0) {
+      if (res.exitCode === null && !timedOut)
+        return unavailableAdapter('The execution adapter did not confirm an exit.');
+      return commandFailure(res, output === 'repair' ? spec : undefined);
+    }
+    const passed = !unchanged || (await withCommandPolicy(spec, unchanged));
     return {
       passed,
       exitCode: res.exitCode,
@@ -226,8 +250,27 @@ export async function executeAcceptance(
     };
   } catch (err) {
     signal?.throwIfAborted();
+    const failure = err as (Partial<ProcessError> & NodeJS.ErrnoException) | undefined;
+    if (
+      executionAdapter &&
+      typeof failure?.exitCode !== 'number' &&
+      !failure?.timedOut &&
+      failure?.code !== 'ETIMEDOUT'
+    )
+      return unavailableAdapter(errorMessage(err));
     return commandFailure(err, output === 'repair' ? spec : undefined);
   }
+}
+
+function unavailableAdapter(tail: string): CommandResult {
+  return {
+    passed: false,
+    exitCode: -1,
+    timedOut: false,
+    tail: tail.slice(-2000),
+    endedAt: Date.now(),
+    failureKind: 'command_unavailable',
+  };
 }
 
 function commandFailure(err: unknown, repair?: AcceptanceSpec): CommandResult {

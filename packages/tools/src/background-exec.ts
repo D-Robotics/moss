@@ -1,5 +1,9 @@
 import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
-import { spawnProcess, type ChildProcess } from '@rdk-moss/foundation/utils/run-process.js';
+import {
+  spawnProcess,
+  ProcessError,
+  type ChildProcess,
+} from '@rdk-moss/foundation/utils/run-process.js';
 import { hostShellChildEnv, resolveHostShell } from '@rdk-moss/foundation/utils/host-shell.js';
 import { backgroundShellInvocation } from './windows-background-job.js';
 import { withWindowsSystemRoot } from '@rdk-moss/foundation/utils/system-root.js';
@@ -82,6 +86,17 @@ function goalWaitMsFor(
 const rawBackgroundOutput = new Map<string, string>();
 const RAW_OUTPUT_CAP = 256 * 1024;
 
+function visibleJob(proc: BackgroundProc, ctx: ToolContext): boolean {
+  if (!proc.host && !ctx.executionAdapter && !ctx.requireExecutionAdapter) return true;
+  return (
+    !!proc.host &&
+    !!ctx.executionAdapter &&
+    proc.host.adapter.deref() === ctx.executionAdapter &&
+    proc.workspaceDir === ctx.workspaceDir &&
+    proc.sessionKey === ctx.sessionKey
+  );
+}
+
 function publishRedactedOutput(proc: BackgroundProc, text: string): void {
   let raw = (rawBackgroundOutput.get(proc.id) ?? '') + text;
   if (raw.length > RAW_OUTPUT_CAP) raw = raw.slice(raw.length - RAW_OUTPUT_CAP);
@@ -138,6 +153,8 @@ export const execBackgroundTool: Tool = {
 
     const command = String(input.command ?? '').trim();
     if (!command) return 'Error: command is required';
+    if (ctx.requireExecutionAdapter && !ctx.executionAdapter)
+      return 'Command blocked: a host execution adapter is required.';
 
     if (ctx.execWriteRoots && ctx.execWriteRoots.length > 0) {
       try {
@@ -238,15 +255,19 @@ export const execBackgroundTool: Tool = {
     const goalWaitMs = goalWaitMsFor(input, ctx);
     const settleMs =
       goalWaitMs ?? Math.min(Math.max(0, Number(input.settle_ms) || DEFAULT_SETTLE_MS), 10_000);
-    const shell = resolveHostShell();
-    const invocation = backgroundShellInvocation(command, shell, ctx.workspaceDir);
+    const adapter = ctx.executionAdapter;
+    const host = adapter
+      ? { adapter: new WeakRef(adapter), target: adapter.target, controller: new AbortController() }
+      : undefined;
+    const shell = host ? undefined : resolveHostShell();
+    const invocation = shell && backgroundShellInvocation(command, shell, ctx.workspaceDir);
 
-    const opened = await openChildEnv(ctx.workspaceDir, ctx.abortSignal);
+    const opened = shell && (await openChildEnv(ctx.workspaceDir, ctx.abortSignal));
     const hooksNotice = (output = ''): string =>
-      takeShellNotices(ctx.sessionKey, opened, command, output);
+      opened ? takeShellNotices(ctx.sessionKey, opened, command, output) : '';
     // D14: same opt-in boundary as foreground exec; a missing backend refuses.
     let sandbox: SandboxPlan | undefined;
-    if (ctx.osSandbox) {
+    if (ctx.osSandbox && invocation) {
       const resolution = buildOsSandboxPlan({
         command: invocation.executable,
         args: invocation.args,
@@ -255,22 +276,23 @@ export const execBackgroundTool: Tool = {
       if ('refusal' in resolution) return `Command blocked: ${resolution.refusal}`;
       if ('plan' in resolution) sandbox = resolution.plan;
     }
-    let child: ChildProcess;
+    let child: ChildProcess | undefined;
     try {
-      child = spawnProcess(
-        sandbox?.command ?? invocation.executable,
-        sandbox?.args ?? invocation.args,
-        {
-          // stdin is piped so exec_input can drive REPLs and prompts on a
-          // tracked child (Qoder BashInput / Cursor write_shell_stdin).
-          stdio: ['pipe', 'pipe', 'pipe'],
-          cwd: ctx.workspaceDir,
-          env: withWindowsSystemRoot(hostShellChildEnv(opened.env, shell)),
-          detached: process.platform !== 'win32',
-          windowsHide: true,
-          windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-        }
-      );
+      if (invocation && shell && opened)
+        child = spawnProcess(
+          sandbox?.command ?? invocation.executable,
+          sandbox?.args ?? invocation.args,
+          {
+            // stdin is piped so exec_input can drive REPLs and prompts on a
+            // tracked child (Qoder BashInput / Cursor write_shell_stdin).
+            stdio: ['pipe', 'pipe', 'pipe'],
+            cwd: ctx.workspaceDir,
+            env: withWindowsSystemRoot(hostShellChildEnv(opened.env, shell)),
+            detached: process.platform !== 'win32',
+            windowsHide: true,
+            windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+          }
+        );
     } catch (err) {
       let hint = '';
       const code = errnoCode(err);
@@ -293,8 +315,9 @@ export const execBackgroundTool: Tool = {
       label: typeof input.label === 'string' ? input.label : undefined,
       ...(ctx.sessionKey ? { sessionKey: ctx.sessionKey } : {}),
       child,
-      windowsJobOwner: invocation.windowsJobOwner,
-      pid: child.pid,
+      host,
+      windowsJobOwner: invocation?.windowsJobOwner,
+      pid: child?.pid,
       status: 'running',
       exitCode: null,
       signal: null,
@@ -304,12 +327,16 @@ export const execBackgroundTool: Tool = {
       outputListeners: new Set(),
     };
     backgroundProcesses.set(id, proc);
+    ctx.reportExecutionFacts?.({
+      target: adapter ? (adapter.target ?? 'adapter') : 'local',
+      backgroundId: id,
+    });
     notifyLifecycle(proc);
 
     const sandboxNote = sandbox ? `\n[os-sandbox] ${sandbox.label}` : '';
     const hideCredential = commandMentionsMossCredential(command);
     let withheldCredential = false;
-    const onStream = (stream: 'stdout' | 'stderr', chunk: Buffer) => {
+    const onStream = (stream: 'stdout' | 'stderr', chunk: Buffer | string) => {
       if (hideCredential && /\.apikey-key\b/.test(command)) {
         if (withheldCredential) return;
         withheldCredential = true;
@@ -318,8 +345,8 @@ export const execBackgroundTool: Tool = {
       }
       publishRedactedOutput(proc, chunk.toString());
     };
-    child.stdout?.on('data', (c: Buffer) => onStream('stdout', c));
-    child.stderr?.on('data', (c: Buffer) => onStream('stderr', c));
+    child?.stdout?.on('data', (c: Buffer) => onStream('stdout', c));
+    child?.stderr?.on('data', (c: Buffer) => onStream('stderr', c));
 
     if (progressIntervalMs > 0) {
       const timer = setInterval(() => {
@@ -360,7 +387,7 @@ export const execBackgroundTool: Tool = {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const onAbort = () => {
         if (proc.status !== 'running') return;
-        if (timer) {
+        if (timer && !host) {
           clearTimeout(timer);
           timer = undefined;
         }
@@ -385,7 +412,8 @@ export const execBackgroundTool: Tool = {
       // processes. 'close' fires only after all stdio streams are drained, so
       // proc.buffer is complete when notifyLifecycle/finish runs. Matches
       // run-process.ts:127.
-      child.on('close', (code, signal) => {
+      const close = (code: number | null, signal: NodeJS.Signals | null) => {
+        if (proc.status !== 'running') return;
         if (proc.killTimer) {
           clearTimeout(proc.killTimer);
           proc.killTimer = undefined;
@@ -394,17 +422,26 @@ export const execBackgroundTool: Tool = {
         // O152 r4: L3 restore first; writeback warning from post-restore state.
         applyO101Layer3OnExit(proc);
         finishWriteback();
-        proc.status = proc.killRequested || signal ? 'killed' : 'exited';
+        proc.status =
+          proc.killRequested || signal
+            ? 'killed'
+            : proc.timedOut || code === null
+              ? 'error'
+              : 'exited';
+        if (proc.timedOut) proc.errorMessage = 'Command timed out.';
+        else if (proc.status === 'error')
+          proc.errorMessage = 'Execution adapter did not confirm an exit.';
         proc.exitCode = code;
         // A handler that exits 0 after SIGTERM leaves `signal` null. Record the
         // signal we sent so the UI does not call that a clean exit 0.
-        proc.signal = signal ?? (proc.killRequested ? 'SIGTERM' : null);
+        proc.signal = signal ?? (proc.killRequested && child ? 'SIGTERM' : null);
         proc.endedAt = Date.now();
         notifyLifecycle(proc);
         ctx.abortSignal?.removeEventListener('abort', onAbort);
         finish();
-      });
-      child.on('error', (err) => {
+      };
+      const fail = (err: unknown) => {
+        if (proc.status !== 'running') return;
         if (proc.killTimer) {
           clearTimeout(proc.killTimer);
           proc.killTimer = undefined;
@@ -413,17 +450,53 @@ export const execBackgroundTool: Tool = {
         // O152 r4: L3 restore first; writeback warning from post-restore state.
         applyO101Layer3OnExit(proc);
         finishWriteback();
-        proc.status = 'error';
-        proc.errorMessage = err.message;
+        proc.status = proc.killRequested ? 'killed' : 'error';
+        proc.errorMessage = redactEgress(errorMessage(err));
         proc.endedAt = Date.now();
         notifyLifecycle(proc);
         ctx.abortSignal?.removeEventListener('abort', onAbort);
         finish();
-      });
+      };
+      child?.on('close', close);
+      child?.on('error', fail);
       timer = setTimeout(finish, settleMs);
-      if (typeof timer.unref === 'function') timer.unref();
+      if (!host && typeof timer.unref === 'function') timer.unref();
       ctx.abortSignal?.addEventListener('abort', onAbort, { once: true });
       if (ctx.abortSignal?.aborted) onAbort();
+      if (host && adapter) {
+        const streamed = new Set<'stdout' | 'stderr'>();
+        const settle = (result: {
+          stdout: string;
+          stderr: string;
+          exitCode: number | null;
+          timedOut: boolean;
+        }) => {
+          for (const stream of ['stdout', 'stderr'] as const)
+            if (!streamed.has(stream) && result[stream]) onStream(stream, result[stream]);
+          proc.timedOut = result.timedOut;
+          close(result.exitCode, null);
+        };
+        void Promise.resolve()
+          .then(() => {
+            host.controller.signal.throwIfAborted();
+            return adapter.execute({
+              command,
+              workspaceDir,
+              purpose: 'background',
+              signal: host.controller.signal,
+              onOutput: (chunk, stream) => {
+                if (proc.status !== 'running') return;
+                streamed.add(stream);
+                onStream(stream, chunk);
+              },
+            });
+          })
+          .then(settle)
+          .catch((err: unknown) => {
+            if (err instanceof ProcessError) settle(err);
+            else fail(err);
+          });
+      }
     });
 
     await settled;
@@ -435,20 +508,23 @@ export const execBackgroundTool: Tool = {
       outputSection = `\n--- ${hasStderr ? 'stderr: ' : ''}output (last 20 lines) ---\n${head}`;
     }
     const footnote = deviceEnvFootnote(command);
+    const processLabel = proc.pid ? ` (pid ${proc.pid})` : '';
     if (proc.status === 'running') {
       // Still running: completion will be injected by core/loop/background-completion
       // when the process later exits (Grok TaskCompletionReminder parity).
       if (goalWaitMs !== null) {
         return (
-          `Started ${id} (pid ${proc.pid}). Still running after ${settleMs}ms — backgrounded at the wait timeout. ` +
+          `Started ${id}${processLabel}. Still running after ${settleMs}ms — backgrounded at the wait timeout. ` +
           `Wait with exec_wait({"ids":["${id}"]}) before treating the goal as finished; ` +
           `use exec_logs("${id}") to monitor and exec_stop("${id}") to terminate.${outputSection}${footnote}${sandboxNote}${hooksNotice(proc.buffer)}`
         );
       }
-      return `Started ${id} (pid ${proc.pid}). Still running after ${settleMs}ms. You will be notified when it finishes; use exec_logs("${id}") to monitor and exec_stop("${id}") to terminate.${outputSection}${footnote}${sandboxNote}${hooksNotice(proc.buffer)}`;
+      return `Started ${id}${processLabel}. Still running after ${settleMs}ms. You will be notified when it finishes; use exec_logs("${id}") to monitor and exec_stop("${id}") to terminate.${outputSection}${footnote}${sandboxNote}${hooksNotice(proc.buffer)}`;
     }
     // Direct tool consumers receive the result now. The loop waits for its session write.
     (ctx.onInlineBackgroundResult ?? markBackgroundCompletionReported)(id);
+    ctx.reportProcessExit?.(proc.exitCode, !!proc.timedOut);
+    if (proc.status !== 'exited' || proc.exitCode !== 0) ctx.markResultError?.();
     if (proc.status === 'error') {
       return `Background command ${id} failed to start: ${proc.errorMessage}${outputSection}${footnote}${sandboxNote}${hooksNotice(proc.buffer)}`;
     }
@@ -491,11 +567,12 @@ export const execLogsTool: Tool = {
   async execute(input, ctx) {
     const id = typeof input.id === 'string' ? input.id.trim() : '';
     if (!id) {
-      if (backgroundProcesses.size === 0) return 'No background processes.';
-      return [...backgroundProcesses.values()].map(describe).join('\n');
+      const visible = [...backgroundProcesses.values()].filter((proc) => visibleJob(proc, ctx));
+      if (!visible.length) return 'No background processes.';
+      return visible.map(describe).join('\n');
     }
     const proc = backgroundProcesses.get(id);
-    if (!proc)
+    if (!proc || !visibleJob(proc, ctx))
       return `Error: no background process with id "${id}". Use exec_logs (no id) to list them.`;
     const tail = Math.min(Math.max(1, Number(input.tail) || 100), 1000);
     const pattern = typeof input.wait_for === 'string' ? input.wait_for.trim() : '';
@@ -639,11 +716,11 @@ export const execStopTool: Tool = {
     },
     required: ['id'],
   },
-  async execute(input) {
+  async execute(input, ctx) {
     const id = typeof input.id === 'string' ? input.id.trim() : '';
     if (!id) return 'Error: id is required';
     const proc = backgroundProcesses.get(id);
-    if (!proc) return `Error: no background process with id "${id}".`;
+    if (!proc || !visibleJob(proc, ctx)) return `Error: no background process with id "${id}".`;
     if (proc.status !== 'running') {
       const age = Math.round((proc.endedAt ? proc.endedAt - proc.startedAt : 0) / 1000);
       const tail = tailLines(proc.buffer, 10) || '(no output)';
@@ -700,7 +777,10 @@ export const execWaitTool: Tool = {
     if (ids.length === 0) {
       return 'No ids provided. Start commands with exec_background, then exec_wait with their ids (e.g. ["bg_1","bg_2"]).';
     }
-    const known = ids.filter((id) => backgroundProcesses.has(id));
+    const known = ids.filter((id) => {
+      const proc = backgroundProcesses.get(id);
+      return proc && visibleJob(proc, ctx);
+    });
     if (known.length === 0) {
       // Waiting on nothing used to answer "wait_all satisfied", which reads as
       // "the job you named finished". Nothing was waited on, so say that.
@@ -724,7 +804,7 @@ export const execWaitTool: Tool = {
           'Use exec_logs with no id to list background processes.'
       );
     }
-    for (const id of ids) {
+    for (const id of known) {
       const proc = backgroundProcesses.get(id);
       if (!proc) continue;
       lines.push(describe(proc));
@@ -778,11 +858,11 @@ export const execInputTool: Tool = {
     },
     required: ['id'],
   },
-  async execute(input) {
+  async execute(input, ctx) {
     const id = typeof input.id === 'string' ? input.id.trim() : '';
     if (!id) return 'Error: id is required';
     const proc = backgroundProcesses.get(id);
-    if (!proc)
+    if (!proc || !visibleJob(proc, ctx))
       return `Error: no background process with id "${id}". Use exec_logs (no id) to list them.`;
     if (proc.status !== 'running') {
       return `${id} is already ${proc.status}; its stdin is closed. Inspect it with exec_logs("${id}").`;
@@ -791,7 +871,7 @@ export const execInputTool: Tool = {
     const eof = input.eof === true;
     if (!text && !eof) return 'Error: pass text to write, or eof: true to close stdin.';
     const payload = text ? (input.newline === false ? text : `${text}\n`) : '';
-    const stdin = proc.child.stdin;
+    const stdin = proc.child?.stdin;
     if (!stdin || stdin.destroyed || !stdin.writable) {
       return `Error: ${id} has no writable stdin (the process closed it or was not started with a pipe).`;
     }

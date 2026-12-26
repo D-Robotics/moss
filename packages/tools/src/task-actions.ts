@@ -191,6 +191,8 @@ export const taskAcceptance: Tool['execute'] = async (input, ctx) => {
       bound: true,
       ...(command ? { command } : {}),
       ...(ctx.acceptanceExecutor ? { acceptanceExecutor: ctx.acceptanceExecutor } : {}),
+      executionAdapter: ctx.executionAdapter,
+      requireExecutionAdapter: ctx.requireExecutionAdapter,
       ...(ctx.acceptanceLocation ? { location: ctx.acceptanceLocation } : {}),
     });
   const result = await provider.evaluate(task.taskId, signal);

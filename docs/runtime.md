@@ -36,6 +36,10 @@
 
 ## Task Runtime 如何判定完成
 
+嵌入应用可以通过 [CommandExecutionAdapter](sdk-host-integration.md#run-shell-commands-through-the-host) 统一执行命令、测试探测、后台任务、子 Agent 和工作区验收。开启 `requireExecutionAdapter` 后，Moss 拒绝在本机启动子进程。缺少执行端时命令验收会阻塞。宿主恢复任务时应绑定同一执行环境。显式 `acceptanceExecutor` 优先，板端验收必须提供该执行器。
+
+自动修复只重跑已执行的显式验证命令。拒绝审批不会触发自动重试。按文件或整套测试发现的运行器可能因环境而变化，Moss 不会把文件名拼成另一条命令交给自动复测。
+
 [任务引擎](../packages/core/src/task/task-engine.ts)根据[任务状态机](../packages/contracts/src/task-runtime.ts)推进计划、执行、验证、诊断和修复。[裁决器](../packages/core/src/task/verdict.ts)决定本次验收使用什么证据。
 
 `task_define` 和 `task_plan_update` 的回执会显示任务修订号。更新进度时，`expected_revision` 对应任务修订号，更新步骤本身不会增加它。步骤状态可以是 `pending`、`in_progress`、`done`、`failed` 或 `skipped`。修订号冲突时，本次计划不会写入。请先核对最新目标和限制，再更新计划。

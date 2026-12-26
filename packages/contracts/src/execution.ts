@@ -5,6 +5,15 @@
  */
 export interface CommandExecutionSpec {
   command: string;
+  /** Why Moss is asking. The host still authorizes the actual command. */
+  purpose?:
+    | 'exec'
+    | 'test-discovery'
+    | 'test'
+    | 'verify'
+    | 'acceptance'
+    | 'background'
+    | 'diagnostics';
   workspaceDir: string;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -34,7 +43,19 @@ export interface CommandExecutionResult {
  * reject rather than resolve `timedOut: true`.
  */
 export interface CommandExecutionAdapter {
+  /** Stable non-secret identifier for the execution environment. */
+  readonly target?: string;
   execute(spec: CommandExecutionSpec): Promise<CommandExecutionResult>;
+  /** Optional authoritative test plan for a remote workspace. An empty plan runs nothing. */
+  discoverTests?(
+    spec: Pick<CommandExecutionSpec, 'workspaceDir' | 'signal' | 'timeoutMs'> & { file?: string }
+  ): Promise<{ run: readonly string[]; skipped?: readonly string[] }>;
+}
+
+export interface CommandExecutionPolicy {
+  executionAdapter?: CommandExecutionAdapter;
+  /** Disallow local Moss subprocesses, including fallback when the adapter is missing. */
+  requireExecutionAdapter?: boolean;
 }
 
 export interface LocalCommandInvocation {

@@ -131,7 +131,11 @@ import {
 import { createStreamFunctionFromLlmProvider } from '@rdk-moss/ai/llm/llm-provider-stream-adapter.js';
 import { resetProviderImageRejection } from '@rdk-moss/ai/provider/image-capability.js';
 import { runBestOfNFix, describeBestOfNOutcome } from '../loop-hooks/best-of-n-fix.js';
-import { runProcess } from '@rdk-moss/foundation/utils/run-process.js';
+import {
+  runProcess,
+  commandPolicy,
+  withCommandPolicy,
+} from '@rdk-moss/foundation/utils/run-process.js';
 import {
   ToolHookRegistry,
   type PreToolUseHook,
@@ -1484,15 +1488,27 @@ export class MossAgent {
       process.platform === 'win32' ? ['/c', failing.command] : ['-c', failing.command];
     const runVerify = async () => {
       try {
-        const result = await runProcess(shell, {
-          args: shellArgs,
-          cwd: workspaceDir,
-          timeout: 180_000,
-          ...(abortSignal.aborted ? { signal: abortSignal } : {}),
-        });
+        abortSignal.throwIfAborted();
+        const result = toolCtx.executionAdapter
+          ? await toolCtx.executionAdapter.execute({
+              purpose: 'verify',
+              command: failing.command,
+              workspaceDir,
+              timeoutMs: 180_000,
+              signal: abortSignal,
+            })
+          : await runProcess(shell, {
+              args: shellArgs,
+              cwd: workspaceDir,
+              timeout: 180_000,
+              signal: abortSignal,
+            });
         const output = `${result.stdout ?? ''}
 ${result.stderr ?? ''}`.trim();
-        return { pass: result.exitCode === 0, outputTail: output.slice(-600) };
+        return {
+          pass: result.exitCode === 0 && !('timedOut' in result && result.timedOut),
+          outputTail: output.slice(-600),
+        };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         return { pass: false, outputTail: `verify command crashed: ${message}`.slice(-600) };
@@ -1927,7 +1943,7 @@ ${result.stderr ?? ''}`.trim();
       ...(this.config.acceptanceLocation
         ? { acceptanceLocation: this.config.acceptanceLocation }
         : {}),
-      ...(this.config.executionAdapter ? { executionAdapter: this.config.executionAdapter } : {}),
+      ...commandPolicy(this.config),
       ...(this.config.deviceTargetResolver
         ? { deviceTargetResolver: this.config.deviceTargetResolver }
         : {}),
@@ -2060,6 +2076,7 @@ ${result.stderr ?? ''}`.trim();
     };
     const toolCtx: ToolContext = {
       ...skillRun.context(enrichedRun),
+      ...commandPolicy(this.config),
       contextWindowTokens: effectiveContextTokens,
       supportsImages: this.config.supportsImages !== false,
       userQuestionMode,
@@ -2222,6 +2239,12 @@ ${result.stderr ?? ''}`.trim();
         : undefined;
 
     const subAgentRunner = createSubAgentRunner({
+      ...commandPolicy(toolCtx),
+      acceptanceExecutor: toolCtx.acceptanceExecutor,
+      acceptanceLocation: toolCtx.acceptanceLocation,
+      execWriteRoots: toolCtx.execWriteRoots,
+      fileWriteRoots: toolCtx.fileWriteRoots,
+      osSandbox: toolCtx.osSandbox,
       ...(nativeTaskId ? { taskId: nativeTaskId } : {}),
       ...(harnessAdapterReceipt ? { harnessAdapterReceipt } : {}),
       get parentTools() {
@@ -2934,12 +2957,8 @@ ${result.stderr ?? ''}`.trim();
         }
       : undefined;
     try {
-      run = await this.createAgentLoopRun(
-        sessionKey,
-        userMessage,
-        options,
-        !!continuation,
-        observeIntent
+      run = await withCommandPolicy(this.config, () =>
+        this.createAgentLoopRun(sessionKey, userMessage, options, !!continuation, observeIntent)
       );
       this.noteRunStarted(sessionKey, run.params.runId);
       if (run.params.taskIntentTurn) {

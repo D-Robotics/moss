@@ -1,4 +1,7 @@
 import fs from 'node:fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type { CommandExecutionPolicy } from '@rdk-moss/contracts/execution.js';
+import { ErrorCode, MossError } from '../errors.js';
 import {
   spawn,
   spawnSync,
@@ -18,6 +21,28 @@ import {
 } from './resolve-executable.js';
 
 export type { ChildProcess, SpawnOptions } from 'node:child_process';
+
+// Scope child-process policy to the async run. Other agents and CLI invocations
+// sharing this process must keep their own execution environment.
+const commandScope = new AsyncLocalStorage<CommandExecutionPolicy>();
+
+export function commandPolicy(policy: CommandExecutionPolicy): CommandExecutionPolicy {
+  const parent = commandScope.getStore();
+  const executionAdapter = parent?.executionAdapter ?? policy.executionAdapter;
+  return {
+    ...(executionAdapter && { executionAdapter }),
+    ...((parent?.requireExecutionAdapter || policy.requireExecutionAdapter) && {
+      requireExecutionAdapter: true,
+    }),
+  };
+}
+
+export function withCommandPolicy<T>(policy: CommandExecutionPolicy, run: () => T): T {
+  const scope = commandPolicy(policy);
+  return scope.requireExecutionAdapter || scope.executionAdapter
+    ? commandScope.run(scope, run)
+    : run();
+}
 
 /**
  * macOS `posix_spawn` can fail with `ENOENT` when `cwd` still contains a
@@ -100,6 +125,12 @@ export function spawnTarget<O extends SpawnLikeOptions>(
   command: string,
   options: O
 ): { command: string; options: O; args?: string[] } {
+  if (commandScope.getStore()?.requireExecutionAdapter) {
+    throw new MossError({
+      code: ErrorCode.TOOL_NOT_ALLOWED,
+      message: 'Local subprocess refused. This run requires a host execution adapter.',
+    });
+  }
   ensureParentNoCwdSearch();
   const platform = process.platform;
   const baseEnv = options.env ?? process.env;

@@ -174,20 +174,34 @@ export const codeDiagnosticsTool: Tool = {
 
     const danger = isCommandDangerous(command);
     if (danger.blocked) return `Command blocked: ${danger.reason}`;
+    if (ctx.requireExecutionAdapter && !ctx.executionAdapter)
+      return 'Command blocked: a host execution adapter is required.';
 
     const shell = IS_WIN ? process.env.COMSPEC || 'cmd.exe' : '/bin/sh';
     const args = IS_WIN ? ['/c', command] : ['-c', command];
     const header = `Command: ${command}\nVia: ${why}`;
 
     try {
-      const result = await runProcess(shell, {
-        args,
-        timeout: timeoutMs,
-        maxBuffer: 10 * 1024 * 1024,
-        signal: ctx.abortSignal,
-        env: safeChildEnv({ LANG: process.env.LANG || 'en_US.UTF-8' }),
-        cwd,
-      });
+      const result = ctx.executionAdapter
+        ? await ctx.executionAdapter.execute({
+            purpose: 'diagnostics',
+            command,
+            workspaceDir: cwd,
+            timeoutMs,
+            signal: ctx.abortSignal,
+          })
+        : await runProcess(shell, {
+            args,
+            timeout: timeoutMs,
+            maxBuffer: 10 * 1024 * 1024,
+            signal: ctx.abortSignal,
+            env: safeChildEnv({ LANG: process.env.LANG || 'en_US.UTF-8' }),
+            cwd,
+          });
+      const timedOut = 'timedOut' in result && result.timedOut;
+      if (timedOut || result.exitCode !== 0)
+        throw new ProcessError(result.exitCode, result.stdout, result.stderr, timedOut, timeoutMs);
+      ctx.reportProcessExit?.(result.exitCode, false);
       const combined = [result.stdout.trim(), result.stderr.trim()]
         .filter(Boolean)
         .join('\n')
@@ -198,6 +212,8 @@ export const codeDiagnosticsTool: Tool = {
       return `${header}\n\nResult: PASS (with output)\nExit: 0\nOutput:\n${truncate(combined)}`;
     } catch (err) {
       if (err instanceof ProcessError) {
+        ctx.reportProcessExit?.(err.exitCode, err.timedOut);
+        ctx.markResultError?.();
         const exitLabel = err.signal ?? (err.exitCode === null ? '?' : String(err.exitCode));
         let result = `${header}\n\nResult: FAIL\nExit: ${exitLabel}`;
 

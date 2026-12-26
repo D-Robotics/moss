@@ -31,6 +31,7 @@ import {
 } from '../loop/background-completion.js';
 import type { BackgroundJobs } from '../loop/background-completion.js';
 import { runTurnEngine } from '../loop/agent-loop.js';
+import { withCommandPolicy } from '@rdk-moss/foundation/utils/run-process.js';
 
 /** Background processes started by the built-in exec tools. */
 export const builtinBackgroundJobs: BackgroundJobs = {
@@ -65,6 +66,9 @@ function createLoopPorts(skills: SkillRun): LoopPorts {
 export function runAgentLoop(
   params: AgentLoopParams
 ): EventStream<MiniAgentEvent, MiniAgentResult> {
+  return withCommandPolicy(params.toolCtx, () => runBoundLoop(params));
+}
+function runBoundLoop(params: AgentLoopParams) {
   // MossAgent filters its live registry (including late lookup). Direct
   // SDK loops and subagents own a fresh state and filter their offer here.
   const bound = SkillRun.from(params.toolCtx);

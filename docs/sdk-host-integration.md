@@ -103,6 +103,7 @@ The completion gate reads only the exact `sessionKey` and `runId`. PASS and PART
 import type { CommandExecutionAdapter } from '@rdk-moss/agent';
 
 const executionAdapter: CommandExecutionAdapter = {
+  target: 'project-sandbox',
   async execute(spec) {
     const result = await hostSandbox.run(spec.command, {
       cwd: spec.workspaceDir,
@@ -119,10 +120,19 @@ const executionAdapter: CommandExecutionAdapter = {
   },
 };
 
-const agent = createAgent({ llmProvider, sessionStore, executionAdapter });
+const agent = createAgent({
+  llmProvider,
+  sessionStore,
+  executionAdapter,
+  requireExecutionAdapter: true,
+});
 ```
 
-The adapter replaces local process spawning for the `exec` tool. Moss still owns approval, protected-path tracking, OS sandbox planning, shell-file mutation notices, and output shaping, so the host only runs the command. `onOutput` is optional and receives stdout chunks when the caller renders live output.
+The adapter receives foreground and background commands, test runner probes and tests, diagnostics, automatic verification and workspace acceptance. Child agents inherit it and the host approval hook. Existing adapters should handle `spec.purpose` and authorize each actual command, including automatic checks. `target` is an optional non-secret label. A background job uses `execute` until settlement, streams via `onOutput` and receives cancellation on `signal`. The host must terminate the actual job before settling. Host jobs have no local PID or writable stdin.
+
+For a remote test layout, supply `discoverTests({ workspaceDir, file, timeoutMs, signal })` returning `Promise<{ run: string[], skipped?: string[] }>`. Moss runs the returned commands in order. An empty plan starts nothing. Without this callback Moss inspects the mounted workspace and sends executable probes through the adapter. File tools and verification snapshots still require a local or mounted workspace. Keep the execution target synchronized with it. For a different filesystem use an explicit host acceptance executor with its own version check.
+
+Set `requireExecutionAdapter: true` for isolated runs. It blocks Moss's local process launcher throughout the run, including auxiliary tools with no adapter support. The host owns sandboxing, identity, environment, limits and any separately registered code or external services. The default CLI continues to use local commands. `runTask` and `resumeTask` accept the same execution settings or inherit them through `createAgentTurnRunner`. An explicit `acceptanceExecutor` takes precedence. Board acceptance always requires that separate executor.
 
 An ordinary non-zero exit can be reported either way: reject with `ProcessError` to keep the historical `Command failed (exit N)` wording and shell-fault classification, or resolve the result to use the shared `exit_code: N` failure form. Both mark the tool result as failed. Reject when no exit code can be reported, and reject on cancellation rather than resolving `timedOut: true`.
 

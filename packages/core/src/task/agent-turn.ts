@@ -10,6 +10,7 @@ import type { MossAgentEvent } from '../agent/moss-agent-types.js';
 import type { HarnessAdapter } from '../agent/harness-adapter.js';
 import type { VersionedSessionStore } from '../session/versioned-session-store.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from './acceptance-command.js';
+import type { CommandExecutionPolicy } from '@rdk-moss/contracts/execution.js';
 
 export interface AgentTurnGoal {
   userGoal: string;
@@ -78,7 +79,9 @@ function taskInputOptions(binding?: TaskTurnBinding): Partial<TaskChatOptions> {
   };
 }
 
-export interface AgentTurnRunner<Result extends string | AgentTurnResult = string> {
+export interface AgentTurnRunner<
+  Result extends string | AgentTurnResult = string,
+> extends CommandExecutionPolicy {
   (prompt: string, phase: string, binding?: TaskTurnBinding): Promise<Result>;
   stopReason?: string;
   captureAcceptanceGuard?(taskId: string): (() => void) | undefined;
@@ -112,7 +115,7 @@ export function createAgentTurnRunner(
     chat?: ChatFn;
     captureTaskExecutionGuard?(sessionKey: string, taskId: string): (() => void) | undefined;
     getTaskIntent?(sessionKey: string): { pending: boolean } | undefined;
-    config?: {
+    config?: CommandExecutionPolicy & {
       sessionStore?: Partial<Pick<VersionedSessionStore, 'taskRecovery'>>;
       acceptanceExecutor?: AcceptanceExecutor;
       acceptanceLocation?: AcceptanceLocation;
@@ -127,6 +130,8 @@ export function createAgentTurnRunner(
       runner.recovery = (taskId, previous) =>
         store.taskRecovery?.(sessionKey, taskId, previous, options.workspaceSessions);
     runner.acceptanceExecutor = duck.config?.acceptanceExecutor;
+    runner.executionAdapter = duck.config?.executionAdapter;
+    runner.requireExecutionAdapter = duck.config?.requireExecutionAdapter;
     runner.acceptanceLocation = duck.config?.acceptanceLocation;
     return runner;
   };

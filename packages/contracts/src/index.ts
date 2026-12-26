@@ -40,6 +40,7 @@ export type {
   CommandExecutionSpec,
   CommandExecutionResult,
   CommandExecutionAdapter,
+  CommandExecutionPolicy,
   LocalCommandInvocation,
 } from './execution.js';
 

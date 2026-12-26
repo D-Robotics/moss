@@ -145,20 +145,46 @@ async function runPytest(
 ): Promise<PytestOutcome> {
   const notes: string[] = [];
   const args = ['-m', 'pytest', '-q', '--tb=line', '--no-header', '-p', 'no:cacheprovider'];
-  if (filters.length > 0) args.push(...filters);
+  if (filters.length > 0) {
+    const paths = ctx.executionAdapter
+      ? filters.map((file) => path.relative(workspaceDir, file).split(path.sep).join('/'))
+      : filters;
+    if (
+      ctx.executionAdapter &&
+      paths.some(
+        (file) => !/^[\w./-]+$/.test(file) || file.startsWith('..') || file.startsWith('-')
+      )
+    )
+      return {
+        diagnostics: [],
+        ran: false,
+        failed: 0,
+        passed: 0,
+        notes: ['pytest: unsupported path for remote execution.'],
+      };
+    args.push(...paths);
+  }
   let result: { stdout: string; stderr: string; exitCode: number | null; timedOut: boolean };
   try {
-    const finished = await runProcess(process.env.MOSS_PYTHON_PATH ?? 'python3', {
-      args,
-      cwd: canonicalWorkspace(workspaceDir),
-      timeout: PYTEST_TIMEOUT_MS,
-      ...(ctx.abortSignal ? { signal: ctx.abortSignal } : {}),
-    });
+    const finished = ctx.executionAdapter
+      ? await ctx.executionAdapter.execute({
+          purpose: 'diagnostics',
+          command: ['python3', ...args].join(' '),
+          workspaceDir: ctx.workspaceDir,
+          signal: ctx.abortSignal,
+          timeoutMs: PYTEST_TIMEOUT_MS,
+        })
+      : await runProcess(process.env.MOSS_PYTHON_PATH ?? 'python3', {
+          args,
+          cwd: canonicalWorkspace(workspaceDir),
+          timeout: PYTEST_TIMEOUT_MS,
+          ...(ctx.abortSignal ? { signal: ctx.abortSignal } : {}),
+        });
     result = {
       stdout: finished.stdout,
       stderr: finished.stderr,
       exitCode: finished.exitCode,
-      timedOut: false,
+      timedOut: 'timedOut' in finished && finished.timedOut,
     };
   } catch (err) {
     if (err instanceof ProcessError) {
@@ -221,7 +247,7 @@ async function runPytest(
   } else if (diagnostics.length === 0) {
     if (result.exitCode === 5) {
       notes.push('pytest: collected no tests (exit 5) — nothing to check.');
-    } else if ((result.exitCode ?? 0) !== 0) {
+    } else if (result.exitCode !== 0) {
       const detail = firstLine(result.stderr) || firstLine(result.stdout);
       notes.push(
         `pytest: exited ${result.exitCode ?? 'unknown'} without parseable failures${detail ? ` — ${detail}` : ''}.`
@@ -317,6 +343,27 @@ async function runToolchain(
   const command = tool.viaNode ? process.execPath : tool.path;
   const argv = tool.viaNode ? [tool.path, ...args] : [...args];
   try {
+    if (ctx.executionAdapter) {
+      const file = path
+        .relative(canonicalWorkspace(ctx.workspaceDir), tool.path)
+        .split(path.sep)
+        .join('/');
+      if (!/^[\w./-]+$/.test(file) || file.startsWith('..'))
+        return {
+          stdout: '',
+          stderr: '',
+          exitCode: null,
+          timedOut: false,
+          spawnError: 'Unsupported tool path for remote execution.',
+        };
+      return await ctx.executionAdapter.execute({
+        purpose: 'diagnostics',
+        command: [...(tool.viaNode ? ['node'] : []), `./${file}`, ...args].join(' '),
+        workspaceDir: ctx.workspaceDir,
+        timeoutMs,
+        signal: ctx.abortSignal,
+      });
+    }
     const result = await runProcess(command, {
       args: argv,
       cwd: canonicalWorkspace(ctx.workspaceDir),
@@ -579,6 +626,8 @@ export const diagnosticsTool: Tool<DiagnosticsInput> = {
     },
   },
   async execute(input, ctx: ToolContext): Promise<string> {
+    if (ctx.requireExecutionAdapter && !ctx.executionAdapter)
+      return 'Command blocked: a host execution adapter is required.';
     const workspaceDir = canonicalWorkspace(ctx.workspaceDir);
     const max = resolveMax(input?.max);
     const filters = resolveFilters(input?.paths, workspaceDir);

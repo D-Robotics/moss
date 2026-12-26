@@ -211,6 +211,8 @@ export const execTool: Tool = {
   async execute(input, ctx) {
     const cwdRefusal = execCwdRefusal(input as Record<string, unknown>);
     if (cwdRefusal) return cwdRefusal;
+    if (ctx.requireExecutionAdapter && !ctx.executionAdapter)
+      return 'Command blocked: a host execution adapter is required.';
     // Claude Code Bash parity: run_in_background on the main exec tool so the
     // model does not have to discover a separate background tool.
     if (input.run_in_background === true) {
@@ -234,8 +236,8 @@ export const execTool: Tool = {
     }
     const requestedTimeout = Number(input.timeout_ms);
     const { timeoutMs } = resolveForegroundTimeoutMs(input.timeout_ms);
-    const shell = resolveHostShell();
-    if (shell.kind !== 'sh' && /\buname\b/i.test(String(input.command ?? ''))) {
+    const shell = ctx.executionAdapter ? undefined : resolveHostShell();
+    if (shell && shell.kind !== 'sh' && /\buname\b/i.test(String(input.command ?? ''))) {
       return `Command skipped: uname is not available on Windows ${shell.kind}.\n${shell.description}`;
     }
     const safetyCheck = isCommandDangerous(input.command);
@@ -256,7 +258,7 @@ export const execTool: Tool = {
       }
     }
     const commandText = String(input.command ?? '');
-    if (usesUntrackedShellBackground(commandText, shell.kind)) {
+    if (usesUntrackedShellBackground(commandText, shell?.kind ?? 'sh')) {
       return (
         'Command blocked: foreground shell backgrounding (`&`, nohup, disown, or start /b) creates a process Moss cannot track or stop. ' +
         'Re-run with `run_in_background: true`; it returns the id/pid and exec_stop can confirm the process ended.'
@@ -365,17 +367,17 @@ export const execTool: Tool = {
           )
         : null;
     const footnote = deviceEnvFootnote(String(input.command ?? ''));
-    const opened = await openChildEnv(ctx.workspaceDir, ctx.abortSignal);
+    const opened = shell ? await openChildEnv(ctx.workspaceDir, ctx.abortSignal) : undefined;
     const hooksNotice = (output = ''): string =>
-      takeShellNotices(ctx.sessionKey, opened, commandText, output);
+      opened ? takeShellNotices(ctx.sessionKey, opened, commandText, output) : '';
     // O153: the cmd.exe fallback is never silent to the model.
-    const cmdNote = takeCmdFallbackToolNote(commandText, shell);
+    const cmdNote = shell && takeCmdFallbackToolNote(commandText, shell);
     const shellNote = cmdNote ? `\n\n${cmdNote}` : '';
     // D14: opt-in OS sandbox. A missing backend is a refusal, never a silent
     // unsandboxed retry. Full-access never reaches here with the flag set
     // (runtime does not pass osSandbox in that mode).
     let sandbox: SandboxPlan | undefined;
-    if (ctx.osSandbox) {
+    if (ctx.osSandbox && shell) {
       const resolution = buildOsSandboxPlan({
         command: shell.executable,
         args: shell.argsFor(commandText),
@@ -393,11 +395,11 @@ export const execTool: Tool = {
         ctx.executionAdapter ??
         createLocalExecutionAdapter({
           invocation: (command) => ({
-            cmd: sandbox?.command ?? shell.executable,
-            args: sandbox?.args ?? shell.argsFor(command),
-            windowsVerbatimArguments: shell.kind === 'cmd',
+            cmd: sandbox?.command ?? shell!.executable,
+            args: sandbox?.args ?? shell!.argsFor(command),
+            windowsVerbatimArguments: shell!.kind === 'cmd',
           }),
-          env: hostShellChildEnv(opened.env, shell),
+          env: hostShellChildEnv(opened!.env, shell!),
         });
       const target =
         'target' in adapter && typeof adapter.target === 'string' ? adapter.target : undefined;
@@ -405,6 +407,7 @@ export const execTool: Tool = {
         target: target ?? (ctx.executionAdapter ? 'adapter' : 'local'),
       });
       const result = await adapter.execute({
+        purpose: 'exec',
         command: commandText,
         workspaceDir: ctx.workspaceDir,
         timeoutMs,
@@ -419,6 +422,7 @@ export const execTool: Tool = {
           : {}),
       });
       ctx.reportProcessExit?.(result.exitCode, result.timedOut);
+      if (result.timedOut || result.exitCode !== 0) ctx.markResultError?.();
       if (eventCollector) {
         eventCollector.push(result.stderr, 'stderr');
         eventCollector.flush();

@@ -421,7 +421,18 @@ function recordToolOutcome(
         outputTruncated: truncatedResult !== result,
       }
     );
-    recordFailingVerifyStreak(ctx.state, call.name, call.input, result, isError);
+    // Only the authorized command can be retried. Refusals and failed
+    // preconditions never authorize a second attempt via best-of-n.
+    if (call.name === 'exec' || call.name === 'run_tests') {
+      const observed =
+        outcome.kind === 'completed' &&
+        !outcome.aborted &&
+        (call.name === 'exec'
+          ? outcome.processExit?.exitCode != null && !outcome.processExit.timedOut
+          : outcome.verification === 'passed' || outcome.verification === 'failed');
+      if (observed) recordFailingVerifyStreak(ctx.state, call.name, call.input, result, isError);
+      else ctx.state.failingVerifyStreak = undefined;
+    }
   }
 
   const preview =
@@ -821,11 +832,9 @@ const TEST_COMMAND_RE =
 
 function effectiveVerifyCommand(name: string, input: Record<string, unknown>): string | null {
   if (name === 'run_tests') {
-    const file = typeof input.file === 'string' && input.file.trim() ? input.file.trim() : '';
-    if (file) return `node --test ${file}`;
-    const cmd =
-      typeof input.command === 'string' && input.command.trim() ? input.command.trim() : '';
-    return cmd || 'npm test';
+    // File and suite discovery can resolve a different command on every
+    // target. Never invent a shell command from a path or missing argument.
+    return typeof input.command === 'string' ? input.command.trim() || null : null;
   }
   if (name === 'exec') {
     const cmd = typeof input.command === 'string' ? input.command : '';
@@ -848,10 +857,8 @@ export function recordFailingVerifyStreak(
 ): void {
   const command = effectiveVerifyCommand(toolName, input);
   if (!command) return;
-  const looksFailing =
-    isError || /\b(?:FAIL|failing|tests?\s+failed|exit[_ ]code:?\s*[1-9]|✖|not ok\b)/i.test(result);
   const outputTail = result.slice(-2_000);
-  if (looksFailing) {
+  if (isError) {
     const streak = state.failingVerifyStreak;
     state.failingVerifyStreak =
       streak && streak.command === command

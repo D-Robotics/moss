@@ -15,7 +15,7 @@ import type {
 import type { ToolFilter } from '../tools/tool-filter.js';
 import type { DeferredToolGroups } from '../tools/deferred-tool-offer.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from '../task/acceptance-command.js';
-import type { CommandExecutionAdapter } from '@rdk-moss/contracts/execution.js';
+import type { CommandExecutionPolicy } from '@rdk-moss/contracts/execution.js';
 import type {
   DeviceApprovalPolicy,
   DeviceConnectionFactory,
@@ -80,7 +80,7 @@ export interface ContextManagementConfig {
     | null;
 }
 
-export interface ToolExecutionConfig {
+export interface ToolExecutionConfig extends CommandExecutionPolicy {
   toolTimeoutMs?: number;
 }
 
@@ -186,8 +186,6 @@ export interface MossAgentConfig
   /** Host-owned acceptance command execution shared by tools and task runs. */
   acceptanceExecutor?: AcceptanceExecutor;
   acceptanceLocation?: AcceptanceLocation;
-  /** Host-selected execution for the local exec tool. */
-  executionAdapter?: CommandExecutionAdapter;
   /** Host-answered device target per device tool call; replaces the process-wide sources. */
   deviceTargetResolver?: DeviceTargetResolver;
   /** Host-built connection for the resolved device target; replaces the SSH connection built from env credentials. */
