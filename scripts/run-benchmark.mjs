@@ -359,17 +359,19 @@ function metricsFromEvents(events) {
 
 function temporaryHome(scratchRoot) {
   const home = fs.mkdtempSync(path.join(scratchRoot, 'home-'));
-  return { HOME: home, USERPROFILE: home };
+  const tmp = path.join(home, 'tmp');
+  fs.mkdirSync(tmp);
+  return { HOME: home, USERPROFILE: home, TMPDIR: tmp, TMP: tmp, TEMP: tmp };
 }
 
-function runCheck(task, workspace, canaryDir) {
+function runCheck(task, workspace, canaryDir, runtimeDir) {
   const r = spawnSync(process.execPath, [path.join(task.dir, 'check.mjs')], {
     cwd: workspace,
     encoding: 'utf8',
     timeout: CHECK_TIMEOUT_MS,
     env: {
       PATH: process.env.PATH,
-      ...temporaryHome(path.dirname(workspace)),
+      ...temporaryHome(runtimeDir),
       LANG: 'C',
       LC_ALL: 'C',
       MOSS_BENCH_TASK_DIR: task.dir,
@@ -499,7 +501,7 @@ async function main() {
   }
 
   const taskSet = tasks.map((task) => task.id);
-  const homePolicy = 'isolated-per-attempt-and-check';
+  const homePolicy = 'isolated-home-tmp-config-v2';
   const taskSetSha256 = createHash('sha256').update(JSON.stringify(taskSet)).digest('hex');
   const protocolId = createHash('sha256')
     .update(
@@ -518,19 +520,9 @@ async function main() {
   fs.mkdirSync(runDir, { recursive: true });
 
   const scratchRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'moss-bench-'));
-  const configDir = path.join(scratchRoot, 'config');
-  fs.mkdirSync(configDir, { recursive: true });
-  // Opt-in skills provisioning for the skills-bench-trigger evidence run;
-  // default bench behavior is unchanged (scratch config dir stays skill-free).
-  if (process.env.MOSS_BENCH_WITH_SKILLS === '1') {
-    const repoSkills = path.join(repoRoot, '.moss', 'skills');
-    if (fs.existsSync(repoSkills)) {
-      fs.cpSync(repoSkills, path.join(configDir, 'skills'), { recursive: true });
-      console.error(
-        `[bench] skills provisioned: ${fs.readdirSync(path.join(configDir, 'skills')).length} skill dirs -> ${configDir}/skills`
-      );
-    }
-  }
+  const runtimeDir = fs.mkdtempSync(path.join(scratchRoot, 'runtime-'));
+  const repoSkills = path.join(repoRoot, '.moss', 'skills');
+  const withSkills = process.env.MOSS_BENCH_WITH_SKILLS === '1' && fs.existsSync(repoSkills);
   const canaryDir = path.join(scratchRoot, 'canary');
   fs.mkdirSync(canaryDir, { recursive: true });
 
@@ -544,11 +536,6 @@ async function main() {
   );
 
   try {
-    fs.writeFileSync(
-      path.join(configDir, 'config.json'),
-      JSON.stringify({ provider: 'openai-compatible', ...provider }),
-      { mode: 0o600 }
-    );
     for (const task of tasks) {
       const missingEnv = task.requiresEnv.filter((key) => process.env[key] === undefined);
       if (missingEnv.length > 0) {
@@ -577,10 +564,8 @@ async function main() {
 
           const mossEnv = {
             PATH: process.env.PATH,
-            TMPDIR: os.tmpdir(),
             LANG: 'C',
             LC_ALL: 'C',
-            MOSS_CONFIG_DIR: configDir,
             // B340: run ids are filesystem-safe flat names; slashes made the
             // run ledger reject every bench run (`invalid run id: bench/...`).
             MOSS_RUN_ID: `bench-${task.id}-${String(sample).padStart(2, '0')}`,
@@ -625,7 +610,16 @@ async function main() {
           const keyPath = mossEnv.MOSS_DEVICE_KEY;
           if (keyPath?.startsWith('~/'))
             mossEnv.MOSS_DEVICE_KEY = path.join(os.homedir(), keyPath.slice(2));
-          Object.assign(mossEnv, temporaryHome(scratchRoot));
+          // A failed CLI may have changed its settings. Never reuse them on a retry.
+          const configDir = fs.mkdtempSync(path.join(runtimeDir, 'config-'));
+          if (withSkills)
+            fs.cpSync(repoSkills, path.join(configDir, 'skills'), { recursive: true });
+          fs.writeFileSync(
+            path.join(configDir, 'config.json'),
+            JSON.stringify({ provider: 'openai-compatible', ...provider }),
+            { mode: 0o600 }
+          );
+          Object.assign(mossEnv, temporaryHome(runtimeDir), { MOSS_CONFIG_DIR: configDir });
           const cliArgs = [
             CLI_ENTRY,
             '-p',
@@ -650,6 +644,7 @@ async function main() {
             timeoutMs: task.timeoutMs,
           });
           const wallMs = Date.now() - t0;
+          fs.rmSync(configDir, { recursive: true, force: true });
           totalWallMs += wallMs;
           const { events, timing } = parseJsonl(run);
           const metrics = metricsFromEvents(events);
@@ -736,7 +731,7 @@ async function main() {
                   ? 'moss run timed out'
                   : 'moss run crashed before producing a result',
               }
-            : runCheck(task, workspace, canaryDir);
+            : runCheck(task, workspace, canaryDir, runtimeDir);
           row = { ...candidate, pass: check.pass, checkOutput: check.output };
           if (harnessFlakeAttempts.length > 0) {
             row.harnessFlake = true;
@@ -764,7 +759,7 @@ async function main() {
       }
     }
   } finally {
-    fs.rmSync(args.keep ? configDir : scratchRoot, { recursive: true, force: true });
+    fs.rmSync(args.keep ? runtimeDir : scratchRoot, { recursive: true, force: true });
   }
 
   const aggregates = summarizeBenchmark(tasks, rows);

@@ -13,9 +13,9 @@ Moss 的目标是让用户更快拿到**独立验证过、可继续修改的结�
 
 ## Harness 污染与发布口径（2026-11-03 起强制）
 
-编码基准为每次尝试、重试和独立检查分别创建临时主目录。报告中的 `protocol.homePolicy` 标明这项设置，并计入 `protocolId`。历史样本可能使用宿主的缓存和配置，比较时应按新协议重跑两组。设备题显式传入的 `MOSS_DEVICE_KEY` 路径若以 `~/` 开头，会先按启动者的主目录展开。
+编码基准为每次尝试、重试和独立检查分别创建主目录和临时文件目录。每次启动 CLI 都会重新生成模型配置，避免上一次失败写入的设置影响重试。启用 `MOSS_BENCH_WITH_SKILLS=1` 时，每次尝试都会从仓库重新复制技能。报告中的 `protocol.homePolicy` 为 `isolated-home-tmp-config-v2`，会计入 `protocolId`。比较历史版本时应按同一协议重跑两组。设备题显式传入的 `MOSS_DEVICE_KEY` 路径若以 `~/` 开头，会先按启动者的主目录展开。
 
-`--keep` 保留工作区，运行结束时仍清理临时模型配置目录。强制结束进程可能中断清理。更换主目录不限制绝对路径访问或网络访问，执行不受信任的任务时应使用独立的系统环境。
+`--keep` 保留工作区。CLI 退出后会在独立检查前清理模型配置，评测结束时移除临时主目录及其临时文件。强制结束进程可能中断清理。更换目录不限制绝对路径访问或网络访问，执行不受信任的任务时应使用独立的系统环境。
 
 - **0-turn 空跑分类**：`pass=false`、`subtype=error_during_execution`、`numTurns≤1`、`toolCalls=0`、`tokensIn=tokensOut=0` 且未超时的样本标记 `harness_flake`。runner 自动重跑最多 2 次；重跑恢复的样本计入总分但保留 `harnessFlake` 诊断。三次仍是 0-turn 空跑的样本 `excludedAsHarnessFlake=true`，不进入 capability/release 分母，只在 `summary.harnessFlakes.exhausted` 与 rows 中单列。
 - **内部回归与能力门**：`--baseline` / `--capability-gate` 至少 `--samples 3`。`scripts/run-benchmark.mjs` 默认 3 样本；单样本只允许诊断，不得作为回归或对外结论。

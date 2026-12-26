@@ -56,12 +56,22 @@ async function interleave() {
     import path from 'node:path';
     import os from 'node:os';
     const home = os.homedir();
+    const skill = path.join(process.env.MOSS_CONFIG_DIR, 'skills', 'probe', 'SKILL.md');
     fs.appendFileSync(path.join(import.meta.dirname, 'homes.jsonl'), JSON.stringify({
       home, profile:process.env.USERPROFILE, config:process.env.MOSS_CONFIG_DIR,
+      temp: os.tmpdir(), tmp: process.env.TMP, winTemp: process.env.TEMP,
+      tempExists: fs.existsSync(os.tmpdir()),
+      carry: fs.existsSync(path.join(process.env.MOSS_CONFIG_DIR, 'previous-attempt')),
       exists: fs.existsSync(home), workspace:process.cwd(),
       configured: fs.existsSync(path.join(process.env.MOSS_CONFIG_DIR,'config.json')),
+      hasSkill: fs.existsSync(skill),
       devicePathResolved: process.env.MOSS_DEVICE_KEY === path.join(import.meta.dirname,'device-fixture')
     })+'\\n');
+    fs.writeFileSync(path.join(process.env.MOSS_CONFIG_DIR, 'previous-attempt'), 'fixture');
+    if (fs.existsSync(skill)) {
+      fs.unlinkSync(skill);
+      fs.writeFileSync('fixture-config.txt', process.env.MOSS_CONFIG_DIR);
+    }
     const first = process.env.MOSS_BENCH_RETRY_ATTEMPT === '1';
     if (!first) {
       fs.writeFileSync('math.js', 'export const clamp = (n,lo,hi) => Math.max(lo,Math.min(hi,n));');
@@ -116,7 +126,30 @@ async function interleave() {
     attempts.length,
     'each retry needs its own home'
   );
-  for (const { home, profile, config, exists, workspace } of attempts) {
+  assert.equal(
+    attempts.filter((r) => r.carry).length,
+    0,
+    'a retry inherited the failed CLI configuration'
+  );
+  for (const key of ['temp', 'config'])
+    assert.equal(new Set(attempts.map((r) => r[key])).size, attempts.length, key);
+  for (const {
+    home,
+    profile,
+    config,
+    exists,
+    workspace,
+    temp,
+    tmp,
+    winTemp,
+    tempExists,
+  } of attempts) {
+    assert.ok(tempExists);
+    assert.equal(tmp, temp);
+    assert.equal(winTemp, temp);
+    assert.notEqual(temp, root);
+    assert.equal(fs.existsSync(temp), false);
+    assert.equal(fs.existsSync(config), false);
     assert.ok(exists);
     assert.notEqual(home, root);
     assert.notEqual(home, config);
@@ -125,6 +158,9 @@ async function interleave() {
     assert.equal(fs.existsSync(home), false);
   }
   const probe = path.join(root, 'bench/tasks/home-probe');
+  const skill = path.join(root, '.moss/skills/probe');
+  fs.mkdirSync(skill, { recursive: true });
+  fs.writeFileSync(path.join(skill, 'SKILL.md'), 'offline fixture');
   fs.mkdirSync(probe);
   fs.writeFileSync(
     path.join(probe, 'task.json'),
@@ -139,7 +175,9 @@ async function interleave() {
     `
     import fs from 'node:fs';
     import os from 'node:os';
+    if (fs.existsSync(fs.readFileSync('fixture-config.txt','utf8'))) throw new Error('CLI config still present at scoring');
     fs.writeFileSync('check-home.txt', os.homedir());
+    fs.writeFileSync('check-temp.txt', os.tmpdir());
   `
   );
   const kept = await captureProcess(
@@ -162,6 +200,7 @@ async function interleave() {
         HOME: root,
         TMPDIR: root,
         MOSS_BENCH_CLI: path.join(root, 'fixture.mjs'),
+        MOSS_BENCH_WITH_SKILLS: '1',
         MOSS_DEVICE_KEY: '~/device-fixture',
         MOSS_BENCH_API_KEY: 'unused',
         MOSS_BENCH_MODEL: 'offline',
@@ -172,13 +211,28 @@ async function interleave() {
   assert.equal(kept.status, 0, kept.stderr);
   const last = homes().at(-1);
   assert.equal(last.configured, true);
+  assert.ok(
+    homes()
+      .slice(-2)
+      .every((r) => r.hasSkill)
+  );
+  assert.equal(read('bench/results/retained/summary.json').delivery.delivered, 1);
   assert.equal(last.devicePathResolved, true);
   const checkHome = fs.readFileSync(path.join(last.workspace, 'check-home.txt'), 'utf8');
+  const checkTemp = fs.readFileSync(path.join(last.workspace, 'check-temp.txt'), 'utf8');
+  assert.notEqual(checkTemp, root);
+  assert.notEqual(checkTemp, last.temp);
+  for (const file of [last.temp, last.home, checkHome, checkTemp, last.config])
+    assert.equal(
+      fs.existsSync(file),
+      false,
+      '--keep retains only workspaces and benchmark artifacts'
+    );
   assert.notEqual(checkHome, root);
   assert.notEqual(checkHome, last.home);
   assert.equal(
     read('bench/results/retained/summary.json').meta.protocol.homePolicy,
-    'isolated-per-attempt-and-check'
+    'isolated-home-tmp-config-v2'
   );
   assert.ok(fs.existsSync(last.workspace));
   assert.equal(fs.existsSync(path.join(last.config, 'config.json')), false);
