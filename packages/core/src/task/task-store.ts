@@ -499,7 +499,7 @@ export async function readTaskState(workspaceDir: string, taskId: string) {
       createdAt: contract.createdAt,
       updatedAt,
     };
-    return { snapshot, contract, events };
+    return { snapshot, contract, events, evidence };
   });
 }
 
@@ -559,53 +559,33 @@ export async function buildTaskContextBrief(workspaceDir: string, taskId: string
 
 // --- timeline -----------------------------------------------------------------
 
+const eventLabels: Record<TaskEventType, [string, string]> = {
+  task_created: ['Task created', '任务已创建'],
+  task_understood: ['Goal understood', '已理解目标'],
+  planning_started: ['Planning', '计划中'],
+  replanning_started: ['Replanning', '重新规划'],
+  task_revised: ['Task revised — old plan invalidated', '任务已修订 — 旧计划已失效'],
+  plan_ready: ['Plan ready', '计划就绪'],
+  execution_started: ['Execution started', '开始执行'],
+  plan_step_updated: ['Plan updated', '计划已更新'],
+  evidence_recorded: ['Evidence recorded', '已记录证据'],
+  deployment_recorded: ['Deployment recorded', '已记录部署'],
+  verification_started: ['Verification started', '开始验证'],
+  verification_failed: ['Verification failed', '验证失败'],
+  acceptance_pass: ['Acceptance passed', '验收通过'],
+  acceptance_fail: ['Acceptance failed', '验收失败'],
+  diagnosis_recorded: ['Diagnosis', '诊断'],
+  repair_applied: ['Repair applied', '已修复'],
+  blocked_on_user: ['Blocked — needs user', '阻塞 — 需要用户'],
+  unblocked: ['Unblocked', '已解除阻塞'],
+  task_failed: ['Task failed', '任务失败'],
+  task_abandoned: ['Abandoned', '已放弃'],
+  task_resumed: ['Resumed', '已恢复'],
+  note: ['Note', '备注'],
+};
 function timelineLabel(type: TaskEventType): string {
-  switch (type) {
-    case 'task_created':
-      return uiText('Task created', '任务已创建');
-    case 'task_understood':
-      return uiText('Goal understood', '已理解目标');
-    case 'planning_started':
-      return uiText('Planning', '计划中');
-    case 'replanning_started':
-      return uiText('Replanning', '重新规划');
-    case 'task_revised':
-      return uiText('Task revised — old plan invalidated', '任务已修订 — 旧计划已失效');
-    case 'plan_ready':
-      return uiText('Plan ready', '计划就绪');
-    case 'execution_started':
-      return uiText('Execution started', '开始执行');
-    case 'plan_step_updated':
-      return uiText('Plan updated', '计划已更新');
-    case 'evidence_recorded':
-      return uiText('Evidence recorded', '已记录证据');
-    case 'deployment_recorded':
-      return uiText('Deployment recorded', '已记录部署');
-    case 'verification_started':
-      return uiText('Verification started', '开始验证');
-    case 'verification_failed':
-      return uiText('Verification failed', '验证失败');
-    case 'acceptance_pass':
-      return uiText('Acceptance passed', '验收通过');
-    case 'acceptance_fail':
-      return uiText('Acceptance failed', '验收失败');
-    case 'diagnosis_recorded':
-      return uiText('Diagnosis', '诊断');
-    case 'repair_applied':
-      return uiText('Repair applied', '已修复');
-    case 'blocked_on_user':
-      return uiText('Blocked — needs user', '阻塞 — 需要用户');
-    case 'unblocked':
-      return uiText('Unblocked', '已解除阻塞');
-    case 'task_failed':
-      return uiText('Task failed', '任务失败');
-    case 'task_abandoned':
-      return uiText('Abandoned', '已放弃');
-    case 'task_resumed':
-      return uiText('Resumed', '已恢复');
-    case 'note':
-      return uiText('Note', '备注');
-  }
+  const pair = eventLabels[type];
+  return Array.isArray(pair) ? uiText(...pair) : type;
 }
 
 export interface TaskTimelineEntry {

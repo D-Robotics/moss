@@ -11,10 +11,12 @@
  * Exit code 0 only when the task reached accepted (PASS).
  */
 import path from 'node:path';
+import type { TaskEngineDeps } from '@rdk-moss/core/task/task-engine.js';
 import {
   DEFAULT_MAX_REPAIR_ATTEMPTS,
   DEFAULT_MAX_TURNS,
   INTENT_REVISED_REASON,
+  TASK_WORD_ZH,
   runTask,
   resumeTask,
   summarizeTaskRun,
@@ -86,27 +88,6 @@ export interface TaskCommandContext {
     reveal: (wireNames: readonly string[]) => string[];
   };
 }
-
-const TASK_WORD_ZH: Record<string, string> = {
-  draft: '草稿',
-  understanding: '理解中',
-  planning: '计划中',
-  ready: '就绪',
-  executing: '执行中',
-  verifying: '验证中',
-  diagnosing: '诊断中',
-  repairing: '修复中',
-  reverifying: '复验中',
-  accepted: '已验收',
-  failed: '失败',
-  blocked: '阻塞',
-  abandoned: '已放弃',
-  idle: '空闲',
-  completed: '已完成',
-  aborted: '已中止',
-  fail: '失败',
-  pass: '通过',
-};
 
 /** Phase and status words. English stays the raw id so CLI tests keep their tokens. */
 export function localizeTaskWord(word: string, zh: boolean = isZhLocale()): string {
@@ -715,7 +696,8 @@ function runRecordForTask(
         : result.outcome === 'blocked'
           ? 'blocked'
           : 'verify_failed';
-  const reason = result.failureDetail ?? result.blockedReason ?? result.verdictDetail;
+  const reason =
+    status === 'blocked' ? result.blockedReason : (result.failureDetail ?? result.verdictDetail);
   return {
     version: 1,
     runId: result.snapshot.taskId,
@@ -827,35 +809,12 @@ export async function runTaskCommand(
   const zh = isZhLocale();
   const locale = cliLocale();
 
-  // B181: a task is visible as `running` from the moment the engine creates its
-  // native task id until the final record overwrites the same row.
-  let runningTaskId: string | undefined;
-  let runningTaskWrite: Promise<void> | undefined;
-  const publishRunningTask = (input: {
-    taskId: string;
-    goal: string;
-    startedAt: number;
-    acceptanceCommand?: string;
-  }): void => {
-    if (runningTaskId === input.taskId) return;
-    runningTaskId = input.taskId;
-    runningTaskWrite = (async () => {
-      const { writeRunningRecord } = await import('@rdk-moss/core/run-ledger.js');
-      await writeRunningRecord(ctx.workspace, {
-        runId: input.taskId,
-        kind: 'task',
-        goal: input.goal,
-        startedAt: input.startedAt,
-        next: `moss task status ${input.taskId}`,
-        ...(input.acceptanceCommand ? { acceptanceCommand: input.acceptanceCommand } : {}),
-      });
-    })().catch(() => undefined);
-  };
-
-  if (sub === 'run') {
+  if (sub === 'run' || sub === 'resume') {
     const flags = parseFlags(commandArgs.slice(1));
+    const resuming = sub === 'resume';
+    let taskId = flags.goal[0];
     const goal = flags.goal.join(' ').trim();
-    if (!goal) {
+    if (!resuming && !goal) {
       output(
         'stderr',
         'moss task run: ' +
@@ -865,126 +824,79 @@ export async function runTaskCommand(
       );
       return 2;
     }
-    const usageTap = tapUsage(ctx);
-    const startedAt = Date.now();
     if (flags.accept && rejectImpossibleAcceptance(flags.accept, output, zh)) return 2;
-    const runTurn = createAgentTurnRunner(ctx.agent, ctx.sessionKey, {
-      onEvent: usageTap.onAgentEvent,
-      ...(ctx.signal ? { abortSignal: ctx.signal } : {}),
-    });
-    const result = await runTask(
-      {
-        workspaceDir: ctx.workspace,
-        runTurn,
-        ...(flags.maxRepairs !== undefined && Number.isFinite(flags.maxRepairs)
-          ? { maxRepairAttempts: flags.maxRepairs }
-          : {}),
-        ...(flags.maxTurns !== undefined && Number.isFinite(flags.maxTurns)
-          ? { maxTurns: flags.maxTurns }
-          : {}),
-        ...(ctx.signal ? { signal: ctx.signal } : {}),
-        onProgress: (progress) => {
-          publishRunningTask({
-            taskId: progress.taskId,
-            goal,
-            startedAt,
-            ...(flags.accept ? { acceptanceCommand: flags.accept } : {}),
-          });
-          output('stderr', `${formatTaskProgressLine(progress.phase)}\n`);
-        },
-      },
-      goal,
-      {
-        ...(flags.accept ? { acceptanceCommand: flags.accept } : {}),
-        ...(flags.device ? { targetDeviceId: flags.device } : {}),
-        capabilityLayer: await buildCapabilityLayerForGoal(goal, ctx),
+    if (resuming) {
+      output('stderr', zh ? '正在读取任务和验收记录…\n' : 'Reading task and previous checks…\n');
+      if (!taskId || taskId === 'latest') {
+        const newest = (await listTaskStateSnapshots(ctx.workspace))
+          .filter((snapshot) => isResumableTaskPhase(snapshot.phase))
+          .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+        if (!newest) {
+          output(
+            'stderr',
+            zh
+              ? 'moss task resume: 本工作区没有可恢复的任务。先开始一个：moss task run "<目标>"。\n'
+              : 'moss task resume: no resumable task in this workspace. Start one with `moss task run "<goal>"`.\n'
+          );
+          return 2;
+        }
+        taskId = newest.taskId;
       }
-    );
-    output('stdout', summarizeTaskRun(result, locale) + '\n');
-    const usageLine = usageTap.line();
-    if (usageLine) output('stdout', `${usageLine}\n`);
-    if (runningTaskWrite) await runningTaskWrite;
-    await recordRun(
-      ctx,
-      result,
-      startedAt,
-      goal,
-      flags.accept,
-      output,
-      usageTap.usage(),
-      (ctx.agent as MossAgent).gateBlocksFor(ctx.sessionKey).map((block) => ({ ...block }))
-    );
-    return taskOutcomeExitCode(result.outcome);
-  }
-
-  if (sub === 'resume') {
-    const resumeFlags = parseFlags(commandArgs.slice(1));
-    if (resumeFlags.accept && rejectImpossibleAcceptance(resumeFlags.accept, output, zh)) return 2;
-    let taskId = resumeFlags.goal[0];
-    // B280: `moss task resume` now means "resume the newest resumable task",
-    // the same rule `moss goal --resume` and `/goal resume` already used.
-    if (!taskId || taskId === 'latest') {
-      const newest = (await listTaskStateSnapshots(ctx.workspace))
-        .filter((snapshot) => isResumableTaskPhase(snapshot.phase))
-        .sort((left, right) => right.updatedAt - left.updatedAt)[0];
-      if (!newest) {
-        output(
-          'stderr',
-          zh
-            ? 'moss task resume: 本工作区没有可恢复的任务。先开始一个：moss task run "<目标>"。\n'
-            : 'moss task resume: no resumable task in this workspace. Start one with `moss task run "<goal>"`.\n'
-        );
-        return 2;
-      }
-      taskId = newest.taskId;
     }
     const usageTap = tapUsage(ctx);
     const startedAt = Date.now();
-    const resultGoal = `resume ${taskId}`;
     const runTurn = createAgentTurnRunner(ctx.agent, ctx.sessionKey, {
       onEvent: usageTap.onAgentEvent,
-      ...(ctx.signal ? { abortSignal: ctx.signal } : {}),
+      abortSignal: ctx.signal,
+      workspaceSessions: true,
     });
-    const result = await resumeTask(
-      {
-        workspaceDir: ctx.workspace,
-        runTurn,
-        ...(ctx.signal ? { signal: ctx.signal } : {}),
-        onProgress: (progress) => {
-          publishRunningTask({
-            taskId: progress.taskId,
-            goal: resultGoal,
-            startedAt,
-            ...(resumeFlags.accept ? { acceptanceCommand: resumeFlags.accept } : {}),
-          });
-          output('stderr', `${formatTaskProgressLine(progress.phase)}\n`);
-        },
+    let runningTaskWrite: Promise<void> | undefined;
+    const deps: TaskEngineDeps = {
+      workspaceDir: ctx.workspace,
+      runTurn,
+      signal: ctx.signal,
+      maxRepairAttempts: Number.isFinite(flags.maxRepairs) ? flags.maxRepairs : undefined,
+      maxTurns: Number.isFinite(flags.maxTurns) ? flags.maxTurns : undefined,
+      onProgress({ taskId: id, phase }) {
+        // The final record replaces this task's running row.
+        runningTaskWrite ??= import('@rdk-moss/core/run-ledger.js')
+          .then(({ writeRunningRecord }) =>
+            writeRunningRecord(ctx.workspace, {
+              runId: id,
+              kind: 'task',
+              goal: resuming ? `resume ${taskId}` : goal,
+              startedAt,
+              next: `moss task status ${id}`,
+              ...(flags.accept ? { acceptanceCommand: flags.accept } : {}),
+            })
+          )
+          .catch(() => undefined);
+        output('stderr', `${formatTaskProgressLine(phase)}\n`);
       },
-      taskId,
-      {
-        ...(resumeFlags.accept ? { acceptanceCommand: resumeFlags.accept } : {}),
-        // B114: a resume is a retry, not a fresh run — let the caller narrow
-        // the repair/turn budget instead of silently granting the defaults.
-        ...(resumeFlags.maxRepairs !== undefined && Number.isFinite(resumeFlags.maxRepairs)
-          ? { maxRepairAttempts: resumeFlags.maxRepairs }
-          : {}),
-        ...(resumeFlags.maxTurns !== undefined && Number.isFinite(resumeFlags.maxTurns)
-          ? { maxTurns: resumeFlags.maxTurns }
-          : {}),
-      }
-    );
+    };
+    const acceptanceCommand = flags.accept || undefined;
+    const result = resuming
+      ? await resumeTask(deps, taskId, { acceptanceCommand })
+      : await runTask(deps, goal, {
+          acceptanceCommand,
+          targetDeviceId: flags.device || undefined,
+          capabilityLayer: await buildCapabilityLayerForGoal(goal, ctx),
+        });
     output('stdout', summarizeTaskRun(result, locale) + '\n');
     const usageLine = usageTap.line();
     if (usageLine) output('stdout', `${usageLine}\n`);
-    if (runningTaskWrite) await runningTaskWrite;
+    await runningTaskWrite;
     await recordRun(
       ctx,
       result,
       startedAt,
-      result.snapshot.goal,
-      resumeFlags.accept,
+      resuming ? result.snapshot.goal : goal,
+      flags.accept,
       output,
-      usageTap.usage()
+      usageTap.usage(),
+      resuming
+        ? undefined
+        : (ctx.agent as MossAgent).gateBlocksFor(ctx.sessionKey).map((block) => ({ ...block }))
     );
     return taskOutcomeExitCode(result.outcome);
   }

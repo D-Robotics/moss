@@ -36,6 +36,8 @@ type ChatFn = (
 ) => Promise<{ response: string; stopReason?: string }>;
 
 export interface AgentTurnRunnerOptions {
+  /** Only workspace owners such as the local CLI can inspect a different session. */
+  workspaceSessions?: boolean;
   harnessAdapter?: HarnessAdapter;
   /** Live event tap for renderers (CLI run renderer, TUI bridge). */
   onEvent?: (event: MossAgentEvent) => void;
@@ -79,6 +81,7 @@ export interface AgentTurnRunner {
   stopReason?: string;
   captureAcceptanceGuard?(taskId: string): (() => void) | undefined;
   pendingUserInput?(): boolean;
+  recovery?: { sessionKey: string; pending(key: string): boolean | undefined };
   acceptanceExecutor?: AcceptanceExecutor;
   acceptanceLocation?: AcceptanceLocation;
 }
@@ -104,6 +107,7 @@ export function createAgentTurnRunner(
     chat?: ChatFn;
     captureTaskExecutionGuard?(sessionKey: string, taskId: string): (() => void) | undefined;
     getTaskIntent?(sessionKey: string): { pending: boolean } | undefined;
+    listUnsettledContextInvocations?(key: string): readonly unknown[] | undefined;
     config?: {
       acceptanceExecutor?: AcceptanceExecutor;
       acceptanceLocation?: AcceptanceLocation;
@@ -113,6 +117,12 @@ export function createAgentTurnRunner(
     runner.captureAcceptanceGuard = (taskId) =>
       duck.captureTaskExecutionGuard?.(sessionKey, taskId);
     runner.pendingUserInput = () => duck.getTaskIntent?.(sessionKey)?.pending === true;
+    const pending = (key: string) => {
+      if (key !== sessionKey && !options.workspaceSessions) return;
+      const rows = duck.listUnsettledContextInvocations?.(key);
+      return rows && rows.length > 0;
+    };
+    if (pending(sessionKey) !== undefined) runner.recovery = { sessionKey, pending };
     runner.acceptanceExecutor = duck.config?.acceptanceExecutor;
     runner.acceptanceLocation = duck.config?.acceptanceLocation;
     return runner;
