@@ -549,9 +549,20 @@ ok('no-runner and not-started guards are unchanged');
     'node forged-green.mjs\nexit 0',
     '! node forged-green.mjs',
     'node --version',
+    "bash -c 'node custom-red.mjs | cat'",
+    "sh -c 'node custom-red.mjs; echo ignored'",
+    "MODE=test /bin/bash -lc 'node custom-red.mjs || true'",
+    "node custom-green.mjs && sh -c 'exit 0 && node custom-red.mjs'",
+    "sh -c 'echo fake'",
+    `bash -c "sh -c 'node custom-red.mjs | cat'"`,
   ]) {
     await checkReceipt({ command }, null);
   }
+  if (process.platform !== 'win32') {
+    await checkReceipt({ command: "sh -c 'node custom-green.mjs && node custom-red.mjs'" }, false);
+    await checkReceipt({ command: `sh -c 'node -e "console.log(1 | 2)"'` }, true);
+  }
+  await checkReceipt({ command: `node -e "console.log('a|b; c')"` }, true);
   await checkReceipt({ command: 'node custom-green.mjs 2>&1 && node custom-green.mjs' }, true);
   await checkReceipt({ command: 'node -e "require(\'node:assert\').ok(true);"' }, true);
   await checkReceipt({ command: 'node forged-green.mjs' }, false);
