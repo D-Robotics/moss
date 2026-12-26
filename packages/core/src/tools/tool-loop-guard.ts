@@ -126,14 +126,20 @@ export function createToolFailureGuard(policy: {
       .digest('hex');
   return {
     observe(call: Call, result: { isError?: boolean; aborted?: unknown; outcome?: string }) {
-      if (!call.name || result.aborted || result.outcome === 'replayed') return;
+      if (
+        !call.name ||
+        result.aborted ||
+        (result.outcome && !['ok', 'error'].includes(result.outcome))
+      )
+        return;
       if (!result.isError) return failures.clear();
       for (const id of [`tool:${call.name}`, key(call)])
         failures.set(id, (failures.get(id) ?? 0) + 1);
+      return failures.get(`tool:${call.name}`);
     },
     inspect(call: Call) {
-      const identical = failures.get(key(call)) ?? 0;
       const count = failures.get(`tool:${call.name}`) ?? 0;
+      const identical = count ? (failures.get(key(call)) ?? 0) : 0;
       const limit = policy.toolLimit(call.name);
       const blocked: 'identical' | 'tool' | undefined =
         identical >= policy.identicalLimit ? 'identical' : count >= limit ? 'tool' : undefined;

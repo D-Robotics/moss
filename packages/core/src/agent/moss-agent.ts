@@ -1634,9 +1634,9 @@ ${result.stderr ?? ''}`.trim();
     toMessageCount: number
   ): Promise<{ truncated: number }> {
     const store = this.config.sessionStore;
-    const loaded = (await store.loadMessages(sessionKey)) as unknown as LLMMessage[];
     if (this.versionedStore)
       return { truncated: await this.versionedStore.rewind(sessionKey, toMessageCount) };
+    const loaded = (await store.loadMessages(sessionKey)) as unknown as LLMMessage[];
     const target = Math.max(0, Math.floor(toMessageCount));
     if (target >= loaded.length) {
       return { truncated: 0 };

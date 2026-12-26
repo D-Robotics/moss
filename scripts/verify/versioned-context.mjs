@@ -16,13 +16,14 @@ const repoRoot = process.env.MOSS_VERIFY_DIST_ROOT
 const load = (file) => import(pathToFileURL(distResolve(repoRoot, file)).href);
 const [
   { MossAgent },
-  { VersionedSessionStore, hashContextSources },
+  { VersionedSessionStore },
   tasks,
   artifacts,
   { resumeTask },
   { createAgentTurnRunner },
   {
     CONTEXT_TOOL_EVIDENCE_TOOL,
+    hashContextSources,
     VersionedContextPipeline,
     projectContextHandoff,
     readContextToolEvidence,
@@ -239,6 +240,28 @@ async function testSameSessionToolEvidence(workspace) {
     const before = store.snapshot(key);
     sourceId = before.messages[1].id;
     const excerpt = readContextToolEvidence(before, { sourceId, match: 'ORIGINAL_MIDDLE_RECEIPT' });
+    const query = { sourceId, match: 'ORIGINAL_MIDDLE_RECEIPT' };
+    assert.deepEqual(store.readToolEvidence(key, query), excerpt);
+    const reader = store.contextSourceReadTool(key);
+    const ctx = { workflow: 'test', workspaceDir: workspace, sessionKey: key };
+    assert.equal(reader.name, CONTEXT_TOOL_EVIDENCE_TOOL);
+    assert.equal(reader.metadata.sideEffectClass, 'readonly');
+    assert.deepEqual(
+      JSON.parse(await reader.execute(query, ctx)),
+      JSON.parse(JSON.stringify(excerpt))
+    );
+    for (const invalid of [
+      { ...query, match: 1 },
+      { ...query, sourceId: 3 },
+      { ...query, sessionKey: key },
+    ])
+      await assert.rejects(reader.execute(invalid, ctx), /active conversation/);
+    await assert.rejects(
+      reader.execute(query, { ...ctx, sessionKey: 'other' }),
+      /active conversation/
+    );
+    assert.equal(store.readToolEvidence('another-session', query), null);
+    assert.equal(store.readToolEvidence(key, { sourceId, offset: -1 }), null);
     assert.match(excerpt.text, /ORIGINAL_MIDDLE_RECEIPT/);
     assert.equal(excerpt.toolUseId, 'actual-call');
     assert.equal(excerpt.text.length, 2_000);
@@ -259,6 +282,40 @@ async function testSameSessionToolEvidence(workspace) {
     );
     const current = store.snapshot(key);
     assert.equal(readContextToolEvidence(current, { sourceId: current.messages.at(-1).id }), null);
+    assert.equal(store.readToolEvidence(key, { sourceId: current.messages.at(-1).id }), null);
+    for (const name of ['turn_decision', 'context_claims', CONTEXT_TOOL_EVIDENCE_TOOL, 'exec']) {
+      const id = 'named-' + name;
+      await add(store, key, 'assistant', [toolCall(name, id)]);
+      await add(
+        store,
+        key,
+        'user',
+        [
+          { type: 'tool_result', tool_use_id: id, name: 'exec', content: 'a' },
+          {
+            type: 'tool_result',
+            tool_use_id: 'actual-call',
+            name: 'device_file_read',
+            content: 'b',
+          },
+        ],
+        'tool'
+      );
+      const snapshot = store.snapshot(key);
+      for (const block of [0, 1, 2]) {
+        const q = { sourceId: snapshot.messages.at(-1).id, block };
+        assert.deepEqual(store.readToolEvidence(key, q), readContextToolEvidence(snapshot, q));
+      }
+    }
+    await add(
+      store,
+      key,
+      'user',
+      [{ type: 'tool_result', tool_use_id: 'actual-call', content: 'unnamed' }],
+      'tool'
+    );
+    const unnamed = store.snapshot(key).messages.at(-1).id;
+    assert.equal(store.readToolEvidence(key, { sourceId: unnamed }).text, 'unnamed');
     assert.equal(readContextToolEvidence(current, { sourceId, offset: -1 }), null);
   } finally {
     store.close();
@@ -266,7 +323,17 @@ async function testSameSessionToolEvidence(workspace) {
   const reopened = new VersionedSessionStore(filename);
   try {
     assert.equal(readContextToolEvidence(reopened.snapshot(key), { sourceId }).revision, 1);
-    await reopened.rewind(key, 1);
+    assert.equal(reopened.readToolEvidence(key, { sourceId }).revision, 1);
+    const prefix = [reopened.snapshot(key).messages[0].message];
+    await reopened.validateRewindPrefix(key, prefix);
+    await assert.rejects(reopened.rewind(key, Array(1)), /not a prefix/);
+    await assert.rejects(
+      reopened.rewind(key, [{ role: 'user', content: 'wrong prefix' }]),
+      /not a prefix/
+    );
+    assert.equal(reopened.readToolEvidence(key, { sourceId }).revision, 1);
+    await reopened.rewind(key, prefix);
+    assert.equal(reopened.readToolEvidence(key, { sourceId }), null);
     assert.equal(readContextToolEvidence(reopened.snapshot(key), { sourceId }), null);
   } finally {
     reopened.close();
@@ -343,6 +410,7 @@ async function testContextScope(workspace) {
     assert.match(JSON.stringify(await first.sourceMessages(key)), /OLD_WORKSPACE_LATE_ANSWER/);
     assert.deepEqual(switched.corrections, []);
     assert.equal(readContextToolEvidence(switched, { sourceId }), null);
+    assert.equal(first.readToolEvidence(key, { sourceId }), null);
     assert.equal(
       first.earlierCheckpointBoundary(key, switched.revision, 'project-test'),
       undefined

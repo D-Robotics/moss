@@ -77,13 +77,7 @@ export { lastMessageNeedsToolFollowUp, hasToolResultAfterLastAssistant } from '.
 
 export * from './session/index.js';
 
-export { MINI_AGENT_EVENT_VERSION, createMiniAgentStream } from './loop/agent-events.js';
-export type {
-  ContextActionSummary,
-  MiniAgentEvent,
-  MiniAgentResult,
-  RunMetrics,
-} from './loop/agent-events.js';
+export * from './loop/agent-events.js';
 export type {
   ProviderErrorAction,
   ProviderErrorCategory,
@@ -247,39 +241,8 @@ export type {
 // MCP host: hand the host's server configs to moss and get the wire-named
 // tools, the prompt layer and per-server status back. The host ports
 // (credentials, per-call approval, failure reporting, workspace) are contracts.
-export {
-  McpToolRegistry,
-  buildMcpPromptLayer,
-  buildMcpStableIndex,
-  mcpToolWireName,
-  mcpServerWirePrefix,
-  matchesToolPattern,
-  capToolDescription,
-  MAX_MCP_TOOL_DESCRIPTION_CHARS,
-  mcpSearchToolDeclaration,
-  mcpResourceToolDeclaration,
-  mcpPromptToolDeclaration,
-} from './mcp/registry.js';
-export type {
-  McpRegistryOptions,
-  McpServerStatus,
-  McpCatalogEntry,
-  McpPromptCatalog,
-  McpPromptCatalogEntry,
-} from './mcp/registry.js';
-export { McpClient, resolveMcpClientTimeouts } from './mcp/pi-client.js';
-export type {
-  McpClientOptions,
-  McpListToolsOptions,
-  McpToolCallResult,
-  McpToolDescriptor,
-  McpReadResourceResult,
-  McpResourceDescriptor,
-  McpPromptContentBlock,
-  McpPromptDescriptor,
-  McpPromptMessage,
-  McpGetPromptResult,
-} from './mcp/pi-client.js';
+export * from './mcp/registry.js';
+export * from './mcp/pi-client.js';
 
 export * from './rsi/index.js';
 

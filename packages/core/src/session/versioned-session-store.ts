@@ -4,6 +4,7 @@ import { basename, dirname } from 'node:path';
 import { ensureMossRuntimeGitignore } from '@rdk-moss/foundation/utils/workspace-paths.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { createRequire } from 'node:module';
+import { isDeepStrictEqual } from 'node:util';
 import type {
   CommittedContextCorrection,
   ContextCheckpoint,
@@ -16,8 +17,16 @@ import type {
 } from '@rdk-moss/contracts/versioned-context.js';
 import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 import type { LLMMessage } from '@rdk-moss/ai/llm/llm-provider.js';
+import type { Tool } from '../tools/tool-types.js';
 import { redactJsonLine } from './redact-json-line.js';
-import { ContextClaimRejection } from './context-claim-declaration.js';
+import { CONTEXT_CLAIMS_TOOL, ContextClaimRejection } from './context-claim-declaration.js';
+import { TURN_DECISION_TOOL } from '@rdk-moss/contracts/task-intent.js';
+import {
+  CONTEXT_TOOL_EVIDENCE_TOOL,
+  hashContextSources,
+  readContextToolEvidence,
+  type ContextToolEvidenceQuery,
+} from './versioned-context.js';
 import type {
   SessionDeliverySnapshot,
   SessionMeta,
@@ -44,6 +53,8 @@ import { assertTaskExecutionCurrent } from '../task/task-execution-guard.js';
 
 // append uses JSON.stringify for all keys. Possible matches still require a full history check.
 const MAY_SUSPEND = `active=1 AND instr(body, '"continuation"')`;
+// Redacted JSON rows use literal keys. Include every possible control call, even if a model reuses its ID.
+const CONTROL_CALLS = `active=1 AND instr(body, '"tool_use"') AND (${[CONTEXT_CLAIMS_TOOL, TURN_DECISION_TOOL, CONTEXT_TOOL_EVIDENCE_TOOL].map((name) => `instr(body, '"${name}"')`).join(' OR ')})`;
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS sessions (
     key TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0,
@@ -60,6 +71,7 @@ const SCHEMA = `
     PRIMARY KEY (session, ordinal), UNIQUE (session, id)
   );
   CREATE INDEX IF NOT EXISTS suspended_candidates ON messages(session) WHERE ${MAY_SUSPEND};
+  CREATE INDEX IF NOT EXISTS control_calls ON messages(session) WHERE ${CONTROL_CALLS};
   CREATE TABLE IF NOT EXISTS receipts (
     session TEXT NOT NULL REFERENCES sessions(key) ON DELETE CASCADE,
     id TEXT NOT NULL, PRIMARY KEY (session, id)
@@ -119,10 +131,6 @@ const SCHEMA = `
 
 function parse<T>(value: unknown): T {
   return JSON.parse(String(value)) as T;
-}
-
-export function hashContextSources(messages: readonly ContextSourceMessage[]): string {
-  return createHash('sha256').update(JSON.stringify(messages)).digest('hex');
 }
 
 function legacyOverlayMessageId(
@@ -322,17 +330,27 @@ export class VersionedSessionStore implements SessionStore {
   private sourceRows(
     key: string,
     includeInactive = false,
-    firstOrdinal = 0
+    firstOrdinal = 0,
+    sourceId?: string
   ): ContextSourceMessage[] {
     const scope = includeInactive ? undefined : this.contextScope(key);
     const start = Math.max(scope?.firstOrdinal ?? 0, firstOrdinal);
     return this.db
       .prepare(
-        `SELECT id,ordinal,origin,body,generation FROM messages WHERE session=?
+        `SELECT id,ordinal,origin,body,generation FROM messages ${sourceId ? 'NOT INDEXED' : ''} WHERE session=?
       ${includeInactive ? '' : 'AND active=1 AND ordinal>=? AND (generation IS NULL OR generation>=?)'}
+      ${
+        sourceId
+          ? `AND rowid IN (SELECT rowid FROM messages WHERE session=? AND id=?
+        UNION ALL SELECT rowid FROM messages INDEXED BY control_calls WHERE session=? AND ${CONTROL_CALLS})`
+          : ''
+      }
       ORDER BY ordinal`
       )
-      .all(...(includeInactive ? [key] : [key, start, scope?.firstRevision ?? 0]))
+      .all(
+        ...(includeInactive ? [key] : [key, start, scope?.firstRevision ?? 0]),
+        ...(sourceId ? [key, sourceId, key] : [])
+      )
       .map((row) => ({
         id: String(row.id),
         ordinal: Number(row.ordinal),
@@ -459,6 +477,63 @@ export class VersionedSessionStore implements SessionStore {
     );
     const stamp = query.get()!.stamp;
     return () => this.connection === db && query.get()!.stamp === stamp;
+  }
+
+  /** Opt in per session. A child cannot use a parent's reader even with a valid source ID. */
+  contextSourceReadTool(key: string): Tool<ContextToolEvidenceQuery> {
+    const text = { type: 'string', minLength: 1, maxLength: 200 };
+    const index = { type: 'integer', minimum: 0 };
+    const properties = {
+      sourceId: { ...text, description: 'Exact original evidence source ID.' },
+      block: { ...index, description: 'Zero-based result block.' },
+      offset: { ...index, description: 'Start or nextOffset in the original text.' },
+      match: { ...text, description: 'Literal substring to find from offset.' },
+    };
+    return {
+      name: CONTEXT_TOOL_EVIDENCE_TOOL,
+      description:
+        'Read a bounded excerpt of an original tool receipt by source ID in this conversation. This never reruns the tool or searches other sessions.',
+      metadata: { sideEffectClass: 'readonly', planMode: 'allow' },
+      inputSchema: { type: 'object', properties, required: ['sourceId'] },
+      execute: async (input, ctx) => {
+        const result =
+          key &&
+          ctx.sessionKey === key &&
+          input &&
+          Object.keys(input).every((field) => Object.hasOwn(properties, field)) &&
+          this.readToolEvidence(key, input);
+        if (!result)
+          throw new MossError({
+            code: ErrorCode.USER_INPUT_INVALID,
+            message: 'Original tool evidence is unavailable in the active conversation.',
+          });
+        return JSON.stringify(result);
+      },
+    };
+  }
+
+  /** Point read in the current scope. Force rowid lookup above instead of scanning the ordinal index. */
+  readToolEvidence(key: string, query: ContextToolEvidenceQuery) {
+    if (typeof query.sourceId !== 'string' || !query.sourceId || query.sourceId.length > 200)
+      return null;
+    return this.transaction(() => {
+      let messages = this.sourceRows(key, false, 0, query.sourceId);
+      const source = messages.find((row) => row.id === query.sourceId);
+      if (!source) return null;
+      // Unnamed receipts need the original business calls to determine visible block indices.
+      const content = source.message.content;
+      if (
+        source.origin === 'tool' &&
+        Array.isArray(content) &&
+        content.some((b) => b.type === 'tool_result' && !b.name)
+      )
+        messages = this.sourceRows(key);
+      // Corrections hide prose only. The same projection filters internal calls and derived results.
+      return readContextToolEvidence(
+        { revision: this.revision(key), messages, corrections: [], claims: [] },
+        query
+      );
+    }, false);
   }
 
   snapshot(key: string): VersionedContextSnapshot {
@@ -647,17 +722,41 @@ export class VersionedSessionStore implements SessionStore {
     });
   }
 
-  async rewind(key: string, count: number): Promise<number> {
+  private prefixLength(rows: ContextSourceMessage[], prefix: readonly LLMMessage[]) {
+    if (
+      prefix.length > rows.length ||
+      !isDeepStrictEqual(
+        prefix,
+        rows.slice(0, prefix.length).map((row) => row.message)
+      )
+    )
+      throw new MossError({
+        code: ErrorCode.USER_INPUT_INVALID,
+        message: 'The checkpoint is not a prefix of the active conversation',
+      });
+    return prefix.length;
+  }
+
+  async validateRewindPrefix(key: string, prefix: readonly LLMMessage[]): Promise<void> {
+    await this.adopt(key);
+    this.transaction(() => this.prefixLength(this.sourceRows(key), prefix), false);
+  }
+
+  /** Pass the checkpoint itself to compare and rewind within the same transaction. */
+  async rewind(key: string, count: number | readonly LLMMessage[]): Promise<number> {
     await this.adopt(key);
     return this.transaction(() => {
       const source = this.sourceRows(key);
-      const keep = Math.max(0, Math.floor(count));
+      const keep =
+        typeof count === 'number'
+          ? Math.max(0, Math.floor(count))
+          : this.prefixLength(source, count);
       if (keep >= source.length) return 0;
       this.db
         .prepare('UPDATE messages SET active=0 WHERE session=? AND ordinal>?')
         .run(key, keep === 0 ? 0 : source[keep - 1]!.ordinal);
       this.db.prepare('DELETE FROM overlays WHERE session=?').run(key);
-      const kept = new Set(this.sourceRows(key).map((row) => row.id));
+      const kept = new Set(source.slice(0, keep).map((row) => row.id));
       this.invalidateClaims(key, ({ sourceIds }) => sourceIds.some((id) => !kept.has(id)));
       this.db
         .prepare('UPDATE sessions SET revision=revision+1,updated=? WHERE key=?')

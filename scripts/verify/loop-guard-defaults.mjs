@@ -39,13 +39,23 @@ assert.deepEqual(collectSurgicalEditPathKeys({ patch: 'broken' }), ['patch:6:bro
 const { createToolFailureGuard } = await import('../../dist/index.js');
 const guard = createToolFailureGuard({ identicalLimit: 2, toolLimit: () => 3 });
 const call = { name: 'fetch', input: { data: { b: 1, a: 2 } } };
-guard.observe(call, { isError: true });
+const large = {
+  name: 'edit_file',
+  get input() {
+    throw new Error('unexpected serialization');
+  },
+};
+assert.equal(guard.inspect(large).count, 0);
+assert.equal(guard.observe(call, { isError: true }), 1);
+assert.equal(guard.inspect(large).identical, 0);
 guard.observe({ name: 'fetch', input: { data: { a: 2, b: 1 } } }, { isError: true });
 assert.equal(guard.inspect(call).blocked, 'identical');
 assert.equal(guard.inspect({ name: 'fetch' }).blocked, undefined);
-guard.observe({ name: 'fetch' }, { isError: true });
-guard.observe(call, { aborted: { by: 'user' } });
-guard.observe(call, { outcome: 'replayed' });
+assert.equal(guard.observe({ name: 'fetch' }, { isError: true }), 3);
+assert.equal(guard.observe(call, { aborted: { by: 'user' }, isError: true }), undefined);
+for (const outcome of ['replayed', 'denied', 'blocked', 'suppressed'])
+  assert.equal(guard.observe(call, { outcome, isError: true }), undefined);
+assert.equal(guard.inspect(call).count, 3);
 assert.equal(guard.inspect({ name: 'fetch' }).blocked, 'tool');
 guard.observe({ name: 'other' }, { isError: false });
 assert.equal(guard.inspect(call).count, 0);

@@ -9,7 +9,7 @@ import type {
   VersionedContextSnapshot,
 } from '@rdk-moss/contracts/versioned-context.js';
 import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
-import { hashContextSources, type VersionedSessionStore } from './versioned-session-store.js';
+import type { VersionedSessionStore } from './versioned-session-store.js';
 import { abortable } from '@rdk-moss/foundation/utils/abort-signals.js';
 import { stripThinkingTagsKeepVisible } from '@rdk-moss/ai/llm/inline-thinking-stream.js';
 import { CONTEXT_CLAIMS_TOOL } from './context-claim-declaration.js';
@@ -48,6 +48,10 @@ const HISTORICAL_TOOL_TAIL_CHARS = 300;
 export const CONTEXT_TOOL_EVIDENCE_TOOL = 'context_source_read';
 const CONTEXT_TOOL_EVIDENCE_CHARS = 2_000;
 const SUMMARY_POLICY = createHash('sha256').update(SUMMARY_PROMPT).digest('hex');
+
+export function hashContextSources(messages: readonly ContextSourceMessage[]): string {
+  return createHash('sha256').update(JSON.stringify(messages)).digest('hex');
+}
 
 function asMessage(source: ContextSourceMessage): Message {
   return { timestamp: source.ordinal, ...source.message } as Message;
@@ -178,7 +182,7 @@ export function readContextToolEvidence(
     block < 0 ||
     !Number.isSafeInteger(offset) ||
     offset < 0 ||
-    (match !== undefined && (!match || match.length > 200))
+    (match !== undefined && (typeof match !== 'string' || !match || match.length > 200))
   )
     return null;
   const view = contextSourceView(snapshot);

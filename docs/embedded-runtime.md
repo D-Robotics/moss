@@ -80,6 +80,12 @@ try {
 
 旧版报告缺少结构化验证结果时，可用 `testReportStatus(command, output)` 读取测试统计。返回 `passed`、`failed` 或 `undefined`（未识别）。只将它用于检查报告内容，仍须核实退出码、执行目标与回执身份。新运行直接使用 `receipt.verification`，展示文本可能被截断或已脱敏。
 
+按需恢复被截断的证据时，已有会话快照可直接调用 `readContextToolEvidence(snapshot, query)`。使用 `VersionedSessionStore` 的宿主可直接调用 `store.readToolEvidence(sessionKey, { sourceId, match, offset, block })`，无需为单个来源加载所有历史。除 `sourceId` 外的查询条件均可省略。先按账号和工作区选定会话库。切换项目、撤回记录及内部工具调用仍受可见性检查。旧回执缺少工具名时可能需要读取完整历史以确认调用归属。
+
+需要让模型自主取回原文时，将 `store.contextSourceReadTool(sessionKey)` 加入本轮可用工具。宿主只决定是否开放。SDK 校验执行会话和查询参数，返回当前有效的证据片段。切换会话时重新绑定工具，子任务不能沿用父会话的读取权限。首次打开已有数据库会为内部调用建立索引。
+
+宿主若需按名字注册多处编辑或用户提问，可直接导入 `multiEditTool` 和 `askUserQuestionTool`。请使用既有审批和挂起协议。
+
 ### 宿主测量
 
 `expected` 支持数值比较、相等、包含、存在等表达式。模型不能通过把 `source` 写成 `host` 来满足 `hostOnly`。普通对话保留六个本地指标 `tests_pass`、`build_ok`、`typecheck_ok`、`lint_ok`、`format_ok`、`check_ok`，由对应检查产生。外部测试系统请使用独立指标名。下面是普通对话的例子。
@@ -160,6 +166,8 @@ const reply = await runtime.chat('提高质量评分', {
 
 命令因信号退出且没有退出码时，执行适配器可抛出从 SDK 根导入的 `new ProcessError(null, stdout, stderr, false, timeoutMs, signal)`，保留输出并将回执记为 `unknown`。沙箱在启动前拦截时抛出 `new MossError({ code: ErrorCode.TOOL_NOT_ALLOWED, message })`，回执为 `not_executed`。
 
-需要额外限制重试成本的宿主可按运行创建 `createToolFailureGuard({ identicalLimit, toolLimit })`。在 `onToolResult` 调用 `observe(call, result)`，审批前通过 `inspect({ name, input })` 查询同参数或同工具是否触及预算。取消不计入失败，成功会重置计数。未启用时沿用引擎的默认行为。
+宿主可以先调用 `await store.validateRewindPrefix(key, messages)` 检查恢复点，再用 `await store.rewind(key, messages)` 在同一事务中重新比对原始消息前缀并回退。前缀不匹配时不会删除消息。按条数回退的接口仍可用。
+
+需要额外限制重试成本的宿主可按运行创建 `createToolFailureGuard({ identicalLimit, toolLimit })`。在 `onToolResult` 调用 `observe(call, result)`，执行失败时返回该工具的累计失败次数，可直接驱动提示。审批前通过 `inspect({ name, input })` 查询同参数或同工具是否触及预算。取消、拒绝、拦截、抑制及重放不计数，成功会重置计数。未启用时沿用引擎的默认行为。
 
 参阅 [详细宿主端口](sdk-host-integration.md)、[运行时](runtime.md) 和 [挂起工具示例](../examples/tool-continuation.mjs)。

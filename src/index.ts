@@ -92,6 +92,8 @@ export {
   registerBuiltinTools,
   readFileTool,
   editFileTool,
+  multiEditTool,
+  askUserQuestionTool,
   writeFileTool,
   moveFileTool,
   listDirectoryTool,
@@ -162,13 +164,7 @@ export {
   execLogsTool,
   execStopTool,
 } from '@rdk-moss/tools/background-exec.js';
-export {
-  diagnosticsTool,
-  type DiagnosticsInput,
-  type Diagnostic,
-  type DiagnosticSeverity,
-  type DiagnosticSource,
-} from '@rdk-moss/tools/diagnostics.js';
+export * from '@rdk-moss/tools/diagnostics.js';
 export {
   subscribeBackgroundOutput,
   subscribeBackgroundLifecycle,
@@ -258,16 +254,7 @@ export const mossScopedInferenceVersion = 1;
 export { createMossSuperagent } from '@rdk-moss/core/superagent/runtime.js';
 export type { MossSuperagent, MossSuperagentOptions } from '@rdk-moss/core/superagent/runtime.js';
 export type { SuperagentWorker } from '@rdk-moss/core/superagent/worker.js';
-export type {
-  SuperagentRequest,
-  SuperagentConfig,
-  SuperagentRule,
-  SuperagentTicketView,
-  SuperagentWorkRequest,
-  SuperagentWorkerInput,
-  SuperagentWorkerResult,
-  SuperagentAssessment,
-} from '@rdk-moss/contracts/superagent.js';
+export type * from '@rdk-moss/contracts/superagent.js';
 export { suspendToolCall, ToolSuspension } from '@rdk-moss/core/tools/tool-suspension.js';
 export type { SuspendedToolCall } from '@rdk-moss/core/tools/tool-suspension.js';
 export { readTaskObservation } from '@rdk-moss/core/tools/task-observation.js';
