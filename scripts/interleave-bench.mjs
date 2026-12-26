@@ -12,8 +12,12 @@
 // --merge-only rebuilds <outDir> from runs that already exist.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import { isDeepStrictEqual } from 'node:util';
-import { benchmarkProtocol, delivered, summarizeBenchmark } from './lib/bench-summary.mjs';
+import {
+  benchmarkProtocol,
+  delivered,
+  matchesBenchmark,
+  summarizeBenchmark,
+} from './lib/bench-summary.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -88,6 +92,7 @@ if (!mergeOnly) {
 const ledger = [];
 const tags = new Map();
 let mergedProtocol;
+let mergedModel;
 for (const task of tasks) {
   for (let n = 1; n <= samples; n++) {
     const runs = {};
@@ -109,18 +114,25 @@ for (const task of tasks) {
       }
       // A one-sample hash describes just this task. Validate before deriving the
       // combined protocol. Old runs with no home policy stay unversioned.
-      const { protocol, temperature } = summary.meta;
+      const { model, protocol, temperature } = summary.meta;
       const pinned = temperature === 'not-pinned' ? null : temperature;
       const policy = protocol?.homePolicy;
       const combined = policy ? benchmarkProtocol(tasks, samples, pinned, policy) : undefined;
       if (
-        (policy && !isDeepStrictEqual(protocol, benchmarkProtocol([task], 1, pinned, policy))) ||
-        (ledger.length && mergedProtocol?.protocolId !== combined?.protocolId)
+        (protocol &&
+          (!matchesBenchmark(summary.meta) ||
+            protocol.taskSet.length !== 1 ||
+            protocol.taskSet[0] !== task ||
+            summary.meta.samples !== 1 ||
+            summary.rows[0].sample !== 1)) ||
+        (ledger.length &&
+          (mergedProtocol?.protocolId !== combined?.protocolId || mergedModel !== model))
       ) {
         console.error(`${label}: protocol mismatch, cannot merge these runs`);
         process.exit(2);
       }
       mergedProtocol = combined;
+      mergedModel = model;
       tags.set(task, summary.perTask?.find((t) => t.task === task)?.tags ?? []);
       const row = { ...summary.rows[0], sample: n };
       if (!delivered(row)) problems.push(`${label}: delivery failed`);

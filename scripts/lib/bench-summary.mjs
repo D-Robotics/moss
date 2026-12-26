@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import {
   HARNESS_FLAKE_RETRY_LIMIT,
   MINIMUM_GATED_SAMPLES,
@@ -23,6 +24,39 @@ export function benchmarkProtocol(taskSet, samples, temperature, homePolicy) {
       homePolicy,
     }),
   };
+}
+
+// A stored hash alone cannot detect edited metadata. Rebuild it and check the
+// pinned model separately (the model isn't part of the historical protocol ID).
+export function matchesBenchmark(meta, expected = meta) {
+  const { model, samples, temperature, protocol } = meta ?? {};
+  const { taskSet, homePolicy } = protocol ?? {};
+  if (
+    typeof model !== 'string' ||
+    !model.trim() ||
+    model !== expected?.model ||
+    !Number.isSafeInteger(samples) ||
+    samples < 1 ||
+    samples !== expected.samples ||
+    temperature !== expected.temperature ||
+    (temperature !== 'not-pinned' &&
+      !(Number.isFinite(temperature) && temperature >= 0 && temperature <= 2))
+  )
+    return false;
+  if (
+    typeof homePolicy !== 'string' ||
+    !homePolicy ||
+    !Array.isArray(taskSet) ||
+    !taskSet.length ||
+    taskSet.some((id) => typeof id !== 'string' || !id) ||
+    new Set(taskSet).size !== taskSet.length
+  )
+    return false;
+  const pinned = temperature === 'not-pinned' ? null : temperature;
+  return (
+    isDeepStrictEqual(protocol, expected.protocol) &&
+    isDeepStrictEqual(protocol, benchmarkProtocol(taskSet, samples, pinned, homePolicy))
+  );
 }
 
 export function delivered(row) {

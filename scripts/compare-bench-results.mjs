@@ -7,7 +7,7 @@
 // task and sample, and only pairs where both rows pass feed the metric table. Every random
 // draw goes through one seeded generator, so two runs of this script print the same numbers.
 import fs from 'node:fs';
-import { deliveryStats } from './lib/bench-summary.mjs';
+import { deliveryStats, matchesBenchmark } from './lib/bench-summary.mjs';
 import path from 'node:path';
 
 const [controlDir, headDir] = process.argv.slice(2);
@@ -189,6 +189,20 @@ console.log(`head    ${headDir} (${head.rows.length} rows)`);
 console.log('all recorded samples, including unpaired rows, failed attempts and exhausted retries');
 reportArm('control', controlRows, headRows);
 reportArm('head', headRows, controlRows);
+if (!control.meta?.protocol || !head.meta?.protocol) {
+  console.warn('diagnostic only: missing benchmark protocol, comparability is unknown');
+} else if (!matchesBenchmark(head.meta, control.meta)) {
+  console.error(
+    'protocol mismatch: check model, task set, samples, temperature and harness settings'
+  );
+  process.exit(2);
+} else if (
+  pairs.length !== controlRows.size ||
+  pairs.length !== headRows.size ||
+  pairs.length !== head.meta.protocol.taskSet.length * head.meta.samples
+) {
+  console.warn('diagnostic only: incomplete pairing');
+}
 const passP = pairs.length ? valueOrNA(exactPassP(onlyControl.length, onlyHead.length), 4) : 'n/a';
 console.log(`paired  ${pairs.length}`);
 console.log(`pass    control ${passControl}/${pairs.length}  head ${passHead}/${pairs.length}`);

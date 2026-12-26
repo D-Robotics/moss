@@ -275,13 +275,47 @@ async function interleave() {
   }
   const source = path.join('bench/results', ledger.at(-1).label, 'summary.json');
   const mixed = read(source);
+  const compareArms = () =>
+    captureProcess(process.execPath, [script, 'merged/a', 'merged/b'], {
+      cwd: root,
+      timeoutMs: 30000,
+    });
+  const mergedFile = 'merged/b/summary.json';
+  const arm = read(mergedFile);
+  const same = await compareArms();
+  assert.equal(same.status, 0, same.stderr);
+  assert.match(same.stdout, /paired  2/);
+  for (const change of [
+    { model: 'other' },
+    { temperature: 1 },
+    { protocol: benchmarkProtocol(['single-edit'], 2, 0, 'other') },
+    { protocol: { ...arm.meta.protocol, homePolicy: 'other' } },
+  ]) {
+    fs.writeFileSync(
+      path.join(root, mergedFile),
+      JSON.stringify({ ...arm, meta: { ...arm.meta, ...change } })
+    );
+    const conflict = await compareArms();
+    assert.equal(conflict.status, 2, JSON.stringify(change));
+    assert.match(conflict.stderr, /protocol mismatch/);
+    assert.match(conflict.stdout, /missing in head/);
+    assert.doesNotMatch(conflict.stdout, /discordant pairs/);
+  }
+  fs.writeFileSync(path.join(root, mergedFile), JSON.stringify(arm));
+  const merge = () =>
+    captureProcess(
+      process.execPath,
+      ['scripts/interleave-bench.mjs', '--merge-only', 'a', 'b', '2', 'mixed', 'single-edit'],
+      { cwd: root, timeoutMs: 30000 }
+    );
+  fs.writeFileSync(
+    path.join(root, source),
+    JSON.stringify({ ...mixed, meta: { ...mixed.meta, model: 'other' } })
+  );
+  assert.equal((await merge()).status, 2);
   mixed.meta.protocol = benchmarkProtocol(['single-edit'], 1, 0, 'isolated-per-attempt-and-check');
   fs.writeFileSync(path.join(root, source), JSON.stringify(mixed));
-  const rejected = await captureProcess(
-    process.execPath,
-    ['scripts/interleave-bench.mjs', '--merge-only', 'a', 'b', '2', 'mixed', 'single-edit'],
-    { cwd: root, timeoutMs: 30000 }
-  );
+  const rejected = await merge();
   assert.notEqual(rejected.status, 0);
   assert.match(rejected.stdout + rejected.stderr, /protocol mismatch/);
   assert.equal(fs.existsSync(path.join(root, 'mixed/a/summary.json')), false);
@@ -327,6 +361,7 @@ try {
     ]
   );
   assert.match(report, /pass, two-sided exact over discordant pairs: p=1\.0000/);
+  assert.match(report, /diagnostic only/);
   assert.match(report, /missing in head: edit#3/);
   assert.match(report, /missing in control: edit#5/);
   assert.match(

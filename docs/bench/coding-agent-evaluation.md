@@ -17,7 +17,9 @@ Moss 的目标是让用户更快拿到**独立验证过、可继续修改的结�
 
 `--keep` 保留工作区。CLI 退出后会在独立检查前清理模型配置，评测结束时移除临时主目录及其临时文件。强制结束进程可能中断清理。更换目录不限制绝对路径访问或网络访问，执行不受信任的任务时应使用独立的系统环境。
 
-交替评测脚本 `scripts/interleave-bench.mjs` 会核对单次运行的协议，再按合并后的任务列表和样本数计算协议标识。两组使用不同的目录策略、温度或新旧协议混用时，合并会报错。全部缺少目录策略的旧数据仍能通过 `--merge-only` 汇总，但没有协议标识。此类结果只用于诊断。
+交替评测脚本 `scripts/interleave-bench.mjs` 会核对单次运行的模型、协议和样本编号，再按合并后的任务列表和样本数计算协议标识。两组使用不同的模型、目录策略、温度或新旧协议混用时，合并会报错。全部缺少协议的旧数据仍能通过 `--merge-only` 汇总，但没有协议标识。此类结果只用于诊断。
+
+`scripts/compare-bench-results.mjs` 先列出两组的缺样本和交付成本。如果两份报告都有协议，脚本会重算并核对协议，同时核对模型名。冲突时退出码为 2，不输出配对统计。缺少协议或配对不全时，统计只用于诊断。模型名相同也可能指向不同模型版本，协议不包含验收脚本内容或服务端版本，仍需单独核对。
 
 - **0-turn 空跑分类**：`pass=false`、`subtype=error_during_execution`、`numTurns≤1`、`toolCalls=0`、`tokensIn=tokensOut=0` 且未超时的样本标记 `harness_flake`。runner 自动重跑最多 2 次；重跑恢复的样本计入总分但保留 `harnessFlake` 诊断。三次仍是 0-turn 空跑的样本 `excludedAsHarnessFlake=true`，不进入 capability/release 分母，只在 `summary.harnessFlakes.exhausted` 与 rows 中单列。
 - **内部回归与能力门**：`--baseline` / `--capability-gate` 至少 `--samples 3`。`scripts/run-benchmark.mjs` 默认 3 样本；单样本只允许诊断，不得作为回归或对外结论。
