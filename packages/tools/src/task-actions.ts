@@ -117,21 +117,21 @@ export const taskDefine: Tool['execute'] = async (input, ctx) => {
     return 'Error: task_define: target changes require a task revision.';
   if (criteria.some((c) => c.scope === 'device') && !targetDeviceId)
     return 'Error: task_define: device checks require target_device.';
+  const scope = (c: AcceptanceCriterion, target?: string) =>
+    c.scope ?? (target ? 'device' : undefined);
   if (
-    existingTask?.targetDeviceId &&
-    existingTask.acceptanceCriteria.some(
+    existingTask?.acceptanceCriteria.some(
       (old) =>
-        old.scope !== 'local' &&
         !criteria.some(
           (c) =>
             c.metric === old.metric &&
             c.expected === old.expected &&
-            c.scope !== 'local' &&
+            scope(c, targetDeviceId) === scope(old, existingTask?.targetDeviceId) &&
             (old.required === false || c.required !== false)
         )
     )
   )
-    return 'Error: task_define: changing device checks requires a task revision.';
+    return 'Error: task_define: replacing, removing or weakening acceptance checks requires a task revision.';
   const task: TaskContract = {
     ...existingTask,
     taskId,
