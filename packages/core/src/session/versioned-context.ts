@@ -400,7 +400,7 @@ export class VersionedContextPipeline {
     const unchanged = this.store.captureReadGuard();
     const snapshot = this.store.snapshot(sessionKey);
     const sources = contextSourceView(snapshot);
-    // At most one synchronous handoff to prepare. A host may write between
+    // One use before the cleanup microtask. A host may write between
     // building the intent prompt and measuring the provider request.
     this.intentView = (key) =>
       key === sessionKey && unchanged() ? { snapshot, sources } : undefined;
@@ -414,40 +414,31 @@ export class VersionedContextPipeline {
     );
     const cited = new Set(checkpoint?.entries.flatMap((entry) => entry.sourceIds) ?? []);
     const recent = sources.slice(-12);
-    const older = sources.slice(0, Math.max(0, sources.length - 12));
+    const older = sources.slice(0, -12);
     const historical = older.filter((source) => cited.has(source.id)).slice(-8);
     // A terse summary can omit a claim. Expose a bounded set of earlier assistant messages too.
     const earliest = older
       .filter((source) => source.origin === 'assistant' || source.message.role === 'assistant')
       .slice(0, 4);
-    return [...new Set([...earliest, ...historical, ...recent])]
-      .filter(
-        (source) =>
-          source.origin !== 'runtime' && (!correctionsOnly || source.message.role === 'assistant')
-      )
-      .map(({ id, origin, message }) => ({
-        id,
-        origin,
-        role: message.role,
-        text:
-          typeof message.content === 'string'
-            ? message.content
-            : message.content
+    return [...new Set([...earliest, ...historical, ...recent])].flatMap(
+      ({ id, origin, message: { role, content } }) => {
+        if (origin === 'runtime' || (correctionsOnly && role !== 'assistant')) return [];
+        const raw =
+          typeof content === 'string'
+            ? content
+            : content
                 .map((part) =>
                   part.type === 'text' ? part.text : part.type === 'tool_result' ? part.content : ''
                 )
-                .join(' '),
-      }))
-      .filter(({ text }) => text.trim() && !pendingTexts.includes(text))
-      .map(({ id, origin, role, text }) => ({
-        id,
-        origin,
-        role,
-        text:
-          correctionsOnly && text.length > 360
-            ? `${text.slice(0, 180)}\n[…]\n${text.slice(-180)}`
-            : text.slice(0, correctionsOnly ? 360 : 160),
-      }));
+                .join(' ');
+        if (!raw.trim() || pendingTexts.includes(raw)) return [];
+        const text =
+          correctionsOnly && raw.length > 360
+            ? `${raw.slice(0, 180)}\n[…]\n${raw.slice(-180)}`
+            : raw.slice(0, correctionsOnly ? 360 : 160);
+        return [{ id, origin, role, text }];
+      }
+    );
   }
 
   async prepare(input: ProjectionInput): Promise<PreparedContextProjection> {
