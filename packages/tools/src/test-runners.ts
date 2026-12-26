@@ -707,10 +707,8 @@ async function executePlan(
   ]
     .filter(Boolean)
     .join('\n');
-  // Missing optional runners are reported separately. At least one command
-  // must pass and no executed command may fail or exhaust the suite budget.
   const failed = (held.length > 0 && views.length > 0) || views.some((v) => v.status === 'failed');
-  const passed = !failed && views.some((v) => v.status === 'passed');
+  const passed = !failed && views.length > 0 && views.every((v) => v.status === 'passed');
   const blocks = [...views.map((view) => view.text), displayNote].filter(Boolean);
   const text =
     views.length === 1 && displayNote.length === 0
