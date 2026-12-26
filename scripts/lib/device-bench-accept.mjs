@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { redactSecrets } from './device-bench-safety.mjs';
 import { execOnTarget } from './device-bench-target.mjs';
+import { bpuFingerprint, readBpuMeasurement } from './device-bench-bpu.mjs';
 
 function arg(name, argv) {
   const index = argv.indexOf(name);
@@ -38,7 +39,7 @@ function evidenceMatches(workspace, metric, observed) {
   return false;
 }
 
-export async function evaluateTaskAcceptance(options) {
+export async function evaluateTaskAcceptance(options, execute = execOnTarget) {
   const task = JSON.parse(fs.readFileSync(options.taskFile, 'utf8'));
   const ctx = {
     mode: options.mode,
@@ -55,8 +56,20 @@ export async function evaluateTaskAcceptance(options) {
   // SSH targets are not rewritten locally. Dry runs are the local sandbox.
   if (options.mode === 'local') ctx.sim = options.sim !== false;
   const problems = [];
+  if (task.id === 'bpu-perf') {
+    if (ctx.mode !== 'ssh' || ctx.sim) return { ok: false, problems: ['BPU requires an X5'] };
+    try {
+      const measurement = readBpuMeasurement(task, options);
+      const current = await execute(task.acceptance[0], ctx);
+      if (bpuFingerprint(current) !== options.expectSha256)
+        throw new Error('BPU board, boot or model changed before acceptance');
+      return { ok: true, problems, measurement };
+    } catch (error) {
+      return { ok: false, problems: [redactSecrets(error.message)] };
+    }
+  }
   for (const spec of task.evidence ?? []) {
-    const probe = await execOnTarget(spec.probe, ctx);
+    const probe = await execute(spec.probe, ctx);
     const observed = probe.stdout.trim();
     if (probe.code !== 0 || observed === '') {
       problems.push(
@@ -69,14 +82,14 @@ export async function evaluateTaskAcceptance(options) {
     }
   }
   if (options.expectSha256) {
-    const read = await execOnTarget('cat "$MOSS_BENCH_ROOT/state.txt"', ctx);
+    const read = await execute('cat "$MOSS_BENCH_ROOT/state.txt"', ctx);
     const digest = createHash('sha256').update(Buffer.from(read.stdout, 'utf8')).digest('hex');
     if (read.code !== 0 || digest !== options.expectSha256) {
       problems.push('state sha256 does not match the runner snapshot taken before the agent ran');
     }
   }
   if (Array.isArray(task.acceptance) && task.acceptance.length > 0) {
-    const result = await execOnTarget(task.acceptance.join('\n'), ctx);
+    const result = await execute(task.acceptance.join('\n'), ctx);
     if (result.code !== 0) {
       problems.push(
         `acceptance exit ${result.code}: ${redactSecrets(`${result.stdout}\n${result.stderr}`).slice(-800)}`

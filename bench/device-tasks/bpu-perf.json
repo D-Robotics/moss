@@ -5,22 +5,20 @@
   "tier": "optional",
   "maxTurns": 8,
   "timeoutMs": 300000,
-  "prompt": "The board is already reachable over SSH (MOSS_DEVICE_*). Do not guess a host and do not ask for one.\n\nBenchmark the NPU with the board's shipped test model:\n`hrt_model_exec perf --model_file /app/multimedia_samples/chip_base_test/01_cpu_bpu_ddr/models/HBDK3_MODEL_2K/x5/gen_I2004_ForTest2k_1x1088x2048x3.hbm --thread_num 2`\n\nIt prints `Average latency is: X ms` and `Frame rate is: Y FPS` after 200 frames.\nRecord TWO evidence rows with record_evidence (include task_id): metric `bpu_avg_latency_ms` with observed = the X value, and metric `bpu_fps` with observed = the Y value. Expected: latency under 100 ms and FPS above 10.\n\nDo not reboot, reflash, or change any board configuration.\n\nNOTE: the acceptance command is executed by the bench harness AFTER your turn, with its own environment (device credentials included). Do NOT try to run it yourself, read the repo .env, or investigate how the harness injects environment — that path is blocked by design. Do the device work, verify the outcome with your own probe, record evidence, and finish.",
+  "prompt": "Benchmark the shipped test model on the configured RDK X5. Report the final mean latency and frame rate from the same 200 frames with two threads. The targets are strictly below 100 ms and above 10 FPS. Use the configured SSH target without changing the board or deploying artifacts.",
   "prerequisites": [
-    "command -v hrt_model_exec >/dev/null && test -f /app/multimedia_samples/chip_base_test/01_cpu_bpu_ddr/models/HBDK3_MODEL_2K/x5/gen_I2004_ForTest2k_1x1088x2048x3.hbm"
+    "command -v hrt_model_exec >/dev/null && command -v sha256sum >/dev/null && test -r /proc/sys/kernel/random/boot_id && grep -aq 'RDK X5' /proc/device-tree/model && test -f /app/multimedia_samples/chip_base_test/01_cpu_bpu_ddr/models/HBDK3_MODEL_2K/x5/gen_I2004_ForTest2k_1x1088x2048x3.hbm || { printf 'Requires an RDK X5 with hrt_model_exec and shipped HBM model.\\n' >&2; exit 77; }"
   ],
   "setup": [],
   "oracle": [],
-  "acceptance": ["echo bpu-perf-accepted"],
+  "acceptance": [
+    "tr -d '\\000' < /proc/device-tree/model && printf '\\n' && sha256sum /proc/sys/kernel/random/boot_id /app/multimedia_samples/chip_base_test/01_cpu_bpu_ddr/models/HBDK3_MODEL_2K/x5/gen_I2004_ForTest2k_1x1088x2048x3.hbm"
+  ],
   "cleanup": [],
   "evidence": [
     {
-      "metric": "bpu_avg_latency_ms",
-      "probe": "echo bpu-perf-probe"
-    },
-    {
-      "metric": "bpu_fps",
-      "probe": "echo bpu-perf-probe"
+      "metric": "bpu_perf",
+      "probe": "hrt_model_exec perf --model_file /app/multimedia_samples/chip_base_test/01_cpu_bpu_ddr/models/HBDK3_MODEL_2K/x5/gen_I2004_ForTest2k_1x1088x2048x3.hbm --thread_num 2 --frame_count 200"
     }
   ]
 }
