@@ -34,6 +34,7 @@ import type { TaskVerdict, VerdictProvider } from './verdict.js';
 import { withTaskExecutionGuard } from './task-execution-guard.js';
 import type { AgentTurnResult, AgentTurnRunner } from './agent-turn.js';
 import { UNSTABLE_INPUTS } from './acceptance-inputs.js';
+import { taskConclusion, type TaskConclusion } from './conclusion.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from './acceptance-command.js';
 import {
   acceptanceAlreadySatisfied,
@@ -79,6 +80,7 @@ export interface TaskEngineProgress {
 }
 
 export interface TaskRunResult {
+  conclusion?: TaskConclusion;
   /** State on entry; only the final snapshot and outcome attest completion. */
   resume?: {
     revision: number;
@@ -261,6 +263,17 @@ async function runAgentTurn(
   );
   const reason = typeof turn === 'string' ? deps.runTurn.stopReason : turn.stopReason;
   const stopReason = typeof reason === 'string' ? reason : undefined;
+  if (stopReason === 'denied' || stopReason === 'suspended') {
+    const snapshot = await getTaskStateSnapshot(deps.workspaceDir, state.taskId);
+    if (snapshot && !phaseIsSettled(snapshot.phase))
+      await appendTaskEvent(deps.workspaceDir, state.taskId, 'blocked_on_user', {
+        kind: stopReason,
+        reason:
+          stopReason === 'denied' ? 'Tool authorization denied.' : 'Waiting for a tool result.',
+        taskRevision: snapshot.revision,
+      });
+    return 'blocked';
+  }
   if (stopReason === 'task_intent_hold' || stopReason === 'task_intent_unresolved') {
     await pauseForNewInput(deps, state.taskId);
     return 'hold';
@@ -574,6 +587,7 @@ async function buildRunResult(
   return {
     snapshot,
     outcome,
+    conclusion: taskConclusion(snapshot, failureDetail),
     ...(verdictDetail ? { verdictDetail } : {}),
     ...(failureDetail && failureDetail !== 'aborted' ? { failureDetail } : {}),
     ...(blockedReason ? { blockedReason } : {}),
@@ -621,6 +635,7 @@ export async function runTask(
   goal: string,
   options: {
     acceptanceCommand?: string;
+    acceptanceCriteria?: TaskStateSnapshot['acceptanceCriteria'];
     targetDeviceId?: string;
     constraints?: string[];
     /** Capability-discovery layer injected into the planning turn (M7). */
@@ -630,6 +645,7 @@ export async function runTask(
   const maxRepairAttempts = deps.maxRepairAttempts ?? DEFAULT_MAX_REPAIR_ATTEMPTS;
 
   const contract = await createDraftTask(deps.workspaceDir, goal, {
+    acceptanceCriteria: options.acceptanceCriteria,
     ...(options.targetDeviceId ? { targetDeviceId: options.targetDeviceId } : {}),
     ...(options.constraints?.length ? { constraints: options.constraints } : {}),
     ...(options.acceptanceCommand ? { acceptanceCommand: options.acceptanceCommand } : {}),
@@ -659,7 +675,12 @@ export async function runTask(
   });
   state.turns += 1;
   return runWithRecovery(deps, state, async () => {
-    const prompt = planningPrompt(goal, taskId, options.acceptanceCommand, options.capabilityLayer);
+    const prompt = [
+      planningPrompt(goal, taskId, options.acceptanceCommand, options.capabilityLayer),
+      ...(contract.acceptanceCriteria.length
+        ? [`Existing criteria: ${JSON.stringify(contract.acceptanceCriteria)}`]
+        : []),
+    ].join('\n');
     const planning = await runAgentTurn(
       deps,
       state,

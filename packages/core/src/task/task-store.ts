@@ -358,13 +358,18 @@ export async function listRepairs(workspaceDir: string, taskId?: string): Promis
 export async function createDraftTask(
   workspaceDir: string,
   goal: string,
-  options: { targetDeviceId?: string; constraints?: string[]; acceptanceCommand?: string } = {}
+  options: {
+    targetDeviceId?: string;
+    constraints?: string[];
+    acceptanceCommand?: string;
+    acceptanceCriteria?: TaskContract['acceptanceCriteria'];
+  } = {}
 ): Promise<TaskContract> {
   const now = Date.now();
   const contract: TaskContract = {
     taskId: newId('task'),
     goal,
-    acceptanceCriteria: [],
+    acceptanceCriteria: options.acceptanceCriteria ?? [],
     status: 'draft',
     createdAt: now,
     updatedAt: now,
@@ -391,13 +396,16 @@ function planFromEvents(events: TaskEvent[], revision: number): TaskPlanStep[] {
   return [];
 }
 
-function blockedReasonFromEvents(events: TaskEvent[]): string | undefined {
+function blockedFromEvents(events: TaskEvent[]) {
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const event = events[i];
     if (event.type === 'unblocked') return undefined;
     if (event.type === 'blocked_on_user') {
       const reason = event.data?.reason;
-      return typeof reason === 'string' ? reason : 'user decision required';
+      return {
+        blockedReason: typeof reason === 'string' ? reason : 'user decision required',
+        ...(typeof event.data?.kind === 'string' ? { blockedKind: event.data.kind } : {}),
+      };
     }
   }
   return undefined;
@@ -504,7 +512,7 @@ export async function readTaskHistorySnapshot(workspaceDir: string, taskId: stri
       evidenceCount: evidence.filter((record) => (record.taskRevision ?? 0) === revision).length,
       // A blocked check has no verdict. Previous evaluations remain in the audit log.
       ...(phase !== 'blocked' && lastVerdict ? { lastVerdict } : {}),
-      ...(phase === 'blocked' ? { blockedReason: blockedReasonFromEvents(applied) } : {}),
+      ...(phase === 'blocked' ? blockedFromEvents(applied) : {}),
       createdAt: contract.createdAt,
       updatedAt,
     };

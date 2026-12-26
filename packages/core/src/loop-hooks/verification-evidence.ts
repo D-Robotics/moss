@@ -150,6 +150,8 @@ export class VerificationEvidence {
   constructor(private readonly workspaceDir?: string) {}
 
   readonly checks = new Map<VerificationCheck, boolean>();
+  /** Index into this run's structured tool results, including a still-open failure. */
+  readonly sources = new Map<VerificationCheck, number>();
   maskedExit = false;
   private readonly openFailures = new Map<string, number>();
 
@@ -170,7 +172,11 @@ export class VerificationEvidence {
     if (changed) {
       this.maskedExit = false;
       // Even a failed shell chain may already have modified the workspace.
-      for (const [key, ok] of this.checks) if (ok) this.checks.delete(key);
+      for (const [key, ok] of this.checks)
+        if (ok) {
+          this.checks.delete(key);
+          this.sources.delete(key);
+        }
     }
     if (name !== 'run_tests' && name !== 'exec' && name !== 'shell' && name !== 'device_exec')
       return false;
@@ -189,7 +195,10 @@ export class VerificationEvidence {
             ? blockedVerificationCommands(command).flatMap(checkKinds)
             : [];
         if (!kinds.length) kinds.push('test');
-        for (const kind of kinds) this.checks.set(kind, false);
+        for (const kind of kinds) {
+          this.checks.set(kind, false);
+          this.sources.set(kind, ordinal);
+        }
       }
       return false;
     }
@@ -248,7 +257,10 @@ export class VerificationEvidence {
 
     // A failed && chain requires proof of each check, never replay of a mutation.
     for (const { key, kinds } of checks) {
-      for (const kind of kinds) this.checks.set(kind, passed);
+      for (const kind of kinds) {
+        this.checks.set(kind, passed);
+        this.sources.set(kind, ordinal);
+      }
       if (passed) this.openFailures.delete(key);
       else if (verification !== 'blocked') this.openFailures.set(key, ordinal);
     }

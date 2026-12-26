@@ -12,6 +12,7 @@
  */
 import path from 'node:path';
 import type { TaskEngineDeps } from '@rdk-moss/core/task/task-engine.js';
+import { taskConclusion, type TaskConclusion } from '@rdk-moss/core/task/conclusion.js';
 import {
   DEFAULT_MAX_REPAIR_ATTEMPTS,
   DEFAULT_MAX_TURNS,
@@ -403,6 +404,7 @@ export function formatTaskStatus(
  * reuses the human formatter, one line per entry, so CI logs read like the CLI.
  */
 export interface TaskStatusJson {
+  conclusion: TaskConclusion;
   taskId: string;
   goal: string;
   phase: TaskPhase;
@@ -437,6 +439,7 @@ export async function buildTaskStatusJson(
   const lastFailure = projectFailureReasons(snapshot.failures).get(snapshot.taskId) ?? null;
   const timeline = formatTaskTimeline(buildTaskTimeline([...events]));
   return {
+    conclusion: taskConclusion(snapshot, latestTaskFailureDetail(events)),
     taskId: snapshot.taskId,
     goal: snapshot.goal,
     phase: snapshot.phase,

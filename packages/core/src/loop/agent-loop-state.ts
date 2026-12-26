@@ -33,6 +33,7 @@ export interface AgentLoopMutableState {
   promptPruneCompactionAttempted: boolean;
   promptPruneCompactionSucceeded: boolean;
   taskAcceptanceCommitted: boolean;
+  userDenied?: boolean;
   compactionSummary: Message | undefined;
   pendingMessages: Message[];
   finalText: string;

@@ -571,6 +571,8 @@ export async function executeAgentLoopToolCalls(
       state.taskAcceptanceCommitted = true;
       state.finalText = executed.committed.detail;
     }
+    if (executed.value.kind === 'denied' && executed.value.denial?.denialClass === 'user')
+      state.userDenied = true;
     return executed.value;
   };
   const skipRemainingToolCalls = (calls: ToolCallRef[]): void => {
@@ -580,9 +582,11 @@ export async function executeAgentLoopToolCalls(
         type: 'tool_result',
         tool_use_id: skipped.id,
         name: skipped.name,
-        content: state.taskWaitTimeout
-          ? 'Task observation window elapsed; skipped remaining tool call. The external task was not cancelled.'
-          : 'Task acceptance committed; skipped remaining tool call.',
+        content: state.userDenied
+          ? 'Not executed: user declined a tool call.'
+          : state.taskWaitTimeout
+            ? 'Task observation window elapsed; skipped remaining tool call. The external task was not cancelled.'
+            : 'Task acceptance committed; skipped remaining tool call.',
         is_error: true,
       });
     }
@@ -606,7 +610,7 @@ export async function executeAgentLoopToolCalls(
       }
       continue;
     }
-    if (state.taskAcceptanceCommitted || state.taskWaitTimeout) {
+    if (state.userDenied || state.taskAcceptanceCommitted || state.taskWaitTimeout) {
       skipRemainingToolCalls(group.calls);
       continue;
     }
@@ -681,7 +685,7 @@ export async function executeAgentLoopToolCalls(
           break;
         }
         recordToolOutcome(call, outcome, recordCtx, toolResults);
-        if (state.taskAcceptanceCommitted || state.taskWaitTimeout) {
+        if (state.userDenied || state.taskAcceptanceCommitted || state.taskWaitTimeout) {
           skipRemainingToolCalls(group.calls.slice(gi + 1));
           break;
         }

@@ -350,6 +350,8 @@ export interface MossAgentConfig
 }
 
 export interface ChatOptions {
+  /** Optional run-local acceptance. This alone never creates a task ledger. */
+  acceptance?: import('../task/conclusion.js').ChatAcceptance;
   /** Opt in to provisional text events that a host can retract. Canonical text is still guarded. */
   streamVersionedDrafts?: boolean;
   /** Trusted raw user input; false marks autonomous engine prompts. */
@@ -441,6 +443,7 @@ export interface ChatOptions {
 }
 
 export interface ChatResult {
+  conclusion?: import('../task/conclusion.js').TaskConclusion;
   suspendedTool?: import('../tools/tool-suspension.js').SuspendedToolCall;
   harnessAdapter?: HarnessAdapterReceipt;
 

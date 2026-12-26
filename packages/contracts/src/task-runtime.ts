@@ -156,6 +156,7 @@ export interface TaskStateSnapshot {
   evidenceCount: number;
   lastVerdict?: AcceptanceVerdict;
   blockedReason?: string;
+  blockedKind?: string;
   createdAt: number;
   updatedAt: number;
 }

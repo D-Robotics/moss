@@ -144,6 +144,7 @@ export function createAgentTurnRunner(
       let result: Awaited<ReturnType<ChatFn>> | undefined;
       if (typeof duck.streamChat === 'function') {
         let accText = '';
+        let hold: string | undefined;
         let failure: MossError | undefined;
         for await (const event of duck.streamChat(sessionKey, prompt, chatOptions)) {
           if (
@@ -164,7 +165,11 @@ export function createAgentTurnRunner(
                 message: event.error,
               }
             );
-          if (event.type === 'done') result = event.result;
+          if (event.type === 'done') {
+            result = event.result;
+            if (event.result.conclusion?.status === 'denied') hold = 'denied';
+            if (event.result.suspendedTool) hold = 'suspended';
+          }
         }
         // Drain the stream so the host sees terminal events even after an error.
         if (failure) throw failure;
@@ -173,7 +178,11 @@ export function createAgentTurnRunner(
             code: ErrorCode.INTERNAL_INVARIANT_VIOLATED,
             message: 'agent stream ended without done or error event',
           });
-        result = { ...result, response: result.response?.trim() || accText };
+        result = {
+          ...result,
+          response: result.response?.trim() || accText,
+          ...(hold ? { stopReason: hold } : {}),
+        };
       } else result = await duck.chat!(sessionKey, prompt, chatOptions);
       if (result.stopReason === 'error')
         throw new MossError({

@@ -677,6 +677,7 @@ export async function processLlmResponse(
     proposedCalls === JSON.stringify(toolCalls) &&
     !params.taskIntentTurn &&
     !state.claimRecovery &&
+    !state.userDenied &&
     !state.taskAcceptanceCommitted &&
     !state.suspendedTool &&
     !state.taskWaitTimeout &&
@@ -713,7 +714,12 @@ export async function processLlmResponse(
   pushTurnEnd();
   state.pendingMessages = toolExecution.pendingMessages;
 
-  if (state.taskAcceptanceCommitted || state.suspendedTool || state.taskWaitTimeout) {
+  if (
+    state.userDenied ||
+    state.taskAcceptanceCommitted ||
+    state.suspendedTool ||
+    state.taskWaitTimeout
+  ) {
     state.pendingMessages = [];
     return 'stop';
   }

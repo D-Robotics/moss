@@ -269,6 +269,8 @@ export type {
   AcceptanceSpec,
 } from './task/acceptance-command.js';
 export { runTask, resumeTask, summarizeTaskRun } from './task/task-engine.js';
+export { taskConclusion, evaluateChatConclusion } from './task/conclusion.js';
+export type { ChatAcceptance, TaskConclusion } from './task/conclusion.js';
 export { applyTaskRevision } from './task/task-revision.js';
 export type { ApplyTaskRevisionInput, TaskRevisionChanges } from './task/task-revision.js';
 export {

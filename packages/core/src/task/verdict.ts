@@ -47,6 +47,8 @@ import {
 export type VerdictSource = 'command' | 'contract';
 
 export interface TaskVerdict {
+  evidenceId?: string;
+  exitCode?: number | null;
   taskId: string;
   taskRevision?: number;
   passed: boolean;
@@ -158,11 +160,15 @@ async function evaluateCommand(
     return { ...authority, verdict: { ...base, passed: false, detail: UNSTABLE_INPUTS, blocked } };
   }
   if (workspaceDir) assertTaskAppendScopeOpen(workspaceDir, true);
+  let evidenceId: string | undefined;
   if (workspaceDir && (result.passed || result.failureKind === 'exit_nonzero')) {
     await recordHarnessSuiteEvidence({
       workspaceDir,
       ...base,
       source: 'acceptance_command',
+      onRecorded: (row) => {
+        evidenceId = row.evidenceId;
+      },
       testsPassed: result.passed,
       output: result.tail,
       check: authority.check,
@@ -189,7 +195,14 @@ async function evaluateCommand(
         : undefined;
   return {
     ...authority,
-    verdict: { ...base, passed: result.passed, detail, ...(blocked ? { blocked } : {}) },
+    verdict: {
+      ...base,
+      passed: result.passed,
+      detail,
+      exitCode: result.exitCode,
+      ...(evidenceId ? { evidenceId } : {}),
+      ...(blocked ? { blocked } : {}),
+    },
   };
 }
 
@@ -437,7 +450,14 @@ export function createContractVerdictProvider(workspaceDir: string): VerdictProv
   return createTaskVerdictProvider({ workspaceDir });
 }
 
-function commandRow({ taskId, passed, detail, taskRevision = 0 }: TaskVerdict): AcceptanceVerdict {
+function commandRow({
+  taskId,
+  passed,
+  detail,
+  taskRevision = 0,
+  evidenceId,
+  exitCode,
+}: TaskVerdict): AcceptanceVerdict {
   return {
     taskId,
     taskRevision,
@@ -446,6 +466,8 @@ function commandRow({ taskId, passed, detail, taskRevision = 0 }: TaskVerdict): 
     criteriaResults: [
       {
         metric: 'acceptance_command',
+        ...(evidenceId ? { evidenceId } : {}),
+        ...(typeof exitCode === 'number' ? { observed: exitCode } : {}),
         expected: 'exit 0',
         required: true,
         result: passed ? 'pass' : 'fail',
@@ -453,7 +475,7 @@ function commandRow({ taskId, passed, detail, taskRevision = 0 }: TaskVerdict): 
       },
     ],
     unmetRequired: passed ? 0 : 1,
-    evidenceConsidered: 0,
+    evidenceConsidered: evidenceId ? 1 : 0,
   };
 }
 

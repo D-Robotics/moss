@@ -1,5 +1,6 @@
 import { COMPACTION_SUMMARY_PREFIX, type Message } from '@rdk-moss/contracts/messages.js';
 import { lstatSync } from 'node:fs';
+import { evaluateChatConclusion } from '../task/conclusion.js';
 import path from 'node:path';
 import os from 'node:os';
 import type { LLMMessage } from '@rdk-moss/ai/llm/llm-provider.js';
@@ -2992,6 +2993,13 @@ ${result.stderr ?? ''}`.trim();
     }
 
     await Promise.all(pendingObservations);
+    done!.result.conclusion = await evaluateChatConclusion(done!.result, {
+      runId: run!.params.runId,
+      sessionKey,
+      workspaceDir: this.config.workspaceDir,
+      acceptance: options?.acceptance,
+      signal: run!.abortSignal,
+    });
     yield done!;
   }
 

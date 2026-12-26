@@ -137,6 +137,7 @@ export type HeadlessResultSubtype =
   | 'error_output_limit';
 
 export type HeadlessResultEvent = {
+  conclusion?: ChatResult['conclusion'];
   type: 'result';
   subtype: HeadlessResultSubtype;
   is_error: boolean;
@@ -500,6 +501,7 @@ function formatResult(
       : {}),
   };
   if (result?.usage) event.usage = result.usage;
+  if (result?.conclusion) event.conclusion = result.conclusion;
   if (state.firstTokenMs !== undefined) event.first_token_ms = state.firstTokenMs;
   if (state.promptReadyMs !== undefined) event.prompt_ready_ms = state.promptReadyMs;
   const shell = headlessResultShell();

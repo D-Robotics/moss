@@ -159,7 +159,9 @@ await appendTaskEvent(workspace, blocked.taskId, 'blocked_on_user', {
 
 // 1. One JSON object, documented keys in order, raw values, no prose.
 const failedJson = await runStatusJson(['task', 'status', failed.taskId, '--json']);
+assert.equal(failedJson.conclusion.status, 'failed');
 assert.deepEqual(Object.keys(failedJson), [
+  'conclusion',
   'taskId',
   'goal',
   'phase',

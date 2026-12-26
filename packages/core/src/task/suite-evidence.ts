@@ -20,6 +20,7 @@ export async function recordHarnessSuiteEvidence(input: {
   output?: string;
   signal?: AbortSignal;
   check?: AcceptanceGuard;
+  onRecorded?: (record: EvidenceRecord) => void;
 }): Promise<number> {
   try {
     input.signal?.throwIfAborted();
@@ -51,6 +52,7 @@ export async function recordHarnessSuiteEvidence(input: {
         ...(output ? { details: output } : {}),
       };
       await appendEvidenceRecordWithSignal(input.workspaceDir, record, input.signal, input.check);
+      input.onRecorded?.(record);
     }
     return count;
   } catch (error) {
