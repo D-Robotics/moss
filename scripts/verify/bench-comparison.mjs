@@ -53,6 +53,13 @@ async function interleave() {
     path.join(root, 'fixture.mjs'),
     `
     import fs from 'node:fs';
+    import path from 'node:path';
+    import os from 'node:os';
+    const home = os.homedir();
+    fs.appendFileSync(path.join(import.meta.dirname, 'homes.jsonl'), JSON.stringify({
+      home, profile:process.env.USERPROFILE, config:process.env.MOSS_CONFIG_DIR,
+      exists: fs.existsSync(home), workspace:process.cwd()
+    })+'\\n');
     const first = process.env.MOSS_BENCH_RETRY_ATTEMPT === '1';
     if (!first) {
       fs.writeFileSync('math.js', 'export const clamp = (n,lo,hi) => Math.max(lo,Math.min(hi,n));');
@@ -98,6 +105,53 @@ async function interleave() {
   const read = (...parts) => JSON.parse(fs.readFileSync(path.join(root, ...parts), 'utf8'));
   const { ledger } = read('merged', 'ledger.json');
   assert.equal(ledger.length, 4);
+  const homes = () =>
+    fs.readFileSync(path.join(root, 'homes.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+  const attempts = homes();
+  assert.equal(attempts.length, 8);
+  assert.equal(
+    new Set(attempts.map((r) => r.home)).size,
+    attempts.length,
+    'each retry needs its own home'
+  );
+  for (const { home, profile, config, exists, workspace } of attempts) {
+    assert.ok(exists);
+    assert.notEqual(home, root);
+    assert.notEqual(home, config);
+    assert.notEqual(home, workspace);
+    assert.equal(profile, home);
+    assert.equal(fs.existsSync(home), false);
+  }
+  const kept = await captureProcess(
+    process.execPath,
+    [
+      'scripts/run-benchmark.mjs',
+      '--task',
+      'single-edit',
+      '--samples',
+      '1',
+      '--label',
+      'retained',
+      '--keep',
+    ],
+    {
+      cwd: root,
+      timeoutMs: 30000,
+      env: {
+        PATH: process.env.PATH,
+        HOME: root,
+        TMPDIR: root,
+        MOSS_BENCH_CLI: path.join(root, 'fixture.mjs'),
+        MOSS_BENCH_API_KEY: 'unused',
+        MOSS_BENCH_MODEL: 'offline',
+        MOSS_BENCH_BASE_URL: 'https://invalid.invalid',
+      },
+    }
+  );
+  assert.equal(kept.status, 0, kept.stderr);
+  const last = homes().at(-1);
+  assert.ok(fs.existsSync(last.workspace));
+  assert.equal(fs.existsSync(path.join(last.config, 'config.json')), false);
   for (const arm of ['a', 'b']) {
     const merged = read('merged', arm, 'summary.json');
     assert.equal(merged.overall.runs, 2);
