@@ -1002,6 +1002,48 @@ console.log('[verification-gate] no-change directive ok');
   assert.ok(checksForCommand('node --test').includes('test'));
   assert.ok(checksForCommand('npm test').includes('test'));
   assert.deepEqual(checksForCommand('node app.js'), []);
+  const { analyzeVerificationCommand, execTool } = await import('@rdk-moss/agent');
+  assert.deepEqual(
+    analyzeVerificationCommand('cd "hello world" && pnpm run lint && npx --no-install tsc'),
+    {
+      steps: [
+        ['cd', 'hello world'],
+        ['pnpm', 'run', 'lint'],
+        ['npx', '--no-install', 'tsc'],
+      ],
+      checks: ['lint', 'typecheck'],
+    }
+  );
+  for (const command of [
+    'npm test || true',
+    'echo ok | npm test',
+    'npm test --dry-run',
+    'pytest --collect-only',
+    'vitest --listTests',
+    'npm test --help',
+  ]) {
+    assert.deepEqual(analyzeVerificationCommand(command).checks, [], command);
+  }
+  for (const [stdout, expected] of [
+    ['# tests 0\n# pass 0', 'failed'],
+    ['# tests 1\n# pass 1', 'passed'],
+  ]) {
+    let observed;
+    await execTool.execute(
+      { command: 'node --test' },
+      {
+        workspaceDir: root,
+        sessionKey: 'check-empty',
+        executionAdapter: {
+          execute: async () => ({ stdout, stderr: '', timedOut: false, exitCode: 0 }),
+        },
+        reportVerification: (_, status) => {
+          observed = status;
+        },
+      }
+    );
+    assert.equal(observed, expected);
+  }
   console.log('[verification-gate] node test.js counts as a test run');
 }
 

@@ -550,7 +550,7 @@ function formatCounts(
   return output;
 }
 
-function judge(
+export function judgeTestRun(
   command: string,
   exitCode: number,
   output: string,
@@ -678,8 +678,8 @@ async function spawnOne(
   env: Record<string, string>,
   direct: DirectSpawn | null
 ) {
-  function report(...args: Parameters<typeof judge>) {
-    const outcome = judge(...args);
+  function report(...args: Parameters<typeof judgeTestRun>) {
+    const outcome = judgeTestRun(...args);
     const raw = args[2];
     if (
       outcome.status !== 'failed' ||

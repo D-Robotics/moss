@@ -30,6 +30,10 @@ export {
 // barrel exposes them, the loop itself never imports them.
 export { runAgentLoop } from './loop-hooks/run-agent-loop.js';
 export {
+  analyzeVerificationCommand,
+  type VerificationCheck,
+} from './loop-hooks/verification-evidence.js';
+export {
   createAcceptanceCompletionGate,
   evaluateAcceptanceCompletionGate,
 } from './loop-hooks/acceptance-completion-gate.js';

@@ -114,20 +114,27 @@ function writes(command: string): boolean {
 
 function checkKinds(cmd: string): VerificationCheck[] {
   if (informationalCommand(cmd)) return [];
+  cmd = cmd.replace(/^(?:\.\/)?node_modules\/\.bin\//, '');
   if (/^npm\s+run\s+verify(?:\s|$)/.test(cmd))
     return ['check', 'format', 'lint', 'typecheck', 'test'];
   if (/^npm\s+run\s+check(?:\s|$)/.test(cmd)) return ['check', 'format', 'lint', 'typecheck'];
   if (/^(?:npm\s+run\s+format:check\b|prettier\b.*--check\b)/.test(cmd)) return ['format'];
-  if (/^(?:npm\s+run\s+lint\b(?!:fix)|eslint\b(?!.*--fix))/.test(cmd)) return ['lint'];
-  if (/^(?:npm\s+run\s+typecheck\b|tsc(?:\s|$))/.test(cmd)) return ['typecheck'];
   if (
-    /^(?:(?:npm|yarn|pnpm|bun)\s+(?:run\s+)?build|make\s+build|cargo\s+build|go\s+build)\b/.test(
+    /^(?:(?:npm|yarn|pnpm|bun) (?:run )?lint\b(?!:fix)|eslint\b(?!.*--fix)|golangci-lint run\b|(?:biome|ruff) check\b(?!.*--(?:fix|write)))/.test(
+      cmd
+    )
+  )
+    return ['lint'];
+  if (/^(?:(?:npm|yarn|pnpm|bun) (?:run )?(?:typecheck|check:types)\b|tsc(?:\s|$))/.test(cmd))
+    return ['typecheck'];
+  if (
+    /^(?:(?:npm|yarn|pnpm|bun)\s+(?:run\s+)?build|(?:make|cargo|go|gradle) build|cmake --build|mvn package)\b/.test(
       cmd
     )
   )
     return ['build'];
   if (
-    /^(?:(?:npm|yarn|pnpm|bun)\s+(?:run\s+)?test(?::[\w-]+)?|npm\s+t|node\s+--test|(?:python3?\s+-m\s+)?pytest|python3?\s+-m\s+unittest|vitest|jest|mocha|(?:go|cargo|make)\s+test)(?:\s|$)/.test(
+    /^(?:(?:npm|yarn|pnpm|bun) (?:run )?(?:[\w-]+:)*(?:test|verify)(?::[\w-]+)*|npm t|node --test|(?:python3? -m )?pytest|python3? -m unittest|vitest|jest|mocha|(?:go|cargo|make|mvn|gradle|playwright) test)(?:\s|$)/.test(
       cmd
     ) ||
     /^node\s+\S*(?:test|\.spec)\S*\.[cm]?js(?:\s|$)/.test(cmd)
@@ -136,8 +143,17 @@ function checkKinds(cmd: string): VerificationCheck[] {
   return [];
 }
 
+/** Classification only. Never reconstruct a command from the decoded words. */
+export function analyzeVerificationCommand(command: string) {
+  const parts = verificationCommands(command);
+  return {
+    steps: parts.map((part) => part.words),
+    checks: [...new Set(parts.flatMap(({ text }) => checkKinds(text)))],
+  };
+}
+
 export function checksForCommand(command: string): VerificationCheck[] {
-  return [...new Set(verificationCommands(command).flatMap(({ text }) => checkKinds(text)))];
+  return analyzeVerificationCommand(command).checks;
 }
 
 function normalizedWords(words: string[]) {
