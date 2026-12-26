@@ -31,11 +31,12 @@ import {
 } from './acceptance-authority.js';
 import type { TaskVerdict, VerdictProvider } from './verdict.js';
 import { withTaskExecutionGuard } from './task-execution-guard.js';
-import type { AgentTurnResult } from './agent-turn.js';
+import type { AgentTurnResult, AgentTurnRunner } from './agent-turn.js';
 import { UNSTABLE_INPUTS } from './acceptance-inputs.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from './acceptance-command.js';
 import {
   acceptanceAlreadySatisfied,
+  previousLocalTests,
   createTaskVerdictProvider,
   isCommittedTaskVerdict,
   settleTaskVerification,
@@ -60,8 +61,10 @@ export interface TaskEngineDeps {
       phase: string,
       binding?: import('./agent-turn.js').TaskTurnBinding
     ): Promise<string | AgentTurnResult>;
+    stopReason?: string;
     captureAcceptanceGuard?(taskId: string): (() => void) | undefined;
     pendingUserInput?(): boolean;
+    recovery?: AgentTurnRunner['recovery'];
     acceptanceExecutor?: AcceptanceExecutor;
     acceptanceLocation?: AcceptanceLocation;
   };
@@ -87,6 +90,13 @@ export interface TaskEngineProgress {
 }
 
 export interface TaskRunResult {
+  /** State on entry; only the final snapshot and outcome attest completion. */
+  resume?: {
+    revision: number;
+    localTests?: Awaited<ReturnType<typeof previousLocalTests>>;
+    needsReplan: boolean;
+    blocked?: NonNullable<TaskVerdict['blocked']>['kind'] | 'pending_write' | 'session_unavailable';
+  };
   snapshot: TaskStateSnapshot;
   /** User-facing word for how the run ended. `aborted` is Esc — resumable, not a crash. */
   outcome: 'pass' | 'fail' | 'blocked' | 'aborted';
@@ -211,6 +221,7 @@ function repairPrompt(
 }
 
 interface RunLoopState {
+  resumeSession?: string;
   provider: VerdictProvider;
   command?: string;
   taskId: string;
@@ -219,18 +230,6 @@ interface RunLoopState {
   repairsUsed: number;
   lastVerdict?: TaskVerdict;
   checks?: TurnChecks;
-}
-
-function readAgentTurnResult(
-  value: string | AgentTurnResult,
-  runTurn: TaskEngineDeps['runTurn']
-): AgentTurnResult {
-  if (typeof value !== 'string') {
-    const text = typeof value.text === 'string' ? value.text : '';
-    return typeof value.stopReason === 'string' ? { text, stopReason: value.stopReason } : { text };
-  }
-  const attached = (runTurn as { stopReason?: unknown }).stopReason;
-  return typeof attached === 'string' ? { text: value, stopReason: attached } : { text: value };
 }
 
 /**
@@ -250,24 +249,30 @@ async function runAgentTurn(
   phase: string,
   userGoal?: string
 ): Promise<'ok' | 'budget' | 'hold' | 'blocked'> {
+  if (state.resumeSession) {
+    await appendTaskEvent(deps.workspaceDir, state.taskId, 'note', {
+      kind: 'resume_session',
+      taskSession: state.resumeSession,
+    });
+    state.resumeSession = undefined;
+  }
   const judgeGoal = state.userGoal
     ? { userGoal: state.userGoal, ...(userGoal ? { contractGoal: userGoal } : {}) }
     : undefined;
   state.checks = {};
-  const { stopReason } = readAgentTurnResult(
-    await withTurnAuthority(
-      {
-        workspaceDir: deps.workspaceDir,
-        taskId: state.taskId,
-        provider: state.provider,
-        checks: state.checks,
-        command: state.command,
-        signal: deps.signal,
-      },
-      () => deps.runTurn(prompt, phase, { taskId: state.taskId, userGoal, judgeGoal })
-    ),
-    deps.runTurn
+  const turn = await withTurnAuthority(
+    {
+      workspaceDir: deps.workspaceDir,
+      taskId: state.taskId,
+      provider: state.provider,
+      checks: state.checks,
+      command: state.command,
+      signal: deps.signal,
+    },
+    () => deps.runTurn(prompt, phase, { taskId: state.taskId, userGoal, judgeGoal })
   );
+  const reason = typeof turn === 'string' ? deps.runTurn.stopReason : turn.stopReason;
+  const stopReason = typeof reason === 'string' ? reason : undefined;
   if (stopReason === 'task_intent_hold' || stopReason === 'task_intent_unresolved') {
     await pauseForNewInput(deps, state.taskId);
     return 'hold';
@@ -639,7 +644,13 @@ export async function runTask(
   };
 
   await appendTaskEvent(deps.workspaceDir, taskId, 'task_understood');
-  await appendTaskEvent(deps.workspaceDir, taskId, 'planning_started');
+  const taskSession = deps.runTurn.recovery?.sessionKey;
+  await appendTaskEvent(
+    deps.workspaceDir,
+    taskId,
+    'planning_started',
+    taskSession ? { taskSession } : undefined
+  );
   deps.onProgress?.({
     taskId,
     phase: 'planning',
@@ -711,8 +722,9 @@ export async function resumeTask(
     replan?: boolean;
   } = {}
 ): Promise<TaskRunResult> {
-  const snapshot = await getTaskStateSnapshot(deps.workspaceDir, taskId);
-  if (!snapshot) throw new Error(`task ${taskId} not found`);
+  const initial = await readTaskState(deps.workspaceDir, taskId);
+  if (!initial) throw new Error(`task ${taskId} not found`);
+  const { snapshot, events: history } = initial;
   if (snapshot.phase === 'blocked' && snapshot.blockedReason === INTENT_REVISED_REASON) {
     return buildRunResult(deps.workspaceDir, taskId, { turns: 0 });
   }
@@ -720,12 +732,47 @@ export async function resumeTask(
   if (!isResumableTaskPhase(snapshot.phase)) {
     throw new Error(`task ${taskId} is ${snapshot.phase}; nothing to resume`);
   }
-  if (
-    snapshot.phase === 'failed' ||
-    snapshot.phase === 'abandoned' ||
-    snapshot.phase === 'blocked'
-  ) {
-    await appendTaskEvent(deps.workspaceDir, taskId, 'task_resumed', { detail: 'resumed by user' });
+  const recovery = deps.runTurn.recovery;
+  let previous: string | undefined;
+  for (const event of history) {
+    const owner = event.data?.taskSession;
+    if (
+      typeof owner === 'string' &&
+      (event.type === 'planning_started' ||
+        event.type === 'task_resumed' ||
+        ((event.type === 'note' || event.type === 'blocked_on_user') &&
+          event.data?.kind === 'resume_session'))
+    )
+      previous = owner;
+  }
+  const prior = previous === undefined ? false : recovery?.pending(previous);
+  const pending =
+    prior === false && recovery && previous !== recovery.sessionKey
+      ? recovery.pending(recovery.sessionKey)
+      : prior;
+  const resume: NonNullable<TaskRunResult['resume']> = {
+    revision: snapshot.revision,
+    needsReplan: snapshot.needsReplan || !!options.replan,
+  };
+  const owner = prior === false && recovery ? { taskSession: recovery.sessionKey } : undefined;
+  if (phaseIsSettled(snapshot.phase)) {
+    await appendTaskEvent(deps.workspaceDir, taskId, 'task_resumed', {
+      detail: 'resumed by user',
+      ...owner,
+    });
+  }
+  if (pending !== false) {
+    await appendTaskEvent(deps.workspaceDir, taskId, 'blocked_on_user', {
+      ...(owner ? { kind: 'resume_session', ...owner } : {}),
+      reason: pending
+        ? 'Previous writes must be reconciled in the original session before resuming.'
+        : 'The original session cannot be checked for unfinished writes.',
+      taskRevision: snapshot.revision,
+    });
+    return {
+      ...(await buildRunResult(deps.workspaceDir, taskId, { turns: 0 })),
+      resume: { ...resume, blocked: pending ? 'pending_write' : 'session_unavailable' },
+    };
   }
   if (options.replan && !snapshot.needsReplan) {
     await appendTaskEvent(deps.workspaceDir, taskId, 'replanning_started', {
@@ -747,11 +794,21 @@ export async function resumeTask(
     taskId,
     provider,
     command,
+    resumeSession:
+      !phaseIsSettled(snapshot.phase) && previous !== owner?.taskSession
+        ? owner?.taskSession
+        : undefined,
     turns: 0,
     repairsUsed: 0,
     userGoal: typeof originalGoal === 'string' ? originalGoal : snapshot.goal,
   };
-  return runWithRecovery(deps, state, async () => {
+  const result = await runWithRecovery(deps, state, async () => {
+    resume.localTests = await previousLocalTests(
+      deps.workspaceDir,
+      initial.contract,
+      initial.evidence,
+      deps.signal
+    );
     await verifyRepairLoop(
       deps,
       state,
@@ -760,23 +817,11 @@ export async function resumeTask(
       !options.replan && !snapshot.needsReplan && !deps.runTurn.pendingUserInput?.()
     );
   });
+  if (state.lastVerdict?.blocked) resume.blocked = state.lastVerdict.blocked.kind;
+  return { ...result, resume };
 }
 
-/**
- * User-facing final message assembled from the REAL result (snapshot +
- * verdict + timeline tail) — never from agent prose.
- *
- * Locale (v0.25): the fixed labels (task/goal/phase/attempts/verdict/timeline)
- * follow the caller's locale and match `formatTaskStatus`'s wording. The
- * outcome token stays PASS/BLOCKED/ABORTED. A failed run says 失败. Task id,
- * counts, and the verdict/timeline bodies stay verbatim except display-time
- * detail translation. Core cannot read the CLI locale (layering), so the
- * caller passes it in — undefined keeps the English default for SDK callers.
- */
-/**
- * The lines after the phase line: what failed / what blocked it, and the command
- * that continues this task. Empty for a pass — a green run needs no advice.
- */
+/** The reason and next step come from the final ledger state. */
 function runNextStepLines(result: TaskRunResult, zh: boolean): string[] {
   const { snapshot, outcome, failureDetail, blockedReason } = result;
   const id = snapshot.taskId;
@@ -785,6 +830,18 @@ function runNextStepLines(result: TaskRunResult, zh: boolean): string[] {
     return line.trim().slice(0, max);
   };
   if (outcome === 'blocked') {
+    if (result.resume?.blocked === 'session_unavailable')
+      return [
+        zh
+          ? '无法检查原会话的写入状态。请在原会话中恢复。'
+          : 'Cannot check previous writes. Resume from the original session.',
+      ];
+    if (result.resume?.blocked === 'pending_write')
+      return [
+        zh
+          ? '写入结果未确认。请在原会话运行 /context unsettled，核对实际结果后用 /context reconcile 登记。'
+          : 'Write outcome unknown. In the original session run /context unsettled, check the effect, then use /context reconcile.',
+      ];
     if (blockedReason === UNSTABLE_INPUTS) {
       return [
         zh ? '验收期间工作区输入有变化或无法确认，请在工作区稳定后续验。' : UNSTABLE_INPUTS,
@@ -795,6 +852,8 @@ function runNextStepLines(result: TaskRunResult, zh: boolean): string[] {
       return [zh ? '目标意图已更新。请以更正后的要求和验收条件启动新目标。' : blockedReason];
     }
     const reason = blockedReason ? firstLine(blockedReason) : '';
+    if (result.resume?.needsReplan && !result.resume.blocked)
+      return [reason, zh ? `下一步：moss task resume ${id}` : `next: moss task resume ${id}`];
     return [
       ...(reason ? [zh ? `阻塞：${reason}` : `blocked: ${reason}`] : []),
       zh
@@ -826,41 +885,33 @@ function runNextStepLines(result: TaskRunResult, zh: boolean): string[] {
   return [];
 }
 
+export const TASK_WORD_ZH: Readonly<Record<string, string>> = {
+  draft: '草稿',
+  understanding: '理解中',
+  planning: '计划中',
+  ready: '就绪',
+  executing: '执行中',
+  verifying: '验证中',
+  diagnosing: '诊断中',
+  repairing: '修复中',
+  reverifying: '复验中',
+  accepted: '已验收',
+  failed: '失败',
+  blocked: '阻塞',
+  abandoned: '已放弃',
+  idle: '空闲',
+  completed: '已完成',
+  aborted: '已中止',
+  fail: '失败',
+  pass: '通过',
+};
+
 export function summarizeTaskRun(result: TaskRunResult, locale?: string): string {
   const zh = typeof locale === 'string' && /^zh/i.test(locale);
   const { snapshot, outcome, verdictDetail, timeline, turns } = result;
-  // Esc keeps the state-machine phase `failed` so /goal resume can re-enter.
-  // The status the user reads says aborted, once, and names only /goal resume.
-  const phaseZh: Record<string, string> = {
-    draft: '草稿',
-    understanding: '理解中',
-    planning: '计划中',
-    ready: '就绪',
-    executing: '执行中',
-    verifying: '验证中',
-    diagnosing: '诊断中',
-    repairing: '修复中',
-    reverifying: '复验中',
-    accepted: '已验收',
-    failed: '失败',
-    blocked: '阻塞',
-    abandoned: '已放弃',
-  };
-  const phaseLabel =
-    outcome === 'aborted'
-      ? zh
-        ? '已中止'
-        : 'aborted'
-      : zh
-        ? (phaseZh[snapshot.phase] ?? snapshot.phase)
-        : snapshot.phase;
-  const outcomeZh: Record<TaskRunResult['outcome'], string> = {
-    pass: '通过',
-    fail: '失败',
-    blocked: '阻塞',
-    aborted: '已中止',
-  };
-  const outcomeWord = zh ? outcomeZh[outcome] : outcome.toUpperCase();
+  const phase = outcome === 'aborted' ? outcome : snapshot.phase;
+  const phaseLabel = zh ? (TASK_WORD_ZH[phase] ?? phase) : phase;
+  const outcomeWord = zh ? TASK_WORD_ZH[outcome] : outcome.toUpperCase();
   const lines = zh
     ? [
         `任务 ${snapshot.taskId} — ${outcomeWord}`,
@@ -877,6 +928,22 @@ export function summarizeTaskRun(result: TaskRunResult, locale?: string): string
   // (Cursor/Claude print a next step, not just a status word). The aborted line
   // stays for the interactive hint; the resume command serves headless callers.
   const nextStep = runNextStepLines(result, zh);
+  if (result.resume) {
+    const { revision, localTests, needsReplan, blocked } = result.resume;
+    lines.push(zh ? `恢复任务修订 ${revision}` : `Resumed revision ${revision}`);
+    if (needsReplan) lines.push(zh ? '原计划已失效。' : 'Previous plan invalidated.');
+    if (localTests) {
+      const labels = {
+        current: zh ? '输入仍匹配' : 'inputs current',
+        inputs_changed: zh ? '输入已改变，旧结果已过期' : 'inputs changed, previous result expired',
+        missing: zh ? '缺少本次修订的记录' : 'no evidence for this revision',
+        unconfirmed: zh ? '无法确认原检查结果' : 'previous result unconfirmed',
+      };
+      lines.push((zh ? '恢复前的本地测试：' : 'Previous local tests — ') + labels[localTests]);
+    }
+    if (zh && blocked === 'acceptance_timeout') lines.push('验收命令超时。');
+    if (zh && blocked === 'acceptance_command_unavailable') lines.push('验收命令不可用。');
+  }
   if (outcome === 'aborted') lines.push('/goal resume', ...nextStep);
   else lines.push(...nextStep);
   if (verdictDetail) {

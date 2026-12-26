@@ -1,5 +1,6 @@
 /** Explicit acceptance commands outrank evidence-based contract verdicts. */
 import type { AcceptanceVerdict, TaskContract } from '@rdk-moss/contracts/task.js';
+import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
 import type { TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
 import { evaluateAcceptance, formatAcceptanceVerdict } from '@rdk-moss/contracts/task.js';
 import { assertCurrentCommand, persistedAcceptanceCommand } from './acceptance-authority.js';
@@ -231,12 +232,41 @@ export async function settleTaskVerification(
   }
 }
 
-async function currentVerdict(root: string, task: TaskContract, signal?: AbortSignal) {
-  const evidence = await listTaskEvidenceRecords(root, task.taskId, true);
-  const localTests = task.acceptanceCriteria.some(
+function checksLocalTests(task: TaskContract) {
+  return task.acceptanceCriteria.some(
     (c) => c.metric === 'tests_pass' && (c.scope === 'local' || !task.targetDeviceId)
   );
-  if (localTests) {
+}
+
+/** Explain the previous measurement only. Acceptance always checks fresh evidence. */
+export async function previousLocalTests(
+  root: string,
+  task: TaskContract,
+  evidence: EvidenceRecord[],
+  signal?: AbortSignal
+) {
+  if (!checksLocalTests(task)) return;
+  let latest: EvidenceRecord | undefined;
+  for (const row of evidence) {
+    if (
+      row.metric !== 'tests_pass' ||
+      row.deviceId ||
+      (row.taskRevision ?? 0) !== (task.revision ?? 0)
+    )
+      continue;
+    if (!latest || row.timestamp >= latest.timestamp) latest = row;
+  }
+  if (!latest) return 'missing' as const;
+  if (latest.source !== 'run_tests' || !latest.testInputVersion || latest.result === 'inconclusive')
+    return 'unconfirmed' as const;
+  const version = await workspaceInputVersion(root, signal);
+  if (!version) return 'unconfirmed' as const;
+  return version === latest.testInputVersion ? ('current' as const) : ('inputs_changed' as const);
+}
+
+async function currentVerdict(root: string, task: TaskContract, signal?: AbortSignal) {
+  const evidence = await listTaskEvidenceRecords(root, task.taskId, true);
+  if (checksLocalTests(task)) {
     const revision = task.revision ?? 0;
     const tests = evidence.filter(
       (row) => row.metric === 'tests_pass' && (row.taskRevision ?? 0) === revision

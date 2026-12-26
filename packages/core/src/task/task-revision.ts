@@ -2,12 +2,11 @@ import type { TaskContract } from '@rdk-moss/contracts/task.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
 import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
-import { listTaskRecords } from '../task-runtime/artifacts.js';
 import { isTaskAcceptanceSettling } from './acceptance-commit-scope.js';
 import {
   appendTaskEventUnlocked,
   getTaskStateSnapshot,
-  listTaskEvents,
+  readTaskState,
   withTaskEventLock,
 } from './task-store.js';
 
@@ -91,7 +90,13 @@ export async function applyTaskRevision(
 ): Promise<TaskStateSnapshot> {
   validateRevision(input);
   return withTaskEventLock(workspaceDir, async () => {
-    const events = await listTaskEvents(workspaceDir, taskId);
+    const initial = await readTaskState(workspaceDir, taskId);
+    if (!initial)
+      throw new MossError({
+        code: ErrorCode.USER_INPUT_INVALID,
+        message: `task ${taskId} not found`,
+      });
+    const { events, snapshot, contract } = initial;
     const prior = events.find(
       (event) => event.type === 'task_revised' && event.data?.revisionId === input.revisionId
     );
@@ -106,18 +111,7 @@ export async function applyTaskRevision(
           message: `task ${taskId}: revisionId was already used for different input`,
         });
       }
-      const restored = await getTaskStateSnapshot(workspaceDir, taskId);
-      if (restored) return restored;
-    }
-    const contract = (await listTaskRecords(workspaceDir, Number.MAX_SAFE_INTEGER)).find(
-      (task) => task.taskId === taskId
-    );
-    const snapshot = await getTaskStateSnapshot(workspaceDir, taskId);
-    if (!contract || !snapshot) {
-      throw new MossError({
-        code: ErrorCode.USER_INPUT_INVALID,
-        message: `task ${taskId} not found`,
-      });
+      return snapshot;
     }
     if (snapshot.revision !== input.expectedRevision) {
       throw new MossError({

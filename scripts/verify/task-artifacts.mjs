@@ -16,6 +16,9 @@ import { pathToFileURL } from 'node:url';
 import { captureProcess } from './lib/proc.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
+const { safeChildEnv } = await import(
+  pathToFileURL(path.join(root, 'packages/foundation/dist/utils/safe-child-env.js')).href
+);
 let checks = 0;
 const ok = (name) => {
   checks += 1;
@@ -30,7 +33,7 @@ await fs.writeFile(path.join(ws, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf
 await fs.mkdir(configDir, { recursive: true });
 
 const env = {
-  ...process.env,
+  ...safeChildEnv(),
   MOSS_CONFIG_DIR: configDir,
   MOSS_NO_RDK_DOCS: '1',
   MOSS_NO_TUI: '1',
