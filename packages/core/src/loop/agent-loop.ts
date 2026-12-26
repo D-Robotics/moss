@@ -114,13 +114,9 @@ export function buildCorrectionMessage(systemText: string): Message {
   };
 }
 
-class InboxReadError extends MossError {
-  constructor(cause: unknown) {
-    super({
-      code: ErrorCode.EXECUTION_STATE_INVALID,
-      message: 'Cannot read steering messages.',
-      cause,
-    });
+class InboxError extends MossError {
+  constructor(message: string, cause: unknown) {
+    super({ code: ErrorCode.EXECUTION_STATE_INVALID, message, cause });
   }
 }
 
@@ -317,6 +313,20 @@ export function runTurnEngine(
       }
 
       const charsPerUnit = resolveContextCharsPerTokenUnit();
+      // A host dequeue transfers ownership even if the turn budget expires.
+      // Keep these messages independent of synthetic retry and tool guidance.
+      const inbox: Message[] = [];
+      const persistInput = async () => {
+        for (const msg of inbox) {
+          try {
+            await appendMessage(sessionKey, msg);
+          } catch (cause) {
+            throw new InboxError('Input delivery could not be confirmed.', cause);
+          }
+          currentMessages.push(msg);
+        }
+        inbox.length = 0;
+      };
       const collectSteering = async () => {
         if (!getSteeringMessages || params.taskIntentTurn?.repair || abortSignal.aborted)
           return false;
@@ -324,11 +334,11 @@ export function runTurnEngine(
         try {
           updates = await getSteeringMessages();
         } catch (cause) {
-          throw new InboxReadError(cause);
+          throw new InboxError('Cannot read steering messages.', cause);
         }
         if (!updates.length) return false;
         state.claimRecovery = undefined;
-        state.pendingMessages.push(...updates);
+        inbox.push(...updates);
         return true;
       };
       const step = async (preparingAgain: boolean): Promise<TurnDisposition | 'reproject'> => {
@@ -387,19 +397,16 @@ export function runTurnEngine(
               return 'stop';
             }
           }
-          const budgetBreach = checkRunBudgetBreach({
-            budget,
+          const usage = {
             tokensUsed: state.budgetTokensUsed,
             toolCalls: state.toolExecutionMetrics.totalToolCalls,
             turns: state.turns,
-            runStartMs,
-          });
+          };
+          const budgetBreach = checkRunBudgetBreach({ budget, ...usage, runStartMs });
           if (budgetBreach) {
             log.warn('run budget exceeded, stopping gracefully', {
               reason: budgetBreach,
-              tokensUsed: state.budgetTokensUsed,
-              toolCalls: state.toolExecutionMetrics.totalToolCalls,
-              turns: state.turns,
+              ...usage,
             });
             publishTurnStop(budgetBreach);
             return 'stop';
@@ -449,6 +456,7 @@ export function runTurnEngine(
             }
             state.pendingMessages = [];
           }
+          if (inbox.length) await persistInput();
 
           const maxOut = activeOutputTokens();
           const effectiveContextTokens = getEffectiveContextWindowTokens(contextTokens, maxOut);
@@ -608,10 +616,7 @@ export function runTurnEngine(
             replaceMessages: params.replaceMessages,
             compactHooks,
             lastMessageNeedsToolFollowUpLlm,
-            // Buffer only when a guardrail must rewrite/discard text, or the
-            // host says this turn needs buffering. A always-installed
-            // completionGate alone must NOT suppress streaming — that made
-            // every coding turn non-streamed.
+            // An installed completion gate alone must not suppress streaming.
             suppressVisibleDeltas: delayedVisibleDeltas && !textDraft,
           });
 
@@ -626,13 +631,12 @@ export function runTurnEngine(
           projectionOverflowRetries = 0;
           // Raw SDK hosts without an intent classifier cannot authorize a stale tool batch.
           // The request already happened, so keep its usage and turn in the budget.
-          if (
+          const rawBatch =
             llmResult.toolCalls.length &&
-            !params.taskIntentTurn &&
-            !params.toolStartGuard &&
             getSteeringMessages &&
-            (await collectSteering())
-          ) {
+            !params.taskIntentTurn &&
+            !params.toolStartGuard;
+          if (rawBatch && (await collectSteering())) {
             stream.push({
               type: 'turn_end',
               turn: state.turns,
@@ -650,13 +654,7 @@ export function runTurnEngine(
           // Share one destructive inbox read across concurrent tools in this batch.
           let startGuard = params.toolStartGuard;
           let poll: Promise<void> | undefined;
-          if (
-            turnToolCalls.length &&
-            getSteeringMessages &&
-            !startGuard &&
-            !params.taskIntentTurn &&
-            !params.runtimeJudge
-          ) {
+          if (rawBatch && !params.runtimeJudge) {
             let stale = false;
             startGuard = {
               async prepare() {
@@ -765,7 +763,7 @@ export function runTurnEngine(
           return responseResult;
         } catch (turnErr) {
           // Host delivery errors and final gate decisions must never retry the provider.
-          if (turnErr instanceof InboxReadError) throw turnErr;
+          if (turnErr instanceof InboxError) throw turnErr;
           if (turnErr instanceof MossError && turnErr.code === ErrorCode.EXECUTION_INCOMPLETE)
             throw turnErr;
           const activeRepair = params.taskIntentTurn?.repair;
@@ -863,15 +861,7 @@ export function runTurnEngine(
           return 'request';
         } finally {
           textDraft?.dispose();
-          try {
-            await flushAssistantBuffer(turnAssistantBuffer);
-          } catch (flushErr) {
-            log.error('flush_failed_in_finally', {
-              error: describeError(flushErr),
-              remainingBuffer: turnAssistantBuffer.length,
-              sessionKey,
-            });
-          }
+          if (turnAssistantBuffer.length) await flushAssistantBuffer(turnAssistantBuffer);
         }
       };
       // Keep inbox I/O after a reply outside the provider retry boundary.
@@ -883,8 +873,8 @@ export function runTurnEngine(
         if (getSteeringMessages && (await collectSteering())) continue;
         if (hasPendingBackgroundCompletions(backgroundJobs, owner)) continue;
         if (!getFollowUpMessages || abortSignal.aborted) break;
-        state.pendingMessages = await getFollowUpMessages();
-        if (!state.pendingMessages.length) {
+        inbox.push(...(await getFollowUpMessages()));
+        if (!inbox.length) {
           // A host may wait for queued work while steering or a job finishes.
           if (getSteeringMessages && (await collectSteering())) continue;
           if (hasPendingBackgroundCompletions(backgroundJobs, owner)) continue;
@@ -892,6 +882,7 @@ export function runTurnEngine(
         }
         resetIterationState(state);
       }
+      if (inbox.length) await persistInput();
 
       const maxOutMetrics = activeOutputTokens();
       const effMetrics = getEffectiveContextWindowTokens(contextTokens, maxOutMetrics);

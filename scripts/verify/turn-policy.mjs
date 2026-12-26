@@ -56,7 +56,7 @@ async function drive(mode) {
     maxTurns: 4,
     abortSignal: controller.signal,
     budget:
-      mode === 'projection'
+      mode === 'projection' || mode === 'last-turn'
         ? { maxTurns: 1 }
         : mode === 'empty-budget'
           ? { maxTurns: 0 }
@@ -75,7 +75,8 @@ async function drive(mode) {
       const messages = structuredClone(saved);
       if (++projections === 1) {
         await new Promise((resolve) => setImmediate(resolve));
-        if (mode === 'projection' || mode === 'stale-revision') steer();
+        if (mode === 'projection' || mode === 'stale-revision' || mode === 'failed-delivery')
+          steer();
         if (mode === 'cancel-prepare') controller.abort();
       }
       return { messages, output: 1000, revision: projections, stages: [], sourceIds: [] };
@@ -98,12 +99,13 @@ async function drive(mode) {
                 : 'initial'
           );
           if (issued.length === 1) {
-            if (mode === 'in-flight') steer();
+            if (mode === 'in-flight' || mode === 'last-turn') steer();
             if (
               mode === 'tool' ||
               mode === 'during-approval' ||
               mode === 'steer-failure' ||
               mode === 'in-flight' ||
+              mode === 'last-turn' ||
               ((mode === 'projection' || mode === 'stale-revision') && !history.includes(corrected))
             )
               return { stopReason: 'tool_use', content: [call] };
@@ -115,6 +117,8 @@ async function drive(mode) {
     }),
     appendMessage: async (_key, msg) => {
       saved.push(structuredClone(msg));
+      if (mode === 'failed-delivery' && msg.content === corrected)
+        throw new Error('ECONNRESET after host append');
     },
   });
   for await (const e of stream) trace.push(e.type === 'turn_transition' ? e.reason : e.type);
@@ -126,7 +130,10 @@ async function drive(mode) {
   if (process.argv.includes('--trace')) console.log(JSON.stringify(report));
   assert.deepEqual(calls, receipts);
   assert.equal(trace.filter((t) => t === 'agent_end' || t === 'agent_error').length, 1);
-  assert.equal(trace.includes('agent_error'), mode === 'queue-failure' || mode === 'steer-failure');
+  assert.equal(
+    trace.includes('agent_error'),
+    ['queue-failure', 'steer-failure', 'failed-delivery'].includes(mode)
+  );
   assert.deepEqual(starts, mode === 'tool' ? ['write'] : []);
   assert.equal(approvals, mode === 'during-approval' ? 1 : starts.length);
   if (mode === 'during-approval') {
@@ -139,6 +146,7 @@ async function drive(mode) {
     tool: ['initial', 'initial'],
     'empty-budget': [],
     'cancel-prepare': [],
+    'failed-delivery': [],
     'follow-up': ['initial', 'follow-up'],
     'queue-failure': ['initial'],
     'queue-steer': ['initial', 'current'],
@@ -146,11 +154,19 @@ async function drive(mode) {
     projection: ['current'],
     'stale-revision': ['current'],
     'in-flight': ['initial', 'current'],
+    'last-turn': ['initial'],
     'during-approval': ['initial', 'current'],
     truncate: ['initial', 'initial'],
   }[mode];
   assert.deepEqual(issued, expected);
-  assert.equal(accepted, expected.includes('current') ? 1 : 0);
+  assert.equal(
+    accepted,
+    expected.includes('current') || mode === 'last-turn' || mode === 'failed-delivery' ? 1 : 0
+  );
+  if (mode === 'last-turn') {
+    assert.equal(saved.at(-1).content, corrected);
+    assert.ok(trace.includes('budget_turns_reached'));
+  }
   if (mode === 'projection' || mode === 'stale-revision')
     assert.equal(trace.filter((t) => t === 'turn_start').length, 1);
   if (mode === 'cancel-prepare') assert.ok(trace.includes('aborted_by_user'));
@@ -168,8 +184,10 @@ for (const mode of [
   'projection',
   'stale-revision',
   'in-flight',
+  'last-turn',
   'during-approval',
   'cancel-prepare',
+  'failed-delivery',
 ]) {
   try {
     await drive(mode);

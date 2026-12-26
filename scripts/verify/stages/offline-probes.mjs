@@ -20,6 +20,7 @@ const probe = (name, description) => ({
 });
 
 export const offlineProbes = [
+  probe('pending-projection', 'Check continuation lookups across migration, overlays and updates'),
   probe('device-bpu-perf', 'Require one current X5 receipt for latency and FPS'),
   probe('projection-sources', 'Check source identity and changes across long context projections'),
   probe('turn-policy', 'Check steering, cancellation and publication across turn phases'),
