@@ -285,7 +285,8 @@ export async function emitAcceptanceLifecycle(
   detail: string,
   source?: 'command' | 'contract',
   signal?: AbortSignal,
-  taskRevision?: number
+  taskRevision?: number,
+  append = tryAppendTaskEvent
 ): Promise<void> {
   const events = await listTaskEvents(workspaceDir, taskId);
   if (events.length === 0) return;
@@ -293,7 +294,7 @@ export async function emitAcceptanceLifecycle(
   if (isTerminalTaskPhase(phase)) return;
   signal?.throwIfAborted();
   if (['ready', 'executing', 'diagnosing', 'repairing'].includes(phase)) {
-    await tryAppendTaskEvent(
+    await append(
       workspaceDir,
       taskId,
       'verification_started',
@@ -301,7 +302,7 @@ export async function emitAcceptanceLifecycle(
       signal
     );
   }
-  await tryAppendTaskEvent(
+  await append(
     workspaceDir,
     taskId,
     passed ? 'acceptance_pass' : 'acceptance_fail',

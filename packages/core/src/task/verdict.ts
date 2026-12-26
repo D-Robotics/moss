@@ -3,15 +3,20 @@ import type { AcceptanceVerdict, TaskContract } from '@rdk-moss/contracts/task.j
 import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
 import type { TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
 import { evaluateAcceptance, formatAcceptanceVerdict } from '@rdk-moss/contracts/task.js';
-import { acceptanceSource, assertCurrentCommand } from './acceptance-authority.js';
+import {
+  acceptanceSource,
+  assertCurrentCommand,
+  assertSavedCommand,
+} from './acceptance-authority.js';
 import { UNSTABLE_INPUTS, workspaceInputVersion } from './acceptance-inputs.js';
 import { executeAcceptance } from './acceptance-command.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from './acceptance-command.js';
 import { recordHarnessSuiteEvidence } from './suite-evidence.js';
 import {
   type AcceptanceGuard,
-  appendAcceptanceVerdict,
+  commitAcceptance,
   appendTaskRecord,
+  appendTaskRecordUnlocked,
   listTaskEvidenceRecords,
   listTaskRecords,
 } from '../task-runtime/artifacts.js';
@@ -22,6 +27,7 @@ import {
 } from './acceptance-commit-scope.js';
 import {
   appendTaskEvent,
+  appendTaskEventUnlocked,
   emitAcceptanceLifecycle,
   getTaskStateSnapshot,
   readTaskHistorySnapshot,
@@ -86,12 +92,14 @@ export function createCommandVerdictProvider(
   };
 }
 
+type CommandCheck = { verdict: TaskVerdict; check: AcceptanceGuard };
+
 async function evaluateCommand(
   command: string,
-  options: CommandVerdictProviderOptions,
+  options: CommandVerdictProviderOptions & { bound?: boolean },
   taskId: string,
   signal?: AbortSignal
-): Promise<{ verdict: TaskVerdict; check: AcceptanceGuard }> {
+): Promise<CommandCheck> {
   const { workspaceDir } = options;
   // A one-off verify may differ from the saved oracle. Compare the stored
   // revision and command together, across (never locked during) execution.
@@ -99,6 +107,7 @@ async function evaluateCommand(
   if (before?.snapshot?.needsReplan)
     throw new TaskExecutionSupersededError(`task ${taskId}: a current plan is required`);
   const saved = acceptanceSource(before?.events ?? []);
+  if (options.bound) assertSavedCommand(saved.command, command);
   const revision = before?.snapshot?.revision;
   const check: AcceptanceGuard = (task, events) => {
     if ((task ? (task.revision ?? 0) : undefined) !== revision)
@@ -311,21 +320,20 @@ export async function evaluateContractAcceptance(
   taskId: string,
   signal?: AbortSignal
 ): Promise<{ verdict: AcceptanceVerdict; task: TaskContract } | null> {
-  return evaluateContractWithAuthority(workspaceDir, taskId, signal, false);
+  return evaluateContractWithAuthority(workspaceDir, taskId, signal);
 }
 
 async function evaluateContractWithAuthority(
   workspaceDir: string,
   taskId: string,
   signal: AbortSignal | undefined,
-  commandPassed: boolean,
-  recordAuthority?: (commitStarted: boolean) => Promise<void>,
-  check?: AcceptanceGuard
+  publish = false,
+  command?: CommandCheck
 ): Promise<{ verdict: AcceptanceVerdict; task: TaskContract } | null> {
   signal?.throwIfAborted();
   const state = await readTaskControl(workspaceDir, taskId);
   signal?.throwIfAborted();
-  check?.(state.snapshot ? state.contract : undefined, state.events);
+  command?.check(state.snapshot ? state.contract : undefined, state.events);
   if (!state.snapshot) return null;
   const task = state.contract;
   if (state.snapshot.needsReplan)
@@ -333,29 +341,29 @@ async function evaluateContractWithAuthority(
 
   const verdict = await currentVerdict(workspaceDir, task, signal);
   signal?.throwIfAborted();
-  // The last abort check is at append dispatch. Once the PASS commit starts,
-  // finish its ledger despite later cancellation. Failed IO never attests PASS.
-  const contractAudit = !commandPassed || task.acceptanceCriteria.length > 0;
-  if (contractAudit) await appendAcceptanceVerdict(workspaceDir, verdict, signal, check);
-  await recordAuthority?.(contractAudit);
-
-  if ((verdict.verdict === 'pass' || commandPassed) && task.status !== 'accepted') {
-    await appendTaskRecord(workspaceDir, { ...task, status: 'accepted', updatedAt: Date.now() });
-  } else if (verdict.verdict === 'fail' && task.status === 'active') {
-    await appendTaskRecord(
-      workspaceDir,
-      { ...task, status: 'failed', updatedAt: Date.now() },
-      signal
-    );
+  // The last row is authoritative. A command can pass while criteria
+  // still fail, so keep both rows in audit order under one writer lock.
+  const result = { verdict, task };
+  const rows: [AcceptanceVerdict, ...AcceptanceVerdict[]] = [verdict];
+  if (command) {
+    if (!task.acceptanceCriteria.length) rows.pop();
+    rows.push(commandRow(command.verdict));
   }
-  return { verdict, task };
+  await commitAcceptance(workspaceDir, rows, {
+    signal,
+    task,
+    check: command?.check,
+    publish: publish
+      ? () => settleAcceptedContract(workspaceDir, result, command?.verdict)
+      : undefined,
+  });
+  return result;
 }
 
 async function settleAcceptedContract(
   workspaceDir: string,
   result: { verdict: AcceptanceVerdict; task: TaskContract },
-  source: VerdictSource,
-  detail: string
+  command?: TaskVerdict
 ): Promise<void> {
   const { taskId, revision: taskRevision = 0 } = result.task;
   const currentPhase = async () => {
@@ -369,10 +377,10 @@ async function settleAcceptedContract(
     // A planning turn can already implement and measure the goal. Complete the
     // existing legal phase path before publishing its acceptance barrier.
     if (['draft', 'understanding', 'planning'].includes(before)) {
-      await appendTaskEvent(workspaceDir, taskId, 'plan_ready', { taskRevision });
-      await appendTaskEvent(workspaceDir, taskId, 'execution_started', { taskRevision });
+      await appendTaskEventUnlocked(workspaceDir, taskId, 'plan_ready', { taskRevision });
+      await appendTaskEventUnlocked(workspaceDir, taskId, 'execution_started', { taskRevision });
     } else if (['failed', 'abandoned', 'blocked'].includes(before)) {
-      await appendTaskEvent(workspaceDir, taskId, 'task_resumed', {
+      await appendTaskEventUnlocked(workspaceDir, taskId, 'task_resumed', {
         taskRevision,
         reason: 'acceptance re-evaluation',
       });
@@ -381,10 +389,11 @@ async function settleAcceptedContract(
       workspaceDir,
       taskId,
       true,
-      detail,
-      source,
+      command?.detail ?? formatAcceptanceVerdict(result.verdict, result.task),
+      command?.source ?? 'contract',
       undefined,
-      taskRevision
+      taskRevision,
+      appendTaskEventUnlocked
     );
     if ((await currentPhase()) !== 'accepted')
       throw new TaskExecutionSupersededError('Acceptance was not committed.');
@@ -392,7 +401,7 @@ async function settleAcceptedContract(
     // Only compensate a known incomplete settlement on this same revision.
     const current = await currentPhase().catch(() => null);
     if (current && current !== 'accepted') {
-      await appendTaskRecord(workspaceDir, {
+      await appendTaskRecordUnlocked(workspaceDir, {
         ...result.task,
         status: result.task.status === 'accepted' ? 'active' : result.task.status,
         updatedAt: Date.now(),
@@ -424,7 +433,7 @@ export function createContractVerdictProvider(workspaceDir: string): VerdictProv
                 'task has no acceptance criteria — define them with task_define (metric + expectation) before verification; a goal without a checkable definition of done cannot be accepted',
             };
           }
-          const result = await evaluateContractAcceptance(workspaceDir, taskId, signal);
+          const result = await evaluateContractWithAuthority(workspaceDir, taskId, signal, true);
           if (!result) {
             return {
               taskId,
@@ -442,7 +451,6 @@ export function createContractVerdictProvider(workspaceDir: string): VerdictProv
             verdict: result.verdict,
           };
           if (evaluated.passed) {
-            await settleAcceptedContract(workspaceDir, result, 'contract', evaluated.detail);
             committedVerdicts.add(evaluated);
             noteCommittedAcceptance(workspaceDir, evaluated);
           } else signal?.throwIfAborted();
@@ -454,34 +462,24 @@ export function createContractVerdictProvider(workspaceDir: string): VerdictProv
   };
 }
 
-async function recordCommandVerdictRow(
-  workspaceDir: string,
-  { taskId, passed, detail, taskRevision = 0 }: TaskVerdict,
-  check: AcceptanceGuard,
-  signal?: AbortSignal
-): Promise<void> {
-  await appendAcceptanceVerdict(
-    workspaceDir,
-    {
-      taskId,
-      taskRevision,
-      verdict: passed ? 'pass' : 'fail',
-      acceptedAt: Date.now(),
-      criteriaResults: [
-        {
-          metric: 'acceptance_command',
-          expected: 'exit 0',
-          required: true,
-          result: passed ? 'pass' : 'fail',
-          explanation: detail.slice(0, 300),
-        },
-      ],
-      unmetRequired: passed ? 0 : 1,
-      evidenceConsidered: 0,
-    },
-    signal,
-    check
-  );
+function commandRow({ taskId, passed, detail, taskRevision = 0 }: TaskVerdict): AcceptanceVerdict {
+  return {
+    taskId,
+    taskRevision,
+    verdict: passed ? 'pass' : 'fail',
+    acceptedAt: Date.now(),
+    criteriaResults: [
+      {
+        metric: 'acceptance_command',
+        expected: 'exit 0',
+        required: true,
+        result: passed ? 'pass' : 'fail',
+        explanation: detail.slice(0, 300),
+      },
+    ],
+    unmetRequired: passed ? 0 : 1,
+    evidenceConsidered: 0,
+  };
 }
 
 /**
@@ -492,6 +490,7 @@ async function recordCommandVerdictRow(
 export function createTaskVerdictProvider(options: {
   workspaceDir: string;
   command?: string;
+  bound?: boolean;
   acceptanceExecutor?: AcceptanceExecutor;
   location?: AcceptanceLocation;
 }): VerdictProvider {
@@ -501,52 +500,23 @@ export function createTaskVerdictProvider(options: {
     source: 'command',
     async evaluate(taskId, signal) {
       return inNativeAcceptanceSettlement(
-        options.workspaceDir,
+        workspaceDir,
         async () => {
-          const { verdict: commandVerdict, check } = await evaluateCommand(
-            command,
-            options,
-            taskId,
-            signal
-          );
+          const evaluated = await evaluateCommand(command, options, taskId, signal);
+          const { verdict, check } = evaluated;
           signal?.throwIfAborted();
-          if (commandVerdict.blocked) return commandVerdict;
-          const record = (commitStarted = false) =>
-            recordCommandVerdictRow(
-              workspaceDir,
-              commandVerdict,
-              check,
-              commitStarted ? undefined : signal
-            );
-          if (commandVerdict.passed) {
-            // Command passed — still record the contract evaluation for the trail.
-            const recorded = await evaluateContractWithAuthority(
-              options.workspaceDir,
-              taskId,
-              signal,
-              true,
-              record,
-              check
-            );
-            if (recorded) {
-              await settleAcceptedContract(
-                options.workspaceDir,
-                recorded,
-                'command',
-                commandVerdict.detail
-              );
-              committedVerdicts.add(commandVerdict);
-              noteCommittedAcceptance(options.workspaceDir, commandVerdict);
-            } else {
-              // Keep the command audit even when no contract exists. This row
-              // alone cannot attest a native contract/lifecycle settlement.
-              signal?.throwIfAborted();
-              await record();
-            }
-            return commandVerdict;
+          if (verdict.blocked) return verdict;
+          if (
+            verdict.passed &&
+            (await evaluateContractWithAuthority(workspaceDir, taskId, signal, true, evaluated))
+          ) {
+            committedVerdicts.add(verdict);
+            noteCommittedAcceptance(workspaceDir, verdict);
+          } else {
+            // A command without a contract only contributes an audit row.
+            await commitAcceptance(workspaceDir, [commandRow(verdict)], { signal, check });
           }
-          await record();
-          return commandVerdict;
+          return verdict;
         },
         taskId
       );

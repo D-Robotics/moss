@@ -55,6 +55,7 @@ export async function verifyTaskOnce(
     options.verdictProvider ??
     createTaskVerdictProvider({
       workspaceDir: workspace,
+      bound: !explicit,
       ...(command ? { command } : {}),
     });
   const verdict = await provider.evaluate(snapshot.taskId);

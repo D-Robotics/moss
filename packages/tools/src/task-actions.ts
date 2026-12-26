@@ -188,6 +188,7 @@ export const taskAcceptance: Tool['execute'] = async (input, ctx) => {
     active?.provider ??
     createTaskVerdictProvider({
       workspaceDir: ctx.workspaceDir,
+      bound: true,
       ...(command ? { command } : {}),
       ...(ctx.acceptanceExecutor ? { acceptanceExecutor: ctx.acceptanceExecutor } : {}),
       ...(ctx.acceptanceLocation ? { location: ctx.acceptanceLocation } : {}),

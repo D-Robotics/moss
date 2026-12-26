@@ -591,6 +591,7 @@ function defaultVerdictProvider(deps: TaskEngineDeps, command?: string): Verdict
   const acceptanceLocation = deps.acceptanceLocation ?? deps.runTurn.acceptanceLocation;
   return createTaskVerdictProvider({
     workspaceDir: deps.workspaceDir,
+    bound: true,
     ...(command ? { command } : {}),
     ...(acceptanceExecutor ? { acceptanceExecutor } : {}),
     ...(acceptanceLocation ? { location: acceptanceLocation } : {}),

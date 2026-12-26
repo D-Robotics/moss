@@ -279,42 +279,51 @@ export async function appendTaskRecord(
   task: TaskContract,
   signal?: AbortSignal
 ): Promise<void> {
-  await withTaskEventLock(workspaceDir, async () => {
-    const current = (await listTaskRecords(workspaceDir, Number.MAX_SAFE_INTEGER)).find(
-      (row) => row.taskId === task.taskId
-    );
-    if (
-      current?.status === 'accepted' &&
-      (await getTaskStateSnapshot(workspaceDir, task.taskId))?.phase === 'accepted' &&
-      !isDeepStrictEqual({ ...current, updatedAt: 0 }, { ...task, updatedAt: 0 })
-    ) {
-      throw new MossError({
-        code: ErrorCode.EXECUTION_STATE_INVALID,
-        message: `task ${task.taskId}: accepted tasks are immutable; create a new task`,
-      });
+  return withTaskEventLock(workspaceDir, () =>
+    appendTaskRecordUnlocked(workspaceDir, task, signal)
+  );
+}
+
+/** Only for the acceptance writer, which already holds the workspace lock. */
+export async function appendTaskRecordUnlocked(
+  workspaceDir: string,
+  task: TaskContract,
+  signal?: AbortSignal
+): Promise<void> {
+  const current = (await listTaskRecords(workspaceDir, Number.MAX_SAFE_INTEGER)).find(
+    (row) => row.taskId === task.taskId
+  );
+  if (
+    current?.status === 'accepted' &&
+    (await getTaskStateSnapshot(workspaceDir, task.taskId))?.phase === 'accepted' &&
+    !isDeepStrictEqual({ ...current, updatedAt: 0 }, { ...task, updatedAt: 0 })
+  ) {
+    throw new MossError({
+      code: ErrorCode.EXECUTION_STATE_INVALID,
+      message: `task ${task.taskId}: accepted tasks are immutable; create a new task`,
+    });
+  }
+  if (current && (current.revision ?? 0) > 0) {
+    if ((task.revision ?? 0) !== current.revision) {
+      throw new TaskExecutionSupersededError(`task ${task.taskId}: stale task revision`);
     }
-    if (current && (current.revision ?? 0) > 0) {
-      if ((task.revision ?? 0) !== current.revision) {
-        throw new TaskExecutionSupersededError(`task ${task.taskId}: stale task revision`);
-      }
-      for (const field of [
-        'goal',
-        'originalGoal',
-        'constraints',
-        'targetDeviceId',
-        'expectedBehavior',
-      ] as const) {
-        if (JSON.stringify(task[field]) !== JSON.stringify(current[field])) {
-          throw new MossError({
-            code: ErrorCode.EXECUTION_REVISION_CONFLICT,
-            message: `task ${task.taskId}: ${field} must change through applyTaskRevision`,
-          });
-        }
+    for (const field of [
+      'goal',
+      'originalGoal',
+      'constraints',
+      'targetDeviceId',
+      'expectedBehavior',
+    ] as const) {
+      if (JSON.stringify(task[field]) !== JSON.stringify(current[field])) {
+        throw new MossError({
+          code: ErrorCode.EXECUTION_REVISION_CONFLICT,
+          message: `task ${task.taskId}: ${field} must change through applyTaskRevision`,
+        });
       }
     }
-    ensureMossRuntimeGitignore(workspaceDir);
-    await appendJsonlFile(path.join(workspaceDir, '.moss', 'tasks.jsonl'), task, signal);
-  });
+  }
+  ensureMossRuntimeGitignore(workspaceDir);
+  await appendJsonlFile(path.join(workspaceDir, '.moss', 'tasks.jsonl'), task, signal);
 }
 
 export async function listTaskRecords(workspaceDir: string, limit = 50): Promise<TaskContract[]> {
@@ -437,22 +446,56 @@ export type AcceptanceGuard = (task: TaskContract | undefined, events: TaskEvent
 export async function appendAcceptanceVerdict(
   workspaceDir: string,
   verdict: AcceptanceVerdict,
-  signal?: AbortSignal,
-  check?: AcceptanceGuard
+  signal?: AbortSignal
 ): Promise<void> {
+  return commitAcceptance(workspaceDir, [verdict], { signal });
+}
+
+/** The command, file scans and evidence collection must finish before taking this lock. */
+export async function commitAcceptance(
+  workspaceDir: string,
+  rows: [AcceptanceVerdict, ...AcceptanceVerdict[]],
+  options: {
+    signal?: AbortSignal;
+    check?: AcceptanceGuard;
+    task?: TaskContract;
+    publish?: () => Promise<void>;
+  }
+): Promise<void> {
+  const { signal, check, task, publish } = options;
+  const { taskId } = rows[0];
   await withTaskEventLock(workspaceDir, async () => {
-    const { contract, events } = await readTaskHistory(workspaceDir, verdict.taskId);
+    const { contract, events } = await readTaskHistory(workspaceDir, taskId);
     check?.(contract, events);
     const revision = contract?.revision ?? 0;
-    if ((verdict.taskRevision ?? 0) !== revision) {
-      throw new TaskExecutionSupersededError(`task ${verdict.taskId}: stale acceptance revision`);
-    }
+    if (
+      (task && !isDeepStrictEqual(task, contract)) ||
+      rows.some((row) => row.taskId !== taskId || (row.taskRevision ?? 0) !== revision)
+    )
+      throw new TaskExecutionSupersededError(`task ${taskId}: stale acceptance revision`);
     ensureMossRuntimeGitignore(workspaceDir);
-    await appendJsonlFile(
-      path.join(workspaceDir, '.moss', 'acceptance.jsonl'),
-      { ...verdict, taskRevision: revision },
-      signal
-    );
+    const file = path.join(workspaceDir, '.moss', 'acceptance.jsonl');
+    for (const row of rows)
+      await appendJsonlFile(
+        file,
+        { ...row, taskRevision: revision },
+        row === rows[0] ? signal : undefined
+      );
+    if (!task) return;
+    if (rows.at(-1)?.verdict === 'pass') {
+      if (task.status !== 'accepted')
+        await appendTaskRecordUnlocked(workspaceDir, {
+          ...task,
+          status: 'accepted',
+          updatedAt: Date.now(),
+        });
+      await publish?.();
+    } else if (task.status === 'active')
+      await appendTaskRecordUnlocked(
+        workspaceDir,
+        { ...task, status: 'failed', updatedAt: Date.now() },
+        signal
+      );
   });
 }
 
