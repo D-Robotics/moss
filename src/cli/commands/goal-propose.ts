@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { appendTaskEvent, findLatestLiveTaskSnapshot } from '@rdk-moss/core/task/task-store.js';
+import { packageScripts } from '@rdk-moss/tools/project-commands.js';
 import {
   pythonBin,
   pythonTestLayout,
@@ -33,41 +34,32 @@ export interface AcceptanceProposal {
   emptyNotice: string;
 }
 
-function pushCandidate(candidates: string[], command: string): void {
-  if (candidates.length >= 3) return;
-  if (!candidates.includes(command)) candidates.push(command);
-}
-
-function packageTestScript(workspace: string): boolean {
-  try {
-    const raw = fs.readFileSync(path.join(workspace, 'package.json'), 'utf8');
-    const parsed = JSON.parse(raw) as { scripts?: { test?: unknown } };
-    const test = parsed.scripts?.test;
-    if (typeof test !== 'string' || test.trim() === '') return false;
-    if (/no test specified/i.test(test)) return false;
-    return true;
-  } catch {
-    return false;
+export function projectEntries(workspace: string) {
+  function read(name: string) {
+    try {
+      return fs.readFileSync(path.join(workspace, name), 'utf8');
+    } catch {
+      return '';
+    }
   }
+  return {
+    scripts: packageScripts(read('package.json')) ?? {},
+    make: /^test\s*:/m.test(read('Makefile')),
+    go: fs.existsSync(path.join(workspace, 'go.mod')),
+  };
 }
 
-function makefileHasTest(workspace: string): boolean {
-  try {
-    const raw = fs.readFileSync(path.join(workspace, 'Makefile'), 'utf8');
-    return /^test\s*:/m.test(raw);
-  } catch {
-    return false;
-  }
-}
-
-export function proposeAcceptanceCommands(workspace: string): AcceptanceProposal {
+export function proposeAcceptanceCommands(
+  workspace: string,
+  { scripts, make, go } = projectEntries(workspace)
+): AcceptanceProposal {
   const candidates: string[] = [];
-  if (packageTestScript(workspace)) pushCandidate(candidates, 'npm test');
-  if (makefileHasTest(workspace)) pushCandidate(candidates, 'make test');
+  if (scripts.test && !/no test specified/i.test(scripts.test)) candidates.push('npm test');
+  if (make) candidates.push('make test');
   const python = pythonTestLayout(workspace);
   const py = pythonBin();
   if (python === 'unittest') {
-    pushCandidate(candidates, `${py} -m unittest discover ${unittestDiscoverArgs(workspace)}`);
+    candidates.push(`${py} -m unittest discover ${unittestDiscoverArgs(workspace)}`);
   } else if (
     python === 'pytest' ||
     python === 'loose' ||
@@ -75,10 +67,10 @@ export function proposeAcceptanceCommands(workspace: string): AcceptanceProposal
     fs.existsSync(path.join(workspace, 'pytest.ini')) ||
     fs.existsSync(path.join(workspace, 'setup.cfg'))
   ) {
-    pushCandidate(candidates, pytestCommand());
+    candidates.push(pytestCommand());
   }
-  if (fs.existsSync(path.join(workspace, 'go.mod'))) pushCandidate(candidates, 'go test ./...');
-  return { candidates, emptyNotice: emptyAcceptanceNotice() };
+  if (go) candidates.push('go test ./...');
+  return { candidates: candidates.slice(0, 3), emptyNotice: emptyAcceptanceNotice() };
 }
 
 export interface ParsedGoalCommand {

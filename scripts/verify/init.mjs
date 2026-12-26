@@ -125,6 +125,30 @@ try {
   assert.match(emptyResult.content, /No machine-checkable acceptance entry point/);
   ok('python gets pytest; an empty workspace gets no invented command');
 
+  const { detectProject } = await import(
+    pathToFileURL(path.join(root, 'dist/cli/init-command.js')).href
+  );
+  const mixed = await fixture('mixed', {
+    'package.json': JSON.stringify({ scripts: { test: 'node --test' } }),
+    Makefile: 'test:\n\techo ok\n',
+    'pytest.ini': '[pytest]\n',
+    'go.mod': 'module hello\n',
+  });
+  const candidates = detectProject(mixed).acceptanceCandidates;
+  assert.deepEqual(candidates.slice(0, 2), ['npm test', 'make test']);
+  assert.match(candidates[2], /-m pytest/);
+  assert.equal(candidates.length, 3);
+  await fs.writeFile(
+    path.join(mixed, 'package.json'),
+    '{"scripts":{"test":"echo no test specified"}}'
+  );
+  assert.deepEqual(detectProject(mixed).acceptanceCandidates, [
+    'make test',
+    candidates[2],
+    'go test ./...',
+  ]);
+  ok('mixed project: cap proposals and ignore placeholder test scripts');
+
   // 4b. B158: CLI init and the interactive `/init` share the detected entry
   // points, and each names the other mode instead of silently diverging.
   {

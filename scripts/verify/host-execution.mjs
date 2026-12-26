@@ -59,6 +59,16 @@ try {
     path.join(root, 'local.cjs'),
     "require('node:fs').writeFileSync('local-marker','ran')"
   );
+  const scriptDir = path.join(root, 'script-discovery');
+  await fs.mkdir(scriptDir);
+  await fs.writeFile(
+    path.join(scriptDir, 'package.json'),
+    JSON.stringify({ scripts: { typecheck: ' ', check: 'node check.js', lint: 'eslint .' } })
+  );
+  await codeDiagnosticsTool.execute({}, { ...ctx, workspaceDir: scriptDir });
+  assert.equal(calls.at(-1).command, 'npm run lint --silent');
+  assert.equal(calls.at(-1).workspaceDir, scriptDir);
+  assert.equal(calls.at(-1).purpose, 'diagnostics');
   const test = await tests.executeStructured({ command }, ctx);
   await untouched();
   assert.equal(test.verification, 'passed');

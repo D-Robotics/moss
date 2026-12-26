@@ -1,17 +1,6 @@
-/**
- * `moss init` — onboarding to the first verified result.
- *
- * Best products reduce first-run friction to "detect the project, write the
- * conventions file, show the next command". Moss already proposes acceptance
- * commands from real workspace files (`/goal` without `--accept`), so `init`
- * reuses that: it detects test/build/lint entry points, writes a minimal
- * `AGENTS.md` (only when absent — never overwrite instructions the user owns),
- * and prints the exact `moss goal … --accept …` to try next. Read-only mode
- * (`--dry-run`) prints the file instead of writing it; no model config needed.
- */
 import fs from 'node:fs';
 import path from 'node:path';
-import { proposeAcceptanceCommands } from './commands/goal-propose.js';
+import { projectEntries, proposeAcceptanceCommands } from './commands/goal-propose.js';
 import { isZhLocale } from './cli-locale.js';
 
 export interface InitDetection {
@@ -31,60 +20,26 @@ export interface InitResult {
   content: string;
 }
 
-function readPackageScripts(workspace: string): Record<string, string> {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(path.join(workspace, 'package.json'), 'utf8')) as {
-      scripts?: Record<string, unknown>;
-    };
-    const scripts: Record<string, string> = {};
-    for (const [name, value] of Object.entries(parsed.scripts ?? {})) {
-      if (typeof value === 'string' && value.trim() !== '') scripts[name] = value.trim();
-    }
-    return scripts;
-  } catch {
-    return {};
-  }
-}
-
-function makefileHasTest(workspace: string): boolean {
-  try {
-    return /^test\s*:/m.test(fs.readFileSync(path.join(workspace, 'Makefile'), 'utf8'));
-  } catch {
-    return false;
-  }
-}
-
 /** Detect the entry points an agent would actually need. Files, not guesses. */
 export function detectProject(workspace: string): InitDetection {
-  const commands: { label: string; command: string }[] = [];
-  const scripts = readPackageScripts(workspace);
-  let kind: InitDetection['kind'] = 'unknown';
-  if (Object.keys(scripts).length > 0) {
-    kind = 'node';
-    for (const label of ['test', 'build', 'lint', 'typecheck', 'check']) {
-      if (scripts[label]) {
-        commands.push({
-          label,
-          command: label === 'test' ? 'npm test' : `npm run ${label}`,
-        });
-      }
-    }
-  }
-  if (commands.length === 0 && makefileHasTest(workspace)) {
+  const entries = projectEntries(workspace);
+  const commands = ['test', 'build', 'lint', 'typecheck', 'check']
+    .filter((label) => entries.scripts[label])
+    .map((label) => ({ label, command: label === 'test' ? 'npm test' : `npm run ${label}` }));
+  let kind: InitDetection['kind'] = Object.keys(entries.scripts).length ? 'node' : 'unknown';
+  if (!commands.length && entries.make) {
     kind = 'make';
     commands.push({ label: 'test', command: 'make test' });
-  }
-  const hasGo = fs.existsSync(path.join(workspace, 'go.mod'));
-  if (commands.length === 0 && hasGo) {
+  } else if (!commands.length && entries.go) {
     kind = 'go';
     commands.push({ label: 'test', command: 'go test ./...' });
-  }
-  const pyproject = fs.existsSync(path.join(workspace, 'pyproject.toml'));
-  const requirements = fs.existsSync(path.join(workspace, 'requirements.txt'));
-  if (commands.length === 0 && (pyproject || requirements)) {
+  } else if (
+    !commands.length &&
+    ['pyproject.toml', 'requirements.txt'].some((name) => fs.existsSync(path.join(workspace, name)))
+  ) {
     kind = 'python';
   }
-  const acceptanceCandidates = proposeAcceptanceCommands(workspace).candidates;
+  const acceptanceCandidates = proposeAcceptanceCommands(workspace, entries).candidates;
   return { kind, commands, acceptanceCandidates };
 }
 

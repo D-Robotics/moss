@@ -6,6 +6,7 @@ import { isCommandDangerous } from '@rdk-moss/foundation/safety/channel-safety.j
 import { assertSandboxPath } from '@rdk-moss/foundation/safety/sandbox-paths.js';
 import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
+import { readPackageScripts } from './test-runners.js';
 
 const IS_WIN = process.platform === 'win32';
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -43,52 +44,21 @@ async function hasEslintConfig(dir: string): Promise<boolean> {
   return false;
 }
 
-async function detectCommand(
-  dir: string
-): Promise<{ command: string; why: string; alternatives?: string[] } | null> {
-  const attempted: string[] = [];
-
-  try {
-    const pkg = JSON.parse(await fs.readFile(path.join(dir, 'package.json'), 'utf8')) as {
-      scripts?: Record<string, unknown>;
-    };
-    attempted.push('package.json scripts');
-    const scripts = pkg?.scripts ?? {};
-    for (const name of ['typecheck', 'type-check', 'tsc', 'lint', 'check']) {
-      if (typeof scripts[name] === 'string') {
-        return {
-          command: `npm run ${name} --silent`,
-          why: `package.json script "${name}"`,
-          alternatives: attempted,
-        };
-      }
+async function detectCommand(dir: string) {
+  const scripts = await readPackageScripts(dir);
+  for (const name of ['typecheck', 'type-check', 'tsc', 'lint', 'check']) {
+    if (scripts?.[name]) {
+      return { command: `npm run ${name} --silent`, why: `package.json script "${name}"` };
     }
-  } catch {
-    // continue
   }
-
-  attempted.push('local tsc (tsconfig.json)');
   if (await fileExists(path.join(dir, 'tsconfig.json'))) {
     const bin = await localBin(dir, 'tsc');
-    if (bin) {
-      return {
-        command: `"${bin}" --noEmit --pretty false`,
-        why: 'tsconfig.json + local tsc',
-        alternatives: attempted,
-      };
-    }
+    if (bin)
+      return { command: `"${bin}" --noEmit --pretty false`, why: 'tsconfig.json + local tsc' };
   }
-
-  attempted.push('local eslint (.eslintrc)');
   if (await hasEslintConfig(dir)) {
     const bin = await localBin(dir, 'eslint');
-    if (bin) {
-      return {
-        command: `"${bin}" .`,
-        why: 'eslint config + local eslint',
-        alternatives: attempted,
-      };
-    }
+    if (bin) return { command: `"${bin}" .`, why: 'eslint config + local eslint' };
   }
   return null;
 }
