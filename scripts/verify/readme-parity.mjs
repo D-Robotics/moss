@@ -21,6 +21,7 @@ const maintainedDocs = [
   'README.md',
   'README.en.md',
   'docs/README.md',
+  'docs/runtime.md',
   'docs/capabilities.md',
   'docs/install.md',
   'docs/cli-reference.md',
@@ -67,6 +68,20 @@ assert.equal(
   `zh ${zhHeadings.length} vs en ${enHeadings.length} sections`
 );
 ok(`both READMEs carry the same ${zhHeadings.length} sections`);
+
+// Translate prompts freely, but keep the commands, flags and acceptance checks in sync.
+const commandExamples = (text) =>
+  [...text.matchAll(/^```bash\r?\n([\s\S]*?)^```[ \t]*\r?$/gm)].map(([, block]) =>
+    block
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith('#'))
+      .map((line) => line.replace(/^(moss(?: +[\w-]+)*? +(?:goal|-p)) +"[^"]*"/, '$1 "<prompt>"'))
+  );
+const zhCommands = commandExamples(zh);
+assert.ok(zhCommands.length > 0, 'missing README command examples');
+assert.deepEqual(commandExamples(en), zhCommands, 'README command examples differ');
+ok('both READMEs use matching shell examples');
 
 // 2. Both are product pages, not install manuals: bounded length.
 for (const [name, text] of [
@@ -117,6 +132,7 @@ for (const required of [
   'moss capabilities',
   'docs/capabilities.md',
   'docs/README.md',
+  'docs/runtime.md',
   'npm run examples',
 ]) {
   assert.ok(zh.includes(required), `zh README lost \`${required}\``);

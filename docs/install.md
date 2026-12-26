@@ -1,21 +1,17 @@
 # 安装与配置
 
-本页覆盖 Moss 的安装、provider 配置、源码开发、升级、卸载和网络环境。只想尽快开始时，按下面三条命令即可：
+[文档中心](README.md) · [安装](#使用-npm-安装) · [离线检查](#离线检查) · [模型配置](#配置模型服务) · [代理排查](#代理与网络排查) · [升级](#升级) · [卸载](#卸载与本地数据)
 
-```bash
-npm install -g @rdk-moss/agent@latest
-moss setup
-moss
-```
+如果只想先跑通一项任务，安装后可以直接做离线检查。让模型阅读和修改项目时，再选择服务商并配置凭据。
 
 ## 环境要求
 
-| 项目     | 要求                                                 |
-| -------- | ---------------------------------------------------- |
-| Node.js  | **≥ 22.19.0**；安装脚本会检查版本                    |
-| 操作系统 | Linux、macOS、Windows                                |
-| Git      | 使用项目检测、会话分叉、子代理 worktree 等功能时需要 |
-| 模型服务 | 一个受支持的 provider 配置及对应凭据                 |
+| 项目     | 要求                                                                     |
+| -------- | ------------------------------------------------------------------------ |
+| Node.js  | **≥ 22.19.0**；安装脚本会检查版本                                        |
+| 操作系统 | Linux、macOS、Windows                                                    |
+| Git      | 使用项目检测、会话分叉、子代理 worktree 等功能时需要                     |
+| 模型服务 | 真实模型请求需要相应配置和凭据。`--mock`、任务状态查询和离线示例无需密钥 |
 
 检查环境：
 
@@ -38,7 +34,6 @@ macOS 缺少 Git 时运行 `xcode-select --install`。Windows 建议安装 Git f
 ```bash
 npm install -g @rdk-moss/agent@latest
 moss --version
-moss doctor
 ```
 
 如果以前安装过未加 scope 的旧 `moss` 包，先运行：
@@ -58,6 +53,31 @@ npm config set prefix ~/.npm-global
 
 然后把 `~/.npm-global/bin` 加入 PATH 并重新打开终端。
 
+## 离线检查
+
+在一个空目录中运行。`--mock` 使用模拟模型，验收命令仍在本机真实执行，任务记录会写到当前工作区的 `.moss/`。
+
+```bash
+moss --mock goal "检查 Node.js 是否可用" --accept "node --version"
+moss task status latest --json
+moss runs show latest
+```
+
+任务通过时，状态对象包含 `"phase": "accepted"` 和 `"status": "completed"`。运行记录中可以核对验收命令和退出码。这一步不需要也不会验证模型服务。
+
+### 练习恢复一个被阻塞的任务
+
+下面故意给出一个不存在的检查命令。正常情况下，第一条命令会显示 `BLOCKED` 并以 `1` 退出。请逐行执行，看到阻塞原因后再修正命令。
+
+```bash
+moss --mock goal "检查运行环境" --accept "missing-check-moss-example" --max-repairs 0
+moss task status latest
+moss --mock goal --resume --accept "node --version"
+moss task timeline latest
+```
+
+在同一空目录中没有其他任务时，恢复会沿用原任务 ID。时间线保留原来的阻塞原因和新的检查结果。真实项目应改回能验证原目标的命令，例如项目测试脚本。
+
 ## 配置模型服务
 
 ### 交互式向导
@@ -70,12 +90,12 @@ moss setup
 
 ```bash
 moss doctor
-moss "总结当前项目"
+moss --read-only -p "总结当前项目"
 ```
 
 ### 使用凭据环境变量
 
-`apiKeyEnv` 保存的是**环境变量名**，不是密钥值。例如使用 DeepSeek：
+`apiKeyEnv` 保存的是**环境变量名**。以 DeepSeek 为例，先由 shell、CI secret 或凭据管理器提供 `DEEPSEEK_API_KEY`，再执行以下命令。
 
 ```bash
 moss config set provider deepseek
@@ -83,7 +103,7 @@ moss config set apiKeyEnv DEEPSEEK_API_KEY
 moss doctor
 ```
 
-再由你的 shell、CI secret 或凭据管理器在实际运行环境中设置 `DEEPSEEK_API_KEY`。不要把真实密钥写进本文、命令历史、项目配置或 Git。
+不要把真实密钥写进命令历史、项目配置或 Git。
 
 内置预设：
 

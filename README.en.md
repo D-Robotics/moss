@@ -1,206 +1,145 @@
-# Moss
+<h1 align="center">Moss</h1>
 
-**An embeddable coding-agent harness for verifiable work, on your machine and on real hardware.**
+<p align="center"><strong>Give a coding agent a task and choose the check that verifies its work.</strong></p>
 
-Moss brings models, tools, context, permissions, sessions and a task runtime together in one cross-platform agent core. Use it directly from a terminal or embed it through the TypeScript SDK. When a task has an explicit definition of done, an external acceptance command—not the model's own prose—decides whether it passes.
+<p align="center">
+  <a href="https://www.npmjs.com/package/@rdk-moss/agent"><img alt="npm version" src="https://img.shields.io/npm/v/@rdk-moss/agent.svg"></a>
+  <a href="https://nodejs.org"><img alt="Node.js 22.19.0 or later" src="https://img.shields.io/badge/node-%E2%89%A522.19.0-339933.svg"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
+</p>
 
-[![npm](https://img.shields.io/npm/v/@rdk-moss/agent.svg)](https://www.npmjs.com/package/@rdk-moss/agent)
-[![Node](https://img.shields.io/badge/node-%E2%89%A522.19.0-339933.svg)](https://nodejs.org)
-[![Platforms](https://img.shields.io/badge/Linux%20%7C%20macOS%20%7C%20Windows-supported-lightgrey.svg)](#support-matrix)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+<p align="center">
+  <a href="#quickstart">Quickstart</a> · <a href="#inspect-and-resume">Recovery</a> · <a href="#connect-a-device">RDK / Linux</a> · <a href="#embed-moss">SDK</a> · <a href="docs/README.md">Docs</a> · <a href="README.md">简体中文</a>
+</p>
 
-[Quick start](#quick-start) · [Capability map](docs/capabilities.md) · [Documentation](docs/README.md) · [中文](README.md)
+Moss is a cross-platform coding agent. Read code, edit files and run tests in your terminal, or embed the same tools and task runtime in an application. Moss can also connect to an RDK or Linux device over SSH for on-device checks.
 
-## Core capabilities
-
-| Capability                      | What it provides                                                                                                                                             |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Verifiable execution**        | Give a goal an acceptance command with `--accept`; plan, execute, verify, diagnose and repair until a real verdict produces `PASS`.                          |
-| **A complete coding toolchain** | 52 built-in tools cover files, patches, search, shell, background processes, tests, diagnostics, web access, review and task records.                        |
-| **A real-device loop**          | 14 device tools connect to RDK / Linux over SSH for observation, sync, execution, deployment and evidence; fleet provides read-only multi-device inspection. |
-| **Long runs and recovery**      | A shared task state machine, run ledger, failure/repair records, pause/resume, context compaction, session search and forks.                                 |
-| **Four ways to run**            | Full-screen TUI, readline REPL, headless CLI and TypeScript SDK share the same agent and task semantics.                                                     |
-| **Extensibility**               | MCP, skills, custom slash commands, file-defined subagents, lifecycle hooks and local capability packs.                                                      |
-| **Host-controlled integration** | Supply models, tools, approval policy, command execution, device targets/connections and durable tool suspension from the host.                              |
-
-Inspect the tools, skills, commands, subagents, hooks, MCP servers and devices actually available in this environment:
+In a project with an `npm test` script, give Moss a goal and the command that checks it.
 
 ```bash
-moss capabilities
-moss capabilities --json
+moss goal "Fix the login timeout regression and preserve the API" --accept "npm test"
 ```
 
-## Quick start
+If the tests fail, Moss can retry repairs within the task budget. A `PASS` requires the command to exit with `0` and the result to be saved successfully. You can inspect the run or pick up an interrupted task later.
 
-Prerequisite: **Node.js ≥ 22.19.0**.
+## Quickstart
+
+Use **Node.js ≥ 22.19.0**. Start in a project directory you trust.
 
 ```bash
 npm install -g @rdk-moss/agent@latest
-moss setup
+moss --version
 ```
 
-Enter a project and open the interactive interface:
+**Try it without an API key.** This task uses a mock model and runs a real `node --version` check on your machine.
 
 ```bash
-cd your-project
-moss init   # optional: detect project entry points and write a minimal AGENTS.md
-moss
-```
-
-`moss setup` configures the provider, model and credential. With configuration already in place, ask directly:
-
-```bash
-moss "Summarize this repository's architecture and identify its startup entry point"
-```
-
-Run your first goal with an external acceptance check:
-
-```bash
-moss goal "create hello.txt containing MOSS_OK" \
-  --accept "grep -qx MOSS_OK hello.txt"
-
-moss runs show latest
+moss --mock goal "Check that Node.js is available" --accept "node --version"
 moss task status latest --json
 ```
 
-The task passes only when the acceptance command exits `0`. Failed or blocked runs return a non-zero status and retain their next step. An interrupted goal can be resumed:
+Look for `"phase": "accepted"` and `"status": "completed"`. This exercises local task verification. To work with your code, configure a live model and start with a read-only request.
 
 ```bash
-moss goal --resume
-# Or name a task and, when needed, correct its acceptance command
-moss task resume <task_id> --accept "grep -qx MOSS_OK hello.txt"
+moss setup
+moss --read-only -p "Find the entry point and explain how to run the tests"
 ```
 
-For troubleshooting, other providers, custom OpenAI-compatible gateways, proxies and uninstallation, see [Installation and configuration](docs/install.md).
+Run `moss` for an interactive session. Use `/help` for shortcuts, `/permissions` to inspect permissions and `/diff` to review changes. The default `full` mode allows most local writes and commands. Keep `--read-only` on for an initial look at unfamiliar code.
 
-## From intent to a verified result
+[Installation and configuration](docs/install.md) · [Permissions and data flow](docs/safety.md) · [Command index](docs/cli-reference.md)
 
-Ordinary chat fits exploration, reading and immediate edits. `moss goal` fits work that is complete only when an external condition holds.
+## Choose a workflow
 
-```text
-Goal + acceptance criteria
-        │
-        ▼
-  Plan → Execute → Verify
-                    │
-          ┌─────────┴─────────┐
-          ▼                   ▼
-       Accepted          Diagnose → Repair → Verify again
-                            │
-                            ▼
-                 Failed / Blocked, with a reason and resume path
-```
+| Goal                                     | Command                                                     | Result                                            |
+| ---------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------- |
+| Work interactively and adjust directions | `moss`                                                      | A continuous session you can interrupt with `Esc` |
+| Send an answer to a script               | `moss -p "Summarize changes" --output-format json`          | A structured response to one request              |
+| Repair and verify within one task        | `moss goal "Fix the build" --accept "npm run build"`        | Task verdict and repair history                   |
+| Start a fresh session for each retry     | `moss goal "Fix the build" --until "npm run build" --max 5` | External check results for up to five attempts    |
+| Coordinate dependent steps               | `moss goal --workflow plan.json`                            | Per-step status and recovery records              |
 
-- With `--accept`, the command verdict takes precedence over the contract verdict; model prose cannot replace the command result.
-- Without an acceptance command, task contracts and structured evidence can decide acceptance; missing evidence is not completion.
-- An unavailable or timed-out acceptance command is blocked, not conflated with an ordinary failed check.
-- Tasks, evidence, deployments, verdicts and run records live in the workspace's `.moss/`; read them offline through the CLI or consume them from an SDK host.
+The package includes **52 built-in tools**, including **14 device tools**. The tools available in a session depend on configuration, permissions and task type. Run `moss capabilities` to inspect your installation or see the [capability map](docs/capabilities.md).
 
-## Common workflows
-
-| Scenario                                | Command                                                                              |
-| --------------------------------------- | ------------------------------------------------------------------------------------ |
-| Interactive coding                      | `moss`                                                                               |
-| One-shot / pipe                         | `moss -p "inspect this project" --output-format json`                                |
-| Work until an acceptance command passes | `moss goal "fix the failing tests" --accept "npm test"`                              |
-| A fresh-session loop for every attempt  | `moss goal "fix the failing tests" --until "npm test"`                               |
-| Run a JSON plan with dependencies       | `moss goal --workflow plan.json`                                                     |
-| Inspect, export and summarize runs      | `moss runs show latest` · `moss runs export latest` · `moss runs summary --by model` |
-| Inspect tasks and closed-loop artifacts | `moss task timeline latest` · `moss artifacts evidence`                              |
-| Independent review and a CI gate        | `moss review list` · `moss review check --json`                                      |
-
-### Connect RDK / Linux devices
-
-Device credentials are stored as environment-variable references. Set the referenced password or key variable first, then register the device:
+## Inspect and resume
 
 ```bash
-moss device add rdk-01 192.168.1.10 \
-  --user root --kind rdk --password-env MOSS_DEVICE_PASSWORD
+moss task status latest
+moss task timeline latest
+moss runs show latest
+```
+
+A task tracks a goal across attempts. A run records one execution, including its exit code, usage and artifacts. Each command resolves `latest` independently. Use explicit IDs when working with several tasks.
+
+| Result      | Next step                                                          |
+| ----------- | ------------------------------------------------------------------ |
+| `PASS`      | Review the actual check, its output and the diff                   |
+| `FAIL`      | Locate the failed check in the timeline and resume after fixing it |
+| `BLOCKED`   | Check for a missing command, a timeout or an unresolved write      |
+| Interrupted | Run `moss goal --resume` to continue the latest resumable task     |
+
+A resume normally starts by verifying the workspace. If the check already passes, the task can finish without another model turn. See [recovery options](docs/cli-commands.md#中断与恢复) to select a task or correct its acceptance command.
+
+## Connect a device
+
+Set `MOSS_DEVICE_PASSWORD` in the environment first. Replace the example address and user with your device details. The device registry stores a reference to the credential variable.
+
+```bash
+moss device add rdk-01 192.168.1.10 --user root --kind rdk --password-env MOSS_DEVICE_PASSWORD
 moss device test rdk-01
-moss device fleet resources --devices rdk-01,rdk-02 --concurrency 4
 ```
 
-You can then ask Moss in chat or a goal to observe a device, sync a workspace, execute commands, deploy and record evidence. Sensitive reads and destructive device operations have separate approval boundaries; fleet is read-only. See [Device capabilities and boundaries](docs/capabilities.md) and [RDK board dependencies](docs/rdk-board-deps.md).
+A connection test establishes reachability. To verify performance, run the current deployment on the target and record a measurement. Repeat the measurement after each deployment.
 
-### Embed Moss in an application
+[Device tools and approvals](docs/capabilities.md#真实设备与机器人闭环) · [Board dependencies](docs/rdk-board-deps.md) · [Device benchmarks](docs/bench/device-bench.md)
 
-The package root exports `MossAgent`, providers, session stores, the task runtime, tools, MCP and device interfaces. `examples/` contains offline, runnable embedding examples. Build and run them from a source checkout:
+## Embed Moss
 
 ```bash
-npm run examples
-node examples/headless-run.mjs
-node examples/tool-continuation.mjs
+npm install @rdk-moss/agent
 ```
 
-For custom tools, approval, host command execution, device connections, MCP and durable tool continuation, see [SDK host integration](docs/sdk-host-integration.md).
+Import `MossAgent` from `@rdk-moss/agent`. Your host can supply the model, session store, custom tools, approval policy, command executor and device connection.
+
+- [Run a headless session](examples/headless-run.mjs) · [Register a tool and control approvals](examples/custom-tool-approval.mjs)
+- [Suspend and resume a tool](examples/tool-continuation.mjs) · [Combine local and device checks](examples/joint-acceptance.mjs)
+- [SDK integration guide](docs/sdk-host-integration.md) · [Acceptance protocol](docs/studio-sdk-task-acceptance.md)
 
 ## Architecture
 
-Users install one `@rdk-moss/agent` package. Internal workspace packages are bundled with it and are not separate installation requirements.
+The **agent loop** handles model requests, tool calls and follow-up input. The **task runtime** manages goals, revisions, verification and recovery. A task can still need verification or repair after the model finishes its answer.
 
-| Layer                   | Location                                              | Responsibility                                                               |
-| ----------------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Interfaces and assembly | `src/cli/`, `src/index.ts`                            | TUI / REPL / headless, configuration and the public SDK entry                |
-| Agent product layer     | `packages/core/src/`                                  | Loop, tasks, sessions, subagents, skills, MCP and completion gates           |
-| Tools                   | `packages/tools/src/`                                 | Built-in coding, task, review and device tools                               |
-| Device and context      | `packages/device/src/`, `packages/context/src/`       | SSH/deployment; compaction, tokens and output management                     |
-| Model access            | `packages/ai/src/`                                    | Provider presets, HTTP transport, stream adaptation and error classification |
-| Shared foundation       | `packages/contracts/src/`, `packages/foundation/src/` | Contracts, errors, logging, safety and utilities                             |
-
-Workspace boundaries and ESLint enforce the dependency direction. See [Package layout](docs/design/2026-12-01-package-layout.md) for details.
+[Trace a request through the runtime](docs/runtime.md) · [Package layout](docs/design/2026-12-01-package-layout.md) · [Extensions](docs/capabilities.md#扩展能力)
 
 ## Support matrix
 
-| Dimension           | Current support                                                                                                                  |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Node.js             | ≥ 22.19.0                                                                                                                        |
-| Operating systems   | Linux, macOS, Windows                                                                                                            |
-| Providers           | DeepSeek, Qwen, OpenAI, Anthropic and OpenAI-compatible, plus a D-Robotics gateway preset                                        |
-| Interfaces          | Full-screen TUI on a TTY with inline fallback; readline REPL for `MOSS_NO_TUI=1` / Windows; headless for scripts and CI          |
-| Verification matrix | Linux Node 22.19 fast gate; nightly/tag runs on three OSes with Node 22.19 plus Linux Node 24; Windows runs its supported subset |
+| Environment       | Coverage                                                                                                       |
+| ----------------- | -------------------------------------------------------------------------------------------------------------- |
+| Operating systems | Linux, macOS, Windows                                                                                          |
+| Terminal          | Full screen on compatible TTYs, inline fallback on some terminals, readline on Windows or with `MOSS_NO_TUI=1` |
+| Providers         | DeepSeek, Qwen, OpenAI, Anthropic, OpenAI-compatible services and the D-Robotics gateway                       |
+| CI                | Node.js 22.19.0 on all three platforms, plus Node.js 24 on Linux. Windows runs a supported subset              |
 
-Unlisted Node versions, provider protocols or terminal combinations are not claimed as verified. Real-model quality and real-device behavior require their own acceptance runs; the offline build gate does not prove them.
+## Security and privacy
 
-## Documentation
+Moss stores tasks and sessions locally by default. Model requests, web tools, MCP and configured hooks can send data to external services. Review the project and acceptance command before granting trust.
 
-| Topic                                  | Entry point                                                                                                                                     |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Documentation and capability map       | [Documentation center](docs/README.md) · [Capability map](docs/capabilities.md)                                                                 |
-| Installation, commands and interaction | [Installation and configuration](docs/install.md) · [Command index](docs/cli-reference.md) · [Command details](docs/cli-commands.md)            |
-| Extensions and automation              | [Hooks](docs/hooks.md) · [Super-agent](docs/superagent.md)                                                                                      |
-| SDK and host protocols                 | [Host integration](docs/sdk-host-integration.md) · [Tool suspension and continuation](docs/tool-continuation.md)                                |
-| Devices and robotics                   | [Device capabilities](docs/capabilities.md) · [RDK board dependencies](docs/rdk-board-deps.md) · [Device benchmark](docs/bench/device-bench.md) |
-| Security, releases and changes         | [Safety and privacy](docs/safety.md) · [Release policy](docs/release-policy.md) · [CHANGELOG](CHANGELOG.md)                                     |
-
-`docs/research/`, `docs/superpowers/plans/`, `docs/design/` and `docs/cli-parity/` primarily contain dated research, proposals and design records. Old commands, paths or numbers in those files do not describe the current product surface.
+`--workspace-write` limits writes by Moss file tools. Shell processes retain your OS user permissions by default. See [security and privacy](docs/safety.md).
 
 ## Development and verification
 
+Run these commands from the root of the Moss source checkout.
+
 ```bash
-git clone https://github.com/D-Robotics/moss.git
-cd moss
 npm ci
+npm run examples
 npm run verify
 ```
 
-Common commands:
+Run `examples` on its own to exercise the offline SDK examples. The full gate also runs them. Live models, physical devices and other platforms require separate verification.
 
-```bash
-npm run check         # Prettier + ESLint + TypeScript
-npm run verify:quick  # static + smoke
-npm run examples      # offline SDK examples
-npm run bench         # model-backed capability benchmark; not part of the offline gate
-```
-
-See [AGENTS.md](AGENTS.md) for repository conventions and the [release policy](docs/release-policy.md) for release evidence. Report problems and suggestions through [GitHub Issues](https://github.com/D-Robotics/moss/issues).
-
-## Safety and privacy
-
-- The default `full` mode reduces prompts for ordinary writes; it does not disable deny rules, local hard blocks or device-risk checks.
-- `--read-only` is a ceiling over other modes. `workspace-write` constrains Moss's own file tools; by default it is not an OS sandbox for shell commands.
-- Setup can save provider credentials in user configuration, or you can supply them through environment variables / `.env`; device inventories store only credential references. Never write real secrets to logs or commits.
-- Moss requires no Moss account, and tasks/sessions are local by default. Model requests and web/MCP integrations may contact external services. Jev judgments are off until you configure a service. See [Safety and privacy](docs/safety.md) for scope and opt-outs.
+[Documentation](docs/README.md) · [Contribution guidelines](AGENTS.md) · [Release policy](docs/release-policy.md) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/D-Robotics/moss/issues)
 
 ## License
 
-Moss is available under the [MIT License](LICENSE). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for third-party component notices.
+[MIT](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md)

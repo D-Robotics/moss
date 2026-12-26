@@ -1,8 +1,8 @@
 # Moss 能力地图
 
-本文回答两个问题：**Moss 能做什么，以及这项能力在哪个入口可用。** 内容对应当前 v0.38 产品线；具体可用性仍取决于模型配置、权限、已安装扩展和设备目标。
+[文档中心](README.md) · [命令索引](cli-reference.md) · [任务运行时](runtime.md) · [SDK 接入](sdk-host-integration.md)
 
-查看本机实际能力面：
+工具和扩展会随模型配置、权限、已安装扩展和设备目标变化。先检查当前安装提供的能力。
 
 ```bash
 moss capabilities
@@ -27,12 +27,12 @@ moss capabilities --kind tools
 
 ## 四种使用方式
 
-| 使用方式       | 适合                       | 入口与特点                                                          |
-| -------------- | -------------------------- | ------------------------------------------------------------------- | ------------------------ |
-| 全屏 TUI       | 日常交互式编码、长任务观察 | `moss`；流式 transcript、审批、队列、搜索、键位管理与状态栏         |
-| Readline REPL  | 轻量终端、兼容环境         | `MOSS_NO_TUI=1 moss`；保留斜杠命令与交互审批                        |
-| Headless CLI   | 脚本、CI、自动化           | `moss -p`、`moss goal`、`--output-format json                       | stream-json`、明确退出码 |
-| TypeScript SDK | 桌面应用、服务、自定义宿主 | `import { MossAgent } from '@rdk-moss/agent'`；同一内核与持久化契约 |
+| 使用方式       | 适合                       | 入口与特点                                                                                         |
+| -------------- | -------------------------- | -------------------------------------------------------------------------------------------------- |
+| 全屏 TUI       | 日常交互式编码、长任务观察 | `moss`；流式 transcript、审批、队列、搜索、键位管理与状态栏                                        |
+| Readline REPL  | 轻量终端、兼容环境         | `MOSS_NO_TUI=1 moss`；保留斜杠命令与交互审批                                                       |
+| Headless CLI   | 脚本、CI、自动化           | `moss -p` 可选 `--output-format json` 或 `--output-format stream-json`。有验收条件时用 `moss goal` |
+| TypeScript SDK | 桌面应用、服务、自定义宿主 | `import { MossAgent } from '@rdk-moss/agent'`；同一内核与持久化契约                                |
 
 全屏 TUI 依赖兼容的 TTY。矮终端、dumb 终端及部分 tmux/screen 配置会回退 inline 形态；Windows 使用 readline REPL。非交互自动化应显式使用 `-p` 或任务命令，不要依赖终端自动探测。
 
@@ -63,12 +63,12 @@ moss goal --resume
 moss task resume <task_id> --max-repairs 2
 ```
 
-任务运行把目标、计划、执行、验证、失败、修复和验收放入同一状态机。`--accept` 是外部 oracle：退出 `0` 才通过；普通非零退出可进入诊断/修复。命令不存在、无法启动或超时属于基础设施/用户输入阻塞，不消耗普通修复预算。
+`--accept` 指定验收命令。任务通过需要命令退出 `0` 且裁决成功提交。普通非零退出可以进入修复和复验。命令不可用或超时会阻塞任务，不消耗修复预算。
 
 - `moss goal` 通过时退出 `0`，失败或阻塞退出 `1`，中断退出 `130`。
-- `moss task resume` 先检查当前工作区是否已经满足验收，再决定是否花费新的模型回合。
-- `--accept` 可以在续跑时修正 oracle；历史记录保留原命令。
-- 未提供命令时可使用任务契约和结构化证据，但证据不足不能判完成。
+- 恢复时通常先复验。任务需要重新规划、用户有新输入或上次写入结果未知时，先处理这些情况。见[中断与恢复](cli-commands.md#中断与恢复)。
+- 续跑时可以用 `--accept` 修正验收命令，历史记录保留原命令。
+- 未指定命令时按任务契约评估结构化证据。本地 `tests_pass` 需要与任务修订和当前输入匹配的实测结果。见[验收依据](runtime.md#task-runtime-如何判定完成)。
 
 ### `loop`：每轮全新会话的外部检查闭环
 
@@ -88,7 +88,7 @@ moss workflow status latest
 moss workflow resume latest
 ```
 
-JSON 计划中的步骤携带 `id`、`task`、`dependsOn`、`writePaths` 和可选轮次预算。每个可运行步骤使用新的 headless 会话；失败只阻塞下游依赖；恢复只处理未完成步骤。计划格式和 dry-run 见[逐命令说明](cli-commands.md#workflow)。
+每个步骤使用新的 headless 会话，失败只阻塞依赖它的下游。恢复会跳过已通过的步骤。如果中断时仍有 `running` 步骤，先核对实际效果，普通恢复不会直接重发。见[计划格式、预演与未决步骤处理](cli-commands.md#workflow)。
 
 ### 统一运行账本
 
@@ -182,6 +182,7 @@ SDK 宿主可以逐次解析设备目标、提供自己的 `DeviceConnection`，
 | [`custom-tool-approval.mjs`](../examples/custom-tool-approval.mjs) | 自定义写/毁灭性工具与宿主审批审计                |
 | [`skill-catalog.mjs`](../examples/skill-catalog.mjs)               | 宿主提供 skill catalog，核心注册并加载 skill     |
 | [`tool-continuation.mjs`](../examples/tool-continuation.mjs)       | 工具挂起、进程重启、恢复、去重与不重放已完成工具 |
+| [`joint-acceptance.mjs`](../examples/joint-acceptance.mjs)         | 宿主联合验收，使用真实本地命令与离线设备输入     |
 
 ```bash
 npm run build

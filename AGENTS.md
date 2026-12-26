@@ -37,6 +37,12 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
   npm 会把 bundled 包清单里的依赖连同其依赖一起打进主包；在内部包里写 `ssh2` 曾让 tarball 多出 1,587 个文件。
   各包 `files` 自带 `!dist/**/*.map` 与 `!dist/.tsbuildinfo`，根的排除规则管不到 bundled 包。
 
+## 重构与文档同步
+
+- 每次重构都核对 `README.md`、`README.en.md` 和 `docs/README.md` 指向的现行文档。在同一变更中同步受影响的入口、默认值、示例、限制和恢复步骤。中英文首页保持一致，纯内部调整无需改写无关介绍。
+- Agent Loop、任务验收或恢复行为变化时更新 `docs/runtime.md`，相应核对 CLI、SDK 协议和可运行示例。历史实验保留当时的版本与测量条件。
+- 交付前运行 `npm run verify -- --stage readme-parity`，实跑受影响的示例并核对输出。依赖模型或真机却未实测的部分要明确标注。
+
 ## 常用命令
 
 命令细节不在本文件维护。索引见 `docs/cli-reference.md`，逐命令说明见 `docs/cli-commands.md`。改动子命令、旗标或环境变量后跑 `npm run verify -- --stage readme-parity`，探针会用 `src/cli/command-surface.ts` 的常量比对帮助文本与这两页。

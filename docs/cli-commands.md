@@ -1,8 +1,8 @@
 # 逐命令说明
 
-[命令与配置索引](cli-reference.md) 用于查入口；本页解释容易混淆的执行、恢复、账本与验证语义。具体拼写和参数以当前安装的 `moss <command> --help` 为准。
+[文档中心](README.md) · [命令与配置索引](cli-reference.md) · [任务与验收](#goal-与-task) · [运行记录](#runs) · [工作流](#workflow) · [设备](#device)
 
-改动子命令、旗标或环境变量后，运行 `npm run verify -- --stage readme-parity`，让帮助文本、命令索引与 `src/cli/command-surface.ts` 的共享常量保持一致。
+本页解释执行、恢复、退出码和记录的含义。具体拼写和参数以当前安装的 `moss <command> --help` 为准。
 
 ## chat 与一次性请求
 
@@ -51,7 +51,8 @@ moss task resume <task_id> [--accept "<cmd>"]
 
 - `--accept` 指定外部验收命令。命令退出 `0` 才能通过，模型说“已完成”不能替代它。
 - 未指定 `--accept` 时，`task_acceptance` 按当前任务修订与验收项评估证据。工具使用本轮绑定的任务，未绑定时显式传入 `task_id`。另一次运行的验收结果不会自动记到最近活跃的任务上。
-- 指定 `target_device` 后，验收项默认要求目标设备的执行回执。用 `device_exec` 传入 `task_id`、`metric` 和输出实测值的命令。重新部署后需要重新测量。主机上的检查显式声明 `scope: "local"`，可用 `record_evidence` 记录。手填 `source` 和 `device_id` 无法替代设备执行回执。
+- 指定 `target_device` 后，验收项默认要求目标设备的执行回执。用 `device_exec` 传入 `task_id`、`metric` 和输出实测值的命令。重新部署后需要重新测量。手填 `source` 和 `device_id` 无法替代设备执行回执。
+- 设备任务中的主机检查要显式声明 `scope: "local"`。本地 `tests_pass` 由绑定任务的 `run_tests` 产生，`record_evidence` 拒绝手填这一项。更改被检查的输入后要重新测试，旧的通过记录仍可查阅。见[输入版本与验收范围](runtime.md#task-runtime-如何判定完成)。
 - 同时存在命令与契约时，命令裁决优先；契约结果仍保留在审计记录中。
 - 普通非零验收结果可进入诊断、修复和复验；修复次数和模型轮次分别受 `--max-repairs`、`--max-turns` 约束。
 - 命令退出 126/127、进程启动返回 `ENOENT` 或超时，任务进入阻塞状态。`moss task verify <task_id>` 复验时遵循同一规则，返回非零状态并保留历史验收记录，不记回归或消耗修复预算。
@@ -60,7 +61,9 @@ moss task resume <task_id> [--accept "<cmd>"]
 
 - 交互任务中按界面提示使用 `Esc` / `Ctrl+C` 暂停；headless 首次 SIGINT 以 `130` 退出并保留可恢复任务。
 - `moss goal --resume` 默认选择最新可恢复任务；`moss task resume <task_id>` 明确选择任务。
-- 恢复会先按当前工作区执行验收；已经通过时可以直接完成，不必再消耗模型回合。
+- 恢复通常先按当前工作区执行验收。通过时可以直接完成，无需额外模型回合。需要重新规划或有待处理输入时，先处理新要求。
+- 恢复摘要中的本地测试状态描述的是恢复前的检查。输入仍匹配时也要看本次最终裁决。输入已改变、缺少检查或无法确认时，请重新测量。
+- 若提示上次写入结果未知，请回到原会话核对文件、进程或设备的实际状态。在版本化上下文中用 `/context unsettled` 查看调用 ID，确认实际效果后用 `/context reconcile <invocation-id> <observed outcome>` 登记。无法确认时不要重发写入。
 - `--accept "<new command>"` 在恢复时追加验收命令修正，历史中的原命令不被改写。
 - `--max-repairs` / `--max-turns` 是本次恢复的预算，不会静默重置历史记录。
 
@@ -73,7 +76,7 @@ moss task timeline latest
 moss task list --status blocked --json
 ```
 
-`status` 显示阶段、尝试/修复/失败/证据计数、验收命令、最近失败、阻塞原因和是否可恢复。`timeline` 读取任务事件时间线。`list` 是跨运行目标汇总，与 `moss artifacts contracts` 的任务契约列表不是同一视图。
+这些查询读取本地记录，无需配置模型。`status` 显示阶段、尝试/修复/失败/证据计数、验收命令、最近失败、阻塞原因和是否可恢复。`timeline` 读取任务事件时间线。`list` 汇总跨运行的目标。`moss artifacts contracts` 列出任务契约。
 
 任务相关文件位于工作区 `.moss/`，包括任务、事件、证据、部署、验收、失败和修复记录。写入使用工作区锁和持久化屏障；底层取消/崩溃语义见 [Task acceptance protocol](studio-sdk-task-acceptance.md)。
 
@@ -298,7 +301,8 @@ npm run bench:device -- --dry
 - `build` 清理并构建 workspace 到各自 `dist/`。
 - `check` 并行执行 Prettier、ESLint 和 TypeScript 静态检查。
 - `verify:quick` 是 static + smoke；`verify` 是完整交付门，包含 build、smoke、离线 examples 和已注册探针。
-- Examples stage 实跑 `examples/` 下五个离线示例，并运行 uncapped-agent 协议探针。
+- `examples` 运行[已注册的离线示例](../scripts/verify/stages/examples.mjs)及 uncapped-agent 协议探针。
+- 修改命令、旗标或环境变量时，同步更新帮助、[命令索引](cli-reference.md)和本页，并运行 `npm run verify -- --stage readme-parity`。
 - Benchmark 需要模型或设备条件，不属于离线验证门。设备基准见[设备任务基准](bench/device-bench.md)。
 
 仓库没有旧的 `test/*.spec.mjs` 行为套件或对应跑器。新回归检查应加入现有 `scripts/verify/stages/`、可执行探针或 bench，不要假设 `npm test` 存在。CI 设计和证据边界见 [CI 与验证](design/ci-and-verify.md)。
