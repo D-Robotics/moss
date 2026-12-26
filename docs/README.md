@@ -1,83 +1,53 @@
 # Moss 文档
 
-这里从“我要做什么”组织文档，而不是按代码目录或历史里程碑排列。中文 README 与 [English README](../README.en.md) 是产品入口；本页是细节文档索引。
+[中文首页](../README.md) · [English](../README.en.md) · [命令索引](cli-reference.md) · [能力地图](capabilities.md) · [问题反馈](https://github.com/D-Robotics/moss/issues)
 
-如果文档与当前安装不一致，优先运行 `moss --help --all`、`moss <command> --help`、`moss config --help`、`moss config env` 和 `moss capabilities` 核对实际环境，并通过 [GitHub Issues](https://github.com/D-Robotics/moss/issues) 报告漂移。
+第一次使用，从[安装与配置](install.md)开始。已有项目遇到问题，可以直接按下面的现象定位。
 
-## 从这里开始
+| 我现在想做什么           | 先试这条命令                     | 继续阅读                                                                        |
+| ------------------------ | -------------------------------- | ------------------------------------------------------------------------------- |
+| 安装后确认能否运行       | `moss --version`                 | [无需密钥的本地验收练习](install.md#离线检查)                                   |
+| 模型连不上，检查配置     | `moss doctor`                    | [模型配置](install.md#配置模型服务) · [代理排查](install.md#代理与网络排查)     |
+| 查本机能用的工具和扩展   | `moss capabilities`              | [能力地图](capabilities.md)                                                     |
+| 找出任务卡在哪里         | `moss task status latest --json` | [查看任务](cli-commands.md#查看任务) · [中断与恢复](cli-commands.md#中断与恢复) |
+| 分辨会话、任务和运行记录 | `moss runs show latest`          | [从一次请求读懂运行时](runtime.md)                                              |
+| 核对项目能读写哪些内容   | 交互界面输入 `/permissions`      | [权限、沙箱与数据范围](safety.md)                                               |
 
-| 目标                                   | 文档                               |
-| -------------------------------------- | ---------------------------------- |
-| 了解 Moss 能做什么、适合哪些场景       | [能力地图](capabilities.md)        |
-| 安装、选择 provider、配置网关或代理    | [安装与配置](install.md)           |
-| 找到命令、常用旗标和交互命令           | [命令与配置索引](cli-reference.md) |
-| 理解某个命令的退出码、恢复和持久化语义 | [逐命令说明](cli-commands.md)      |
-| 理解权限、shell、设备风险与出站请求    | [安全与隐私](safety.md)            |
+## 命令与日常使用
 
-## 任务、运行与自动化
+[命令索引](cli-reference.md)适合查拼写、选项和环境变量。[逐命令说明](cli-commands.md)解释执行过程、退出码和恢复规则。安装版本与文档有差异时，用 `moss --help --all` 和 `moss <command> --help` 核对。
 
-| 主题                                        | 文档                                                       |
-| ------------------------------------------- | ---------------------------------------------------------- |
-| 目标、验收、证据、loop、workflow 与运行账本 | [能力地图：任务与运行](capabilities.md#任务验收与运行账本) |
-| 逐命令的任务/运行语义                       | [逐命令说明](cli-commands.md)                              |
-| 生命周期 hooks 与完成门 recipe              | [Hooks](hooks.md)                                          |
-| 本地多工单协调与隔离 worker                 | [Super-agent](superagent.md)                               |
-| 版本、tag 与发布证据口径                    | [发布策略](release-policy.md)                              |
-| 历史版本证据                                | [历史发布记录](release-history.md)                         |
+- **交互和脚本**　[单次请求与常驻进程](cli-commands.md#chat-与一次性请求) · [交互命令](cli-reference.md#交互命令) · [恢复与分叉对话](cli-commands.md#sessionsresume-与-fork)
+- **执行任务**　[给目标设置验收条件](cli-commands.md#goal-与-task) · [每轮新建会话](cli-commands.md#loop) · [编排有依赖的步骤](cli-commands.md#workflow)
+- **检查结果**　[查询和导出运行记录](cli-commands.md#runs) · [证据、部署与评审](cli-commands.md#artifacts-与-review)
+- **扩展能力**　[Skills、MCP 和能力包](capabilities.md#扩展能力) · [Hooks](hooks.md) · [多工单协调](superagent.md)
 
-## 设备与机器人
+## RDK 与 Linux 设备
 
-| 主题                                    | 文档                                                                   |
-| --------------------------------------- | ---------------------------------------------------------------------- |
-| SSH 设备工具、fleet、风险分级和闭环边界 | [能力地图：真实设备与机器人闭环](capabilities.md#真实设备与机器人闭环) |
-| 设备注册、连接与常用命令                | [命令与配置索引](cli-reference.md#设备与-mcp)                          |
-| RDK Model Zoo 分支、推理接口与板端依赖  | [RDK 板端依赖](rdk-board-deps.md)                                      |
-| 设备任务基准与真机验收口径              | [设备任务基准](bench/device-bench.md)                                  |
+1. [注册并测试 SSH 连接](cli-commands.md#device)，按[设备安全策略](safety.md#设备安全)检查审批范围。
+2. [了解探针、持久 Shell、部署和同步](capabilities.md#真实设备与机器人闭环)，使用 RDK 时查阅[板端依赖](rdk-board-deps.md)。
+3. [在目标设备上复测](bench/device-bench.md)，核对[设备证据与部署的关系](studio-sdk-task-acceptance.md#device-measurements)。
 
-## 扩展与 SDK
+## SDK 集成
 
-| 主题                                              | 文档                                                      |
-| ------------------------------------------------- | --------------------------------------------------------- |
-| Skills、commands、agents、hooks、MCP 与本地能力包 | [能力地图：扩展能力](capabilities.md#扩展能力)            |
-| Hooks 配置、事件、阻塞语义与技能 hooks            | [Hooks](hooks.md)                                         |
-| 自定义工具、审批、宿主执行、设备端口与 MCP        | [SDK 宿主集成](sdk-host-integration.md)                   |
-| 工具挂起、重启恢复和 durable 提问                 | [工具挂起与恢复](tool-continuation.md)                    |
-| 可恢复的 steering 与消息投递回执                  | [Durable steering](sdk-durable-steering.md)               |
-| 用户纠正、任务修订与 versioned context            | [Task intent revisions](sdk-task-intent-revisions.md)     |
-| 验收裁决、持久化屏障与取消竞态                    | [Task acceptance protocol](studio-sdk-task-acceptance.md) |
-| 可运行的离线嵌入示例                              | [`examples/`](../examples/)                               |
+从 [SDK 接入指南](sdk-host-integration.md)选择宿主接口。公开导入路径为 `@rdk-moss/agent`，可在[离线示例](../examples/)中查看完整调用。
 
-SDK 的公共入口是包根 `@rdk-moss/agent`，对应源码 [`src/index.ts`](../src/index.ts)。不要从内部 workspace 的私有路径建立新的公共依赖。
+| 接入场景                     | 接口与示例                                                                                      |
+| ---------------------------- | ----------------------------------------------------------------------------------------------- |
+| 配置模型、注册工具和审批     | [无界面会话](../examples/headless-run.mjs) · [自定义审批](../examples/custom-tool-approval.mjs) |
+| 等待用户或外部系统返回       | [工具挂起与继续](tool-continuation.md) · [跨请求恢复示例](../examples/tool-continuation.mjs)    |
+| 在任务执行中处理用户纠正     | [输入投递与去重](sdk-durable-steering.md) · [任务修订与上下文](sdk-task-intent-revisions.md)    |
+| 接管验收、处理提交期间的取消 | [验收协议](studio-sdk-task-acceptance.md) · [联合验收示例](../examples/joint-acceptance.mjs)    |
 
-## 贡献与工程
+## 源码与维护
 
-| 主题                                 | 文档                                                       |
-| ------------------------------------ | ---------------------------------------------------------- |
-| 工作区规则、结构导航、验证与安全纪律 | [AGENTS.md](../AGENTS.md)                                  |
-| 当前验证门和 CI 的覆盖边界           | [CI 与验证设计](design/ci-and-verify.md)                   |
-| npm workspace 与单包发布结构         | [包结构设计](design/2026-12-01-package-layout.md)          |
-| 规划期技能/MCP 能力发现              | [Capability layer](capability-layer.md)                    |
-| 变更记录                             | [CHANGELOG](../CHANGELOG.md)                               |
-| 问题与建议                           | [GitHub Issues](https://github.com/D-Robotics/moss/issues) |
-
-开发检出中的最短验证路径：
-
-```bash
-npm ci
-npm run verify
-```
-
-真实模型 benchmark、真机验收、发布打包与跨平台 deep workflow 是不同证据层；离线 `verify` 通过不代表这些外部路径已经执行。
+- **阅读代码**　[Agent Loop 与 Task Runtime](runtime.md) · [工作区与单包发布](design/2026-12-01-package-layout.md) · [规划期能力发现](capability-layer.md) · [SDK 公共导出](../src/index.ts)
+- **提交改动**　[贡献约定](../AGENTS.md) · [从源码开发](install.md#从源码开发) · [CI 与验证设计](design/ci-and-verify.md)
+- **核对版本**　[变更记录](../CHANGELOG.md) · [发布策略](release-policy.md) · [历史发布记录](release-history.md)
 
 ## 历史资料与阅读边界
 
-以下目录主要保存**有日期的决策、研究、审计或实施记录**，不是当前用户手册：
+以下内容保留了当时的设计、实验环境和取舍。旧目录名、工具数量和基准耗时可能已经改变。查当前命令请回到[命令索引](cli-reference.md)，查当前验证范围请看[发布策略](release-policy.md#当前验证层)。
 
-- [`research/`](research/)：调研、产品审计、实验与历史数据。
-- [`superpowers/plans/`](superpowers/plans/)：实施计划和阶段验收记录。
-- [`design/`](design/)：设计决策；其中部分文件同时包含后续实现现状，阅读时先看日期与状态。
-- [`cli-parity/`](cli-parity/)：与历史版本 CLI 的对照材料。
-- [`bench/`](bench/)：基准方法及有日期的结果；一次结果不是当前版本的普遍性能承诺。
-- [`release-history.md`](release-history.md)：旧版本当时的发布证据，保留原始语境。
-
-这些文件中的 `src/core/`、`src/tools/` 等旧目录、`test/*.spec.mjs`、工具数量、版本号或“当前”表述可能描述当时的树。当前代码采用 `packages/*/src/` workspace 布局；当前验证入口是 `npm run verify`，不存在旧的完整行为 spec 跑器。
+- [设计决策](design/) · [实施计划](superpowers/plans/) · [早期 CLI 对照](cli-parity/)
+- [调研和产品审计](research/) · [基准方法及历次结果](bench/)

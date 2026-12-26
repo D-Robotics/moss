@@ -27,6 +27,28 @@ This also applies to rechecks after a pass. The previous verdict stays in the
 audit log. The blocked snapshot reports its reason without a current verdict.
 The failed check does not create a test observation or spend a repair attempt.
 
+### Local test evidence and recovery
+
+For local `tests_pass` criteria, use `run_tests` with the host's task binding.
+`record_evidence` rejects manual entries for this metric. The runtime checks
+the task revision and compares the measured input version with the current
+workspace. A missing or stale version makes that measurement inconclusive.
+Earlier green results cannot override a newer failed or inconclusive check.
+The [input version](../packages/core/src/task/acceptance-inputs.ts) covers paths
+and filesystem metadata. Changes to ignored files, environment variables or
+external services may require an explicit rerun.
+
+When present, `TaskRunResult.resume.localTests` describes the **previous**
+measurement. Values are `current`, `inputs_changed`, `missing` and `unconfirmed`.
+Read `outcome` and `snapshot` for the result of the current run. If
+`resume.blocked` is `pending_write` or `session_unavailable`, reconcile the
+original session before retrying. A normal verify-first resume can return
+`turns: 0` when the workspace already passes.
+
+The [joint acceptance example](../examples/joint-acceptance.mjs) combines a
+local command with offline device observations in a host executor. It exercises
+the host contract without contacting a board.
+
 ### Device measurements
 
 On a task with `targetDeviceId`, criteria default to `scope: 'device'`. Mark
