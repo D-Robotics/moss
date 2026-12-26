@@ -10,22 +10,7 @@ import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { AgentLoopExtensions } from '../loop/agent-loop-types.js';
 import { isNudgeDisabled } from '../loop/nudges/disable.js';
 import { readAcceptanceVerdict } from './acceptance-verdict-ledger.js';
-
-/** Extract readable text from a tool_result content block. */
-function toolResultText(block: { content?: unknown }): string {
-  const content = block.content;
-  if (typeof content === 'string') return content;
-  if (Array.isArray(content)) {
-    return content
-      .map((part) =>
-        part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string'
-          ? (part as { text: string }).text
-          : ''
-      )
-      .join('\n');
-  }
-  return '';
-}
+import { toolResultText } from './verification-evidence.js';
 
 export type AcceptanceGateDecision =
   | { ok: true }

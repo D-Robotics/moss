@@ -547,6 +547,7 @@ export function createCliRunRenderer(options: CliRunRendererOptions = {}) {
   function ensureProgress(): RunProgressTracker {
     if (!progress) {
       progress = createRunProgressTracker({
+        workspaceDir: options.workspaceDir,
         sink: {
           write(line: string) {
             if (isQuiet) return;

@@ -1380,7 +1380,7 @@ export function TuiAppRoot({
       });
       for (const line of mcpMention.notes) appendRow(store, 'system', line);
       if (mcpMention.notes.length > 0) handle.notify();
-      const completionTracker = createRunCompletionTracker();
+      const completionTracker = createRunCompletionTracker(options.workspaceDir);
       try {
         for await (const event of streamTurn(
           message,

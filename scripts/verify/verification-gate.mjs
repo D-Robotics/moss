@@ -92,7 +92,10 @@ function receipt(name, command, outcome = 'ok') {
 }
 const testRun = (status = 'ok', command = 'node test.js') => receipt('run_tests', command, status);
 function assess(...steps) {
-  const tracker = completionModule.createRunCompletionTracker();
+  return assessInWorkspace(undefined, ...steps);
+}
+function assessInWorkspace(workspaceDir, ...steps) {
+  const tracker = completionModule.createRunCompletionTracker(workspaceDir);
   for (const { use, result } of steps) {
     const { id, name, input } = use.content[0];
     const block = result.content[0];
@@ -109,6 +112,7 @@ function assess(...steps) {
   }
   return {
     gate: evaluateVerificationCompletionGate({
+      workspaceDir,
       response: 'Report written.',
       messages: messages(...steps),
     }),
@@ -568,6 +572,30 @@ check('test receipts use the directory and target, ignoring preceding inspection
   assert.equal(
     assess(pair, writeFile(), exec('cd a && node test.js && cd ../b && node test.js')).gate.ok,
     true
+  );
+});
+
+check('only the known local workspace can be omitted on a direct test retry', () => {
+  const red = receipt('exec', 'cd /work && node test.js', 'error');
+  const retry = (dir, failed, passed, ok) => {
+    const r = assessInWorkspace(dir, failed, writeFile(), passed);
+    assert.equal(r.gate.ok, ok);
+    assert.equal(r.finish().exitCode, ok ? 0 : 9);
+  };
+  retry('/work', red, testRun(), true);
+  retry('/项目 A', receipt('exec', 'cd "/项目 A" && node test.js', 'error'), testRun(), true);
+  retry('/work', receipt('exec', 'cd "$ROOT" && node test.js', 'error'), testRun(), false);
+  retry('/work', testRun('error'), exec('cd /work && node ./test.js'), true);
+  retry('/other', red, testRun(), false);
+  retry('/work', red, testRun('ok', 'node other.test.js'), false);
+  retry('/work', red, exec('cd /other && node test.js'), false);
+  retry('/work', red, exec('cd /work && MODE=test node test.js'), false);
+  retry('/work', red, exec('cd /work && node test.js || true'), false);
+  retry(
+    '/work',
+    receipt('device_exec', 'cd /work && node test.js', 'error'),
+    receipt('device_exec', 'node test.js'),
+    false
   );
 });
 

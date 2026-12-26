@@ -53,6 +53,7 @@ export interface RunProgressClock {
 }
 
 export interface CreateRunProgressTrackerOptions {
+  workspaceDir?: string;
   sink: RunProgressSink;
   zh?: boolean;
   /** When false, tool_start / tool_end are not written (caller already prints them). */
@@ -278,7 +279,7 @@ export function createRunProgressTracker(
   const clock = options.clock ?? defaultClock();
   const emitted: ProgressLine[] = [];
   // Read-only O98 tracker so conclusion lines share resolveRunOutcome.
-  const completionTracker = createRunCompletionTracker();
+  const completionTracker = createRunCompletionTracker(options.workspaceDir);
 
   let lastEmitAt = clock.now();
   let thinkingSince: number | undefined;

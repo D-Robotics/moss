@@ -26,7 +26,7 @@ export interface RecordedCall extends VerificationCall {
   resultText: string;
 }
 
-function toolResultText(block: { content?: unknown }): string {
+export function toolResultText(block: { content?: unknown }): string {
   const content = block.content;
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
@@ -147,6 +147,8 @@ function normalizedWords(words: string[]) {
 /** Per-run semantics shared by the completion gate and the CLI. A write expires
  * green checks. A red test remains open until its own target passes. */
 export class VerificationEvidence {
+  constructor(private readonly workspaceDir?: string) {}
+
   readonly checks = new Map<VerificationCheck, boolean>();
   maskedExit = false;
   private readonly openFailures = new Map<string, number>();
@@ -201,6 +203,19 @@ export class VerificationEvidence {
     let inspected = false;
     for (const [index, { text, words }] of parts.entries()) {
       if (!text || /^(?:cd|pushd|popd|export|unset|source|set)(?:\s|$)/.test(text)) {
+        // A direct retry starts in the same local workspace. Only elide a
+        // literal leading cd, never a device path, expansion or nested scope.
+        if (
+          index === 0 &&
+          parts.length === 2 &&
+          name !== 'device_exec' &&
+          input.cwd === undefined &&
+          words.length === 2 &&
+          words[0] === 'cd' &&
+          words[1] === this.workspaceDir &&
+          /^\/[\p{L}\p{N}_./ -]*$/u.test(words[1])
+        )
+          continue;
         scope.push(normalizedWords(words));
         continue;
       }

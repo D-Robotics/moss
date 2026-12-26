@@ -1,22 +1,7 @@
 /**
- * Cursor-style "check your own work" completion gate, generalized beyond task
- * contracts: when a run changed files but never inspected or verified the
- * result afterwards, the final answer is held once and the model must either
- * run a real check or state plainly that the change is unverified.
- *
- * Why this exists: the task acceptance gate only covers runs that defined a
- * `task_define` contract. Ordinary "implement X" runs could end with an edit
- * and a success story and nothing else. Cursor's acceptance loop is not a
- * separate mode — the agent runs tests and re-reads its output as part of its
- * normal loop, and the user is told what was and was not verified.
- *
- * Design constraints (same as the acceptance gate):
- * - fires at most once per run (bounded correction, never an infinite loop);
- * - an honest "this is unverified and here is why" answer is allowed through;
- * - a read-only probe after the last edit counts as a check, because a wrong
- *   path or a typo is exactly what reading it back catches;
- * - no task contract is required; plain chat runs are unaffected because they
- *   mutate nothing.
+ * Even without a task contract, edits require inspection, verification or
+ * disclosure that the result is unverified. A failed check stays open until
+ * the same target passes. Each gate has its own correction budget.
  */
 import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { AgentLoopExtensions } from '../loop/agent-loop-types.js';
@@ -177,6 +162,7 @@ function reviewInThisRun(
 export function evaluateVerificationCompletionGate(request: {
   response: string;
   messages: readonly Message[];
+  workspaceDir?: string;
   totalToolCalls?: number;
   /** Latest `.moss/review.jsonl` record, when the host can provide it. */
   latestReview?: ReviewLedgerSummary;
@@ -216,7 +202,7 @@ export function evaluateVerificationCompletionGate(request: {
         `as done while a critical finding is open. ${GATE_ANSWER_RULE}`,
     };
   }
-  const evidence = new VerificationEvidence();
+  const evidence = new VerificationEvidence(request.workspaceDir);
   let changed = false;
   let checkedAfter = false;
   for (const [index, call] of calls.entries()) {
@@ -300,6 +286,7 @@ export function createVerificationCompletionGate(
     const decision = autoReview.ok
       ? evaluateVerificationCompletionGate({
           ...request,
+          workspaceDir: options.workspaceDir,
           latestReview: options.workspaceDir
             ? readLatestReviewSummary(options.workspaceDir)
             : undefined,

@@ -122,8 +122,12 @@ function writesLocalFiles(toolName: string): boolean {
   // delete_file is a host-only legacy name with no built-in declaration.
   return toolName === 'delete_file' || isFileMutationTool(toolName);
 }
-export function createRunCompletionTracker(): RunCompletionTracker {
-  return { verification: new VerificationEvidence(), wroteFiles: false, pending: new Map() };
+export function createRunCompletionTracker(workspaceDir?: string): RunCompletionTracker {
+  return {
+    verification: new VerificationEvidence(workspaceDir),
+    wroteFiles: false,
+    pending: new Map(),
+  };
 }
 
 function describeStep(toolName: string, input: Record<string, unknown>): string {

@@ -166,6 +166,7 @@ export async function runOneShot(
     outputFormat === 'text'
       ? null
       : createRunProgressTracker({
+          workspaceDir,
           sink: { write: (line) => process.stderr.write(`${line}\n`) },
           zh: isZhLocale(),
           emitToolBoundaries: true,
@@ -191,7 +192,8 @@ export async function runOneShot(
   let runError: unknown = undefined;
   /** O165: the UserPromptSubmit hook rejected the prompt (blocked outcome). */
   let inputBlockedReason: string | undefined;
-  const completionTracker = jsonProgress?.completionTracker() ?? createRunCompletionTracker();
+  const completionTracker =
+    jsonProgress?.completionTracker() ?? createRunCompletionTracker(workspaceDir);
   // Structured output replaces a rejected answer with a diagnostic. Keep
   // the evidence for the ledger's later check, including done-only replies.
   let structuredEvidence: string | undefined;
