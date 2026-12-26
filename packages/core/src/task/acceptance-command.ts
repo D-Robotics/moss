@@ -1,4 +1,5 @@
 /** Exit-code acceptance. Diagnostic text never decides whether a command passed. */
+import { stripVTControlCharacters as stripVT } from 'node:util';
 import { estimateTokensForText } from '@rdk-moss/context/tokens.js';
 import { ErrorCode, errorMessage, MossError } from '@rdk-moss/foundation/errors.js';
 import { presentToolOutput } from '@rdk-moss/foundation/safety/tool-output-redact.js';
@@ -155,13 +156,15 @@ export async function runAcceptanceCommandInWorkspace(
   return executeAcceptance(target, signal, executor, 'tail');
 }
 
+type CommandResult = AcceptanceResult & { repairDetail?: string };
+
 /** The SDK promises a literal tail. Only task verdicts can select a diagnostic excerpt. */
 export async function executeAcceptance(
   spec: AcceptanceSpec,
   signal: AbortSignal | undefined,
   executor: AcceptanceExecutor | undefined,
   output: 'tail' | 'repair'
-): Promise<AcceptanceResult & { repairDetail?: string }> {
+): Promise<CommandResult> {
   signal?.throwIfAborted();
   assertTaskExecutionCurrent();
   if (executor) {
@@ -227,10 +230,7 @@ export async function executeAcceptance(
   }
 }
 
-function commandFailure(
-  err: unknown,
-  repair?: AcceptanceSpec
-): AcceptanceResult & { repairDetail?: string } {
+function commandFailure(err: unknown, repair?: AcceptanceSpec): CommandResult {
   const failure = err as (Partial<ProcessError> & NodeJS.ErrnoException) | null;
   const exitCode = typeof failure?.exitCode === 'number' ? failure.exitCode : 1;
   const timedOut = failure?.timedOut === true || failure?.code === 'ETIMEDOUT';
@@ -239,24 +239,28 @@ function commandFailure(
     : failure?.code === 'ENOENT'
       ? 'command_unavailable'
       : failureKindFor(exitCode);
-  const text = `${failure?.stdout ?? ''}\n${failure?.stderr ?? errorMessage(err)}`.trim();
+  const stderr = failure?.stderr ?? errorMessage(err);
+  const text = `${failure?.stdout ?? ''}\n${stderr}`.trim();
   const tail = text.slice(-2000);
   const result = { passed: false, exitCode, tail, timedOut, endedAt: Date.now(), failureKind };
   if (!repair || failureKind !== 'exit_nonzero' || text.length <= tail.length) return result;
-  // Bound the search even when a noisy child fills both process buffers.
+  // A verbose stdout can fill the entire search window before stderr starts.
   const diagnostic =
-    /^(?:[ \t]*(?:not ok \d+ - |\w*Error(?: \[\w+\])?:|Traceback \(most recent call last\):)|.{1,512}\(\d+,\d+\): error TS\d+:)/m;
-  const start = text.slice(0, 128 * 1024).search(diagnostic);
-  if (start < 0 || start >= text.length - tail.length) return result;
+    /^(?:(?:[ \t]|\x1b\[[0-9;]*m)*(?:not ok \d+ - |\w*Error(?: \[\w+\])?:|Traceback \(most recent call last\):)|.{1,512}\(\d+,\d+\): error TS\d+:)/m;
   const { command, workspaceDir } = repair;
-  const clean = (text: string) =>
-    presentToolOutput({ toolName: 'exec', input: { command }, text, workspaceDir });
-  const prefix = clean(text.slice(Math.max(0, start - 4096), start + 4096));
-  const offset = prefix.search(diagnostic);
-  if (offset < 0) return result;
-  const suffix = `\n… [output omitted] …\n${clean(tail).slice(-700)}`;
-  const budget = estimateTokensForText(tail) - estimateTokensForText(suffix);
-  let excerpt = prefix.slice(offset, offset + 1100);
-  while (excerpt && estimateTokensForText(excerpt) > budget) excerpt = excerpt.slice(0, -64);
-  return excerpt ? { ...result, repairDetail: excerpt + suffix } : result;
+  const clean = (raw: string) =>
+    presentToolOutput({ toolName: 'exec', input: { command }, text: stripVT(raw), workspaceDir });
+  for (const log of [text, stderr.trimEnd()]) {
+    const start = log.slice(0, 128 * 1024).search(diagnostic);
+    if (start < 0 || start >= log.length - tail.length) continue;
+    const prefix = clean(log.slice(Math.max(0, start - 4096), start + 4096));
+    const offset = prefix.search(diagnostic);
+    if (offset < 0) return result;
+    const suffix = `\n… [output omitted] …\n${clean(tail).slice(-700)}`;
+    const budget = estimateTokensForText(tail) - estimateTokensForText(suffix);
+    let excerpt = prefix.slice(offset, offset + 1100);
+    while (excerpt && estimateTokensForText(excerpt) > budget) excerpt = excerpt.slice(0, -64);
+    return excerpt ? { ...result, repairDetail: excerpt + suffix } : result;
+  }
+  return result;
 }

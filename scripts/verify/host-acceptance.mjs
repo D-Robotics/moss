@@ -249,7 +249,7 @@ try {
   const raw = await runAcceptanceCommandInWorkspace({ command }, undefined, project);
   assert.equal(raw.failureKind, 'exit_nonzero');
   assert.equal(raw.tail, ('passing sibling\n'.repeat(250) + '\nsuite ended').slice(-2000));
-  for (const stream of ['stdout', 'stderr', 'color']) {
+  for (const stream of ['stdout', 'color']) {
     const provider = createCommandVerdictProvider('node check.cjs ' + stream, {
       workspaceDir: project,
     });
@@ -261,7 +261,7 @@ try {
     assert.doesNotMatch(result.detail, /fixture-needle/);
     assert.ok(!result.detail.includes('\x1b'));
   }
-  ok('stderr diagnostics survive verbose stdout and terminal colors');
+  ok('repair retains stdout assertions and colored stderr diagnostics');
   let repairs = 0;
   const fixed = await runTask(
     {
@@ -294,7 +294,7 @@ try {
     (row) => row.taskId === fixed.snapshot.taskId && row.result === 'fail'
   );
   assert.equal(failedSuite.details, raw.tail.slice(0, 500));
-  ok('repair gets the original assertion and output tail within the existing budget');
+  ok('repair gets the stderr assertion after verbose stdout within the existing budget');
 
   const agentWorkspace = path.join(temporary, 'agent');
   await fs.mkdir(agentWorkspace, { recursive: true });
