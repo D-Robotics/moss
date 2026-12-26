@@ -45,7 +45,7 @@ export const deviceExecTool: Tool = {
     '- By default the command runs in ONE persistent shell per device: `cd`, `export` and `source` persist across calls, with ROS initialization only for configured boards. Pass persistent=false for a one-shot process.\n' +
     '- Prefer one focused command per call; prefer the read-only device_* tools for standard observation (info/processes/resources/temperature/files).\n' +
     '- Destructive or lockout-risk commands (reboot/shutdown, flashing, rm of system paths, writes to /boot or /etc, network changes, package removal, systemctl stop/disable/mask, ssh or account edits) stay gated even in full mode until the user confirms or opts into device trust.\n' +
-    '- Start long-running/background processes with ALL fds redirected or the SSH channel hangs until the timeout: `nohup CMD > run.log 2>&1 < /dev/null & echo $! > run.pid; sleep 1; cat run.log`. Never bare `CMD &`. To stop one: `kill \"$(cat run.pid)\"`. A grep in a pipeline exiting 1 (no match) is NOT a failure — add `|| true` when you chain commands.\n' +
+    '- Start long-running/background processes with ALL fds redirected or the SSH channel hangs until the timeout: `nohup CMD > run.log 2>&1 < /dev/null & echo $! > run.pid; sleep 1; cat run.log`. Never bare `CMD &`. To stop one: `kill \"$(cat run.pid)\"`. A grep exit of 1 means no match.\n' +
     DEVICE_TOOLS_DESCRIPTION_NOTE,
   metadata: {
     leanDescription:
@@ -69,7 +69,7 @@ export const deviceExecTool: Tool = {
       metric: {
         type: 'string',
         description:
-          'With task_id, record stdout as the value of this device criterion. Use a command printing just the measurement.',
+          'With task_id, record stdout as the device measurement. Print only the value. Pipelines require pipefail and run in a subshell.',
       },
       persistent: {
         type: 'boolean',
