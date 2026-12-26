@@ -106,29 +106,34 @@ if (!Object.keys(process.env).some((key) => /^GIT_(DIR|WORK_TREE|COMMON_DIR)$/i.
     // green measurement. No ls-files, extra turn or PASS may follow that child.
     const load = (file) => import(pathToFileURL(path.join(root, file)).href);
     const { runTask, resumeTask } = await load('packages/core/dist/task/task-engine.js');
-    const { readTaskState } = await load('packages/core/dist/task/task-store.js');
+    const { readTaskState, appendTaskEvent, createDraftTask, listAcceptanceVerdicts } = await load(
+      'packages/core/dist/task/task-store.js'
+    );
     const { appendTaskRecord } = await load('packages/core/dist/task-runtime/artifacts.js');
     const { runTestsTool } = await load('packages/tools/dist/harness-tools.js');
     children = 0;
     stop = new AbortController();
     fs.writeFileSync(path.join(nested, 'test.cjs'), "require('node:assert').ok(true)");
+    const measurePlan = async (taskId) => {
+      const { contract } = await readTaskState(nested, taskId);
+      await appendTaskRecord(nested, {
+        ...contract,
+        status: 'active',
+        acceptanceCriteria: [{ metric: 'tests_pass', expected: '==true' }],
+      });
+      const receipt = await runTestsTool.executeStructured(
+        { command: 'node test.cjs' },
+        { workspaceDir: nested, taskId }
+      );
+      assert.equal(receipt.verification, 'passed');
+    };
     const result = await runTask(
       {
         workspaceDir: nested,
         signal: stop.signal,
         async runTurn(_prompt, phase, { taskId }) {
           assert.equal(phase, 'planning');
-          const { contract } = await readTaskState(nested, taskId);
-          await appendTaskRecord(nested, {
-            ...contract,
-            status: 'active',
-            acceptanceCriteria: [{ metric: 'tests_pass', expected: '==true' }],
-          });
-          const receipt = await runTestsTool.executeStructured(
-            { command: 'node test.cjs' },
-            { workspaceDir: nested, taskId }
-          );
-          assert.equal(receipt.verification, 'passed');
+          await measurePlan(taskId);
           hook.enable();
           return 'measured';
         },
@@ -146,6 +151,37 @@ if (!Object.keys(process.env).some((key) => /^GIT_(DIR|WORK_TREE|COMMON_DIR)$/i.
     assert.equal(resumed.outcome, 'pass');
     assert.equal(resumed.turns, 0);
     ok('cancelled planning preflight stops before ls-files and resumes with fresh verification');
+
+    const { taskAcceptanceTool } = await load('packages/tools/dist/task-tools.js');
+    stop = undefined;
+    const afterCommit = [];
+    for (const replan of [false, true]) {
+      children = 0;
+      const deps = {
+        workspaceDir: nested,
+        async runTurn(_prompt, phase, { taskId }) {
+          assert.equal(phase, 'planning');
+          await measurePlan(taskId);
+          if (replan) await appendTaskEvent(nested, taskId, 'plan_ready', { taskRevision: 0 });
+          await taskAcceptanceTool.execute({}, { workspaceDir: nested, taskId });
+          assert.equal((await readTaskState(nested, taskId)).snapshot.phase, 'accepted');
+          hook.enable();
+          return 'accepted';
+        },
+      };
+      const interrupted = replan && (await createDraftTask(nested, 'replan'));
+      if (interrupted) await appendTaskEvent(nested, interrupted.taskId, 'execution_started');
+      const completed = interrupted
+        ? await resumeTask(deps, interrupted.taskId, { replan: true })
+        : await runTask(deps, 'verify while planning');
+      hook.disable();
+      afterCommit.push(children);
+      assert.equal(completed.outcome, 'pass');
+      assert.equal(completed.turns, 1);
+      assert.equal((await listAcceptanceVerdicts(nested, completed.snapshot.taskId)).length, 1);
+    }
+    assert.deepEqual(afterCommit, [0, 0], 'committed plans must not scan the workspace again');
+    ok('planning and replanning stop immediately after committed acceptance');
   } finally {
     hook.disable();
     fs.rmSync(dir, { recursive: true, force: true });

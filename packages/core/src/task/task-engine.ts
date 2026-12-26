@@ -294,20 +294,22 @@ async function pauseForNewInput(deps: TaskEngineDeps, taskId: string): Promise<v
   });
 }
 
-async function finishPlanningTurn(deps: TaskEngineDeps, taskId: string): Promise<void> {
+/** A planning turn can commit acceptance itself. Only a live task needs preflight. */
+async function advanceAfterPlanning(deps: TaskEngineDeps, taskId: string): Promise<boolean> {
   let snapshot = await getTaskStateSnapshot(deps.workspaceDir, taskId);
-  if (!snapshot || phaseIsSettled(snapshot.phase)) return;
-  if (['draft', 'understanding', 'planning'].includes(snapshot.phase)) {
+  if (snapshot && ['draft', 'understanding', 'planning'].includes(snapshot.phase)) {
     await appendTaskEvent(deps.workspaceDir, taskId, 'plan_ready', {
       taskRevision: snapshot.revision,
     });
     snapshot = await getTaskStateSnapshot(deps.workspaceDir, taskId);
   }
-  if (snapshot?.phase === 'ready') {
+  if (!snapshot || phaseIsSettled(snapshot.phase)) return false;
+  if (snapshot.phase === 'ready') {
     await appendTaskEvent(deps.workspaceDir, taskId, 'execution_started', {
       taskRevision: snapshot.revision,
     });
   }
+  return true;
 }
 
 /**
@@ -414,7 +416,7 @@ async function verifyRepairLoop(
         'planning'
       );
       if (replanned !== 'ok') return;
-      await finishPlanningTurn(deps, state.taskId);
+      if (!(await advanceAfterPlanning(deps, state.taskId))) return;
       pendingVerifyFirst = await readyToVerify(deps, state);
       continue;
     }
@@ -657,15 +659,10 @@ export async function runTask(
     );
     if (planning !== 'ok') return;
     deps.signal?.throwIfAborted();
-    await finishPlanningTurn(deps, taskId);
+    if (!(await advanceAfterPlanning(deps, taskId))) return;
     deps.signal?.throwIfAborted();
-    await verifyRepairLoop(
-      deps,
-      state,
-      maxRepairAttempts,
-      undefined,
-      await readyToVerify(deps, state)
-    );
+    const verifyFirst = await readyToVerify(deps, state);
+    await verifyRepairLoop(deps, state, maxRepairAttempts, undefined, verifyFirst);
   });
 }
 
