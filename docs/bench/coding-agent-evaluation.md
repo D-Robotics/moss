@@ -22,6 +22,17 @@ Moss 的目标是让用户更快拿到**独立验证过、可继续修改的结�
 
 ## 应当记录的时间与结果
 
+### Headless 实测字段
+
+对 `scripts/run-benchmark.mjs` 或 `scripts/interleave-bench.mjs` 设置 `MOSS_BENCH_TIMING=1`，每次尝试的 `timing` 会记录从启动子进程前到收到完整 JSONL 记录的毫秒数。未收到对应记录时字段为 `null`。关闭采集时省略该对象。
+
+- `initMs`、`firstToolMs` 和 `firstTextMs` 分别对应初始化、第一条工具调用和第一条非空助手文本。文本时间包含上游缓冲，不能代替 TUI 屏幕回显。
+- `resultMs` 为收到最终结果的时刻，`closeMs` 为进程关闭回调时刻。两者之差可用于观察退出等待。用 `resultMs - durationMs` 估计 CLI 内部计时开始前的耗时，差值也包含输出传输和调度误差。
+- `firstTokenMs` 和 `promptReadyMs` 来自 CLI 的内部计时，起点不同，不与上述时间相加。
+- `delivery` 同时列出独立检查通过、正常退出和联合交付数量。每次交付耗时包含失败与重试。`usageSamples` 表示输入、输出 token 均可计量的样本数。缺报会使相应的每次交付 token 统计为 `null`。明确的零回合、无工具且无用量执行错误按零用量处理。
+
+### 其他体验指标
+
 - `submit → acknowledged`：用户提交到屏幕出现可靠的接收状态。
 - `submit → first meaningful content`、`submit → first tool`、`model request → first byte`：分别衡量可用反馈和模型响应，不能把 spinner 当作实质内容。
 - 按键 → 屏幕回显，区分空闲、流式输出、工具运行、窄屏与中英文输入。

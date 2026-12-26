@@ -170,6 +170,7 @@ function reportArm(label, rows, other) {
   const s = deliveryStats([...rows.values()]);
   const missing = [...other.keys()].filter((id) => !rows.has(id));
   console.log(`missing in ${label}: ${missing.join(', ') || 'none'}`);
+  console.log(`${label}: token coverage=${s.usageSamples}/${s.samples}`);
   console.log(
     `${label}: checks=${s.checks}/${s.samples} exit0=${s.exit0}/${s.samples} delivered=${s.delivered}/${s.samples} attempts=${s.attempts} timeouts=${s.timeouts} exhausted=${s.exhausted}`
   );

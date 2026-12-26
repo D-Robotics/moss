@@ -23,6 +23,9 @@ export function deliveryStats(rows) {
   const perDelivery = (value) => (count && value !== null ? value / count : null);
   return {
     samples: rows.length,
+    usageSamples: rows.filter(
+      (row) => Number.isFinite(row.tokensIn) && Number.isFinite(row.tokensOut)
+    ).length,
     checks: rows.filter((row) => row.pass === true).length,
     exit0: rows.filter((row) => row.mossExitCode === 0).length,
     delivered: count,

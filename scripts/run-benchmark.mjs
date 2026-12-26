@@ -223,6 +223,9 @@ function gitSha() {
 
 function runMossSample({ cliArgs, workspace, env, timeoutMs }) {
   return new Promise((resolve) => {
+    const chunks = process.env.MOSS_BENCH_TIMING === '1' ? [] : undefined;
+    const start = performance.now();
+    let bytes = 0;
     const child = spawn(process.execPath, cliArgs, {
       cwd: workspace,
       env,
@@ -231,7 +234,10 @@ function runMossSample({ cliArgs, workspace, env, timeoutMs }) {
     });
     const stdout = [];
     const stderr = [];
-    child.stdout.on('data', (c) => stdout.push(c));
+    child.stdout.on('data', (c) => {
+      stdout.push(c);
+      if (chunks) chunks.push({ end: (bytes += c.length), ms: performance.now() - start });
+    });
     child.stderr.on('data', (c) => stderr.push(c));
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -257,6 +263,8 @@ function runMossSample({ cliArgs, workspace, env, timeoutMs }) {
       clearTimeout(timer);
       resolve({
         code: code ?? -1,
+        chunks,
+        closeMs: performance.now() - start,
         stdout: Buffer.concat(stdout).toString('utf8'),
         stderr: Buffer.concat(stderr).toString('utf8'),
         timedOut,
@@ -265,18 +273,44 @@ function runMossSample({ cliArgs, workspace, env, timeoutMs }) {
   });
 }
 
-function parseJsonl(raw) {
+// Use the chunk containing the end of each record, even across UTF-8 splits.
+// Parse after close so processing the stream does not delay the measured CLI.
+function parseJsonl({ stdout: raw, chunks, closeMs }) {
   const events = [];
+  const timing = chunks
+    ? { initMs: null, firstToolMs: null, firstTextMs: null, resultMs: null, closeMs }
+    : undefined;
+  let offset = 0,
+    index = 0;
   for (const line of raw.split('\n')) {
+    if (chunks) {
+      offset += Buffer.byteLength(line) + 1;
+      while (index + 1 < chunks.length && chunks[index].end < offset) index++;
+    }
     const trimmed = line.trim();
     if (!trimmed) continue;
+    let event;
     try {
-      events.push(JSON.parse(trimmed));
+      event = JSON.parse(trimmed);
     } catch {
       // non-JSON diagnostics on stdout are ignored
+      continue;
+    }
+    if (!event || typeof event !== 'object') continue;
+    events.push(event);
+    if (timing) {
+      const ms = chunks[index].ms;
+      if (event.type === 'system' && event.subtype === 'init') timing.initMs ??= ms;
+      if (event.type === 'result') timing.resultMs ??= ms;
+      if (event.type === 'assistant' && Array.isArray(event.message?.content)) {
+        for (const block of event.message.content) {
+          if (block?.type === 'tool_use') timing.firstToolMs ??= ms;
+          if (block?.type === 'text' && block.text?.trim()) timing.firstTextMs ??= ms;
+        }
+      }
     }
   }
-  return events;
+  return { events, timing };
 }
 
 function metricsFromEvents(events) {
@@ -286,9 +320,16 @@ function metricsFromEvents(events) {
   let cacheRead = 0;
   let compactions = 0;
   let toolCalls = 0;
+  let usageEvents = 0;
+  let completeUsage = true;
   const tokensByModel = {};
   for (const event of events) {
     if (event.type === 'llm_usage') {
+      usageEvents++;
+      if (![event.input_tokens, event.output_tokens].every((n) => Number.isFinite(n) && n >= 0)) {
+        completeUsage = false;
+        continue;
+      }
       tokensIn += event.input_tokens ?? 0;
       tokensOut += event.output_tokens ?? 0;
       cacheRead += event.cache_read_tokens ?? 0;
@@ -303,6 +344,15 @@ function metricsFromEvents(events) {
     } else if (event.type === 'result') {
       result = event;
     }
+  }
+  const noTurn =
+    result?.num_turns === 0 &&
+    result?.subtype === 'error_during_execution' &&
+    !toolCalls &&
+    !usageEvents;
+  if (!noTurn && (!completeUsage || !usageEvents || usageEvents < result?.num_turns)) {
+    tokensIn = null;
+    tokensOut = null;
   }
   return { result, tokensIn, tokensOut, cacheRead, compactions, toolCalls, tokensByModel };
 }
@@ -599,7 +649,7 @@ async function main() {
           });
           const wallMs = Date.now() - t0;
           totalWallMs += wallMs;
-          const events = parseJsonl(run.stdout);
+          const { events, timing } = parseJsonl(run);
           const metrics = metricsFromEvents(events);
           const attemptStem =
             attempt === 1
@@ -619,6 +669,15 @@ async function main() {
             subtype: metrics.result?.subtype ?? null,
             numTurns: metrics.result?.num_turns ?? null,
             durationMs: metrics.result?.duration_ms ?? null,
+            ...(timing
+              ? {
+                  timing: {
+                    ...timing,
+                    firstTokenMs: metrics.result?.first_token_ms ?? null,
+                    promptReadyMs: metrics.result?.prompt_ready_ms ?? null,
+                  },
+                }
+              : {}),
             wallMs,
             totalWallMs,
             attempt,
