@@ -9,6 +9,7 @@ import type { DeviceConnection, DeviceTarget } from '@rdk-moss/contracts/device.
 import { errorMessage, MossError } from '@rdk-moss/foundation/errors.js';
 import { classifyDeviceOperation } from '@rdk-moss/foundation/safety/device-risk.js';
 import { permitDeviceOperation } from '@rdk-moss/foundation/safety/device-trust.js';
+import { tokenize } from '@rdk-moss/foundation/safety/shell-write-detect.js';
 import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { getDeviceConnection } from '@rdk-moss/device/device-registry.js';
 import {
@@ -177,13 +178,9 @@ export const deviceExec: Tool['execute'] = async (input, ctx) => {
   ) {
     return `Command blocked: ${classification.reason}`;
   }
-  const requestedTimeout = Number(input.timeout_ms);
-  // A non-positive value would reach the SSH exec as "no deadline"; treat it
-  // as the caller forgetting to pass one instead.
-  const timeoutMs =
-    Number.isFinite(requestedTimeout) && requestedTimeout > 0
-      ? requestedTimeout
-      : EXEC_DEFAULT_TIMEOUT_MS;
+  // A non-positive SSH timeout means no deadline.
+  let timeoutMs = Number(input.timeout_ms);
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) timeoutMs = EXEC_DEFAULT_TIMEOUT_MS;
   const conn = resolved.conn;
   const metric = String(input.metric ?? '').trim();
   const deviceId = conn.target.deviceId;
@@ -212,13 +209,17 @@ export const deviceExec: Tool['execute'] = async (input, ctx) => {
             (deployment.taskRevision ?? 0) !== (task?.revision ?? 0))))
     )
       return 'Error: device_exec: deployment target or task revision mismatch.';
+    const pipeline =
+      metric &&
+      tokenize(command).tokens.some((t) => t.kind === 'op' && (t.text === '|' || t.text === '|&'));
+    const script = pipeline ? `(set -o pipefail && eval ${syncShellQuote(command)})` : command;
     if (deployment?.sync) await verifySyncedVersion(conn, deployment, ctx);
     const measured = await createDeviceExecutionAdapter(mutationConnection(conn, ctx), {
       persistent: !deployment?.sync && input.persistent !== false,
     }).execute({
       command: deployment?.sync
-        ? `cd ${syncShellQuote(deployment.remotePath)} || exit 1\n${command}`
-        : command,
+        ? `cd ${syncShellQuote(deployment.remotePath)} || exit 1\n${script}`
+        : script,
       workspaceDir: ctx.workspaceDir,
       timeoutMs,
       ...(ctx.abortSignal ? { signal: ctx.abortSignal } : {}),
