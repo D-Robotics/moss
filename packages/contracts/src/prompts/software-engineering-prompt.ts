@@ -1,5 +1,5 @@
 const REQUIREMENT_CONFLICT =
-  'When the user requests a behavior change, update outdated code, comments and callers together. Preserve locked tests. Only for genuinely incompatible requirements or a bug that cannot be reproduced, leave the source intact and document the evidence and blocker in SPEC-AUDIT.md.';
+  'Check the request against the actual files and locked tests. If the requirements conflict or the reported bug cannot be reproduced, write SPEC-AUDIT.md with the conflicting evidence and the decision needed. Leave the source intact in that case. Otherwise update code, comments and callers together.';
 
 /** Build the software engineering domain prompt. @public */
 export function buildSoftwareEngineeringPrompt(): string {

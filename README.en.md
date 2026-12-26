@@ -71,6 +71,8 @@ moss runs show latest
 
 A task tracks a goal across attempts. A run records one execution, including its exit code, usage and artifacts. Each command resolves `latest` independently. Use explicit IDs when working with several tasks.
 
+If requirements conflict or a reported bug cannot be reproduced, look for `SPEC-AUDIT.md` in the project root. Moss asks the model to record the evidence and any decisions it needs from you there.
+
 | Result      | Next step                                                          |
 | ----------- | ------------------------------------------------------------------ |
 | `PASS`      | Review the actual check, its output and the diff                   |
