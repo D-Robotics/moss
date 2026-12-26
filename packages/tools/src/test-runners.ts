@@ -166,7 +166,7 @@ function parseNode(output: string, result: TestResult): boolean {
 
 const JS_LINES: ReadonlyArray<{ re: RegExp; paren: boolean }> = [
   { re: /^Tests:\s+(.+)$/gim, paren: false },
-  { re: /^\s*Tests\s{2,}(.+)$/gim, paren: true },
+  { re: /^[ \t]*Tests[ \t]+(\d.*)$/gim, paren: true },
 ];
 
 function parseJs(output: string, result: TestResult): boolean {
