@@ -961,23 +961,18 @@ def main():
             raise AssertionError("the prompt line did not come back after /usage")
         checks += 1
         # `/debug` writes the session and the screen; the file is the user's own.
-        # On this width its path and its warning both wrap, so they are
-        # matched word by word.
+        # The temporary directory length changes where Ink wraps the path
+        # or message counts. Compare to the actual log once the frame ends.
         before = len(raw)
         send("/debug\r")
-        if not wait_match_since(
-            flow("Debug wrote")
-            + r"\s+\S+[\s\S]*?moss-debug-[\w.-]+\.log \(\d+ messages, \d+ screen lines\)\.",
-            before,
-        ):
-            raise AssertionError("/debug did not report the file it wrote")
         if not wait_match_since(
             flow("Review it before sharing: it can hold prompts, tool output and file contents."),
             before,
         ):
             raise AssertionError("/debug did not say the file can hold private content")
-        if not wait_frame("file contents."):
+        if not wait_frame("file contents.", since=before):
             raise AssertionError("the prompt line did not come back after /debug")
+        debug_report = stream_text(before)
         checks += 1
         # `/clear` starts a new session. The status row and `/usage` zero their
         # counters there, so `/session` must not keep counting the previous one.
@@ -999,9 +994,17 @@ def main():
             raise AssertionError(f"/debug left {len(logs)} file(s), expected one")
         with open(logs[0], encoding="utf-8") as handle:
             debug_text = handle.read()
-        for needle in ("== session messages (", "probe-reasoning", "== screen lines ("):
-            if needle not in debug_text:
-                raise AssertionError(f"the /debug file has no {needle!r}")
+        if "probe-reasoning" not in debug_text:
+            raise AssertionError("the /debug file has no probe-reasoning")
+        messages = re.search(r"^== session messages \((\d+)\) ==$", debug_text, re.M)
+        lines = re.search(r"^== screen lines \((\d+)\) ==$", debug_text, re.M)
+        if not messages or not lines:
+            raise AssertionError("the /debug file is missing its section counts")
+        expected = (
+            f"Debug wrote {logs[0]} ({messages[1]} messages, {lines[1]} screen lines)."
+        )
+        if "".join(expected.split()) not in "".join(debug_report.split()):
+            raise AssertionError(f"/debug did not report {expected!r}: {debug_report!r}")
         if stat.S_IMODE(os.stat(logs[0]).st_mode) != 0o600:
             raise AssertionError("the /debug file is readable by other users")
         checks += 1
