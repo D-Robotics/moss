@@ -20,7 +20,7 @@ In a project with an `npm test` script, give Moss a goal and the command that ch
 moss goal "Fix the login timeout regression and preserve the API" --accept "npm test"
 ```
 
-If the tests fail, Moss can retry repairs within the task budget. A `PASS` requires the command to exit with `0` and the result to be saved successfully. You can inspect the run or pick up an interrupted task later.
+If the tests fail, Moss can fix the code and rerun the check within the task budget. When later output buries an error, Moss looks for the failing location and includes it alongside the end of the log in the repair turn. A `PASS` requires the command to exit with `0` and the result to be saved successfully.
 
 ## Quickstart
 

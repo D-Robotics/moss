@@ -1,9 +1,8 @@
-/**
- * Exit-code acceptance command. The task engine's command verdict runs this
- * and treats exit 0 as pass. The output tail is the failure evidence.
- */
+/** Exit-code acceptance. Diagnostic text never decides whether a command passed. */
+import { estimateTokensForText } from '@rdk-moss/context/tokens.js';
 import { ErrorCode, errorMessage, MossError } from '@rdk-moss/foundation/errors.js';
-import { runProcess } from '@rdk-moss/foundation/utils/run-process.js';
+import { presentToolOutput } from '@rdk-moss/foundation/safety/tool-output-redact.js';
+import { runProcess, type ProcessError } from '@rdk-moss/foundation/utils/run-process.js';
 import { captureAcceptanceInputs, UNSTABLE_INPUTS } from './acceptance-inputs.js';
 import { assertTaskExecutionCurrent } from './task-execution-guard.js';
 
@@ -152,12 +151,22 @@ export async function runAcceptanceCommandInWorkspace(
   workspaceDir: string | undefined = spec.workspaceDir,
   executor?: AcceptanceExecutor
 ): Promise<AcceptanceResult> {
-  const effectiveSpec = { ...spec, ...(workspaceDir !== undefined ? { workspaceDir } : {}) };
+  const target = workspaceDir === undefined ? spec : { ...spec, workspaceDir };
+  return executeAcceptance(target, signal, executor, 'tail');
+}
+
+/** The SDK promises a literal tail. Only task verdicts can select a diagnostic excerpt. */
+export async function executeAcceptance(
+  spec: AcceptanceSpec,
+  signal: AbortSignal | undefined,
+  executor: AcceptanceExecutor | undefined,
+  output: 'tail' | 'repair'
+): Promise<AcceptanceResult & { repairDetail?: string }> {
   signal?.throwIfAborted();
   assertTaskExecutionCurrent();
   if (executor) {
     try {
-      const result = await executor(effectiveSpec, signal);
+      const result = await executor({ ...spec }, signal);
       signal?.throwIfAborted();
       const { timedOut, exitCode, failureKind } = result;
       if (failureKind === 'workspace_unconfirmed') return { ...result, passed: false };
@@ -178,20 +187,13 @@ export async function runAcceptanceCommandInWorkspace(
       return failure;
     }
   }
-  if (effectiveSpec.location === 'board') {
+  if (spec.location === 'board') {
     throw new MossError({
       code: ErrorCode.USER_INPUT_INVALID,
       message: 'Board acceptance requires an injected acceptanceExecutor',
     });
   }
-  return runLocalAcceptanceCommandInWorkspace(effectiveSpec, signal, workspaceDir);
-}
-
-async function runLocalAcceptanceCommandInWorkspace(
-  spec: AcceptanceSpec,
-  signal?: AbortSignal,
-  workspaceDir: string | undefined = spec.workspaceDir
-): Promise<AcceptanceResult> {
+  const { workspaceDir } = spec;
   const shell = acceptanceShell(spec.command);
   const env = process.platform === 'win32' ? undefined : await acceptanceEnv();
   const unchanged = workspaceDir ? await captureAcceptanceInputs(workspaceDir, signal) : undefined;
@@ -208,53 +210,53 @@ async function runLocalAcceptanceCommandInWorkspace(
       ...(workspaceDir ? { cwd: workspaceDir } : {}),
       ...(shell.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
-    const combined = `${res.stdout}\n${res.stderr}`.trim();
     signal?.throwIfAborted();
-    const passed = res.exitCode === 0;
-    if (passed && unchanged && !(await unchanged())) {
-      return {
-        passed: false,
-        exitCode: res.exitCode,
-        tail: UNSTABLE_INPUTS,
-        timedOut: false,
-        endedAt: Date.now(),
-        failureKind: 'workspace_unconfirmed',
-      };
-    }
+    // runProcess rejects nonzero exits and signals.
+    const passed = !unchanged || (await unchanged());
     return {
       passed,
       exitCode: res.exitCode,
-      tail: combined.slice(-2000),
+      tail: passed ? `${res.stdout}\n${res.stderr}`.trim().slice(-2000) : UNSTABLE_INPUTS,
       timedOut: false,
       endedAt: Date.now(),
-      ...(passed ? {} : { failureKind: failureKindFor(res.exitCode) }),
+      ...(passed ? {} : { failureKind: 'workspace_unconfirmed' }),
     };
   } catch (err) {
     signal?.throwIfAborted();
-    return commandFailure(err);
+    return commandFailure(err, output === 'repair' ? spec : undefined);
   }
 }
 
-function commandFailure(err: unknown): AcceptanceResult {
-  const failure = err as {
-    exitCode?: number;
-    stdout?: string;
-    stderr?: string;
-    timedOut?: boolean;
-    code?: string;
-  } | null;
+function commandFailure(
+  err: unknown,
+  repair?: AcceptanceSpec
+): AcceptanceResult & { repairDetail?: string } {
+  const failure = err as (Partial<ProcessError> & NodeJS.ErrnoException) | null;
   const exitCode = typeof failure?.exitCode === 'number' ? failure.exitCode : 1;
   const timedOut = failure?.timedOut === true || failure?.code === 'ETIMEDOUT';
-  return {
-    passed: false,
-    exitCode,
-    tail: `${failure?.stdout ?? ''}\n${failure?.stderr ?? errorMessage(err)}`.trim().slice(-2000),
-    timedOut,
-    endedAt: Date.now(),
-    failureKind: timedOut
-      ? 'timeout'
-      : failure?.code === 'ENOENT'
-        ? 'command_unavailable'
-        : failureKindFor(exitCode),
-  };
+  const failureKind: AcceptanceFailureKind = timedOut
+    ? 'timeout'
+    : failure?.code === 'ENOENT'
+      ? 'command_unavailable'
+      : failureKindFor(exitCode);
+  const text = `${failure?.stdout ?? ''}\n${failure?.stderr ?? errorMessage(err)}`.trim();
+  const tail = text.slice(-2000);
+  const result = { passed: false, exitCode, tail, timedOut, endedAt: Date.now(), failureKind };
+  if (!repair || failureKind !== 'exit_nonzero' || text.length <= tail.length) return result;
+  // Bound the search even when a noisy child fills both process buffers.
+  const diagnostic =
+    /^(?:[ \t]*(?:not ok \d+ - |\w*Error(?: \[\w+\])?:|Traceback \(most recent call last\):)|.{1,512}\(\d+,\d+\): error TS\d+:)/m;
+  const start = text.slice(0, 128 * 1024).search(diagnostic);
+  if (start < 0 || start >= text.length - tail.length) return result;
+  const { command, workspaceDir } = repair;
+  const clean = (text: string) =>
+    presentToolOutput({ toolName: 'exec', input: { command }, text, workspaceDir });
+  const prefix = clean(text.slice(Math.max(0, start - 4096), start + 4096));
+  const offset = prefix.search(diagnostic);
+  if (offset < 0) return result;
+  const suffix = `\n… [output omitted] …\n${clean(tail).slice(-700)}`;
+  const budget = estimateTokensForText(tail) - estimateTokensForText(suffix);
+  let excerpt = prefix.slice(offset, offset + 1100);
+  while (excerpt && estimateTokensForText(excerpt) > budget) excerpt = excerpt.slice(0, -64);
+  return excerpt ? { ...result, repairDetail: excerpt + suffix } : result;
 }
