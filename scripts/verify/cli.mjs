@@ -678,7 +678,10 @@ async function main() {
     if (!failed) {
       for (;;) {
         const ready = (name) =>
-          STAGES.get(name).requires.every((dependency) => completed.has(dependency));
+          STAGES.get(name).requires.every(
+            (dependency) =>
+              completed.has(dependency) || (options.noDeps && !stages.includes(dependency))
+          );
         // Exclusive stages (timing-sensitive) run alone; deferring them until no
         // ordinary stage is pending keeps the pool busy instead of idling while
         // they hold the machine.
