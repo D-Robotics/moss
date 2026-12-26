@@ -21,15 +21,13 @@ import {
   listWorkflowStates,
   loadWorkflowState,
   runWorkflow,
-  saveWorkflowState,
   summarizeWorkflow,
   workflowExitCode,
-  workflowMatchesPlan,
-  workflowRetryIssue,
   type WorkflowState,
   type WorkflowStepRunner,
   type WorkflowStepState,
 } from '@rdk-moss/core/workflow/workflow-runner.js';
+import { MossError } from '@rdk-moss/foundation/errors.js';
 import { ProcessError, runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import { isZhLocale } from './cli-locale.js';
 
@@ -286,69 +284,67 @@ async function runPlan(
       planFile: absolute,
       workspaceDir: context.workspaceDir,
     });
-  if (options.state && !workflowMatchesPlan(state, plan)) {
-    console.error(
-      '[moss] Workflow plan and saved steps must match. Start a new run with moss workflow run <plan.json>.'
-    );
-    return 1;
-  }
-  const issue = workflowRetryIssue(state, options.retryRunning);
-  if (issue) {
-    console.error(`[moss] ${issue}`);
-    return 1;
-  }
-  if (!options.state) saveWorkflowState(context.workspaceDir, state);
-  console.log(`workflow ${state.runId} (${plan.name}): ${String(plan.steps.length)} step(s)`);
-  // B180: in-flight workflow runs are visible while their steps execute.
-  try {
-    const { writeRunningRecord } = await import('@rdk-moss/core/run-ledger.js');
-    await writeRunningRecord(context.workspaceDir, {
-      runId: state.runId,
-      kind: 'workflow',
-      goal: `workflow "${plan.name}" — ${String(plan.steps.length)} step(s)`,
-      next: `moss workflow status ${state.runId}`,
-    });
-  } catch {
-    /* the workflow state file is the source of truth */
-  }
-  // A late child from a previous attempt must never supply the retry's usage.
   const usageDir = path.join(context.workspaceDir, '.moss', 'workflows', state.runId, 'usage');
-  fs.mkdirSync(usageDir, { recursive: true });
-  const runner = createChildSessionRunner({
-    workspaceDir: context.workspaceDir,
-    cliPath: resolveCliPath(context.cliPath),
-    plan,
-    state,
-    usageDir,
-    timeoutMs: context.stepTimeoutMs,
-    ...(context.mock ? { extraArgs: ['--mock'] } : {}),
-  });
   const runStartedAt = Date.now();
-  const finished = await runWorkflow({
-    retryRunning: options.retryRunning,
-    plan,
-    state,
-    workspaceDir: context.workspaceDir,
-    runner,
-    onProgress: (line) => console.log(line),
-  });
-  printState(finished, context.json ?? false);
-  // B129 follow-up: the workflow is an autonomous run; one unified ledger row.
+  const onStart = async () => {
+    fs.mkdirSync(usageDir, { recursive: true });
+    console.log(`workflow ${state.runId} (${plan.name}): ${String(plan.steps.length)} step(s)`);
+    // B180: in-flight workflow runs are visible while their steps execute.
+    try {
+      const { writeRunningRecord } = await import('@rdk-moss/core/run-ledger.js');
+      await writeRunningRecord(context.workspaceDir, {
+        runId: state.runId,
+        kind: 'workflow',
+        goal: `workflow "${plan.name}" — ${String(plan.steps.length)} step(s)`,
+        next: `moss workflow status ${state.runId}`,
+      });
+    } catch {
+      /* the workflow state file is the source of truth */
+    }
+  };
+  const onFinish = async (finished: WorkflowState) => {
+    printState(finished, context.json ?? false);
+    // B129 follow-up: the workflow is an autonomous run; one unified ledger row.
+    try {
+      const [{ writeRunRecord }, { buildWorkflowRunRecord }] = await Promise.all([
+        import('@rdk-moss/core/run-ledger.js'),
+        import('./workflow-run-record.js'),
+      ]);
+      await writeRunRecord(
+        context.workspaceDir,
+        buildWorkflowRunRecord({ state: finished, startedAt: runStartedAt, endedAt: Date.now() })
+      );
+    } catch (err) {
+      console.error(
+        `[moss] could not write the run ledger: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  };
   try {
-    const [{ writeRunRecord }, { buildWorkflowRunRecord }] = await Promise.all([
-      import('@rdk-moss/core/run-ledger.js'),
-      import('./workflow-run-record.js'),
-    ]);
-    await writeRunRecord(
-      context.workspaceDir,
-      buildWorkflowRunRecord({ state: finished, startedAt: runStartedAt, endedAt: Date.now() })
-    );
-  } catch (err) {
-    console.error(
-      `[moss] could not write the run ledger: ${err instanceof Error ? err.message : String(err)}`
-    );
+    const finished = await runWorkflow({
+      retryRunning: options.retryRunning,
+      plan,
+      state,
+      workspaceDir: context.workspaceDir,
+      runner: createChildSessionRunner({
+        workspaceDir: context.workspaceDir,
+        cliPath: resolveCliPath(context.cliPath),
+        plan,
+        state,
+        usageDir,
+        timeoutMs: context.stepTimeoutMs,
+        ...(context.mock ? { extraArgs: ['--mock'] } : {}),
+      }),
+      onStart,
+      onFinish,
+      onProgress: (line) => console.log(line),
+    });
+    return workflowExitCode(finished, plan);
+  } catch (error) {
+    if (!(error instanceof MossError)) throw error;
+    console.error(`[moss] ${error.message}`);
+    return 1;
   }
-  return workflowExitCode(finished, plan);
 }
 
 export async function runWorkflowCommand(

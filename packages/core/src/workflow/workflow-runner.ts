@@ -15,6 +15,7 @@ import {
   type WorkflowStep,
 } from './workflow-plan.js';
 import type { RunRecordUsage } from '../run-ledger.js';
+import { acquireSessionWriteLock } from '../session/session-write-lock.js';
 
 export type WorkflowStepStatus = 'pending' | 'running' | 'passed' | 'failed' | 'blocked';
 
@@ -69,6 +70,8 @@ export type WorkflowStepRunner = (
 ) => Promise<WorkflowStepResult>;
 
 const OUTPUT_TAIL_CHARS = 4_000;
+// A missing snapshot must not turn an old pending run into a new one.
+const unsavedRuns = new WeakSet<WorkflowState>();
 
 export function workflowStateDir(workspaceDir: string): string {
   return path.join(workspaceDir, '.moss', 'workflows');
@@ -125,7 +128,7 @@ export function createWorkflowState(options: {
 }): WorkflowState {
   const now = new Date().toISOString();
   const plan = normalizedPlan(options.plan);
-  return {
+  const state: WorkflowState = {
     schema: 'moss_workflow.v1',
     runId: options.runId,
     name: plan.name,
@@ -137,6 +140,8 @@ export function createWorkflowState(options: {
     concurrency: plan.concurrency,
     steps: plan.steps.map((step) => ({ id: step.id, status: 'pending' as const })),
   };
+  unsavedRuns.add(state);
+  return state;
 }
 
 export function saveWorkflowState(workspaceDir: string, state: WorkflowState): void {
@@ -147,6 +152,7 @@ export function saveWorkflowState(workspaceDir: string, state: WorkflowState): v
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
     fs.renameSync(tmp, file);
+    unsavedRuns.delete(state);
   } catch (cause) {
     fs.rmSync(tmp, { force: true });
     throw new MossError({
@@ -215,6 +221,9 @@ export interface RunWorkflowOptions {
   retryRunning?: readonly string[];
   workspaceDir: string;
   runner: WorkflowStepRunner;
+  /** CLI ledger writes belong to the same exclusive run as the steps. */
+  onStart?: () => Promise<void>;
+  onFinish?: (state: WorkflowState) => Promise<void>;
   /** Progress line for the CLI (stderr so `--json` stdout stays clean). */
   onProgress?: (line: string) => void;
 }
@@ -233,7 +242,7 @@ export function workflowRetryIssue(state: WorkflowState, retryRunning: readonly 
  * independent steps in the same or later waves still run.
  */
 export async function runWorkflow(options: RunWorkflowOptions): Promise<WorkflowState> {
-  const { state, workspaceDir, runner, onProgress } = options;
+  const { state, workspaceDir } = options;
   const plan = normalizedPlan(options.plan);
   if (!workflowMatchesPlan(state, plan))
     throw new MossError({
@@ -242,6 +251,32 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<Workflow
     });
   const issue = workflowRetryIssue(state, options.retryRunning);
   if (issue) throw new MossError({ code: ErrorCode.EXECUTION_STATE_INVALID, message: issue });
+  const file = workflowStatePath(workspaceDir, state.runId);
+  const expected = JSON.stringify(state);
+  const fresh = unsavedRuns.has(state);
+  const lock = await acquireSessionWriteLock({ sessionFile: path.dirname(file), timeoutMs: 1000 });
+  try {
+    const current = loadWorkflowState(workspaceDir, state.runId, true);
+    if (
+      JSON.stringify(current) !== (fresh ? undefined : expected) ||
+      JSON.stringify(state) !== expected
+    )
+      throw new MossError({
+        code: ErrorCode.EXECUTION_STATE_INVALID,
+        message: 'Workflow changed before dispatch. Check the current run before retrying.',
+      });
+    if (fresh) saveWorkflowState(workspaceDir, state);
+    await options.onStart?.();
+    await executeWaves(options, plan);
+    await options.onFinish?.(state);
+    return state;
+  } finally {
+    await lock.release();
+  }
+}
+
+async function executeWaves(options: RunWorkflowOptions, plan: WorkflowPlan): Promise<void> {
+  const { state, workspaceDir, runner, onProgress } = options;
   const indices = new Map(state.steps.map(({ id }, i) => [id, i]));
   const failedOrBlocked = new Set<string>();
   const waves = planWaves(plan, passedStepIds(state));
@@ -266,7 +301,8 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<Workflow
     const concurrency = Math.max(1, Math.min(state.concurrency, runnable.length || 1));
     for (let index = 0; index < runnable.length; index += concurrency) {
       const batch = runnable.slice(index, index + concurrency);
-      await Promise.all(
+      // An observer can throw while a sibling still owns an in-flight child.
+      const results = await Promise.allSettled(
         batch.map(async (step) => {
           const attemptId = randomUUID();
           const entry: WorkflowStepState = {
@@ -307,10 +343,11 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<Workflow
           onProgress?.(`  ${step.id}: ${status}`);
         })
       );
+      const failed = results.find((result) => result.status === 'rejected');
+      if (failed) throw failed.reason;
     }
   }
   if (failedOrBlocked.size) saveWorkflowState(workspaceDir, state);
-  return state;
 }
 
 export function workflowExitCode(state: WorkflowState, plan: WorkflowPlan): number {
