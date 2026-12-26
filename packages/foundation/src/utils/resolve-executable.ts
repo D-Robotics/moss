@@ -142,6 +142,12 @@ function isBroadRoot(api: path.PlatformPath, dir: string, home: string, win: boo
  * directory or the child's cwd, and not inside either.
  */
 export function trustedSearchDirs(options: ResolveExecutableOptions = {}): string[] {
+  return [...iterateTrustedDirs(options)];
+}
+
+// Resolve only as far as the first match. A later directory may live on a slow
+// mount. Each lookup starts fresh so a changed alias is checked again.
+function* iterateTrustedDirs(options: ResolveExecutableOptions): Generator<string> {
   const platform = options.platform ?? process.platform;
   const win = platform === 'win32';
   const api = pathApi(platform);
@@ -152,26 +158,28 @@ export function trustedSearchDirs(options: ResolveExecutableOptions = {}): strin
   // O158 F1: with no PATH at all, POSIX execvp/libuv search `/usr/bin:/bin`
   // (confstr _CS_PATH). Search the same so git still resolves, never cwd.
   const raw = key ? (env[key] ?? '') : win ? '' : POSIX_DEFAULT_PATH;
-  const roots = [options.processCwd ?? process.cwd(), options.cwd]
-    .filter((p): p is string => typeof p === 'string' && p.length > 0 && api.isAbsolute(p))
-    .flatMap((p) => [p, realpath(p)]);
-  const out: string[] = [];
+  const roots = new Set<string>();
+  for (const root of [options.processCwd ?? process.cwd(), options.cwd]) {
+    if (!root || !api.isAbsolute(root)) continue;
+    roots.add(root);
+    roots.add(realpath(root));
+  }
+  const checks = [...roots].map((root) => ({
+    root,
+    matches: isBroadRoot(api, root, home, win) ? samePath : sameOrInside,
+  }));
   for (const piece of raw.split(win ? ';' : ':')) {
     const dir = (win ? piece.trim().replace(/^"(.*)"$/, '$1') : piece).trim();
     if (!dir || dir === '.' || !api.isAbsolute(dir)) continue;
     // `\foo` and `C:foo` are drive-relative on Windows.
     if (win && !/^(?:[A-Za-z]:[\\/]|[\\/]{2})/.test(dir)) continue;
     const real = realpath(dir);
-    const excluded = roots.some((root) =>
-      [dir, real].some((candidate) =>
-        isBroadRoot(api, root, home, win)
-          ? samePath(api, candidate, root, win)
-          : sameOrInside(api, candidate, root, win)
-      )
+    const excluded = checks.some(
+      ({ root, matches }) =>
+        matches(api, dir, root, win) || (real !== dir && matches(api, real, root, win))
     );
-    if (!excluded) out.push(dir);
+    if (!excluded) yield dir;
   }
-  return out;
 }
 
 const WIN_SPAWN_EXTS = ['.com', '.exe'];
@@ -224,19 +232,20 @@ export function resolveExecutable(
           .map((ext) => name + ext.toLowerCase()),
       ]
     : [name];
-  for (const dir of trustedSearchDirs(options)) {
+  for (const dir of iterateTrustedDirs(options)) {
     for (const candidate of names) {
       const full = api.join(dir, candidate);
       if (isFile(full) && (win || isExecutable(full))) return full;
     }
   }
+  if (!options.fallbacks?.length) return null;
   const roots = [options.processCwd ?? process.cwd(), options.cwd].filter(
     (p): p is string => typeof p === 'string' && p.length > 0
   );
   const realpath = options.realpath ?? defaultRealpath;
   const home = options.home ?? os.homedir();
   const allRoots = roots.flatMap((root) => [root, realpath(root)]);
-  for (const file of options.fallbacks ?? []) {
+  for (const file of options.fallbacks) {
     // O158 F2: drive-absolute only; never a UNC share (`\\localhost\C$\…`
     // aliases the workspace, `\\host\s` is someone else's program).
     if (!api.isAbsolute(file) || (win && (isUncPath(file) || !/^[A-Za-z]:[\\/]/.test(file))))

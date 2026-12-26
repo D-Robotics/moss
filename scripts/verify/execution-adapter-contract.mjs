@@ -11,11 +11,39 @@ const adapters = await import(
   pathToFileURL(path.join(root, 'packages/tools/dist/execution-adapter.js')).href
 );
 const { createDeviceExecutionAdapter, createLocalExecutionAdapter, formatCommandResult } = adapters;
+const { resolveExecutable, trustedSearchDirs } = await import(
+  pathToFileURL(path.join(root, 'packages/foundation/dist/utils/resolve-executable.js')).href
+);
 
 let checks = 0;
 function ok(name) {
   checks += 1;
   console.log(`[execution-adapter-contract] ok ${name}`);
+}
+
+{
+  const visited = [];
+  let first = 'C:\\programs';
+  const options = {
+    platform: 'win32',
+    env: { Path: '.;relative;C:\\ws\\bin;C:\\alias;C:\\first;C:\\later' },
+    processCwd: 'C:\\ws',
+    cwd: 'C:\\child',
+    home: 'C:\\home',
+    realpath(dir) {
+      visited.push(dir);
+      if (dir === 'C:\\alias') return 'C:\\CHILD\\tools';
+      return dir === 'C:\\first' ? first : dir;
+    },
+    isFile: (file) => file.endsWith('.exe'),
+  };
+  assert.equal(resolveExecutable('tool', options), 'C:\\first\\tool.exe');
+  assert.ok(!visited.includes('C:\\later'), 'searched PATH after a match');
+  assert.deepEqual(trustedSearchDirs(options), ['C:\\first', 'C:\\later']);
+  first = 'C:\\ws\\other';
+  assert.equal(resolveExecutable('tool', options), 'C:\\later\\tool.exe');
+  assert.equal(resolveExecutable('tool', { ...options, isFile: () => false }), null);
+  ok('lookup stops at the first trusted match and rechecks directory aliases on every call');
 }
 
 const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'moss-execution-adapter-'));
