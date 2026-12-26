@@ -441,7 +441,7 @@ export async function getTaskStateSnapshot(
 }
 
 export async function readTaskState(workspaceDir: string, taskId: string) {
-  return withTaskArtifactReadLock(workspaceDir, async () => {
+  return withTaskArtifactReadLock(workspaceDir, null, async () => {
     const { events, contract } = await readTaskHistory(workspaceDir, taskId);
     if (!contract) return null;
 
@@ -729,14 +729,12 @@ async function taskEventQueueKey(workspaceDir: string): Promise<string> {
 
 async function enqueueTaskEventWrite<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const previous = taskEventWriteChains.get(key) ?? Promise.resolve();
-  const run = previous.then(fn, fn);
-  taskEventWriteChains.set(
-    key,
-    run.then(
-      () => undefined,
-      () => undefined
-    )
-  );
+  const run = previous.then(fn);
+  const release = () => {
+    if (taskEventWriteChains.get(key) === tail) taskEventWriteChains.delete(key);
+  };
+  const tail = run.then(release, release);
+  taskEventWriteChains.set(key, tail);
   return run;
 }
 
@@ -784,9 +782,17 @@ async function withTaskEventLockForKey<T>(
 /** Read under the writer's mutex, preventing replay of a rolled-back cached tail. */
 export async function withTaskArtifactReadLock<T>(
   workspaceDir: string,
+  empty: NoInfer<T>,
   fn: () => Promise<T>
 ): Promise<T> {
   const key = await taskEventQueueKey(workspaceDir);
   if (ownsTaskLock(key)) return fn();
+  // A missing .moss is an empty snapshot. Reading existing data still requires the lock.
+  try {
+    await fs.stat(path.join(workspaceDir, '.moss'));
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return empty;
+    throw cause;
+  }
   return withTaskEventLockForKey(workspaceDir, key, fn);
 }

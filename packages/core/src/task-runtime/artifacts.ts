@@ -64,7 +64,7 @@ export interface TaskArtifacts {
  * The first skip for a file warns once; later reads only debug.
  */
 export async function readJsonlFile<T>(file: string): Promise<T[]> {
-  return withTaskArtifactReadLock(path.dirname(path.dirname(file)), async () => {
+  return withTaskArtifactReadLock(path.dirname(path.dirname(file)), [], async () => {
     const before = await readPendingAppend(file);
     let raw: string;
     try {
@@ -465,7 +465,8 @@ export async function listAcceptanceVerdicts(
 
 /** Load all task artifacts for a workspace in one pass. */
 export async function loadTaskArtifacts(workspaceDir: string): Promise<TaskArtifacts> {
-  return withTaskArtifactReadLock(workspaceDir, async () => {
+  const empty = { tasks: [], evidence: [], deployments: [], acceptance: [] };
+  return withTaskArtifactReadLock(workspaceDir, empty, async () => {
     const reads = [
       listTaskRecords(workspaceDir, 200),
       listEvidenceRecords(workspaceDir, 1000),

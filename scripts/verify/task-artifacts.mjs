@@ -44,6 +44,11 @@ const cli = (args) =>
   });
 
 try {
+  const empty = await cli(['task', 'list', '--json']);
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.deepEqual(JSON.parse(empty.stdout), []);
+  await assert.rejects(fs.stat(path.join(ws, '.moss')), { code: 'ENOENT' });
+  ok('empty task inspection does not initialize runtime storage');
   {
     const { getTaskStateSnapshot, appendTaskEvent } = await import(
       pathToFileURL(path.join(root, 'packages/core/dist/task/task-store.js')).href
