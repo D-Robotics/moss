@@ -12,14 +12,14 @@
 
 ## 当前验证层
 
-| 层            | 命令 / workflow              | 证明什么                                                                         |
-| ------------- | ---------------------------- | -------------------------------------------------------------------------------- |
-| 静态检查      | `npm run check`              | Prettier、ESLint、TypeScript                                                     |
-| 快速交付门    | `npm run verify`             | static、build、CLI smoke、离线 examples 与当前注册的 verify stages               |
-| 快速 CI       | `.github/workflows/ci.yml`   | Linux Node 22.19.0，两个 shard 跑同一逻辑门，由 `Fast gate` 聚合；每片 60 秒预算 |
-| 深度矩阵      | `.github/workflows/deep.yml` | 夜跑、tag、手动触发；Linux/macOS/Windows Node 22.19.0 + Linux Node 24            |
-| SDK 示例      | `npm run examples`           | [离线示例及协议探针](../scripts/verify/stages/examples.mjs)，无需真实模型密钥    |
-| 模型/设备基准 | `npm run bench*`             | 需要单独模型、数据或设备环境；不是离线 verify 的隐式组成部分                     |
+| 层            | 命令 / workflow              | 证明什么                                                                              |
+| ------------- | ---------------------------- | ------------------------------------------------------------------------------------- |
+| 静态检查      | `npm run check`              | Prettier、ESLint、TypeScript                                                          |
+| 快速交付门    | `npm run verify`             | static、build、CLI smoke、离线 examples 与当前注册的 verify stages                    |
+| 快速 CI       | `.github/workflows/ci.yml`   | Linux Node 22.19.0，一片静态检查、三片构建与探针，由 `Fast gate` 聚合，每片 60 秒预算 |
+| 深度矩阵      | `.github/workflows/deep.yml` | 夜跑、tag、手动触发；Linux/macOS/Windows Node 22.19.0 + Linux Node 24                 |
+| SDK 示例      | `npm run examples`           | [离线示例及协议探针](../scripts/verify/stages/examples.mjs)，无需真实模型密钥         |
+| 模型/设备基准 | `npm run bench*`             | 需要单独模型、数据或设备环境；不是离线 verify 的隐式组成部分                          |
 
 Deep matrix 中，Linux/macOS 跑完整门并启用指定 PTY 交互探针；Windows 跑 `static,build,smoke,examples` 支持子集。Windows 没有 Unix PTY smoke，也不能把 POSIX 工具探针结果算作原生 Windows 行为证据。
 

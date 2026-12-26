@@ -2,14 +2,10 @@
 /**
  * The single entry point for moss verification.
  *
- * The gate is deliberately small enough to finish in about a minute, because
- * that is the only way it gets run: static checks, a build, CLI smoke and the
- * embedding examples. Everything heavy (the cross-OS matrix, real terminals,
- * install e2e) lives in the deep workflow, not in this command. See
- * docs/design/ci-and-verify.md for the reasoning and for what the fast gate
- * deliberately does not prove.
+ * CI partitions the same gate developers run locally. The minute budget is
+ * per CI shard, including cold checks. See docs/design/ci-and-verify.md.
  *
- *   npm run verify            # fast gate (target: under 60s)
+ *   npm run verify            # complete unsharded gate
  *   npm run verify:quick      # static + smoke, for a quick sanity check
  *   npm run check             # static only
  *   npm run smoke             # build + CLI smoke
@@ -361,7 +357,6 @@ const FAST_GATE = [
   'rules-activation',
   'composer-hint',
   'subagent-prompt-contract',
-  'subagent-prompt-contract',
   'subagent-resume',
   'tool-surface',
   'tool-definition-contract',
@@ -562,6 +557,24 @@ function resolveStages(names, noDeps) {
   return ORDER.filter((name) => wanted.has(name));
 }
 
+function shardStages(names, { index, total }) {
+  // Keep small local splits compatible. With three or more workers, a cold
+  // static check fills a worker by itself and never needs a build.
+  if (total < 3) {
+    return names.filter(
+      (name, i) => name === 'static' || name === 'build' || i % total === index - 1
+    );
+  }
+  if (index === 1) return ['static'];
+  const probes = names.filter((name) => name !== 'static' && name !== 'build');
+  // Co-locate the structure snapshot and its reader. Each runner builds its
+  // own dist/ via normal dependency resolution, with no shared build artifacts.
+  return probes.filter((name, i) => {
+    const owner = name === 'load-order' ? probes.indexOf('structure') : i;
+    return owner % (total - 1) === index - 2;
+  });
+}
+
 /** How many independent stages may run at once (VERIFY_CONCURRENCY overrides). */
 function resolveConcurrency(raw) {
   const parsed = raw === undefined ? 4 : Number(raw);
@@ -598,17 +611,8 @@ async function main() {
   const shardInput =
     options.shard ?? (process.env.VERIFY_SHARD ? parseShard(process.env.VERIFY_SHARD) : undefined);
   const requested = requestedStages(options);
-  // B190: CI runs the gate as two parallel jobs; each runs static/build plus
-  // every other (or odd) stage of the default gate. `--stage` still wins.
   const sharded =
-    shardInput && options.stages === null
-      ? FAST_GATE.filter(
-          (name, index) =>
-            name === 'static' ||
-            name === 'build' ||
-            index % shardInput.total === shardInput.index - 1
-        )
-      : requested;
+    shardInput && options.stages === null ? shardStages(requested, shardInput) : requested;
   if (shardInput && options.stages === null) {
     console.log(
       `[verify] shard ${String(shardInput.index)}/${String(shardInput.total)}: ${String(sharded.length)} stages`
@@ -645,7 +649,11 @@ async function main() {
   // one. Timing/PTY stages stay exclusive. A failure stops new launches and lets
   // the in-flight stages finish, so the summary never shows a half-run stage as ok.
   const concurrency = resolveConcurrency(process.env.VERIFY_CONCURRENCY);
-  const pending = [...stages];
+  // Start the long PTY observation window as soon as its build is ready.
+  // Keep the plan/report order stable and overlap the wait with other probes.
+  const pending = stages.includes('repl-interrupt')
+    ? ['repl-interrupt', ...stages.filter((name) => name !== 'repl-interrupt')]
+    : [...stages];
   const completed = new Set();
   const running = new Map();
 
@@ -769,7 +777,9 @@ async function main() {
         annotateError('verify: over budget', message);
         console.error(`[verify] FAIL ${message}`);
       } else {
-        console.warn(`[verify] WARNING ${message} (CI would fail)`);
+        const note =
+          isDefaultGate && !shardInput ? 'CI times each shard separately' : 'CI would fail';
+        console.warn(`[verify] WARNING ${message} (${note})`);
       }
     } else {
       console.log(`[verify] budget ${budget}s: ok (${formatDuration(totalMs)})`);

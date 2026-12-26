@@ -21,15 +21,17 @@ Use `--stage` for an explicit comma-separated selection. The runner includes req
 
 ### Fast gate
 
-[CI](../../.github/workflows/ci.yml) runs on pushes to main, pull requests and manual dispatch. Two Ubuntu jobs use Node.js 22.19.0. Each restores dependencies or runs `npm ci --ignore-scripts`, warms static and build caches, then runs `npm run verify` with its shard selected.
+[CI](../../.github/workflows/ci.yml) runs on pushes to main, pull requests and manual dispatch. Four Ubuntu jobs use Node.js 22.19.0. Each restores dependencies or runs `npm ci --ignore-scripts`, then runs `npm run verify` once.
 
-Both shards run static checks and build. They split the remaining default stages by index and resolve dependencies. The **60-second budget applies separately to each timed verification step**. Checkout, installation, cache warmup and aggregation take additional time. The final `Fast gate` job checks both results.
+Shard 1 runs format, lint and types together. Shards 2–4 build independently and split the probes, keeping the structure snapshot with its reader. The **60-second budget includes cold checks and compilation on each shard**. Checkout, installation and aggregation take additional time. The final `Fast gate` job requires every shard to pass.
 
-To inspect the same two plans locally, run these commands separately.
+Inspect the CI plans locally with the following commands. One- and two-way local splits still include static checks on each worker.
 
 ```bash
-npm run verify -- --shard 1/2 --dry-run
-npm run verify -- --shard 2/2 --dry-run
+npm run verify -- --shard 1/4 --dry-run
+npm run verify -- --shard 2/4 --dry-run
+npm run verify -- --shard 3/4 --dry-run
+npm run verify -- --shard 4/4 --dry-run
 ```
 
 Remove `--dry-run` to execute the plans. Use separate worktrees for parallel builds to avoid competing writes to `dist/`. An explicit `--stage` selection takes precedence over sharding.
@@ -56,7 +58,7 @@ The workflow defines job names. Repository settings determine which statuses are
 ## Adding a check
 
 1. Extend an existing probe where possible. For a new stage, add a module under [stages](../../scripts/verify/stages/) exporting `stage` with a name, dependencies, description and asynchronous `run(context)`. Return `{ ok: true }` or `{ ok: false, detail }`.
-2. Register the stage in `STAGES`. The runner derives `ORDER` from registration order. Include it in `FAST_GATE` when appropriate, then check the resulting plans for both shards.
+2. Register the stage in `STAGES`. The runner derives `ORDER` from registration order. Include it in `FAST_GATE` when appropriate, then check the resulting plans for all shards.
 3. Use the asynchronous [process helpers](../../scripts/verify/lib/proc.mjs) for verification subprocesses. A synchronous wait can delay the completion callbacks of unrelated stages.
 4. Run the targeted behavior and then the relevant gate. Update the [command index](../cli-reference.md) and [command guide](../cli-commands.md) when the CLI surface changes.
 

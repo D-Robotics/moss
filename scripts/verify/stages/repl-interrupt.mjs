@@ -133,11 +133,11 @@ def main():
         output += chunk
 
 
-  # Wait for output rather than a fixed banner string (ANSI wrapping can split it).
-  pump(0.2)
+  # The banner precedes asynchronous session discovery. Sending the first
+  # line before readline prompts can lose it and cost a full retry on CI.
   deadline = time.time() + 30
-  while b'Moss' not in output and time.time() < deadline:
-    pump(0.1)
+  while '› '.encode() not in output and time.time() < deadline:
+    pump(0.05)
   try:
     os.write(master, b'say something long\n')
   except OSError:
