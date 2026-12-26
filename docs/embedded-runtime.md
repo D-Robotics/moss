@@ -114,6 +114,10 @@ const reply = await runtime.chat('提高质量评分', {
 
 用 `pairToolResults(calls, results, { runId, sessionKey })` 替换宿主的编号配对逻辑。返回值保留调用顺序和原始对象。缺少回执、调用或结果编号重复、工具名或运行身份不符时，配对行的 `result` 为 `undefined`。历史消息按回合配对，省略第三个参数时允许旧记录缺少回执。`evaluateChatConclusion` 需要完整回执，恢复时请传回原始 `toolResults`。无法确认的调用会阻止验收通过。
 
+`diagnostics` 的 `receipt.diagnosticChecks` 逐项记录 `kind`（`typecheck`、`lint` 或 `test`）、`exitCode` 和 `status`。完整检查通过才产生项目级通过证据。过滤视图中的零错误记为 `unknown`，启动失败或未收集到测试记为 `blocked`。历史记录缺少这些字段时应重新验证，不能用摘要补造证据。
+
+`analyzeVerificationCommand(command)` 返回已识别的命令步骤 `steps` 和检查类别 `checks`（`VerificationCheck[]`），可供宿主展示检查范围。它不授予执行权限，也不能证明命令已运行。不要执行解码出的参数。前台 `exec` 在格式化输出前复用 `run_tests` 的测试报告判定，已识别的空套件即使退出码为 0 也不会通过验收。
+
 `hasSuccessfulToolOutcome(result)` 核对执行状态、退出码和验证结果，排除重放。先按宿主权限和任务修订筛选配对行，再用 `verifiedToolEvidence(conclusion, rows)` 读取已通过条件对应的 `metric`、调用 `id` 和工具 `name`。它只返回能追溯到成功工具回执的条件。外部测量仍按 `evidenceId` 读取。`verificationMetrics.test` 等常量给出内置检查对应的指标名。
 
 1. 文件预检查会验证读取、内容和目标版本，成功后才进审批。`fileChanges` 列出路径、操作类型、前后版本及可展示的 `diff`。移动、大文本或需脱敏的内容可能返回 `diff: null`，此时宿主可以拒绝或提供受控查看。修改工具输入时先调用 `await request.prepareFileChanges?.(updatedInput)`，展示新预览后再返回 `{ approved: true, updatedInput }`。
@@ -145,6 +149,8 @@ const reply = await runtime.chat('提高质量评分', {
 如果最终人工授权必须在工具实现内完成，且尚未派发任何操作，可抛出 `new MossError({ code: ErrorCode.TOOL_NOT_ALLOWED, message, context: { denialClass: 'user', deviceDispatch: 'not_started' } })`。只有明确的人工拒绝适用。设备传输已经开始、退出码已知或有变更证据时，保留实际执行事实。
 
 已有子任务执行端与持久化服务的产品可用 `scheduleWorkflowSteps({ steps, concurrency, signal, failFast, run, onBlocked })`。每个节点提供唯一 `id` 和 `dependsOn`。执行端在子任务真正结算后返回布尔结果，失败会阻止下游节点启动。调度器等待进行中的节点释放资源，返回执行轮数、失败位置和未通过数量。需要模型拆分、会话和恢复时直接使用 `runAgentWorkflow`。
+
+对 `spawnSubagent` 的返回值调用 `assessSubagentResult(child, { signal, acceptReceipt })`。默认要求当前子任务有配对且仍有效的执行回执，宿主可用 `acceptReceipt` 限定目标。无需工具的纯对话子任务可显式设置 `requireEvidence: false`。返回的 `receipts` 用于审计，`checks` 和 `commands` 可能包含原始参数，只供可信宿主核对，展示前须脱敏。子任务结算通过后仍需检查父任务的验收条件。
 
 命令因信号退出且没有退出码时，执行适配器可抛出从 SDK 根导入的 `new ProcessError(null, stdout, stderr, false, timeoutMs, signal)`，保留输出并将回执记为 `unknown`。沙箱在启动前拦截时抛出 `new MossError({ code: ErrorCode.TOOL_NOT_ALLOWED, message })`，回执为 `not_executed`。
 
