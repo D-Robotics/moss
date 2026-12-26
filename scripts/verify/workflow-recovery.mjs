@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createChildSessionRunner } from '../../dist/cli/workflow-command.js';
+import { setTimeout as wait } from 'node:timers/promises';
+import { createChildSessionRunner, runWorkflowCommand } from '../../dist/cli/workflow-command.js';
+import { readRunRecord } from '../../packages/core/dist/run-ledger.js';
 import { runProcess, ProcessError } from '../../packages/foundation/dist/utils/run-process.js';
 import {
   createWorkflowState,
@@ -171,8 +173,147 @@ async function verifyUnknownResult(runId) {
   }
 }
 
-if (process.argv[2] === '--worker') await interrupt(process.cwd(), process.argv[3]);
+async function raceWorker(runId, side) {
+  const workspaceDir = process.cwd();
+  const state = loadWorkflowState(workspaceDir, runId, true);
+  fs.writeFileSync('ready-' + side, '');
+  while (!fs.existsSync('ready-' + (side === 'a' ? 'b' : 'a'))) await wait(5);
+  try {
+    await runWorkflow({
+      workspaceDir,
+      state,
+      plan,
+      retryRunning: runId === 'retry' ? ['apply'] : [],
+      runner: async (_step, attempt) => {
+        fs.appendFileSync('effects', attempt + '\n');
+        await wait(150);
+        return { passed: true, exitCode: 0, output: attempt };
+      },
+    });
+  } catch (error) {
+    if (!['EXECUTION_STATE_INVALID', 'SESSION_PERSIST_FAILED'].includes(error.code)) throw error;
+    fs.writeFileSync('refused-' + side, error.message);
+  }
+}
+
+async function verifyRace(runId) {
+  const workspaceDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'moss-race-')));
+  try {
+    const state = createWorkflowState({ workspaceDir, runId, plan, planFile: 'plan.json' });
+    if (runId === 'retry') Object.assign(state.steps[0], { status: 'running', attemptId: 'old' });
+    saveWorkflowState(workspaceDir, state);
+    await Promise.all(
+      ['a', 'b'].map((side) =>
+        runProcess(process.execPath, {
+          args: [import.meta.filename, '--race', runId, side],
+          cwd: workspaceDir,
+          timeout: 30000,
+        })
+      )
+    );
+    const current = loadWorkflowState(workspaceDir, runId, true);
+    const effects = fs.readFileSync(path.join(workspaceDir, 'effects'), 'utf8').trim().split('\n');
+    assert.deepEqual(effects, [current.steps[0].attemptId]);
+    assert.equal(current.steps[0].status, 'passed');
+    assert.equal(
+      fs.readdirSync(workspaceDir).filter((file) => file.startsWith('refused-')).length,
+      1
+    );
+    console.log('[workflow-recovery] ok concurrent', runId);
+  } finally {
+    fs.rmSync(workspaceDir, { recursive: true, force: true });
+  }
+}
+
+async function verifyCliRace() {
+  const workspaceDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'moss-cli-race-')));
+  try {
+    const planFile = path.join(workspaceDir, 'plan.json');
+    const cliPath = path.join(workspaceDir, 'child.cjs');
+    const runId = 'wf-race';
+    fs.writeFileSync(planFile, JSON.stringify(plan));
+    fs.writeFileSync(cliPath, "require('node:fs').appendFileSync('effects','x');");
+    const state = createWorkflowState({ workspaceDir, runId, plan, planFile });
+    await assert.rejects(
+      runWorkflow({
+        workspaceDir,
+        state: structuredClone(state),
+        plan,
+        runner: async () => assert.fail('missing snapshot dispatched'),
+      }),
+      /changed before dispatch/
+    );
+    Object.assign(state.steps[0], { status: 'running', attemptId: 'current' });
+    saveWorkflowState(workspaceDir, state);
+    const stale = structuredClone(state);
+    stale.steps[0].attemptId = 'stale';
+    await assert.rejects(
+      runWorkflow({
+        workspaceDir,
+        state: stale,
+        plan,
+        retryRunning: ['apply'],
+        runner: async () => assert.fail('stale attempt dispatched'),
+      }),
+      /changed before dispatch/
+    );
+    const resume = () =>
+      runWorkflowCommand(['resume', runId, '--retry-running=apply'], { workspaceDir, cliPath });
+    assert.deepEqual((await Promise.all([resume(), resume()])).sort(), [0, 1]);
+    assert.equal(fs.readFileSync(path.join(workspaceDir, 'effects'), 'utf8'), 'x');
+    assert.equal((await readRunRecord(workspaceDir, runId))?.status, 'completed');
+    console.log('[workflow-recovery] ok stale attempt and CLI ledger');
+  } finally {
+    fs.rmSync(workspaceDir, { recursive: true, force: true });
+  }
+}
+
+async function verifySibling() {
+  const workspaceDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'moss-siblings-')));
+  try {
+    const plan = {
+      name: 'siblings',
+      concurrency: 2,
+      steps: [
+        { id: 'fast', task: 'first' },
+        { id: 'slow', task: 'second' },
+      ],
+    };
+    const state = createWorkflowState({
+      workspaceDir,
+      runId: 'siblings',
+      plan,
+      planFile: 'plan.json',
+    });
+    await assert.rejects(
+      runWorkflow({
+        workspaceDir,
+        state,
+        plan,
+        runner: async (step) => {
+          if (step.id === 'slow') await wait(60);
+          return { passed: true, exitCode: 0, output: step.id };
+        },
+        onProgress(line) {
+          if (line.includes('fast: passed')) throw new Error('observer failed');
+        },
+      }),
+      /observer failed/
+    );
+    assert.equal(workflowExitCode(loadWorkflowState(workspaceDir, state.runId, true), plan), 0);
+    console.log('[workflow-recovery] ok observer failure waits for siblings');
+  } finally {
+    fs.rmSync(workspaceDir, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[2] === '--race') await raceWorker(process.argv[3], process.argv[4]);
+else if (process.argv[2] === '--worker') await interrupt(process.cwd(), process.argv[3]);
 else {
+  await verifyRace('pending');
+  await verifyRace('retry');
+  await verifyCliRace();
+  await verifySibling();
   for (const runId of ['pending', 'running', 'unknown', 'passed']) await verify(runId);
   await verifyRetry();
   await verifyUnknownResult('timeout');
