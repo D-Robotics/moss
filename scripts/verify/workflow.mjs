@@ -419,6 +419,11 @@ await check('CLI runs one real mock step, records state, resumes and lists it', 
   assert.equal(retried.status, 0, retried.stdout + retried.stderr);
   assert.match(retried.stdout, /1 passed/);
   const before = fs.readFileSync(stateFile, 'utf8');
+  const retry = JSON.parse(before).steps[0];
+  assert.ok(retry.attemptId && state.steps[0].attemptId);
+  assert.notEqual(retry.attemptId, state.steps[0].attemptId);
+  assert.notEqual(retry.sessionKey, state.steps[0].sessionKey);
+  assert.equal(retry.sessionKey.endsWith(retry.attemptId), true);
   plan.steps.push({ id: 'extra', task: 'Must not run.' });
   fs.writeFileSync(file, JSON.stringify(plan));
   const changed = await run(['workflow', 'resume', 'latest', '--mock']);
