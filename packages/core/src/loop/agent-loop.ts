@@ -48,7 +48,8 @@ import { executeLlmTurn } from './agent-loop-llm-call.js';
 import { createVersionedTextDraft } from './versioned-text-draft.js';
 import { processLlmResponse } from './agent-loop-response.js';
 import {
-  buildBackgroundCompletionSystemText,
+  deliverBackgroundCompletions,
+  hasPendingBackgroundCompletions,
   ensureBackgroundCompletionTracker,
 } from './background-completion.js';
 import { isNudgeDisabled } from './nudges/disable.js';
@@ -290,9 +291,8 @@ export function runTurnEngine(
     };
 
     try {
-      // Grok TaskCompletionReminder parity: ensure lifecycle events queue
-      // model-visible completions for background exec (coding UX).
-      ensureBackgroundCompletionTracker(params.ports.backgroundJobs);
+      const { backgroundJobs } = params.ports;
+      ensureBackgroundCompletionTracker(backgroundJobs);
 
       for (const syn of pendingToolAborts.consumeSyntheticMessages(sessionKey)) {
         await appendMessage(sessionKey, syn);
@@ -302,22 +302,11 @@ export function runTurnEngine(
       const charsPerUnit = resolveContextCharsPerTokenUnit();
       state.pendingMessages = [];
 
-      const injectBackgroundCompletions = (): Message | null => {
-        const text = buildBackgroundCompletionSystemText(params.ports.backgroundJobs);
-        if (!text) return null;
-        return buildCorrectionMessage(text);
-      };
-
       outerLoop: while (true) {
         resetIterationState(state);
 
         const turnAssistantBuffer: Message[] = [];
         while (state.hasMoreToolCalls || state.pendingMessages.length > 0) {
-          // Drain finished background processes before the next LLM call so
-          // the model sees exit codes / output without polling exec_logs.
-          const bgDone = injectBackgroundCompletions();
-          if (bgDone) state.pendingMessages.push(bgDone);
-
           // v0.10 W2: verification-gated best-of-n escalation. Two consecutive
           // failures of the SAME verification command = the loop is stuck in a
           // contaminated context; hand the failing state to independent fixer
@@ -429,6 +418,14 @@ export function runTurnEngine(
                 : {}),
             });
 
+            if (hasPendingBackgroundCompletions(backgroundJobs, sessionKey)) {
+              await deliverBackgroundCompletions(backgroundJobs, sessionKey, async (text) => {
+                if (!text) return;
+                const msg = buildCorrectionMessage(text);
+                await appendMessage(sessionKey, msg);
+                currentMessages.push(msg);
+              });
+            }
             if (state.pendingMessages.length > 0) {
               for (const msg of state.pendingMessages) {
                 await abortable(appendMessage(sessionKey, msg), repairSignal);
@@ -711,12 +708,11 @@ export function runTurnEngine(
               continue;
             }
             if (responseResult.control === 'break') {
-              if (state.outputLimitHalted) break outerLoop;
-              // Final text may have been generated while a background build/test
-              // finished — inject completion before yielding to the user.
-              const bgAtEnd = injectBackgroundCompletions();
-              if (bgAtEnd) state.pendingMessages.push(bgAtEnd);
-              if (state.pendingMessages.length > 0) {
+              if (state.outputLimitHalted || state.taskIntentHalted) break outerLoop;
+              if (
+                state.pendingMessages.length ||
+                hasPendingBackgroundCompletions(backgroundJobs, sessionKey)
+              ) {
                 state.hasMoreToolCalls = true;
                 continue;
               }

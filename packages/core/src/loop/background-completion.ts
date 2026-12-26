@@ -1,25 +1,6 @@
-/**
- * Background-command completion reminders (Grok TaskCompletionReminder parity).
- *
- * The exec tool description promises "You will be notified when a background
- * command finishes". Lifecycle listeners existed for the TUI, but nothing
- * injected model-visible context — so coding agents that start a test/build
- * in the background never learned when it finished unless they polled
- * exec_logs. This module is the missing reader.
- */
 import type { BackgroundProcSnapshot } from '../tools/background-process-registry.js';
 import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import { isNudgeDisabled } from './nudges/disable.js';
-import {
-  backgroundCompletionPending,
-  backgroundCompletionReportedIds,
-  enqueueBackgroundCompletion,
-} from './background-completion-state.js';
-
-/**
- * The background processes a host tracks. The engine only reads them, to tell
- * the model when a command it started in the background has finished.
- */
 export interface BackgroundJobs {
   /** Invoke `listener` for each process that reaches a terminal state. */
   subscribe(listener: (snapshot: BackgroundProcSnapshot) => void): () => void;
@@ -30,28 +11,34 @@ export interface BackgroundJobs {
 const MAX_TAIL_LINES = 40;
 const MAX_REMINDER_CHARS = 4_000;
 
-let unsubscribeLifecycle: (() => void) | null = null;
-/** The jobs the active subscription belongs to; a host may run with its own. */
-let subscribedJobs: BackgroundJobs | null = null;
+interface Tracker {
+  pending: Map<string, BackgroundProcSnapshot>;
+  reported: Set<string>;
+  delivering: Set<string>;
+}
 
-/**
- * Install the process-level lifecycle subscriber (idempotent).
- * Call once per agent-loop run (or once per process — safe either way).
- */
-export function ensureBackgroundCompletionTracker(jobs: BackgroundJobs): void {
-  if (unsubscribeLifecycle && subscribedJobs === jobs) return;
-  if (unsubscribeLifecycle) {
-    try {
-      unsubscribeLifecycle();
-    } catch {
-      /* ignore */
-    }
-    unsubscribeLifecycle = null;
-  }
-  subscribedJobs = jobs;
-  unsubscribeLifecycle = jobs.subscribe((snap) => {
-    enqueueBackgroundCompletion(snap);
+const trackers = new WeakMap<BackgroundJobs, Tracker>();
+
+function tracker(jobs: BackgroundJobs): Tracker {
+  const existing = trackers.get(jobs);
+  if (existing) return existing;
+  const state: Tracker = { pending: new Map(), reported: new Set(), delivering: new Set() };
+  jobs.subscribe((snap) => {
+    if (snap.status !== 'running' && !state.reported.has(snap.id)) state.pending.set(snap.id, snap);
   });
+  trackers.set(jobs, state);
+  return state;
+}
+
+export function ensureBackgroundCompletionTracker(jobs: BackgroundJobs): void {
+  tracker(jobs);
+}
+
+export function markBackgroundIdReported(jobs: BackgroundJobs, id: string): void {
+  if (!id) return;
+  const state = tracker(jobs);
+  state.pending.delete(id);
+  state.reported.add(id);
 }
 
 function formatOne(jobs: BackgroundJobs, snap: BackgroundProcSnapshot): string {
@@ -89,45 +76,66 @@ function formatOne(jobs: BackgroundJobs, snap: BackgroundProcSnapshot): string {
   return redactEgress(lines.join('\n'));
 }
 
-/**
- * Drain unreported terminal background processes into human/model-readable
- * reminder strings. Each id is reported at most once.
- */
+// Unscoped reads are reserved for the SDK's explicit process-wide drain.
+function pending(jobs: BackgroundJobs, sessionKey?: string) {
+  const state = tracker(jobs);
+  return [...state.pending.values()].filter(
+    (snap) =>
+      !state.delivering.has(snap.id) && (sessionKey === undefined || snap.sessionKey === sessionKey)
+  );
+}
+
+export function hasPendingBackgroundCompletions(
+  jobs: BackgroundJobs,
+  sessionKey?: string
+): boolean {
+  const batch = pending(jobs, sessionKey);
+  if (sessionKey !== undefined && isNudgeDisabled('background-completion')) {
+    for (const snap of batch) markBackgroundIdReported(jobs, snap.id);
+    return false;
+  }
+  return batch.length > 0;
+}
+
 export function drainBackgroundCompletionReminders(jobs: BackgroundJobs): string[] {
-  ensureBackgroundCompletionTracker(jobs);
-  if (backgroundCompletionPending.length === 0) return [];
-  const batch = backgroundCompletionPending.splice(0, backgroundCompletionPending.length);
-  const out: string[] = [];
-  for (const snap of batch) {
-    if (backgroundCompletionReportedIds.has(snap.id)) continue;
-    backgroundCompletionReportedIds.add(snap.id);
-    out.push(formatOne(jobs, snap));
-  }
-  return out;
+  const batch = pending(jobs);
+  const parts = batch.map((snap) => formatOne(jobs, snap));
+  for (const snap of batch) markBackgroundIdReported(jobs, snap.id);
+  return parts;
 }
 
-/** True when at least one unreported completion is queued. */
-export function hasPendingBackgroundCompletions(jobs: BackgroundJobs): boolean {
-  ensureBackgroundCompletionTracker(jobs);
-  return backgroundCompletionPending.some((p) => !backgroundCompletionReportedIds.has(p.id));
-}
-
-/**
- * Build a single system message body for injection into the agent loop.
- * Returns null when there is nothing new to report.
- */
-export function buildBackgroundCompletionSystemText(jobs: BackgroundJobs): string | null {
-  if (isNudgeDisabled('background-completion')) {
-    // Drop the queue so a disabled run cannot inject the reminder later.
-    drainBackgroundCompletionReminders(jobs);
-    return null;
-  }
-  const parts = drainBackgroundCompletionReminders(jobs);
-  if (parts.length === 0) return null;
+function systemText(parts: string[]): string {
   return (
     '[System] Background command(s) finished while you were working:\n' +
     parts.join('\n\n') +
     '\n\nUse this evidence to continue (or call exec_logs for full output). ' +
     'Do not re-start the same command unless it failed and a retry is warranted.'
   );
+}
+
+export function buildBackgroundCompletionSystemText(jobs: BackgroundJobs): string | null {
+  const parts = drainBackgroundCompletionReminders(jobs);
+  return parts.length && !isNudgeDisabled('background-completion') ? systemText(parts) : null;
+}
+
+// Claim synchronously. A rejected append releases the batch for the next run.
+export async function deliverBackgroundCompletions(
+  jobs: BackgroundJobs,
+  sessionKey: string,
+  append: (text: string | null) => Promise<void>
+): Promise<void> {
+  const batch = pending(jobs, sessionKey);
+  if (!batch.length) return append(null);
+  const { delivering } = tracker(jobs);
+  for (const snap of batch) delivering.add(snap.id);
+  try {
+    await append(
+      isNudgeDisabled('background-completion')
+        ? null
+        : systemText(batch.map((snap) => formatOne(jobs, snap)))
+    );
+    for (const snap of batch) markBackgroundIdReported(jobs, snap.id);
+  } finally {
+    for (const snap of batch) delivering.delete(snap.id);
+  }
 }

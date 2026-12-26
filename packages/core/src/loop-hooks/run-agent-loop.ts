@@ -27,6 +27,7 @@ import {
   drainBackgroundCompletionReminders as engineDrainReminders,
   ensureBackgroundCompletionTracker as engineEnsureTracker,
   hasPendingBackgroundCompletions as engineHasPending,
+  markBackgroundIdReported,
 } from '../loop/background-completion.js';
 import type { BackgroundJobs } from '../loop/background-completion.js';
 import { runTurnEngine } from '../loop/agent-loop.js';
@@ -89,4 +90,5 @@ export const hasPendingBackgroundCompletions = (): boolean =>
   engineHasPending(builtinBackgroundJobs);
 
 /** Marks an id as already surfaced, so the next drain does not repeat it. */
-export { markBackgroundIdReported as markBackgroundCompletionReported } from '../loop/background-completion-state.js';
+export const markBackgroundCompletionReported = (id: string): void =>
+  markBackgroundIdReported(builtinBackgroundJobs, id);

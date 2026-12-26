@@ -28,7 +28,7 @@ import {
   shouldShortCircuitToolCall,
   type ToolLoopGuardState,
 } from '../tools/tool-loop-guard.js';
-import { buildBackgroundCompletionSystemText } from './background-completion.js';
+import { deliverBackgroundCompletions } from './background-completion.js';
 import {
   MAX_STRUCTURED_SIZE,
   modelToolResultText,
@@ -681,14 +681,6 @@ export async function executeAgentLoopToolCalls(
     }
   }
 
-  // Grok-style: surface background completions on the same tool-result turn
-  // so the model does not need a pure wait-and-poll cycle after starting a
-  // long test/build with run_in_background.
-  const bgReminder = buildBackgroundCompletionSystemText(state.ports.backgroundJobs);
-  if (bgReminder) {
-    toolResults.push({ type: 'text', text: bgReminder });
-  }
-
   if (
     params.runtimeJudge &&
     !abortSignal.aborted &&
@@ -712,10 +704,15 @@ export async function executeAgentLoopToolCalls(
     content: toolResults,
     timestamp: Date.now(),
   };
+  const persistResults = () =>
+    deliverBackgroundCompletions(state.ports.backgroundJobs, sessionKey, async (text) => {
+      if (text) toolResults.push({ type: 'text', text });
+      await appendMessage(sessionKey, resultMsg);
+    });
 
   if (state.suspendedTool) {
     if (toolResults.length > 0) {
-      await appendMessage(sessionKey, resultMsg);
+      await persistResults();
       currentMessages.push(resultMsg);
     }
     return { pendingMessages: [] };
@@ -728,17 +725,13 @@ export async function executeAgentLoopToolCalls(
     // pending-aborted (consumed on resume as synthetic abort tool_results).
     if (toolResults.length > 0) {
       try {
-        await appendMessage(sessionKey, {
-          role: 'user',
-          content: toolResults,
-          timestamp: Date.now(),
-        });
+        await persistResults();
       } catch {
         // best-effort — if persistence fails, all tools get abort results (previous behavior)
       }
     }
     const completedIds = new Set(
-      toolResults.map((r: any) => r.tool_use_id ?? r.toolCallId).filter(Boolean)
+      toolResults.flatMap((r) => (r.type === 'tool_result' ? [r.tool_use_id] : []))
     );
     const unfinishedCalls = toolCalls.filter((c) => !completedIds.has(c.id));
     if (unfinishedCalls.length > 0) {
@@ -754,7 +747,7 @@ export async function executeAgentLoopToolCalls(
   const nextTurnGuidance: Message[] = [];
   try {
     const parallelStartMs = Date.now();
-    await appendMessage(sessionKey, resultMsg);
+    await persistResults();
     toolResultMsgPersisted = true;
 
     if (

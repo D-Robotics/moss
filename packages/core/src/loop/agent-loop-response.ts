@@ -585,9 +585,9 @@ export async function processLlmResponse(
       if (intentResponse?.hold || intentResponse?.plainReply === 'pending') {
         state.taskIntentHalted = true;
         push({ type: 'turn_transition', turn: state.turns, reason: 'task_intent_hold' });
-        return { control: 'break' };
       }
-      return { control: 'continue' };
+      // Give the engine its final delivery check before ending an ordinary reply.
+      return { control: 'break' };
 
     case 'tool_execute':
       state.carriedAssistantText = '';

@@ -87,10 +87,10 @@ the engine. They are the remaining coupling: 10 areas on paper, 0 at runtime.
   its SDK signature and behavior and lives in
   `core/loop-hooks/run-agent-loop.ts`, the binding that builds the ports from
   the built-in tools, task context, skills and process registry.
-- The engine owns its queue of background completions
-  (`loop/background-completion-state.ts`) and reads processes only through
-  `backgroundJobs`. The SDK's zero-argument readers are bound in the same
-  file.
+- The engine tracks completions per `backgroundJobs` instance in
+  `loop/background-completion.ts`. Automatic delivery claims only the current
+  session's completions and acknowledges them after the session append succeeds.
+  The SDK's explicit zero-argument readers still span the built-in registry.
 - `moss/boundary-loop-engine` forbids runtime imports of session, subagent,
   task, agent, skills, prompts, the tool executor and the process registry,
   and allows type imports. `loopForbiddenDeps` in the structure budget

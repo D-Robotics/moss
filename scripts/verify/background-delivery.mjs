@@ -39,7 +39,16 @@ async function run(jobs, sessionKey, options = {}) {
     sessionKey,
     systemPrompt: 'offline',
     currentMessages: [{ role: 'user', content: 'hello', timestamp: 1 }],
-    toolsForRun: [],
+    toolsForRun: options.onTool
+      ? [
+          {
+            name: 'observe',
+            description: 'fixture',
+            inputSchema: { type: 'object', properties: {} },
+            metadata: { sideEffectClass: 'readonly' },
+          },
+        ]
+      : [],
     toolCtx: { workspaceDir: process.cwd(), sessionKey },
     modelDef: {
       id: 'probe',
@@ -55,6 +64,11 @@ async function run(jobs, sessionKey, options = {}) {
         async complete(input) {
           requests.push(input.messages);
           options.onModel?.(requests.length);
+          if (options.onTool && requests.length === 1)
+            return {
+              stopReason: 'tool_use',
+              content: [{ type: 'tool_use', id: 'call', name: 'observe', input: {} }],
+            };
           return { stopReason: 'end_turn', content: [{ type: 'text', text: 'done' }] };
         },
       },
@@ -70,7 +84,15 @@ async function run(jobs, sessionKey, options = {}) {
     ports: {
       backgroundJobs: jobs,
       getSkillRunPolicy: () => undefined,
-      taskGuard: { assertCurrent() {}, isSuperseded: () => false },
+      taskGuard: {
+        assertCurrent() {},
+        isSuperseded: () => false,
+        inAcceptanceScope: async (_dir, action) => ({ value: await action() }),
+      },
+      async executeToolCall() {
+        options.onTool();
+        return { kind: 'completed', text: 'observed', isError: false, durationMs: 1 };
+      },
     },
   });
   const events = [];
@@ -116,16 +138,19 @@ assert.equal((await run(jobs, 'alice', { signal: cancelled })).requests.length, 
 assert.match((await run(jobs, 'alice')).saved, /cancelled/);
 jobs.finish('retryAppend', 'alice');
 let failures = 0;
+let claimed;
 const failed = await run(jobs, 'alice', {
   budget: { maxTurns: 1 },
   beforeAppend(msg) {
     if (JSON.stringify(msg).includes('retryAppend')) {
       failures++;
+      claimed = drain(jobs);
       throw new Error('fixture write failed');
     }
   },
 });
 assert.equal(failures, 1);
+assert.deepEqual(claimed, [], 'a concurrent SDK drain must skip the claimed reminder');
 assert.doesNotMatch(failed.saved, /retryAppend/);
 assert.match((await run(jobs, 'alice')).saved, /retryAppend/);
 assert.doesNotMatch((await run(jobs, 'alice')).saved, /retryAppend/);
@@ -136,6 +161,24 @@ const late = await run(jobs, 'alice', {
 });
 assert.equal(late.requests.length, 2);
 assert.match(JSON.stringify(late.requests[1]), /late/);
+const toolRun = await run(jobs, 'alice', {
+  onTool() {
+    jobs.finish('duringTool', 'alice');
+    jobs.finish('otherSession', 'bob');
+  },
+});
+assert.equal(toolRun.requests.length, 2);
+assert.match(toolRun.saved, /observed.*duringTool/);
+assert.doesNotMatch(toolRun.saved, /otherSession/);
+assert.match(JSON.stringify(toolRun.requests[1]), /duringTool/);
+assert.match((await run(jobs, 'bob')).saved, /otherSession/);
+jobs.finish('muted', 'alice');
+jobs.finish('kept', 'bob');
+process.env.MOSS_DISABLE_NUDGES = 'background-completion';
+assert.doesNotMatch((await run(jobs, 'alice')).saved, /muted/);
+delete process.env.MOSS_DISABLE_NUDGES;
+assert.doesNotMatch((await run(jobs, 'alice')).saved, /muted/);
+assert.match((await run(jobs, 'bob')).saved, /kept/);
 console.log(
   '[background-delivery] host/session ownership, duplicate delivery, budget, abort, append retry and late completion passed'
 );

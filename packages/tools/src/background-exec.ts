@@ -34,7 +34,7 @@ import {
 import { isProtectedPathApproved } from '@rdk-moss/foundation/safety/protected-path-approvals.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { markBackgroundIdReported } from '@rdk-moss/core/loop/background-completion-state.js';
+import { markBackgroundCompletionReported } from '@rdk-moss/core/loop-hooks/run-agent-loop.js';
 import {
   appendOutput,
   replaceBackgroundOutput,
@@ -448,7 +448,7 @@ export const execBackgroundTool: Tool = {
     }
     // Terminal during settle — already fully reported in this tool result; suppress
     // a later system-reminder duplicate (lifecycle already enqueued the snapshot).
-    markBackgroundIdReported(id);
+    markBackgroundCompletionReported(id);
     if (proc.status === 'error') {
       return `Background command ${id} failed to start: ${proc.errorMessage}${outputSection}${footnote}${sandboxNote}${hooksNotice(proc.buffer)}`;
     }
