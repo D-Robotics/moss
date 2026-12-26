@@ -6,6 +6,7 @@ import path from 'node:path';
 import { formatDuration, runProcess } from '../lib/proc.mjs';
 
 const EXAMPLES = [
+  'examples/joint-acceptance.mjs',
   'examples/headless-run.mjs',
   'examples/repl-host.mjs',
   'examples/custom-tool-approval.mjs',
