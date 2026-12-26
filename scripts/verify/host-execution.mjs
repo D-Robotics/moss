@@ -115,6 +115,69 @@ try {
   assert.equal(listBackgroundProcessSnapshots().find((p) => p.id === live.id).status, 'killed');
   await diagnosticsTool.execute({ kind: 'python' }, ctx);
   assert.equal(calls.at(-1).purpose, 'diagnostics');
+  const tsDir = path.join(root, 'node_modules/typescript/bin');
+  await fs.mkdir(tsDir, { recursive: true });
+  await fs.writeFile(path.join(tsDir, 'tsc'), '#!/usr/bin/env node\n');
+  await fs.writeFile(path.join(root, 'tsconfig.json'), '{}');
+  for (const [input, code, stdout, timedOut, expected] of [
+    [{}, 126, '', false, 'blocked'],
+    [{}, null, '', true, 'blocked'],
+    [{}, null, '', false, 'blocked'],
+    [{}, 1, 'broken.ts(1,1): error TS1234: broken', false, 'failed'],
+    [{ paths: ['other.ts'] }, 1, 'broken.ts(1,1): error TS1234: broken', false, 'failed'],
+    [{ paths: ['other.ts'] }, 0, '', false, 'unknown'],
+    [{}, 0, '', false, 'passed'],
+    [{ kind: 'python' }, 5, 'no tests ran', false, 'blocked'],
+    [{ kind: 'python' }, 0, 'all done', false, 'blocked'],
+    [{ kind: 'python' }, 0, '1 passed in 0.1s', false, 'passed'],
+  ]) {
+    const observed = {};
+    const text = await diagnosticsTool.execute(input, {
+      ...ctx,
+      executionAdapter: {
+        target: 'sandbox',
+        execute: async () => ({ stdout, stderr: '', exitCode: code, timedOut }),
+      },
+      reportExecutionFacts: ({ target }) => (observed.target = target),
+      reportProcessExit: (exit, timeout) => (observed.exit = [exit, timeout]),
+      reportVerification: (_, status) => (observed.status = status),
+    });
+    assert.equal(text.includes('project is clean'), expected === 'passed', text);
+    assert.deepEqual(observed, { target: 'sandbox', exit: [code, timedOut], status: expected });
+  }
+  await fs.writeFile(path.join(root, 'eslint.config.mjs'), 'export default []');
+  const eslintDir = path.join(root, 'node_modules/eslint/bin');
+  await fs.mkdir(eslintDir, { recursive: true });
+  await fs.writeFile(path.join(eslintDir, 'eslint.js'), '');
+  for (const [tsc, eslint, expected] of [
+    [1, '[{"filePath":"a.js","messages":[]}]', 'failed'],
+    [0, '[]', 'blocked'],
+    [0, '[null]', 'blocked'],
+    [0, '[{"filePath":"a.js","messages":[]}]', 'passed'],
+  ]) {
+    let status, exit;
+    await diagnosticsTool.execute(
+      {},
+      {
+        ...ctx,
+        executionAdapter: {
+          async execute(spec) {
+            const lint = spec.command.includes('eslint');
+            return {
+              stdout: lint ? eslint : tsc ? 'broken.ts(1,1): error TS1234: broken' : '',
+              stderr: '',
+              exitCode: lint ? 0 : tsc,
+              timedOut: false,
+            };
+          },
+        },
+        reportProcessExit: (value) => (exit = value),
+        reportVerification: (_, value) => (status = value),
+      }
+    );
+    assert.equal(exit, tsc);
+    assert.equal(status, expected);
+  }
   const deps = { ...ctx, maxRepairAttempts: 0, runTurn: async () => 'done' };
   exitCode = 9;
   const failed = await runTask(deps, 'fix', { acceptanceCommand: command });
@@ -234,6 +297,18 @@ try {
     plan.push({ name: 'run_tests', input: { command } }, { name: 'run_tests', input: { command } });
     await agent.chat('deny', 'do not execute the test', { maxTurns: 5 });
     assert.equal(calls.length, afterRetries);
+    exitCode = 126;
+    plan.push(
+      { name: 'tool_search', input: { group: 'diagnostics' } },
+      { name: 'diagnostics', input: { kind: 'node' } }
+    );
+    const { toolResults } = await agent.chat('diagnostics', 'Check the project', { maxTurns: 4 });
+    const diag = toolResults.find((row) => row.receipt.toolName === 'diagnostics');
+    assert.equal(diag.receipt.exitCode, 126);
+    assert.equal(diag.receipt.verification, 'blocked');
+    assert.equal(diag.receipt.target, 'sandbox');
+    assert.equal(diag.isError, true);
+    assert.doesNotMatch(diag.content, /project is clean/);
   } finally {
     await agent.close();
   }

@@ -127,7 +127,7 @@ function hasPythonTests(workspaceDir: string): boolean {
 
 interface PytestOutcome {
   diagnostics: Diagnostic[];
-  ran: boolean;
+  run?: RunOutcome;
   failed: number;
   passed: number;
   notes: string[];
@@ -157,49 +157,16 @@ async function runPytest(
     )
       return {
         diagnostics: [],
-        ran: false,
         failed: 0,
         passed: 0,
         notes: ['pytest: unsupported path for remote execution.'],
       };
     args.push(...paths);
   }
-  let result: { stdout: string; stderr: string; exitCode: number | null; timedOut: boolean };
-  try {
-    const finished = ctx.executionAdapter
-      ? await ctx.executionAdapter.execute({
-          purpose: 'diagnostics',
-          command: ['python3', ...args].join(' '),
-          workspaceDir: ctx.workspaceDir,
-          signal: ctx.abortSignal,
-          timeoutMs: PYTEST_TIMEOUT_MS,
-        })
-      : await runProcess(process.env.MOSS_PYTHON_PATH ?? 'python3', {
-          args,
-          cwd: canonicalWorkspace(workspaceDir),
-          timeout: PYTEST_TIMEOUT_MS,
-          ...(ctx.abortSignal ? { signal: ctx.abortSignal } : {}),
-        });
-    result = {
-      stdout: finished.stdout,
-      stderr: finished.stderr,
-      exitCode: finished.exitCode,
-      timedOut: 'timedOut' in finished && finished.timedOut,
-    };
-  } catch (err) {
-    if (err instanceof ProcessError) {
-      result = {
-        stdout: err.stdout,
-        stderr: err.stderr,
-        exitCode: err.exitCode,
-        timedOut: err.timedOut,
-      };
-    } else {
-      notes.push(
-        `pytest: could not start python3 (${err instanceof Error ? err.message : String(err)}).`
-      );
-      return { diagnostics: [], ran: false, failed: 0, passed: 0, notes };
-    }
+  const result = await runToolchain('python3', args, ctx, PYTEST_TIMEOUT_MS);
+  if (result.spawnError) {
+    notes.push(`pytest: could not start python3 (${result.spawnError}).`);
+    return { diagnostics: [], failed: 0, passed: 0, notes };
   }
   const output = `${result.stdout}\n${result.stderr}`.replace(ANSI_RE, '');
   const diagnostics: Diagnostic[] = [];
@@ -254,7 +221,8 @@ async function runPytest(
       );
     }
   }
-  return { diagnostics, ran: true, failed, passed, notes };
+  if (!passed && !failed && !notes.length) notes.push('pytest: no test results confirmed.');
+  return { diagnostics, run: result, failed, passed, notes };
 }
 
 function isFile(filePath: string): boolean {
@@ -335,35 +303,38 @@ function hasEslintConfig(workspaceDir: string): boolean {
 }
 
 async function runToolchain(
-  tool: ResolvedTool,
+  tool: ResolvedTool | 'python3',
   args: readonly string[],
   ctx: ToolContext,
   timeoutMs: number
 ): Promise<RunOutcome> {
-  const command = tool.viaNode ? process.execPath : tool.path;
-  const argv = tool.viaNode ? [tool.path, ...args] : [...args];
   try {
     if (ctx.executionAdapter) {
-      const file = path
-        .relative(canonicalWorkspace(ctx.workspaceDir), tool.path)
-        .split(path.sep)
-        .join('/');
-      if (!/^[\w./-]+$/.test(file) || file.startsWith('..'))
-        return {
-          stdout: '',
-          stderr: '',
-          exitCode: null,
-          timedOut: false,
-          spawnError: 'Unsupported tool path for remote execution.',
-        };
+      let prefix = ['python3'];
+      if (tool !== 'python3') {
+        const file = path
+          .relative(canonicalWorkspace(ctx.workspaceDir), tool.path)
+          .split(path.sep)
+          .join('/');
+        if (!/^[\w./-]+$/.test(file) || file.startsWith('..'))
+          throw new Error('Unsupported tool path for remote execution.');
+        prefix = [...(tool.viaNode ? ['node'] : []), './' + file];
+      }
       return await ctx.executionAdapter.execute({
         purpose: 'diagnostics',
-        command: [...(tool.viaNode ? ['node'] : []), `./${file}`, ...args].join(' '),
+        command: [...prefix, ...args].join(' '),
         workspaceDir: ctx.workspaceDir,
         timeoutMs,
         signal: ctx.abortSignal,
       });
     }
+    const command =
+      tool === 'python3'
+        ? (process.env.MOSS_PYTHON_PATH ?? 'python3')
+        : tool.viaNode
+          ? process.execPath
+          : tool.path;
+    const argv = tool !== 'python3' && tool.viaNode ? [tool.path, ...args] : [...args];
     const result = await runProcess(command, {
       args: argv,
       cwd: canonicalWorkspace(ctx.workspaceDir),
@@ -472,7 +443,7 @@ function parseEslintOutput(
   workspaceDir: string
 ): { diagnostics: Diagnostic[]; parseError?: string } {
   const text = stdout.trim();
-  if (!text) return { diagnostics: [] };
+  if (!text) return { diagnostics: [], parseError: 'empty JSON output' };
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -489,13 +460,15 @@ function parseEslintOutput(
     }
   }
   if (!Array.isArray(parsed)) return { diagnostics: [], parseError: 'output is not a JSON array' };
+  if (!parsed.length) return { diagnostics: [], parseError: 'no files checked' };
 
   const diagnostics: Diagnostic[] = [];
   for (const fileEntry of parsed) {
     const entry = fileEntry as { filePath?: unknown; messages?: unknown };
+    if (!Array.isArray(entry?.messages)) return { diagnostics, parseError: 'invalid file report' };
     const filePath = typeof entry.filePath === 'string' ? entry.filePath : '';
-    if (!Array.isArray(entry.messages)) continue;
     for (const raw of entry.messages) {
+      if (!raw || typeof raw !== 'object') return { diagnostics, parseError: 'invalid finding' };
       const finding = raw as {
         line?: unknown;
         column?: unknown;
@@ -627,14 +600,21 @@ export const diagnosticsTool: Tool<DiagnosticsInput> = {
     },
   },
   async execute(input, ctx: ToolContext): Promise<string> {
-    if (ctx.requireExecutionAdapter && !ctx.executionAdapter)
+    const report = (status: 'passed' | 'failed' | 'blocked' | 'unknown') => {
+      ctx.reportVerification?.(undefined, status);
+      if (status === 'blocked' || status === 'failed') ctx.markResultError?.();
+    };
+    if (ctx.requireExecutionAdapter && !ctx.executionAdapter) {
+      report('blocked');
       return 'Command blocked: a host execution adapter is required.';
+    }
     const workspaceDir = canonicalWorkspace(ctx.workspaceDir);
     const max = resolveMax(input?.max);
     const filters = resolveFilters(input?.paths, workspaceDir);
     const notes: string[] = [];
     const sources: DiagnosticSource[] = [];
     const diagnostics: Diagnostic[] = [];
+    const runs: RunOutcome[] = [];
 
     const hasTsconfig = isFile(path.join(workspaceDir, 'tsconfig.json'));
     const hasEslint = hasEslintConfig(workspaceDir);
@@ -644,6 +624,7 @@ export const diagnosticsTool: Tool<DiagnosticsInput> = {
     const runPython =
       requested === 'python' || (requested === 'auto' && !hasTsconfig && !hasEslint && hasPython);
     if (!runNode && !runPython) {
+      report('blocked');
       return [
         `No diagnostics sources in ${workspaceDir}: no tsconfig.json, ESLint config, or Python test files were found.`,
         'Add a tsconfig.json (TypeScript), an ESLint config, or test_*.py/tests/, then re-run; nothing was executed.',
@@ -672,6 +653,7 @@ export const diagnosticsTool: Tool<DiagnosticsInput> = {
         if (run.spawnError) {
           notes.push(`TypeScript: could not start tsc (${run.spawnError}).`);
         } else {
+          runs.push(run);
           if (run.timedOut)
             notes.push(
               'TypeScript: tsc timed out; raising the budget or narrowing the project is needed.'
@@ -714,6 +696,7 @@ export const diagnosticsTool: Tool<DiagnosticsInput> = {
         if (run.spawnError) {
           notes.push(`ESLint: could not start eslint (${run.spawnError}).`);
         } else {
+          runs.push(run);
           if (run.timedOut)
             notes.push(
               'ESLint: eslint timed out; raising the budget or narrowing paths is needed.'
@@ -723,9 +706,7 @@ export const diagnosticsTool: Tool<DiagnosticsInput> = {
           if (parsed.parseError) {
             const detail = firstLine(run.stderr);
             notes.push(`ESLint: ${parsed.parseError}${detail ? ` — ${detail}` : ''}.`);
-          } else if (parsed.diagnostics.length === 0 && run.exitCode !== 0 && run.exitCode !== 1) {
-            // 1 is the normal "findings present" exit; anything else is a
-            // config/crash failure that produced no findings.
+          } else if (parsed.diagnostics.length === 0 && run.exitCode !== 0) {
             const detail = firstLine(run.stderr) || firstLine(run.stdout);
             notes.push(
               `ESLint: exited ${run.exitCode ?? 'unknown'} without diagnostics${detail ? ` — ${detail}` : ''}.`
@@ -741,8 +722,25 @@ export const diagnosticsTool: Tool<DiagnosticsInput> = {
       const outcome = await runPytest(workspaceDir, ctx, filters);
       diagnostics.push(...outcome.diagnostics);
       notes.push(...outcome.notes);
-      if (outcome.ran) pytestCounts = { failed: outcome.failed, passed: outcome.passed };
+      if (outcome.run) {
+        runs.push(outcome.run);
+        pytestCounts = { failed: outcome.failed, passed: outcome.passed };
+      }
     }
+
+    // A later zero exit cannot erase a failed compiler. A view filter can
+    // hide findings but cannot prove that the complete project is clean.
+    const failure = runs.find((run) => run.timedOut) ?? runs.find((run) => run.exitCode !== 0);
+    const observed = failure ?? runs.at(-1);
+    if (observed) {
+      ctx.reportExecutionFacts?.({
+        target: ctx.executionAdapter ? (ctx.executionAdapter.target ?? 'adapter') : 'local',
+      });
+      ctx.reportProcessExit?.(observed.exitCode, observed.timedOut);
+    }
+    const failed = diagnostics.some((d) => d.severity === 'error') || !!pytestCounts?.failed;
+    const blocked = !observed || !!notes.length || !!failure;
+    report(failed ? 'failed' : blocked ? 'blocked' : filters.length ? 'unknown' : 'passed');
 
     const filtered = diagnostics.filter((diagnostic) =>
       matchesPaths(diagnostic, filters, workspaceDir)
@@ -765,11 +763,11 @@ export const diagnosticsTool: Tool<DiagnosticsInput> = {
       );
     }
     if (shown.length === 0) {
-      lines.push(
-        sources.length === 0
-          ? 'No diagnostics were run — see the notes below.'
-          : 'No diagnostics found — the checked project is clean.'
-      );
+      if (!observed) lines.push('No diagnostics were run — see the notes below.');
+      else if (failed || blocked)
+        lines.push('Diagnostics did not pass. See the check results and notes.');
+      else if (filters.length) lines.push('No findings for the selected paths.');
+      else lines.push('No diagnostics found — the checked project is clean.');
     } else {
       for (const diagnostic of shown) lines.push(renderDiagnostic(diagnostic));
       if (filtered.length > shown.length) {
