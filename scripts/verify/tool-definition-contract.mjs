@@ -66,6 +66,19 @@ assert.equal(
 );
 ok('question, task-ledger, device, and ordinary visibility keep their behavior');
 
+const { buildProviderToolDeclarations } = await load('core/tools/provider-tool-declarations.js');
+const [plan] = buildProviderToolDeclarations([byName.task_plan_update], {
+  contextWindowTokens: 32000,
+});
+assert.deepEqual(plan.parameters.properties.steps.items.properties.status.enum, [
+  'pending',
+  'in_progress',
+  'done',
+  'failed',
+  'skipped',
+]);
+ok('plan step statuses survive even when the host selects lean tool descriptions');
+
 const { matchTaskCapabilities, buildCapabilityPromptLayer } = await load('core/task/capability.js');
 const matches = matchTaskCapabilities('robotics camera across modules', {
   skills: [{ name: 'camera', description: 'camera data' }],

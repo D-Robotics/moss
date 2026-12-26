@@ -81,11 +81,13 @@ export type TaskEventType =
  */
 export const ACCEPTANCE_COMMAND_NOTE_KIND = 'acceptance_command';
 
+export const PLAN_STEP_STATUSES = ['pending', 'in_progress', 'done', 'failed', 'skipped'] as const;
+
 /** A plan step as shown to the user (not the internal todo list). */
 export interface TaskPlanStep {
   stepId: string;
   title: string;
-  status: 'pending' | 'in_progress' | 'done' | 'failed' | 'skipped';
+  status: (typeof PLAN_STEP_STATUSES)[number];
   detail?: string;
 }
 

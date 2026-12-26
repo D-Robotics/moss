@@ -1,3 +1,4 @@
+import { PLAN_STEP_STATUSES } from '@rdk-moss/contracts/task-runtime.js';
 import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
 
 // Canonical artifact IO lives in core (shared task runtime); re-exported here
@@ -77,7 +78,7 @@ export const taskAcceptanceTool: Tool = {
 export const taskPlanUpdateTool: Tool = {
   name: 'task_plan_update',
   description:
-    'Publish or update the plan of a task (3-8 concrete steps) for the unified task runtime. Each step: {step_id, title, status?, detail?} with status pending|in_progress|done|failed|skipped. Send the FULL step list every call (latest wins). Use during planning, and mark steps done/failed as execution progresses — this is what the user sees as progress.',
+    'Publish or update the visible task plan (3-8 concrete steps). Send the full step list every call. Mark steps done or failed as execution progresses.',
   metadata: {
     leanDescription: 'Publish the 3-8 step plan of a task candidate. Not for ordinary chat.',
     sideEffectClass: 'runtime_state',
@@ -95,7 +96,7 @@ export const taskPlanUpdateTool: Tool = {
           properties: {
             step_id: { type: 'string' },
             title: { type: 'string' },
-            status: { type: 'string' },
+            status: { type: 'string', enum: [...PLAN_STEP_STATUSES] },
             detail: { type: 'string' },
           },
           required: ['step_id', 'title'],

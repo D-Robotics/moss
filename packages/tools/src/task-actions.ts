@@ -4,7 +4,7 @@ import type {
   TaskContractStatus,
 } from '@rdk-moss/contracts/task.js';
 import type { TaskPlanStep } from '@rdk-moss/contracts/task-runtime.js';
-import { isTerminalTaskPhase } from '@rdk-moss/contracts/task-runtime.js';
+import { isTerminalTaskPhase, PLAN_STEP_STATUSES } from '@rdk-moss/contracts/task-runtime.js';
 import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
 import { appendTaskRecord, listTaskRecords } from '@rdk-moss/core/task-runtime/artifacts.js';
 import {
@@ -101,7 +101,7 @@ export const taskDefine: Tool['execute'] = async (input, ctx) => {
       input.expected_revision !== undefined &&
       input.expected_revision !== (existing.revision ?? 0)
     )
-      return `Error: task_define: task ${taskId} revision changed; read the current task first.`;
+      return `Error: task_define: task ${taskId} revision changed (current revision: ${existing.revision ?? 0}). Read the current task first.`;
     if ((existing.revision ?? 0) > 0 && goal !== existing.goal)
       return 'Error: task_define: the revised user goal is authoritative; use the current goal unchanged.';
     createdAt = existing.createdAt;
@@ -162,7 +162,7 @@ export const taskDefine: Tool['execute'] = async (input, ctx) => {
   );
   return (
     `Task contract ${task.taskId} (${task.status}):\n` +
-    `goal: ${task.goal}\n` +
+    `revision: ${task.revision ?? 0}\ngoal: ${task.goal}\n` +
     (task.targetDeviceId
       ? `target device: ${task.targetDeviceId}; use device_exec with task_id and metric, printing the value on stdout.\n`
       : '') +
@@ -202,7 +202,6 @@ export const taskAcceptance: Tool['execute'] = async (input, ctx) => {
     : result.detail;
 };
 
-const PLAN_STEP_STATUSES = ['pending', 'in_progress', 'done', 'failed', 'skipped'] as const;
 export const taskPlanUpdate: Tool['execute'] = async (input, ctx) => {
   const taskId = String(input.task_id ?? '').trim();
   if (ctx.taskId && taskId !== ctx.taskId) return 'Error: task_id conflicts with the bound task.';
@@ -210,10 +209,8 @@ export const taskPlanUpdate: Tool['execute'] = async (input, ctx) => {
   if (!Array.isArray(input.steps) || input.steps.length === 0) {
     return 'Error: task_plan_update: steps must be a non-empty array.';
   }
-  const known = await listTaskRecords(ctx.workspaceDir, Number.MAX_SAFE_INTEGER);
-  if (!known.some((t) => t.taskId === taskId)) {
-    return `Error: task_plan_update: unknown task_id ${taskId}.`;
-  }
+  const snapshot = await getTaskStateSnapshot(ctx.workspaceDir, taskId);
+  if (!snapshot) return `Error: task_plan_update: unknown task_id ${taskId}.`;
   const steps: TaskPlanStep[] = [];
   for (const raw of input.steps) {
     if (typeof raw !== 'object' || raw === null) {
@@ -226,31 +223,30 @@ export const taskPlanUpdate: Tool['execute'] = async (input, ctx) => {
     if (typeof candidate.title !== 'string' || !candidate.title.trim()) {
       return `Error: task_plan_update: step ${candidate.step_id} needs a title.`;
     }
-    const status = candidate.status === undefined ? 'pending' : String(candidate.status);
-    if (!(PLAN_STEP_STATUSES as readonly string[]).includes(status)) {
-      return `Error: task_plan_update: step ${candidate.step_id} status "${status}" invalid (use ${PLAN_STEP_STATUSES.join('|')}).`;
+    const status =
+      candidate.status === undefined
+        ? 'pending'
+        : PLAN_STEP_STATUSES.find((s) => s === candidate.status);
+    if (!status) {
+      return `Error: task_plan_update: step ${candidate.step_id} status invalid (use ${PLAN_STEP_STATUSES.join('|')}).`;
     }
     steps.push({
       stepId: candidate.step_id.trim(),
       title: candidate.title.trim(),
-      status: status as TaskPlanStep['status'],
+      status,
       ...(typeof candidate.detail === 'string' && candidate.detail.trim()
         ? { detail: candidate.detail.trim() }
         : {}),
     });
   }
-  const snapshot = await getTaskStateSnapshot(ctx.workspaceDir, taskId);
-  if (
-    input.expected_revision !== undefined &&
-    input.expected_revision !== (snapshot?.revision ?? 0)
-  )
-    return `Error: task_plan_update: task ${taskId} revision changed; read the current task first.`;
-  if (snapshot && isTerminalTaskPhase(snapshot.phase)) {
+  if (input.expected_revision !== undefined && input.expected_revision !== snapshot.revision)
+    return `Error: task_plan_update: task ${taskId} revision changed (current revision: ${snapshot.revision}). Read the current task first.`;
+  if (isTerminalTaskPhase(snapshot.phase)) {
     return `Error: task_plan_update: task ${taskId} is ${snapshot.phase}; plans are frozen on settled tasks.`;
   }
   const applied = await tryAppendTaskEvent(ctx.workspaceDir, taskId, 'plan_step_updated', {
     steps,
-    taskRevision: snapshot?.revision ?? 0,
+    taskRevision: snapshot.revision,
   });
   if (!applied) return 'Error: task_plan_update: plan was not applied.';
   const marks = steps.map(
@@ -265,7 +261,7 @@ export const taskPlanUpdate: Tool['execute'] = async (input, ctx) => {
               : ' ]'
       } ${s.title}`
   );
-  return `Plan updated for ${taskId} (${steps.length} steps):\n${marks.join('\n')}`;
+  return `Plan updated for ${taskId} (${steps.length} steps, revision: ${snapshot.revision}):\n${marks.join('\n')}`;
 };
 export const recordFailure: Tool['execute'] = async (input, ctx) => {
   const taskId = String(input.task_id ?? '').trim();

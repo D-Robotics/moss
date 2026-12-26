@@ -154,7 +154,7 @@ try {
   );
   checks++;
 
-  await tools.taskDefineTool.execute(
+  const defined = await tools.taskDefineTool.execute(
     {
       task_id: task.taskId,
       goal: revised.goal,
@@ -162,6 +162,37 @@ try {
     },
     { workspaceDir: task.workspaceDir }
   );
+  assert.match(defined, /revision: 1/);
+  assert.match(
+    await tools.taskDefineTool.execute(
+      {
+        task_id: task.taskId,
+        goal: revised.goal,
+        expected_revision: 0,
+        acceptance_criteria: [{ metric: 'observed', expected: '== true' }],
+      },
+      task
+    ),
+    /revision changed.*current revision: 1/
+  );
+  const plan = {
+    task_id: task.taskId,
+    expected_revision: 1,
+    steps: [{ step_id: 'measure', title: 'Read uptime', status: 'done' }],
+  };
+  const update = (input) => tools.taskPlanUpdateTool.execute(input, task);
+  const eventsBefore = (await store.listTaskEvents(task.workspaceDir, task.taskId)).length;
+  assert.match(
+    await update({ ...plan, expected_revision: 0 }),
+    /revision changed.*current revision: 1/
+  );
+  for (const status of ['completed', ['done']])
+    assert.match(await update({ ...plan, steps: [{ ...plan.steps[0], status }] }), /invalid/);
+  assert.equal((await store.listTaskEvents(task.workspaceDir, task.taskId)).length, eventsBefore);
+  assert.match(await update(plan), /revision: 1/);
+  const updated = await store.getTaskStateSnapshot(task.workspaceDir, task.taskId);
+  assert.equal(updated.plan[0].status, 'done');
+  assert.equal(updated.needsReplan, true, 'a step update cannot replace plan_ready');
   assert.deepEqual(
     (await artifacts.listTaskRecords(task.workspaceDir, Number.MAX_SAFE_INTEGER)).find(
       (record) => record.taskId === task.taskId

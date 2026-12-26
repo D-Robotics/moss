@@ -34,6 +34,8 @@
 
 [任务引擎](../packages/core/src/task/task-engine.ts)根据[任务状态机](../packages/contracts/src/task-runtime.ts)推进计划、执行、验证、诊断和修复。[裁决器](../packages/core/src/task/verdict.ts)决定本次验收使用什么证据。
 
+`task_define` 和 `task_plan_update` 的回执会显示任务修订号。更新进度时，`expected_revision` 对应任务修订号，更新步骤本身不会增加它。步骤状态可以是 `pending`、`in_progress`、`done`、`failed` 或 `skipped`。修订号冲突时，本次计划不会写入。请先核对最新目标和限制，再更新计划。
+
 如果首次规划或重新规划时已经完成验收并成功提交通过记录，任务就此结束。引擎会读取已提交的状态，跳过重复的输入扫描和验收。只有模型口头报告成功时，仍需按下面的条件验证。
 
 | 验收方式                 | 通过条件                                                    | 需要注意                                             |
