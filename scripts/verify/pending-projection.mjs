@@ -45,6 +45,7 @@ const agent = new MossAgent({
   },
 });
 const key = 'main';
+const ordinary = { role: 'user', content: 'Read file' };
 const check = async (session, id) => {
   const actual = await agent.getPendingTool(session);
   assert.equal(actual?.toolCallId, id);
@@ -63,7 +64,7 @@ try {
   }
   await check(imported, 'old');
   await check(key, undefined);
-  await writer.appendMessage(key, { role: 'user', content: 'Inspect' });
+  await writer.appendMessage(key, ordinary);
   const revision = store.revision(key);
   await writer.appendMessage(key, tool('one'));
   assert.equal(store.revision(key), revision);
@@ -76,17 +77,24 @@ try {
   await check(key, undefined);
   await writer.rewind(key, 4);
   await check(key, 'two');
-  await writer.replaceMessages(key, [tool('overlay')]);
+  const replacement = [{ role: 'user', content: 'Other root' }, tool('overlay')];
+  await writer.replaceMessages(key, replacement, {
+    messageIds: ['other', 'overlay'],
+    parentMessageIds: [null, null],
+  });
   await check(key, 'overlay');
-  await writer.appendMessage(key, done('overlay'));
+  const replacedRevision = store.revision(key);
+  await writer.appendMessageOnce(key, 'settled', done('overlay'));
   await check(key, undefined);
-  await writer.appendMessage(key, tool('suffix'));
+  await writer.appendMessageOnce(key, 'suffix', tool('suffix'));
+  assert.equal(store.revision(key), replacedRevision);
   await check(key, 'suffix');
-  await writer.enterContextScope(key, 'fresh', { boundaryMessage: 'Fresh context' });
-  await check(key, undefined);
-  await check(imported, 'old');
+  const snapshot = await store.loadDeliverySnapshot(key);
+  assert.deepEqual(snapshot.messages, [...replacement, done('overlay'), tool('suffix')]);
+  assert.deepEqual(snapshot.messageIds, ['other', 'overlay', 'settled', 'suffix']);
+  assert.deepEqual(snapshot.parentMessageIds, [null, null, 'overlay', 'settled']);
+  assert.deepEqual(snapshot.deliveryIds.toSorted(), ['settled', 'suffix']);
   const clean = 'no-continuation';
-  const ordinary = { role: 'user', content: 'Read file' };
   await writer.appendMessage(clean, ordinary);
   const settle = writer.registerInvocation(
     clean,
@@ -104,12 +112,23 @@ try {
       return parse(text, ...args);
     };
     assert.equal(await agent.getPendingTool(clean), undefined);
+    assert.equal(decoded, 0, 'checking for a continuation should skip ordinary message bodies');
+    assert.equal((await agent.getPendingTool(key))?.toolCallId, 'suffix');
+    assert.equal(decoded, 0, 'an overlay must skip decoding the source messages it covers');
   } finally {
     JSON.parse = parse;
   }
   assert.equal(writer.unsettledInvocations(clean)[0].id, 'mutation');
   settle();
-  assert.equal(decoded, 0, 'checking for a continuation should skip ordinary message bodies');
+  assert.deepEqual((await store.sourceMessages(key))[0].message, ordinary);
+  await writer.replaceMessages(key, []);
+  await writer.appendMessage(key, tool('after-empty'));
+  assert.deepEqual((await store.loadDeliverySnapshot(key)).parentMessageIds, [null]);
+  await check(key, 'after-empty');
+  await writer.enterContextScope(key, 'fresh', { boundaryMessage: 'Fresh context' });
+  await writer.appendMessage(key, tool('stale'), 'runtime', replacedRevision);
+  await check(key, undefined);
+  await check(imported, 'old');
   console.log(
     '[pending-projection] import, append, blocked chat, settlement, rewind, overlay, scope and pending mutations passed'
   );

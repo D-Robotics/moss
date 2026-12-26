@@ -319,17 +319,20 @@ export class VersionedSessionStore implements SessionStore {
     return current ? { id: current.scope, revision: current.firstRevision } : undefined;
   }
 
-  private sourceRows(key: string, includeInactive = false): ContextSourceMessage[] {
+  private sourceRows(
+    key: string,
+    includeInactive = false,
+    firstOrdinal = 0
+  ): ContextSourceMessage[] {
     const scope = includeInactive ? undefined : this.contextScope(key);
+    const start = Math.max(scope?.firstOrdinal ?? 0, firstOrdinal);
     return this.db
       .prepare(
         `SELECT id,ordinal,origin,body,generation FROM messages WHERE session=?
       ${includeInactive ? '' : 'AND active=1 AND ordinal>=? AND (generation IS NULL OR generation>=?)'}
       ORDER BY ordinal`
       )
-      .all(
-        ...(includeInactive ? [key] : [key, scope?.firstOrdinal ?? 0, scope?.firstRevision ?? 0])
-      )
+      .all(...(includeInactive ? [key] : [key, start, scope?.firstRevision ?? 0]))
       .map((row) => ({
         id: String(row.id),
         ordinal: Number(row.ordinal),
@@ -476,27 +479,15 @@ export class VersionedSessionStore implements SessionStore {
     return this.transaction(() => {
       const row = this.db.prepare('SELECT covered,body FROM overlays WHERE session=?').get(key);
       const overlay = row ? readOverlay(key, Number(row.covered), row.body) : undefined;
-      const source = this.sourceRows(key);
-      const suffix = overlay
-        ? source.filter((sourceRow) => sourceRow.ordinal > Number(row!.covered))
-        : source;
-      const messages = overlay
-        ? [...overlay.messages, ...suffix.map((sourceRow) => sourceRow.message)]
-        : source.map((sourceRow) => sourceRow.message);
-      const messageIds = overlay
-        ? [...overlay.messageIds, ...suffix.map((sourceRow) => sourceRow.id)]
-        : source.map((sourceRow) => sourceRow.id);
-      const linear = linearMessageParents(messageIds);
-      const parentMessageIds = overlay
-        ? [
-            ...overlay.parentMessageIds,
-            ...suffix.map((_, index) =>
-              index === 0
-                ? (overlay.messageIds[overlay.messageIds.length - 1] ?? null)
-                : suffix[index - 1]!.id
-            ),
-          ]
-        : linear;
+      const suffix = this.sourceRows(key, false, row ? Number(row.covered) + 1 : 0);
+      const messages = overlay?.messages ?? [];
+      const messageIds = overlay?.messageIds ?? [];
+      const parentMessageIds = overlay?.parentMessageIds ?? [];
+      for (const { id, message } of suffix) {
+        parentMessageIds.push(messageIds.at(-1) ?? null);
+        messageIds.push(id);
+        messages.push(message);
+      }
       const deliveryIds = this.db
         .prepare('SELECT id FROM receipts WHERE session=?')
         .all(key)
