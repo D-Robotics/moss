@@ -25,6 +25,31 @@ const { createToolLoopGuardState, recordToolLoopOutcome, shouldShortCircuitToolC
 
 installToolClassifications(builtinTools);
 
+const { collectSurgicalEditPathKeys } = await load('core/tools/tool-loop-guard.js');
+assert.deepEqual(
+  collectSurgicalEditPathKeys({
+    path: 'ABC',
+    file_path: 'abc',
+    edits: [{ path: 'd' }, { path: 'ABC' }, null],
+    patch: '*** Update File: x\n*** Add File: y\n*** Delete File: d',
+  }),
+  ['abc', 'd', 'x', 'y']
+);
+assert.deepEqual(collectSurgicalEditPathKeys({ patch: 'broken' }), ['patch:6:broken']);
+const { createToolFailureGuard } = await import('../../dist/index.js');
+const guard = createToolFailureGuard({ identicalLimit: 2, toolLimit: () => 3 });
+const call = { name: 'fetch', input: { data: { b: 1, a: 2 } } };
+guard.observe(call, { isError: true });
+guard.observe({ name: 'fetch', input: { data: { a: 2, b: 1 } } }, { isError: true });
+assert.equal(guard.inspect(call).blocked, 'identical');
+assert.equal(guard.inspect({ name: 'fetch' }).blocked, undefined);
+guard.observe({ name: 'fetch' }, { isError: true });
+guard.observe(call, { aborted: { by: 'user' } });
+guard.observe(call, { outcome: 'replayed' });
+assert.equal(guard.inspect({ name: 'fetch' }).blocked, 'tool');
+guard.observe({ name: 'other' }, { isError: false });
+assert.equal(guard.inspect(call).count, 0);
+
 const discoveryTool = builtinTools.find((tool) => tool.metadata?.classification?.discovery);
 assert.ok(discoveryTool, 'a builtin tool declares the discovery classification');
 

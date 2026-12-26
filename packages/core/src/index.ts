@@ -12,6 +12,7 @@ export type {
 } from '@rdk-moss/contracts/versioned-context.js';
 export { combineAbortSignals, abortable } from '@rdk-moss/foundation/utils/abort-signals.js';
 export { wrapToolWithAbortSignal } from './tools/tool-hooks.js';
+export { createToolFailureGuard } from './tools/tool-loop-guard.js';
 export type {
   AgentHooks,
   InputGuardrailRequest,

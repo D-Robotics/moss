@@ -113,57 +113,46 @@ function normalizePathKey(raw: string): string {
   return raw.trim().replace(/\\/g, '/').toLowerCase();
 }
 
+/** Opt-in host retry budget. One instance per run, reset by successful progress. */
+export function createToolFailureGuard(policy: {
+  identicalLimit: number;
+  toolLimit: (name: string) => number;
+}) {
+  type Call = { name: string; input?: Record<string, unknown> };
+  const failures = new Map<string, number>();
+  const key = ({ name, input }: Call) =>
+    createHash('sha256')
+      .update(stableSerializeToolInput({ name, input: input ?? {} }))
+      .digest('hex');
+  return {
+    observe(call: Call, result: { isError?: boolean; aborted?: unknown; outcome?: string }) {
+      if (!call.name || result.aborted || result.outcome === 'replayed') return;
+      if (!result.isError) return failures.clear();
+      for (const id of [`tool:${call.name}`, key(call)])
+        failures.set(id, (failures.get(id) ?? 0) + 1);
+    },
+    inspect(call: Call) {
+      const identical = failures.get(key(call)) ?? 0;
+      const count = failures.get(`tool:${call.name}`) ?? 0;
+      const limit = policy.toolLimit(call.name);
+      const blocked: 'identical' | 'tool' | undefined =
+        identical >= policy.identicalLimit ? 'identical' : count >= limit ? 'tool' : undefined;
+      return { identical, count, blocked, warn: !!blocked || count >= Math.max(2, limit - 1) };
+    },
+  };
+}
+
 /**
  * All workspace paths touched by a surgical edit call. multi_edit / apply_patch
  * can touch many files — thrash must count every path, not only the first.
  * @internal exported for tests
  */
 export function collectSurgicalEditPathKeys(input?: Record<string, unknown>): string[] {
-  if (!input || typeof input !== 'object') return [];
-  const keys: string[] = [];
-  const seen = new Set<string>();
-  const add = (raw: string) => {
-    const k = normalizePathKey(raw);
-    if (!k || seen.has(k)) return;
-    seen.add(k);
-    keys.push(k);
-  };
-
-  // edit_file / write-style single path
-  if (typeof input.path === 'string' && input.path.trim()) {
-    add(input.path);
-  }
-  if (typeof input.file_path === 'string' && input.file_path.trim()) {
-    add(input.file_path);
-  }
-
-  // multi_edit: every edits[].path
-  if (Array.isArray(input.edits)) {
-    for (const item of input.edits) {
-      if (
-        item &&
-        typeof item === 'object' &&
-        typeof (item as { path?: unknown }).path === 'string'
-      ) {
-        add(String((item as { path: string }).path));
-      }
-    }
-  }
-
-  // apply_patch: every Update/Delete/Add File line
-  if (typeof input.patch === 'string' && input.patch.trim()) {
-    const re = /\*\*\*\s+(?:Update|Delete|Add)\s+File:\s*(\S+)/gi;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(input.patch)) !== null) {
-      if (m[1]) add(m[1]);
-    }
-    if (keys.length === 0) {
-      // Unparseable patch body — stable fallback so identical resubmits still count
-      add(`patch:${input.patch.length}:${input.patch.slice(0, 64)}`);
-    }
-  }
-
-  return keys;
+  const keys = rawMutationPaths('edit_file', input).map(normalizePathKey);
+  const patch = input?.patch;
+  if (!keys.length && typeof patch === 'string' && patch.trim())
+    keys.push(normalizePathKey(`patch:${patch.length}:${patch.slice(0, 64)}`));
+  return [...new Set(keys)];
 }
 
 export function rawMutationPaths(toolName: string, input?: Record<string, unknown>): string[] {

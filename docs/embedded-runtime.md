@@ -141,4 +141,6 @@ const reply = await runtime.chat('提高质量评分', {
 
 命令因信号退出且没有退出码时，执行适配器可抛出从 SDK 根导入的 `new ProcessError(null, stdout, stderr, false, timeoutMs, signal)`，保留输出并将回执记为 `unknown`。沙箱在启动前拦截时抛出 `new MossError({ code: ErrorCode.TOOL_NOT_ALLOWED, message })`，回执为 `not_executed`。
 
+需要额外限制重试成本的宿主可按运行创建 `createToolFailureGuard({ identicalLimit, toolLimit })`。在 `onToolResult` 调用 `observe(call, result)`，审批前通过 `inspect({ name, input })` 查询同参数或同工具是否触及预算。取消不计入失败，成功会重置计数。未启用时沿用引擎的默认行为。
+
 参阅 [详细宿主端口](sdk-host-integration.md)、[运行时](runtime.md) 和 [挂起工具示例](../examples/tool-continuation.mjs)。
