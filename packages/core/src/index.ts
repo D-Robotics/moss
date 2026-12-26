@@ -392,3 +392,22 @@ export type {
 export * from './rsi/index.js';
 
 export type { RuntimeJudgeConfig, JudgeMode, JudgePoint } from './agent/index.js';
+
+export { runAgentWorkflow, type AgentWorkflowOptions } from './workflow/agent-workflow.js';
+export {
+  parseWorkflowPlan,
+  planWaves,
+  type WorkflowPlan,
+  type WorkflowStep,
+  type WorkflowPlanParse,
+  type WorkflowPlanIssue,
+} from './workflow/workflow-plan.js';
+export {
+  loadWorkflowState,
+  listWorkflowStates,
+  summarizeWorkflow,
+  type WorkflowAttempt,
+  type WorkflowState,
+  type WorkflowStepState,
+  type WorkflowStepStatus,
+} from './workflow/workflow-runner.js';

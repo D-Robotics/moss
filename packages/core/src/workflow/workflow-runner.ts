@@ -17,10 +17,19 @@ import {
 } from './workflow-plan.js';
 import type { RunRecordUsage } from '../run-ledger.js';
 import { acquireSessionWriteLock } from '../session/session-write-lock.js';
+import type { TaskConclusion } from '../task/conclusion.js';
+import type { ToolExecutionReceipt } from '@rdk-moss/contracts/messages.js';
+
+export interface WorkflowAttempt {
+  sessionKey: string;
+  receipts: ToolExecutionReceipt[];
+  conclusion?: TaskConclusion;
+}
 
 export type WorkflowStepStatus = 'pending' | 'running' | 'passed' | 'failed' | 'blocked';
 
 export interface WorkflowStepState {
+  attempts?: WorkflowAttempt[];
   id: string;
   status: WorkflowStepStatus;
   attemptId?: string;
@@ -39,6 +48,7 @@ export interface WorkflowStepState {
 }
 
 export interface WorkflowState {
+  agentPlan?: WorkflowPlan;
   schema: 'moss_workflow.v1';
   runId: string;
   name: string;
@@ -78,7 +88,11 @@ export function workflowStateDir(workspaceDir: string): string {
   return path.join(taskStorageRoot(workspaceDir), '.moss', 'workflows');
 }
 
+const RUN_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
+
 export function workflowStatePath(workspaceDir: string, runId: string): string {
+  if (!RUN_ID.test(runId))
+    throw new MossError({ code: ErrorCode.USER_INPUT_INVALID, message: 'Invalid workflow run id' });
   return path.join(workflowStateDir(workspaceDir), runId, 'state.json');
 }
 
@@ -206,6 +220,7 @@ export function listWorkflowStates(workspaceDir: string, strict = false): Workfl
     return [];
   }
   return names
+    .filter((name) => RUN_ID.test(name))
     .map((name) => loadWorkflowState(workspaceDir, name, strict))
     .filter((state): state is WorkflowState => state !== undefined)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -216,6 +231,9 @@ function tail(text: string): string {
 }
 
 export interface RunWorkflowOptions {
+  signal?: AbortSignal;
+  maxConcurrency?: number;
+  onStep?: (step: WorkflowStepState) => void;
   plan: WorkflowPlan;
   state: WorkflowState;
   /** Caller has checked that these interrupted steps can safely run again. */
@@ -233,6 +251,8 @@ export function workflowRetryIssue(state: WorkflowState, retryRunning: readonly 
   const ids = state.steps.filter((step) => step.status === 'running').map((step) => step.id);
   const approved = new Set(retryRunning);
   if (ids.length === retryRunning.length && ids.every((id) => approved.has(id))) return;
+  if (state.agentPlan)
+    return `After checking that interrupted steps are safe to repeat, set retryRunning to ${JSON.stringify(ids)}.`;
   if (!ids.length) return 'No running steps. Remove --retry-running and inspect the saved run.';
   return `Check that the original run stopped and these steps are safe to repeat: ${ids.join(', ')}. Only then run moss workflow resume ${state.runId} --retry-running=${ids.join(',')}`;
 }
@@ -287,26 +307,48 @@ async function executeWaves(options: RunWorkflowOptions, plan: WorkflowPlan): Pr
     for (const step of wave) {
       const blockedBy = step.dependsOn.filter((dep) => failedOrBlocked.has(dep));
       if (blockedBy.length > 0) {
+        const previous = state.steps[indices.get(step.id)!];
+        failedOrBlocked.add(step.id);
+        if (previous.status === 'running') continue;
         state.steps[indices.get(step.id)!] = {
+          ...(previous.attempts ? { attempts: previous.attempts } : {}),
           id: step.id,
           status: 'blocked',
           error: `blocked by incomplete step(s): ${blockedBy.join(', ')}`,
         };
-        failedOrBlocked.add(step.id);
+        options.onStep?.(structuredClone(state.steps[indices.get(step.id)!]));
         onProgress?.(`  ${step.id}: blocked (${blockedBy.join(', ')} incomplete)`);
         continue;
       }
       runnable.push(step);
     }
     // Bounded concurrency inside a wave.
-    const concurrency = Math.max(1, Math.min(state.concurrency, runnable.length || 1));
+    const concurrency = Math.max(
+      1,
+      Math.min(state.concurrency, options.maxConcurrency ?? state.concurrency, runnable.length || 1)
+    );
     for (let index = 0; index < runnable.length; index += concurrency) {
       const batch = runnable.slice(index, index + concurrency);
       // An observer can throw while a sibling still owns an in-flight child.
       const results = await Promise.allSettled(
         batch.map(async (step) => {
+          const previous = state.steps[indices.get(step.id)!];
+          if (options.signal?.aborted) {
+            if (previous.status !== 'running') {
+              const entry: WorkflowStepState = {
+                ...previous,
+                status: 'blocked',
+                error: 'cancelled',
+              };
+              state.steps[indices.get(step.id)!] = entry;
+              options.onStep?.(structuredClone(entry));
+            }
+            failedOrBlocked.add(step.id);
+            return;
+          }
           const attemptId = randomUUID();
           const entry: WorkflowStepState = {
+            ...(previous.attempts ? { attempts: previous.attempts } : {}),
             id: step.id,
             status: 'running',
             startedAt: new Date().toISOString(),
@@ -314,6 +356,7 @@ async function executeWaves(options: RunWorkflowOptions, plan: WorkflowPlan): Pr
           };
           state.steps[indices.get(step.id)!] = entry;
           saveWorkflowState(workspaceDir, state);
+          options.onStep?.(structuredClone(entry));
           onProgress?.(`  ${step.id}: running`);
           const startedMs = Date.now();
           let result: WorkflowStepResult;
@@ -330,7 +373,7 @@ async function executeWaves(options: RunWorkflowOptions, plan: WorkflowPlan): Pr
           entry.durationMs = result.durationMs ?? Date.now() - startedMs;
           entry.exitCode = result.exitCode;
           entry.outputTail = tail(result.output);
-          entry.sessionKey = result.sessionKey;
+          entry.sessionKey = result.sessionKey ?? entry.sessionKey;
           entry.usage = result.usage;
           entry.model = result.model;
           if (result.passed && (result.exitCode ?? 0) === 0) entry.status = 'passed';
@@ -340,6 +383,7 @@ async function executeWaves(options: RunWorkflowOptions, plan: WorkflowPlan): Pr
             failedOrBlocked.add(step.id);
           }
           saveWorkflowState(workspaceDir, state);
+          options.onStep?.(structuredClone(entry));
           const status = entry.status === 'running' ? 'interrupted' : entry.status;
           onProgress?.(`  ${step.id}: ${status}`);
         })
@@ -371,4 +415,29 @@ export function describeWorkflowStep(step: WorkflowStep): string {
   const deps = step.dependsOn.length > 0 ? ` after ${step.dependsOn.join(',')}` : '';
   const write = step.writePaths.length > 0 ? ` write ${step.writePaths.join(',')}` : '';
   return `${step.id}${deps}${write}`;
+}
+
+export function stepPrompt(plan: WorkflowPlan, step: WorkflowStep, state: WorkflowState): string {
+  const lines = [
+    `You are running one step of the workflow "${plan.name}" (step "${step.id}").`,
+    'Complete only this step; other steps run in their own sessions.',
+    '',
+    `Task: ${step.task}`,
+  ];
+  if (step.writePaths.length > 0) {
+    lines.push(
+      '',
+      `Write scope for this step: ${step.writePaths.join(', ')}. Do not modify files outside it unless the task cannot be done otherwise, and say so if you must.`
+    );
+  }
+  if (step.dependsOn.length > 0) {
+    lines.push('', 'Earlier steps that passed (their tails may contain useful context):');
+    for (const dep of step.dependsOn.slice(0, 3)) {
+      const entry = state.steps.find((candidate) => candidate.id === dep);
+      if (!entry?.outputTail) continue;
+      lines.push(`--- ${dep} ---`, entry.outputTail.slice(-1_500));
+    }
+  }
+  lines.push('', 'Finish with a short report: what changed, what you checked, what remains.');
+  return lines.join('\n');
 }

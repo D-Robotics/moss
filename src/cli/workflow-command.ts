@@ -13,7 +13,6 @@ import {
   parseWorkflowPlan,
   planWaves,
   type WorkflowPlan,
-  type WorkflowStep,
 } from '@rdk-moss/core/workflow/workflow-plan.js';
 import {
   createWorkflowState,
@@ -22,6 +21,7 @@ import {
   loadWorkflowState,
   runWorkflow,
   summarizeWorkflow,
+  stepPrompt,
   workflowExitCode,
   type WorkflowState,
   type WorkflowStepRunner,
@@ -128,31 +128,6 @@ function resolveCliPath(cliPath?: string): string {
   return path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'cli.js');
 }
 
-function stepPrompt(plan: WorkflowPlan, step: WorkflowStep, state: WorkflowState): string {
-  const lines = [
-    `You are running one step of the workflow "${plan.name}" (step "${step.id}").`,
-    'Complete only this step; other steps run in their own sessions.',
-    '',
-    `Task: ${step.task}`,
-  ];
-  if (step.writePaths.length > 0) {
-    lines.push(
-      '',
-      `Write scope for this step: ${step.writePaths.join(', ')}. Do not modify files outside it unless the task cannot be done otherwise, and say so if you must.`
-    );
-  }
-  if (step.dependsOn.length > 0) {
-    lines.push('', 'Earlier steps that passed (their tails may contain useful context):');
-    for (const dep of step.dependsOn.slice(0, 3)) {
-      const entry = state.steps.find((candidate) => candidate.id === dep);
-      if (!entry?.outputTail) continue;
-      lines.push(`--- ${dep} ---`, entry.outputTail.slice(-1_500));
-    }
-  }
-  lines.push('', 'Finish with a short report: what changed, what you checked, what remains.');
-  return lines.join('\n');
-}
-
 /** Fresh headless session per step; the child owns its own turn cap and tools. */
 export function createChildSessionRunner(options: {
   workspaceDir: string;
@@ -224,9 +199,13 @@ export function createChildSessionRunner(options: {
   };
 }
 
+function visibleWorkflow(state: WorkflowState) {
+  return { ...state, agentPlan: undefined };
+}
+
 function printState(state: WorkflowState, json: boolean): void {
   if (json) {
-    process.stdout.write(`${JSON.stringify(state, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify(visibleWorkflow(state), null, 2)}\n`);
     return;
   }
   console.log(`${summarizeWorkflow(state)}`);
@@ -235,7 +214,7 @@ function printState(state: WorkflowState, json: boolean): void {
     const suffix = step.error ? ` — ${step.error}` : '';
     console.log(`  ${step.id.padEnd(24)} ${step.status}${duration}${suffix}`);
   }
-  console.log(`plan: ${state.planFile}`);
+  console.log(`plan: ${state.agentPlan ? 'SDK' : state.planFile}`);
 }
 
 function renderDryRun(plan: WorkflowPlan): void {
@@ -386,6 +365,10 @@ export async function runWorkflowCommand(
       }
       const json = context.json ?? parsed.json;
       if (resume) {
+        if (state.agentPlan) {
+          console.error('Resume this run through runAgentWorkflow with its host permissions.');
+          return 1;
+        }
         return runPlan(
           state.planFile,
           { ...context, json },
@@ -399,7 +382,7 @@ export async function runWorkflowCommand(
       const states = listWorkflowStates(context.workspaceDir);
       if (context.json ?? parsed.json) {
         process.stdout.write(
-          `${JSON.stringify({ schema: 'moss_workflows.v1', runs: states }, null, 2)}\n`
+          `${JSON.stringify({ schema: 'moss_workflows.v1', runs: states.map(visibleWorkflow) }, null, 2)}\n`
         );
         return 0;
       }
