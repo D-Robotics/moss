@@ -5,13 +5,7 @@ import type { PromptLayersPort } from '@rdk-moss/contracts/prompt-layer.js';
 import type { TurnDecision } from '@rdk-moss/contracts/task-intent.js';
 import type { Message, ContentBlock } from '@rdk-moss/contracts/messages.js';
 import type { SessionStore } from '../session/session.js';
-import type {
-  ProtectedPathChangeReport,
-  Tool,
-  ToolCall,
-  ToolResult,
-  ToolContentBlock,
-} from '../tools/tool-types.js';
+import type { ProtectedPathChangeReport, Tool, ToolCall, ToolResult } from '../tools/tool-types.js';
 import type { ToolFilter } from '../tools/tool-filter.js';
 import type { DeferredToolGroups } from '../tools/deferred-tool-offer.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from '../task/acceptance-command.js';
@@ -494,7 +488,13 @@ export type MossAgentEvent =
   | { type: 'text_draft_delta'; delta: string }
   | { type: 'text_draft_end'; accepted: boolean }
   | { type: 'thinking_delta'; delta: string }
-  | { type: 'tool_start'; toolName: string; toolCallId: string; input: Record<string, unknown> }
+  | {
+      type: 'tool_start';
+      turn?: number;
+      toolName: string;
+      toolCallId: string;
+      input: Record<string, unknown>;
+    }
   | {
       type: 'tool_progress';
       toolWait?: import('../tools/task-observation.js').ToolWaitProgress;
@@ -504,7 +504,7 @@ export type MossAgentEvent =
       /** Redacted incremental tool output; absent on heartbeat-only progress. */
       chunk?: string;
     }
-  | {
+  | (Omit<ToolResult, 'toolUseId' | 'content'> & {
       type: 'tool_end';
       toolName: string;
       toolCallId: string;
@@ -512,18 +512,9 @@ export type MossAgentEvent =
       /** Canonical tool output after the existing per-tool limit and egress redaction. */
       content?: string;
       isError: boolean;
-      outcome?: ToolResult['outcome'];
-      receipt?: ToolResult['receipt'];
-      execution?: ToolResult['execution'];
-      denial?: ToolResult['denial'];
-      verification?: ToolResult['verification'];
-      durationMs?: number;
-      aborted?: { by: 'user' | 'timeout' };
-      structuredContent?: ToolContentBlock[];
-      error?: ToolResult['error'];
       /** O152 F9b: structured L3 post-run result; drives exit 9 regardless of output size. */
       protectedPathChanges?: ProtectedPathChangeReport[];
-    }
+    })
   | { type: 'turn_start'; turn: number; harnessAdapter?: HarnessAdapterReceipt }
   | { type: 'turn_end'; turn: number; stopReason: string; totalToolCalls?: number }
   | {
@@ -603,69 +594,13 @@ export type MossAgentEvent =
     }
   | { type: 'done'; result: ChatResult };
 
-export type InternalContentBlock = Pick<
-  ContentBlock,
-  | 'type'
-  | 'continuation'
-  | 'text'
-  | 'data'
-  | 'mimeType'
-  | 'filename'
-  | 'id'
-  | 'name'
-  | 'input'
-  | 'tool_use_id'
-  | 'content'
-  | 'is_error'
-  | '_synthetic'
-  | 'structuredContent'
-  | '_structuredContentTruncated'
->;
+export type InternalContentBlock = ContentBlock;
+export type InternalMessage = Message;
 
-export type InternalMessage = {
-  role: 'user' | 'assistant';
-  content: string | InternalContentBlock[];
-  timestamp: number;
-  thinking?: string[];
-};
-
-export function toSessionMessages(msgs: InternalMessage[]): Message[] {
+/** Keep receipt and verification fields on reload. The provider adapter owns wire projection. */
+export function copySessionMessages(msgs: readonly Message[]): Message[] {
   return msgs.map((m) => ({
-    role: m.role,
-    content: typeof m.content === 'string' ? m.content : m.content.map((b) => ({ ...b })),
-    timestamp: m.timestamp,
-    ...(m.thinking ? { thinking: m.thinking } : {}),
-  }));
-}
-
-export function fromSessionMessages(msgs: Message[]): InternalMessage[] {
-  return msgs.map((m) => ({
-    role: m.role,
-    content:
-      typeof m.content === 'string'
-        ? m.content
-        : m.content.map((b) => ({
-            type: b.type,
-            ...(b.continuation ? { continuation: b.continuation } : {}),
-            ...(b.text !== undefined ? { text: b.text } : {}),
-            ...(b.data !== undefined ? { data: b.data } : {}),
-            ...(b.mimeType !== undefined ? { mimeType: b.mimeType } : {}),
-            ...(b.filename !== undefined ? { filename: b.filename } : {}),
-            ...(b.id !== undefined ? { id: b.id } : {}),
-            ...(b.name !== undefined ? { name: b.name } : {}),
-            ...(b.input !== undefined ? { input: b.input } : {}),
-            ...(b.tool_use_id !== undefined ? { tool_use_id: b.tool_use_id } : {}),
-            ...(b.content !== undefined ? { content: b.content } : {}),
-            ...(b.is_error !== undefined ? { is_error: b.is_error } : {}),
-            ...(b._synthetic !== undefined ? { _synthetic: b._synthetic } : {}),
-            ...(b.structuredContent !== undefined
-              ? { structuredContent: b.structuredContent }
-              : {}),
-            ...(b._structuredContentTruncated !== undefined
-              ? { _structuredContentTruncated: b._structuredContentTruncated }
-              : {}),
-          })),
-    timestamp: m.timestamp,
-    ...(m.thinking ? { thinking: m.thinking } : {}),
+    ...m,
+    content: typeof m.content === 'string' ? m.content : m.content.map((block) => ({ ...block })),
   }));
 }

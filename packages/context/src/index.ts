@@ -45,6 +45,7 @@ export {
   estimateMessagesChars,
   estimateMessagesTokens,
   estimateTokensForText,
+  IMAGE_TOKEN_ESTIMATE,
   estimatePromptUnitsForContextWindow,
   resolveContextCharsPerTokenUnit,
 } from './tokens.js';

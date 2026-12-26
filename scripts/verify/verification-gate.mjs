@@ -1019,6 +1019,8 @@ console.log('[verification-gate] no-change directive ok');
     'echo ok | npm test',
     'npm test --dry-run',
     'pytest --collect-only',
+    'npx playwright test --list',
+    'vitest list',
     'vitest --listTests',
     'npm test --help',
   ]) {
@@ -1026,6 +1028,11 @@ console.log('[verification-gate] no-change directive ok');
   }
   for (const [stdout, expected] of [
     ['# tests 0\n# pass 0', 'failed'],
+    [
+      'node:test run() is being called recursively within a test file. skipping running files.',
+      'failed',
+    ],
+    ['No test files found', 'failed'],
     ['# tests 1\n# pass 1', 'passed'],
   ]) {
     let observed;

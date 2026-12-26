@@ -161,6 +161,7 @@ try {
   assert.equal(resumed[0].type, 'tool_end');
   assert.equal(resumed[0].receipt.toolCallId, 'wait-call');
   assert.deepEqual(result.toolResults[0].receipt, resumed[0].receipt);
+  assert.equal(result.conclusion.status, 'unverified');
   assert.ok(resumed.some((event) => event.type === 'text_delta'));
   assert.equal(result.response, 'answer from peer');
   assert.equal(writes, 1);

@@ -16,6 +16,7 @@
  * final message of that run and are therefore not reported.
  */
 import { readFile, stat } from 'node:fs/promises';
+import type { Message } from '@rdk-moss/contracts/messages.js';
 import path from 'node:path';
 import { toolPathKeys } from './stale-read-invalidate.js';
 
@@ -27,7 +28,7 @@ export function turnWatchEnabled(): boolean {
 /** Structural message shape so both contract and internal messages fit. */
 interface TurnWatchMessage {
   role: string;
-  content: string | Array<{ type: string; [key: string]: unknown }>;
+  content: Message['content'];
   timestamp?: number;
 }
 
@@ -49,27 +50,22 @@ export function collectTouchedWorkspaceFiles(
   messages: readonly TurnWatchMessage[],
   workspaceDir: string
 ): Map<string, TouchedFile> {
-  const toolUseById = new Map<string, { name: string; input: Record<string, unknown> }>();
-  for (const msg of messages) {
-    if (msg.role !== 'assistant' || typeof msg.content === 'string') continue;
-    for (const block of msg.content) {
-      if (block.type !== 'tool_use') continue;
-      const id = typeof block.id === 'string' ? block.id : '';
-      const name = typeof block.name === 'string' ? block.name : '';
-      if (!id || !name) continue;
-      const input = (block.input && typeof block.input === 'object' ? block.input : {}) as Record<
-        string,
-        unknown
-      >;
-      toolUseById.set(id, { name, input });
-    }
-  }
-
+  const toolUseById = new Map<string, { name: string; input: Record<string, unknown> } | null>();
   let carryTs = 0;
   const out = new Map<string, TouchedFile>();
   for (const msg of messages) {
     if (typeof msg.timestamp === 'number' && Number.isFinite(msg.timestamp)) {
       carryTs = msg.timestamp;
+    }
+    if (msg.role === 'assistant') {
+      toolUseById.clear();
+      if (Array.isArray(msg.content)) {
+        for (const { type, id, name, input } of msg.content) {
+          if (type === 'tool_use' && id && name)
+            toolUseById.set(id, toolUseById.has(id) ? null : { name, input: input ?? {} });
+        }
+      }
+      continue;
     }
     if (msg.role !== 'user' || typeof msg.content === 'string') continue;
     for (const block of msg.content) {

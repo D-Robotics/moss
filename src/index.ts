@@ -56,6 +56,8 @@ export type {
 // Embedded hosts use the same context policy and summarizer as the CLI.
 export {
   buildCompactionSummary,
+  estimateTokensForText,
+  IMAGE_TOKEN_ESTIMATE,
   estimateMessagesTokens,
   DEFAULT_CONTEXT_WINDOW_TOKENS,
   getEffectiveContextWindowTokens,

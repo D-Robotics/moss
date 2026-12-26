@@ -62,7 +62,8 @@ function parseSteps(command: string, includePipelines: boolean, depth = 0): Step
 }
 
 export function informationalCommand(step: string): boolean {
-  return /(?:^|\s)(?:--(?:version|help|showConfig|listFilesOnly|dry-run|listTests|collect-only)|-[hvV])(?:\s|$)/.test(
+  if (/^vitest list(?: |$)/.test(step)) return true;
+  return /(?:^|\s)(?:--(?:version|help|showConfig|listFilesOnly|dry-run|listTests|list|collect-only)|-[hvV])(?:\s|$)/.test(
     step
   );
 }

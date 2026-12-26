@@ -1,5 +1,6 @@
 import type { ContentBlock, Message, ToolExecutionReceipt } from '@rdk-moss/contracts/messages.js';
 import { hasSuccessfulToolOutcome, pairToolResults } from '../task/conclusion.js';
+import { isMutation } from '../loop-hooks/verification-evidence.js';
 import type { SpawnToolScope } from './spawn-profile.js';
 import type {
   ProtectedPathChangeReport,
@@ -153,7 +154,10 @@ export function assessSubagentResult(
       if (!name || (exec && !command)) continue;
       const check = typeof path === 'string' && path ? name + ' ' + path : name;
       const receipt = part?.receipt;
-      if (receipt?.changes?.length || receipt?.mutationOutcome) {
+      if (
+        receipt?.mutationOutcome ||
+        isMutation({ name, input: input ?? {}, receipt, isError: !!part?.is_error })
+      ) {
         checks.clear();
         commands.clear();
       }
@@ -168,8 +172,8 @@ export function assessSubagentResult(
         part?.outcome !== 'ok' ||
         (part.name && part.name !== name) ||
         !hasSuccessfulToolOutcome(part) ||
-        (exec && receipt.exitCode !== 0) ||
-        (name === 'run_tests' && (receipt.verification ?? part.verification) !== 'passed') ||
+        (['diagnostics', 'run_tests'].includes(name) &&
+          (receipt.verification ?? part.verification) !== 'passed') ||
         (options.acceptReceipt && options.acceptReceipt(receipt) !== true)
       )
         continue;

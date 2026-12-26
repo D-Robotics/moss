@@ -104,6 +104,20 @@ const ok = (name) => {
   write[0].content[0] = { type: 'tool_use', id: 'c', name: 'edit_file', input: { path: 'a.ts' } };
   assert.deepEqual(assess([...first, ...write]).commands, []);
   assert.deepEqual(assess([...first, ...write, ...exchange(3)]).commands, ['npm test']);
+  const shellWrite = exchange(2);
+  shellWrite[0].content[0].input.command = 'echo changed > src.ts';
+  assert.ok(!assess([...first, ...shellWrite]).commands.includes('npm test'));
+  const filtered = exchange(2, {
+    toolName: 'diagnostics',
+    diagnosticChecks: [{ kind: 'lint', status: 'unknown', exitCode: 0 }],
+  });
+  filtered[0].content[0] = {
+    type: 'tool_use',
+    id: 'c',
+    name: 'diagnostics',
+    input: { paths: ['a.ts'] },
+  };
+  assert.equal(assess(filtered).success, false);
   assert.equal(assess([], { requireEvidence: false }).success, true);
   const result = assess([...stale, ...first, ...next]);
   assert.equal(result.success, true);

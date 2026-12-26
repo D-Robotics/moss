@@ -191,12 +191,46 @@ const facts = { ...receipt(call.name, call.id), exitCode: 0, evidenceIds: ['test
 const successful = { toolUseId: call.id, outcome: 'ok', receipt: facts, content: 'FAIL example' };
 const assess = (results, calls = [call]) =>
   sdk.evaluateChatConclusion({ toolCalls: calls, toolResults: results }, scope);
+{
+  const diag = (id, ok, target = 'sandbox') => [
+    {
+      name: 'diagnostics',
+      id,
+      input: {},
+    },
+    {
+      toolUseId: id,
+      content: '',
+      outcome: ok ? 'ok' : 'error',
+      receipt: {
+        ...receipt('diagnostics', id),
+        status: ok ? 'succeeded' : 'failed',
+        target,
+        exitCode: ok ? 0 : 2,
+        verification: ok ? 'passed' : 'failed',
+        diagnosticChecks: [
+          { kind: 'typecheck', status: ok ? 'passed' : 'failed', exitCode: ok ? 0 : 2 },
+        ],
+      },
+    },
+  ];
+  const [a, b] = diag('first', false);
+  const [c, d] = diag('last', true);
+  assert.equal(
+    (await assess([b, successful], [a, { ...call, input: { command: 'tsc --noEmit other.ts' } }]))
+      .status,
+    'failed'
+  );
+  assert.equal((await assess([b, diag('last', true, 'other')[1]], [a, c])).status, 'failed');
+  assert.equal((await assess([b, d], [a, c])).status, 'accepted');
+}
 for (const mismatch of [
   { sessionKey: 'another' },
   { runId: 'another' },
   { toolCallId: 'another' },
   { toolName: 'read_file' },
   { dispatched: false },
+  { exitCode: undefined },
   { exitCode: 1 },
   { exitCode: null },
   { verification: 'failed' },
@@ -268,6 +302,53 @@ const host = {
     },
   },
 };
+{
+  const plan = ['node --test', 'node --test'];
+  const callbackTurns = [];
+  const agent = sdk.createAgent({
+    workspaceDir: dir,
+    sessionStore: new sdk.InMemorySessionStore(),
+    hooks: { onToolResult: (call) => callbackTurns.push(call.turn) },
+    llmProvider: {
+      ...host.llmProvider,
+      async complete() {
+        const command = plan.shift();
+        if (!command) return host.llmProvider.complete();
+        return {
+          stopReason: 'tool_use',
+          content: [{ type: 'tool_use', id: 'same', name: 'exec', input: { command } }],
+        };
+      },
+    },
+    executionAdapter: {
+      async execute() {
+        return { exitCode: plan.length, stdout: 'custom', stderr: '', timedOut: false };
+      },
+    },
+    requireExecutionAdapter: true,
+  });
+  sdk.registerBuiltinTools(agent);
+  try {
+    const run = await agent.chat('multi', 'Verify', { runId: 'turns', maxTurns: 5 });
+    assert.equal(run.conclusion.status, 'accepted', JSON.stringify(run.conclusion));
+    const turns = run.toolResults.map((row) => row.receipt.turn);
+    assert.equal(new Set(turns).size, 2);
+    assert.deepEqual(
+      run.toolCalls.map((call) => call.turn),
+      turns
+    );
+    assert.deepEqual(callbackTurns, turns);
+    const reversed = sdk.pairToolResults(run.toolCalls, [...run.toolResults].reverse());
+    assert.deepEqual(
+      reversed.map((pair) => pair.result?.receipt.turn),
+      turns
+    );
+    const repeated = sdk.pairToolResults([run.toolCalls[0], run.toolCalls[0]], run.toolResults);
+    assert.ok(repeated.every((pair) => !pair.result));
+  } finally {
+    await agent.close();
+  }
+}
 const ready = Promise.withResolvers();
 const done = Promise.withResolvers();
 const owner = sdk.createMossRuntime({

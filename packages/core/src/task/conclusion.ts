@@ -135,7 +135,7 @@ type Scope = { runId: string; sessionKey: string };
 
 /** Preserve call order and unconfirmed writes. Ambiguous ids never supply evidence. */
 export function pairToolResults<
-  C extends { id?: unknown; name?: unknown },
+  C extends { id?: unknown; name?: unknown; turn?: number },
   R extends {
     toolUseId?: unknown;
     tool_use_id?: unknown;
@@ -143,22 +143,29 @@ export function pairToolResults<
   },
 >(calls: readonly C[] = [], results: readonly R[] = [], scope?: Scope) {
   const byId = new Map<string, R | undefined>();
+  const legacy = new Set(calls.filter((c) => c.turn === undefined).map((c) => c.id));
+  const key = (id: unknown, turn?: number) => JSON.stringify([id, legacy.has(id) ? null : turn]);
   for (const result of results) {
     const id = result.toolUseId ?? result.tool_use_id;
-    if (typeof id === 'string' && id.trim()) byId.set(id, byId.has(id) ? undefined : result);
+    if (typeof id !== 'string' || !id.trim()) continue;
+    const identity = key(id, result.receipt?.turn);
+    byId.set(identity, byId.has(identity) ? undefined : result);
   }
-  const seen = new Set<unknown>();
-  for (const { id } of calls) {
-    if (typeof id === 'string' && seen.has(id)) byId.delete(id);
-    seen.add(id);
+  const seen = new Set<string>();
+  for (const { id, turn } of calls) {
+    if (typeof id !== 'string') continue;
+    const identity = key(id, turn);
+    if (seen.has(identity)) byId.delete(identity);
+    seen.add(identity);
   }
   return calls.map((call) => {
     const id = typeof call.id === 'string' ? call.id : '';
     const name = String(call.name ?? '').trim();
-    const result = byId.get(id);
+    const result = byId.get(key(id, call.turn));
     const receipt = result?.receipt;
     const matches = receipt
       ? receipt.toolCallId === id &&
+        (call.turn === undefined || receipt.turn === call.turn) &&
         receipt.toolName === name &&
         (!scope || (receipt.runId === scope.runId && receipt.sessionKey === scope.sessionKey))
       : !scope;
@@ -187,6 +194,7 @@ export function hasSuccessfulToolOutcome(result: Observation): boolean {
       receipt.dispatched &&
       !receipt.denial &&
       !receipt.mutationOutcome &&
+      (!['exec', 'device_exec', 'shell'].includes(receipt.toolName) || receipt.exitCode === 0) &&
       (!receipt.verification || receipt.verification === 'passed') &&
       (receipt.exitCode === undefined || receipt.exitCode === 0))
   );
@@ -220,22 +228,35 @@ export function verifiedToolEvidence(
   });
 }
 
-/** Use the same verification reducer as the completion gate. No transcript text or ledger IO. */
-export async function evaluateChatConclusion(
+type EvaluationOptions = Scope & {
+  workspaceDir?: string;
+  acceptance?: ChatAcceptance;
+  signal?: AbortSignal;
+};
+
+/** External callers cannot exempt any receipt from run and session matching. */
+export function evaluateChatConclusion(result: ChatResult, options: EvaluationOptions) {
+  return evaluateAgentConclusion(result, options);
+}
+
+export async function evaluateAgentConclusion(
   result: ChatResult,
-  options: {
-    runId: string;
-    sessionKey: string;
-    workspaceDir?: string;
-    acceptance?: ChatAcceptance;
-    signal?: AbortSignal;
-  }
+  options: EvaluationOptions,
+  delivery?: Awaited<ReturnType<typeof import('../agent/continuation.js').deliverContinuation>>
 ): Promise<TaskConclusion> {
   const { runId: taskId, sessionKey, workspaceDir, acceptance, signal } = options;
   const revision = acceptance?.revision ?? 0;
   const verification = new VerificationEvidence(workspaceDir);
   const calls = new Map<ToolResult, ChatResult['toolCalls'][number]>();
-  for (const row of pairToolResults(result.toolCalls, result.toolResults, options))
+  // deliverContinuation authenticated the persisted original invocation. Keep
+  // its identity intact and scope every fresh call to the resumed run.
+  if (delivery) calls.set(delivery.result, delivery.call);
+  const fresh = delivery ? 1 : 0;
+  for (const row of pairToolResults(
+    result.toolCalls.slice(fresh),
+    result.toolResults.slice(fresh),
+    options
+  ))
     if (row.result) calls.set(row.result, row.call);
   let changed = false;
   let stop: TaskConclusion['status'] | undefined;

@@ -217,8 +217,18 @@ export class VerificationEvidence {
       for (const { kind, status, exitCode } of receipt.diagnosticChecks ?? []) {
         if (status === 'unknown') continue;
         const ok = status === 'passed' && exitCode === 0;
-        if (ok && (!passed || receipt.status !== 'succeeded' || receipt.verification !== 'passed'))
+        if (
+          ok &&
+          (!passed ||
+            receipt.status !== 'succeeded' ||
+            receipt.verification !== 'passed' ||
+            receipt.exitCode !== 0 ||
+            (Array.isArray(input.paths) && input.paths.length))
+        )
           continue;
+        const key = JSON.stringify([name, receipt.target, kind]);
+        if (ok) this.openFailures.delete(key);
+        else this.openFailures.set(key, { ordinal, kinds: [kind] });
         this.checks.set(kind, ok);
         this.sources.set(kind, ordinal);
         checked = true;

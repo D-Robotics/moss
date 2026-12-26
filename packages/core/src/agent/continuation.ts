@@ -53,7 +53,12 @@ export async function deliverContinuation(
     )
       invalid('Continuation does not match the persisted tool call');
     const toolName = block.name;
-    const call = { id: toolCallId, name: toolName, input: block.input ?? {} };
+    const call = {
+      id: toolCallId,
+      name: toolName,
+      input: block.input ?? {},
+      turn: binding.turn ?? 0,
+    };
     const identity = {
       sessionKey,
       toolCallId,

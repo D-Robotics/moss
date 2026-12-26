@@ -3,7 +3,7 @@ import { pendingToolInMessages } from '../tools/tool-suspension.js';
 import { COMPACTION_SUMMARY_PREFIX, type Message } from '@rdk-moss/contracts/messages.js';
 import { lstatSync } from 'node:fs';
 import { taskStorageRoot } from '@rdk-moss/foundation/utils/task-storage.js';
-import { evaluateChatConclusion } from '../task/conclusion.js';
+import { evaluateAgentConclusion } from '../task/conclusion.js';
 import path from 'node:path';
 import os from 'node:os';
 import type { LLMMessage } from '@rdk-moss/ai/llm/llm-provider.js';
@@ -183,7 +183,7 @@ import type {
   InternalMessage as SharedInternalMessage,
   UserIntentInput,
 } from './moss-agent-types.js';
-import { toSessionMessages, fromSessionMessages } from './moss-agent-types.js';
+import { copySessionMessages } from './moss-agent-types.js';
 import { RuntimeJudgeRun, explicitEditPolicy } from './runtime-judge.js';
 import { INTENT_OBSERVATION_TIMEOUT_MS, SteeringIntentGate } from './steering-intent-gate.js';
 
@@ -1419,7 +1419,7 @@ export class MossAgent {
         reason: 'empty',
       };
     }
-    const sessionMessages = toSessionMessages(loaded);
+    const sessionMessages = copySessionMessages(loaded);
     const pipeline = this.contextPipeline;
     if (pipeline) {
       const system = this.composeSystemPrompt().full;
@@ -1509,9 +1509,7 @@ export class MossAgent {
     const nextMessages = [result.summaryMessage, ...result.pruneResult.messages];
     const tokensAfter = Math.max(
       0,
-      Math.round(
-        estimateMessagesTokens(toSessionMessages(nextMessages as unknown as InternalMessage[]))
-      )
+      Math.round(estimateMessagesTokens(nextMessages as unknown as InternalMessage[]))
     );
     // A protected recent tool roundtrip can leave only a tiny prefix to summarize.
     // Preserve the original history when its replacement would not save context.
@@ -1827,7 +1825,7 @@ ${result.stderr ?? ''}`.trim();
       store.loadMessages(sessionKey),
       abortSignal
     )) as unknown as InternalMessage[];
-    const messages = fromSessionMessages(loadedMessages);
+    const messages = copySessionMessages(loadedMessages);
     const isFirstUserTurn = !messages.some((message) => message.role === 'user');
     // Keep the durable pending record until canonical append + receipt commits.
     // A retry after append but before ack sees the receipt and reloads history.
@@ -1848,7 +1846,7 @@ ${result.stderr ?? ''}`.trim();
         messages.splice(
           0,
           messages.length,
-          ...fromSessionMessages(
+          ...copySessionMessages(
             (await store.loadMessages(sessionKey)) as unknown as InternalMessage[]
           )
         );
@@ -2666,7 +2664,7 @@ ${result.stderr ?? ''}`.trim();
       runId,
       sessionKey,
       agentId: 'moss-agent',
-      currentMessages: toSessionMessages(messages),
+      currentMessages: copySessionMessages(messages),
       compactionSummary: undefined,
       systemPrompt,
       systemPromptParts,
@@ -2971,7 +2969,8 @@ ${result.stderr ?? ''}`.trim();
           name: miniEvent.toolName,
           input: fallbackInput,
         };
-        hooks?.onToolResult?.(call, toolResultFromEvent(miniEvent));
+        const result = toolResultFromEvent(miniEvent);
+        hooks?.onToolResult?.({ ...call, turn: result.receipt?.turn }, result);
       } else if (miniEvent.type === 'agent_error') {
         if (!abortSignal.aborted) {
           state.lastAgentFatalError = miniEvent.error;
@@ -3068,13 +3067,17 @@ ${result.stderr ?? ''}`.trim();
       !result.toolResults.length &&
       result.response.trim();
     result.conclusion = await withCommandPolicy(this.config, () =>
-      evaluateChatConclusion(answered ? { ...result, stopReason: 'end_turn' } : result, {
-        runId,
-        sessionKey,
-        workspaceDir: this.config.workspaceDir,
-        acceptance: options?.acceptance,
-        signal: abortSignal,
-      })
+      evaluateAgentConclusion(
+        answered ? { ...result, stopReason: 'end_turn' } : result,
+        {
+          runId,
+          sessionKey,
+          workspaceDir: this.config.workspaceDir,
+          acceptance: options?.acceptance,
+          signal: abortSignal,
+        },
+        continuation
+      )
     );
     options?.onEvent?.(done);
     yield done;

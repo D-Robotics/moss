@@ -437,6 +437,8 @@ export function canHostInjectToolWithEmptyInput(tool: Tool): boolean {
 
 export interface ToolCall {
   id: string;
+  /** Model call IDs may be reused in a later turn of the same run. */
+  turn?: number;
   name: string;
   input: Record<string, unknown>;
 }

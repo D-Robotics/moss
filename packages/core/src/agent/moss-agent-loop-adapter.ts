@@ -109,15 +109,9 @@ export function createMossAgentLoopEventAdapter(
   const thinkingRedactor = createAssistantTextRedactor();
   const thinking: string[] = [];
   const toolCalls: ToolCall[] = [];
+  let turn: number | undefined;
   const toolResults: ToolResult[] = [];
-  let usage:
-    | {
-        inputTokens: number;
-        outputTokens: number;
-        cacheReadTokens?: number;
-        cacheCreationTokens?: number;
-      }
-    | undefined;
+  let usage: ChatResult['usage'];
   let compactions = 0;
   let stopReason = 'unknown';
 
@@ -206,10 +200,11 @@ export function createMossAgentLoopEventAdapter(
           return publishThinking(thinkingRedactor.push(event.delta));
         case 'tool_execution_start': {
           const input = asRecord(event.args);
-          toolCalls.push({ id: event.toolCallId, name: event.toolName, input });
+          toolCalls.push({ id: event.toolCallId, name: event.toolName, input, turn });
           return [
             {
               type: 'tool_start',
+              turn,
               toolCallId: event.toolCallId,
               toolName: event.toolName,
               input,
@@ -247,6 +242,7 @@ export function createMossAgentLoopEventAdapter(
           ];
         }
         case 'turn_start':
+          turn = event.turn;
           thinkingRedactor.reset();
           if (!continuingOutput) {
             textRedactor.reset();

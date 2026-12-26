@@ -112,7 +112,9 @@ const reply = await runtime.chat('提高质量评分', {
 
 按租户和 `receiptId` 去重。同一个模型调用 ID 可以在后续回合重复使用。`dispatched` 表示工具实现被调用，`mutating` 表示具备改变状态的能力。`status` 取 `succeeded`、`failed`、`not_executed`、`denied`、`cancelled`、`timed_out`、`unknown` 或 `replayed`。`replayed` 不构成新证据。只有观测到的事实才有 `exitCode`、`target`、`version`、`changes`、`verification`、`backgroundId` 或 `evidenceIds`。空退出码不能当成 0。自定义工具通过 `ctx.reportProcessExit`、`ctx.reportExecutionFacts` 和 `ctx.reportUnknownMutation` 上报。
 
-用 `pairToolResults(calls, results, { runId, sessionKey })` 替换宿主的编号配对逻辑。返回值保留调用顺序和原始对象。缺少回执、调用或结果编号重复、工具名或运行身份不符时，配对行的 `result` 为 `undefined`。历史消息按回合配对，省略第三个参数时允许旧记录缺少回执。`evaluateChatConclusion` 需要完整回执，恢复时请传回原始 `toolResults`。无法确认的调用会阻止验收通过。
+用 `pairToolResults(calls, results, { runId, sessionKey })` 替换宿主的编号配对逻辑。请保留 `ToolCall.turn`，这样即使模型在不同回合复用了编号，复测也能对应到正确的调用。缺少回执、同一回合编号重复、工具名或运行身份不符时，配对行的 `result` 为 `undefined`。旧记录缺少回合时，按单个回合分别配对，省略第三个参数时允许旧记录缺少回执。`evaluateChatConclusion` 需要完整回执。挂起工具恢复后直接读取返回的 `conclusion`，由运行时验证原调用身份，保留原回执的 `runId`。
+
+输入准入和网关预估可直接使用 `estimateTokensForText(text)` 和每张图片的 `IMAGE_TOKEN_ESTIMATE`。完整历史使用 `estimateMessagesTokens`。这些估值用于分配上下文，实际用量以模型服务返回的 usage 为准。
 
 `diagnostics` 的 `receipt.diagnosticChecks` 逐项记录 `kind`（`typecheck`、`lint` 或 `test`）、`exitCode` 和 `status`。完整检查通过才产生项目级通过证据。过滤视图中的零错误记为 `unknown`，启动失败或未收集到测试记为 `blocked`。历史记录缺少这些字段时应重新验证，不能用摘要补造证据。
 

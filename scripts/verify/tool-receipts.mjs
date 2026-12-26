@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { copySessionMessages } from '../../packages/core/dist/agent/moss-agent-types.js';
+import { collectTouchedWorkspaceFiles } from '../../packages/context/dist/turn-watch.js';
 import {
   ErrorCode,
   MossAgent,
@@ -13,6 +15,17 @@ import {
 
 const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'moss-receipts-')));
 const db = path.join(dir, 'history.sqlite');
+const turns = ['before.ts', 'after.ts'].flatMap((file, timestamp) => [
+  {
+    role: 'assistant',
+    content: [{ type: 'tool_use', name: 'read_file', id: 'c', input: { path: file } }],
+  },
+  { role: 'user', timestamp, content: [{ type: 'tool_result', tool_use_id: 'c' }] },
+]);
+assert.deepEqual(
+  [...collectTouchedWorkspaceFiles(turns, dir).values()].map((row) => row.relativePath),
+  ['before.ts', 'after.ts']
+);
 const store = new VersionedSessionStore(db);
 const session = 'receipts';
 const calls = [
@@ -169,12 +182,17 @@ try {
   assert.equal(interrupted.toolResults[1].receipt.exitCode, undefined);
   const reader = new VersionedSessionStore(db);
   try {
-    const saved = (await reader.loadMessages(session))
+    const history = await reader.loadMessages(session);
+    const saved = copySessionMessages(history)
       .flatMap((m) => m.content)
       .filter((b) => b.type === 'tool_result');
     assert.deepEqual(
       saved.map((b) => b.receipt),
       receipts
+    );
+    assert.deepEqual(
+      saved,
+      history.flatMap((m) => m.content).filter((b) => b.type === 'tool_result')
     );
   } finally {
     reader.close();

@@ -558,6 +558,15 @@ export function judgeTestRun(
   spawnError?: string
 ): SuiteOutcome {
   const blob = `${output}\n${spawnError ?? ''}`;
+  if (
+    exitCode === 0 &&
+    (/^\s*No test(?:s| files) found\b/im.test(output) ||
+      output.includes(
+        'node:test run() is being called recursively within a test file. skipping running files.'
+      ))
+  ) {
+    return { status: 'failed', unmeasured: true, text: notRunText(command, 'no tests ran') };
+  }
   if (!timedOut && (exitCode === 126 || exitCode === 127)) {
     return {
       status: 'blocked',

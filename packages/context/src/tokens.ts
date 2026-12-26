@@ -1,6 +1,7 @@
 import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 
 export const CHARS_PER_TOKEN_ESTIMATE = 4;
+export const IMAGE_TOKEN_ESTIMATE = 1024;
 
 export type TokenEstimateOptions = {
   includeThinking?: boolean;
@@ -65,7 +66,7 @@ function estimateBlockTokens(
     return count(block.content ?? '');
   }
   if (block.type === 'image') {
-    return 1024;
+    return IMAGE_TOKEN_ESTIMATE;
   }
 
   return Math.max(1, Math.ceil(chars / CHARS_PER_TOKEN_ESTIMATE));
