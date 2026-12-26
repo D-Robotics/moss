@@ -1,5 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { spillToolOutput, SPILL_MAX_BYTES } from '@rdk-moss/context/tool-output-spill.js';
+import { presentToolOutput } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import { captureAcceptanceInputs, UNSTABLE_INPUTS } from '@rdk-moss/core/task/acceptance-inputs.js';
 import type { ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
@@ -624,10 +626,7 @@ function judge(
 
 function collectFailures(output: string, result: TestResult): void {
   const seen = new Set<string>();
-  // Node prints `✖ failing tests:` as a section header and repeats every
-  // failure under it; `AssertionError: ...` is a message, not a test name.
-  // Reading all three as names listed one failing test three times, two of
-  // them as header text, next to a summary that said "1 FAILED".
+  // Node repeats failures below a section header. Keep diagnostics local to each case.
   const patterns = [/✖\s+(.+)/g, /not ok\s+\d+\s+-\s+(.+)/g];
   for (const re of patterns) {
     for (const match of output.matchAll(re)) {
@@ -635,11 +634,17 @@ function collectFailures(output: string, result: TestResult): void {
       if (!raw || raw.endsWith(':')) continue;
       // Node appends the duration: "✖ adds (1.5ms)".
       const name = raw.replace(/\s+\(\d+(?:\.\d+)?\s*ms\)$/, '').slice(0, 200);
-      const at = match.index ?? 0;
-      const context = output.slice(Math.max(0, at - 200), at + 500);
-      const message = (context.match(/(?:AssertionError|Error)[:\s]*(.+)/)?.[1] ?? '')
-        .trim()
-        .slice(0, 300);
+      const at = match.index + match[0].length;
+      const context =
+        output
+          .slice(at, at + 4096)
+          .split(/\r?\n[ \t]*(?:\.\.\.|# Subtest:|(?:not )?ok \d+|✖)/, 1)[0] ?? '';
+      const details = [...context.matchAll(/^[ \t]+(location|expected|actual):[ \t]+(.+)$/gm)]
+        .slice(0, 3)
+        .map(([, key, value]) => `${key}: ${value?.trim().slice(0, 160)}`);
+      const message =
+        details.join(' · ') ||
+        (context.match(/(?:AssertionError|Error):[ \t]*(.+)/)?.[1] ?? '').trim().slice(0, 300);
       const key = name + message;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -658,6 +663,27 @@ async function spawnOne(
   env: Record<string, string>,
   direct: DirectSpawn | null
 ) {
+  function report(...args: Parameters<typeof judge>) {
+    const outcome = judge(...args);
+    const raw = args[2];
+    if (
+      outcome.status !== 'failed' ||
+      raw.length <= 2000 ||
+      Buffer.byteLength(raw) > SPILL_MAX_BYTES ||
+      outcome.text.includes(raw)
+    )
+      return outcome;
+    const workspaceDir = ctx.workspaceDir;
+    const text = presentToolOutput({
+      toolName: 'exec',
+      input: { command },
+      text: raw,
+      workspaceDir,
+    });
+    const file = spillToolOutput({ workspaceDir, toolName: 'run_tests', text });
+    if (file) outcome.text = outcome.text.replace('\n', `\nFailure log: ${file}\n`);
+    return outcome;
+  }
   const args = direct
     ? direct.args
     : process.platform === 'win32'
@@ -673,7 +699,7 @@ async function spawnOne(
       cwd: ctx.workspaceDir,
       windowsVerbatimArguments: !direct && process.platform === 'win32',
     });
-    return judge(
+    return report(
       command,
       result.exitCode ?? 0,
       `${result.stdout || ''}\n${result.stderr || ''}`.trim()
@@ -682,12 +708,9 @@ async function spawnOne(
     const failed = err instanceof ProcessError ? err : null;
     const timedOut = failed?.timedOut === true;
     const raw = failed ? `${failed.stdout}\n${failed.stderr}`.trim() : '';
-    // No exit code means the process never started (ENOENT, bad cwd, abort).
-    // That is the one case worth "failed to run"; a non-zero exit is a failing
-    // test run.
     const neverStarted =
       failed === null || failed.exitCode === null || ctx.abortSignal?.aborted === true;
-    return judge(
+    return report(
       command,
       failed?.exitCode ?? 1,
       timedOut ? raw : raw || (neverStarted ? errorMessage(err) : ''),

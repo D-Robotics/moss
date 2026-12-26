@@ -74,6 +74,47 @@ assert.match(red, /❌ exit 1/);
 assert.doesNotMatch(red, /tests_pass=true/);
 ok('a non-zero exit is still a failure');
 
+write(
+  'prices.cjs',
+  `
+  const test = require('node:test');
+  const assert = require('node:assert/strict');
+  test('first-price', () => assert.equal(42,73));
+  test('second-price', () => assert.equal(53,91));
+  for (let n=0; n<120; n++) test('other ' + n, () => {});
+`
+);
+const longTap = await run({ command: 'node --test --test-reporter=tap prices.cjs' }, 'failed');
+assert.match(longTap, /• first-price .*prices\.cjs:4:\d+.*expected: 73.*actual: 42/);
+assert.match(longTap, /• second-price .*prices\.cjs:5:\d+.*expected: 91.*actual: 53/);
+const archive = (text) => {
+  const file = text.match(/\.moss\/runtime\/tool-output\/run-tests-[\w-]+\.txt/)?.[0];
+  assert.ok(file, 'truncated failure must have a readable log');
+  return fs.readFileSync(path.join(workspace, file), 'utf8');
+};
+assert.match(archive(longTap), /first-price/);
+const { noteKnownSecret } = await import(
+  pathToFileURL(path.join(root, 'packages/foundation/dist/safety/known-secrets.js')).href
+);
+const canary = 'fixture-for-log-redaction-only';
+noteKnownSecret(canary);
+write(
+  'custom-long.cjs',
+  `
+  console.log('head'.repeat(2000));
+  console.log('diagnostic-middle');
+  console.log('${canary}');
+  console.log('tail'.repeat(2000));
+  process.exitCode=1;
+`
+);
+const longCustom = await run({ command: 'node custom-long.cjs' }, 'failed');
+assert.doesNotMatch(longCustom, /diagnostic-middle/);
+assert.match(archive(longCustom), /diagnostic-middle/);
+assert.ok(!archive(longCustom).includes(canary));
+assert.doesNotMatch(archive(longCustom), /first-price/);
+ok('long TAP failures keep distinct locations and values, custom output remains recoverable');
+
 // 3. A recognized reporter keeps its parsed counts (no regression).
 const known = await run({ file: 'node-test.mjs' }, 'passed');
 assert.match(known, /tests_pass=true/);
