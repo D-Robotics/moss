@@ -90,6 +90,10 @@ the engine. They are the remaining coupling: 10 areas on paper, 0 at runtime.
 - The engine tracks completions per `backgroundJobs` instance in
   `loop/background-completion.ts`. Automatic delivery claims only the current
   session's completions and acknowledges them after the session append succeeds.
+  A supplied workspace must also match. Built-in commands supply this field.
+  Inline completion output is acknowledged with the tool result. A cancelled
+  batch whose append fails can restore its results within the pending abort
+  store's in-memory retention window. Hosts supplying a store own its isolation.
   The SDK's explicit zero-argument readers still span the built-in registry.
 - `moss/boundary-loop-engine` forbids runtime imports of session, subagent,
   task, agent, skills, prompts, the tool executor and the process registry,

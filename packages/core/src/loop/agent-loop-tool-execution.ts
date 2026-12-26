@@ -473,6 +473,12 @@ export async function executeAgentLoopToolCalls(
   } = params;
 
   const toolResults: ContentBlock[] = [...(params.initialToolResults ?? [])];
+  const inline = new Set<string>();
+  const context = {
+    ...toolCtx,
+    sessionKey,
+    onInlineBackgroundResult: (id: string) => inline.add(id),
+  };
 
   // Message[] -> LLMMessage[]: the two types are structurally compatible but TS cannot
   // infer it because Message is the session-jsonl persistence format and LLMMessage is
@@ -528,7 +534,7 @@ export async function executeAgentLoopToolCalls(
       assertExecutionCurrent: params.assertExecutionCurrent,
       registerToolInvocation: params.registerToolInvocation,
       toolsForRun,
-      toolCtx,
+      toolCtx: context,
       runId,
       sessionKey,
       turnIndex,
@@ -706,73 +712,49 @@ export async function executeAgentLoopToolCalls(
     content: toolResults,
     timestamp: Date.now(),
   };
-  const persistResults = () =>
-    deliverBackgroundCompletions(state.ports.backgroundJobs, sessionKey, async (text) => {
-      if (text) toolResults.push({ type: 'text', text });
-      await appendMessage(sessionKey, resultMsg);
-    });
-
-  if (state.suspendedTool) {
-    if (toolResults.length > 0) {
-      await persistResults();
-      currentMessages.push(resultMsg);
-    }
+  const parallelStartMs = Date.now();
+  const pending = params.pendingToolAborts;
+  const key = pending.key(sessionKey, toolCtx.workspaceDir);
+  if (state.suspendedTool && !toolResults.length) return { pendingMessages: [] };
+  try {
+    if (toolResults.length)
+      await deliverBackgroundCompletions(
+        state.ports.backgroundJobs,
+        context,
+        async (text) => {
+          if (text) toolResults.push({ type: 'text', text });
+          await appendMessage(sessionKey, resultMsg);
+        },
+        inline
+      );
+  } catch (error) {
+    if (!abortSignal.aborted || state.suspendedTool) throw error;
+    pending.note(key, toolCalls, toolResults);
     return { pendingMessages: [] };
   }
-
-  if (abortSignal.aborted) {
-    // Persist results for tools that already completed/skipped, so the next
-    // run (resume) sees them instead of synthetic abort results for ALL tools.
-    // Only the tool calls that never produced a result get noted as
-    // pending-aborted (consumed on resume as synthetic abort tool_results).
-    if (toolResults.length > 0) {
-      try {
-        await persistResults();
-      } catch {
-        // best-effort — if persistence fails, all tools get abort results (previous behavior)
-      }
-    }
-    const completedIds = new Set(
+  if (abortSignal.aborted && !state.suspendedTool) {
+    const saved = new Set(
       toolResults.flatMap((r) => (r.type === 'tool_result' ? [r.tool_use_id] : []))
     );
-    const unfinishedCalls = toolCalls.filter((c) => !completedIds.has(c.id));
-    if (unfinishedCalls.length > 0) {
-      params.pendingToolAborts.note(
-        sessionKey,
-        unfinishedCalls.map((c) => ({ id: c.id, name: c.name }))
-      );
-    }
+    pending.note(
+      key,
+      toolCalls.filter((c) => !saved.has(c.id))
+    );
     return { pendingMessages: [] };
   }
-
-  let toolResultMsgPersisted = false;
-  const nextTurnGuidance: Message[] = [];
-  try {
-    const parallelStartMs = Date.now();
-    await persistResults();
-    toolResultMsgPersisted = true;
-
-    if (
-      !state.taskAcceptanceCommitted &&
-      !state.taskWaitTimeout &&
-      params.runtimeJudge &&
-      params.buildCorrectionMessage
-    ) {
-      const guidance = await params.runtimeJudge.progress(judgeResults);
-      if (guidance) nextTurnGuidance.push(params.buildCorrectionMessage(guidance));
-    }
-    metrics.prepNextTurnParallelMs += Date.now() - parallelStartMs;
-  } finally {
-    if (abortSignal.aborted && !toolResultMsgPersisted) {
-      params.pendingToolAborts.note(
-        sessionKey,
-        toolCalls.map((c) => ({ id: c.id, name: c.name }))
-      );
-    }
-  }
-
   currentMessages.push(resultMsg);
-
+  const nextTurnGuidance: Message[] = [];
+  if (
+    !state.suspendedTool &&
+    !state.taskAcceptanceCommitted &&
+    !state.taskWaitTimeout &&
+    params.runtimeJudge &&
+    params.buildCorrectionMessage
+  ) {
+    const guidance = await params.runtimeJudge.progress(judgeResults);
+    if (guidance) nextTurnGuidance.push(params.buildCorrectionMessage(guidance));
+  }
+  metrics.prepNextTurnParallelMs += Date.now() - parallelStartMs;
   return { pendingMessages: nextTurnGuidance };
 }
 

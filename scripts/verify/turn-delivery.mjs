@@ -101,29 +101,34 @@ try {
     !JSON.stringify(own.saved).includes('ownership-probe')
   )
     failures.push('other workspace consumed same-key result');
-  const controller = new AbortController();
-  const pendingToolAborts = new PendingToolAbortStore();
-  const aborted = await turn('cancel', {
-    pendingToolAborts,
-    controller,
-    fail: true,
-    call: async () => {
-      controller.abort();
-      return 'interrupted';
-    },
-  });
-  const resume = { pendingToolAborts, currentMessages: aborted.saved };
-  const failedAgain = await turn('cancel', { ...resume, fail: true });
-  const recovered = await turn('cancel', resume);
-  const twice = await turn('cancel', resume);
-  const ids = (r) =>
-    r.saved
-      .flatMap((m) => m.content)
-      .filter((b) => b.type === 'tool_result')
-      .map((b) => b.tool_use_id);
-  if (failedAgain.requests.length || ids(recovered).join() !== 'a1' || ids(twice).length)
-    failures.push('cancelled receipt lost after append error');
-  pendingToolAborts.dispose();
+  for (const pendingToolAborts of [undefined, new PendingToolAbortStore()]) {
+    const controller = new AbortController();
+    const aborted = await turn('cancel', {
+      pendingToolAborts,
+      controller,
+      fail: true,
+      call: async () => {
+        controller.abort();
+        return 'interrupted';
+      },
+    });
+    const resume = { pendingToolAborts, currentMessages: aborted.saved };
+    if (!pendingToolAborts) {
+      const otherRun = await turn('cancel', { workspaceDir: other });
+      assert.doesNotMatch(JSON.stringify(otherRun.saved), /a1/);
+    }
+    const failedAgain = await turn('cancel', { ...resume, fail: true });
+    const recovered = await turn('cancel', resume);
+    const twice = await turn('cancel', resume);
+    const ids = (r) =>
+      r.saved
+        .flatMap((m) => m.content)
+        .filter((b) => b.type === 'tool_result')
+        .map((b) => b.tool_use_id);
+    if (failedAgain.requests.length || ids(recovered).join() !== 'a1' || ids(twice).length)
+      failures.push('cancelled receipt lost after append error');
+    pendingToolAborts?.dispose();
+  }
   const call = async (_, ctx) =>
     execBackgroundTool.execute({ command: 'node --version', settle_ms: 10000 }, ctx);
   const success = await turn('inline-ok', { call });

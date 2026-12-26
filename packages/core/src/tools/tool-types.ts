@@ -45,6 +45,8 @@ export interface ProtectedPathChangeReport {
 export type ProcessExit = Pick<CommandExecutionResult, 'exitCode' | 'timedOut'>;
 
 export interface ToolContext {
+  /** Let the loop acknowledge inline process output with its containing tool result. */
+  onInlineBackgroundResult?: (id: string) => void;
   /** For embedded hosts whose interactive approval gate runs inside a wrapped tool. */
   observeApproval?: (
     toolName: string,

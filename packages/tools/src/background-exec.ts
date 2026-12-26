@@ -287,6 +287,7 @@ export const execBackgroundTool: Tool = {
     const id = nextBackgroundId();
     const progressIntervalMs = Math.max(0, Number(input.progress_interval_ms) || 0);
     const proc: BackgroundProc = {
+      workspaceDir: ctx.workspaceDir,
       id,
       command,
       label: typeof input.label === 'string' ? input.label : undefined,
@@ -446,9 +447,8 @@ export const execBackgroundTool: Tool = {
       }
       return `Started ${id} (pid ${proc.pid}). Still running after ${settleMs}ms. You will be notified when it finishes; use exec_logs("${id}") to monitor and exec_stop("${id}") to terminate.${outputSection}${footnote}${sandboxNote}${hooksNotice(proc.buffer)}`;
     }
-    // Terminal during settle — already fully reported in this tool result; suppress
-    // a later system-reminder duplicate (lifecycle already enqueued the snapshot).
-    markBackgroundCompletionReported(id);
+    // Direct tool consumers receive the result now. The loop waits for its session write.
+    (ctx.onInlineBackgroundResult ?? markBackgroundCompletionReported)(id);
     if (proc.status === 'error') {
       return `Background command ${id} failed to start: ${proc.errorMessage}${outputSection}${footnote}${sandboxNote}${hooksNotice(proc.buffer)}`;
     }

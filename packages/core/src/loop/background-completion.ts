@@ -52,13 +52,8 @@ function formatOne(jobs: BackgroundJobs, snap: BackgroundProcSnapshot): string {
   let tail = '';
   try {
     tail = redactEgress(jobs.outputTail(snap.id, MAX_TAIL_LINES));
-  } catch {
-    tail = '';
-  }
-  if (!tail) {
-    const live = jobs.snapshot(snap.id);
-    if (live?.errorMessage) tail = live.errorMessage;
-  }
+  } catch {}
+  if (!tail) tail = jobs.snapshot(snap.id)?.errorMessage ?? '';
   if (tail) {
     let body = tail;
     if (body.length > MAX_REMINDER_CHARS) {
@@ -68,29 +63,28 @@ function formatOne(jobs: BackgroundJobs, snap: BackgroundProcSnapshot): string {
         body.slice(-Math.floor(MAX_REMINDER_CHARS * 0.25));
     }
     lines.push(`  --- last output ---`);
-    for (const line of body.split('\n')) {
-      lines.push(`  ${line}`);
-    }
+    lines.push('  ' + body.replaceAll('\n', '\n  '));
     lines.push(`  (full log: exec_logs("${snap.id}"))`);
   }
   return redactEgress(lines.join('\n'));
 }
 
 // Unscoped reads are reserved for the SDK's explicit process-wide drain.
-function pending(jobs: BackgroundJobs, sessionKey?: string) {
+type Owner = { sessionKey: string; workspaceDir: string };
+function pending(jobs: BackgroundJobs, owner?: Owner) {
   const state = tracker(jobs);
   return [...state.pending.values()].filter(
     (snap) =>
-      !state.delivering.has(snap.id) && (sessionKey === undefined || snap.sessionKey === sessionKey)
+      !state.delivering.has(snap.id) &&
+      (!owner ||
+        (snap.sessionKey === owner.sessionKey &&
+          (!snap.workspaceDir || snap.workspaceDir === owner.workspaceDir)))
   );
 }
 
-export function hasPendingBackgroundCompletions(
-  jobs: BackgroundJobs,
-  sessionKey?: string
-): boolean {
-  const batch = pending(jobs, sessionKey);
-  if (sessionKey !== undefined && isNudgeDisabled('background-completion')) {
+export function hasPendingBackgroundCompletions(jobs: BackgroundJobs, owner?: Owner): boolean {
+  const batch = pending(jobs, owner);
+  if (owner && isNudgeDisabled('background-completion')) {
     for (const snap of batch) markBackgroundIdReported(jobs, snap.id);
     return false;
   }
@@ -121,18 +115,20 @@ export function buildBackgroundCompletionSystemText(jobs: BackgroundJobs): strin
 // Claim synchronously. A rejected append releases the batch for the next run.
 export async function deliverBackgroundCompletions(
   jobs: BackgroundJobs,
-  sessionKey: string,
-  append: (text: string | null) => Promise<void>
+  owner: Owner,
+  append: (text: string | null) => Promise<void>,
+  inline?: ReadonlySet<string>
 ): Promise<void> {
-  const batch = pending(jobs, sessionKey);
+  const batch = pending(jobs, owner);
   if (!batch.length) return append(null);
   const { delivering } = tracker(jobs);
   for (const snap of batch) delivering.add(snap.id);
   try {
+    const reminders = batch.filter((snap) => !inline?.has(snap.id));
     await append(
-      isNudgeDisabled('background-completion')
+      !reminders.length || isNudgeDisabled('background-completion')
         ? null
-        : systemText(batch.map((snap) => formatOne(jobs, snap)))
+        : systemText(reminders.map((snap) => formatOne(jobs, snap)))
     );
     for (const snap of batch) markBackgroundIdReported(jobs, snap.id);
   } finally {

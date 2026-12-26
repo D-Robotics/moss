@@ -56,7 +56,7 @@ import { isNudgeDisabled } from './nudges/disable.js';
 import { resolveModelOutputBudget } from './output-limit.js';
 import { abortable } from '@rdk-moss/foundation/utils/abort-signals.js';
 
-const defaultPendingToolAborts = new PendingToolAbortStore();
+const defaults = new WeakMap<object, PendingToolAbortStore>();
 export type {
   AgentLoopDeps,
   AgentLoopExtensions,
@@ -133,7 +133,10 @@ export function runTurnEngine(
   params: TurnEngineParams
 ): EventStream<MiniAgentEvent, MiniAgentResult> {
   const stream = createMiniAgentStream();
-  const pendingToolAborts = params.pendingToolAborts ?? defaultPendingToolAborts;
+  const { backgroundJobs } = params.ports;
+  const pendingToolAborts =
+    params.pendingToolAborts ?? defaults.get(backgroundJobs) ?? new PendingToolAbortStore(true);
+  if (!params.pendingToolAborts) defaults.set(backgroundJobs, pendingToolAborts);
 
   (async () => {
     // The first model request must see HTTPS_PROXY: with a proxy, block until the
@@ -291,11 +294,24 @@ export function runTurnEngine(
     };
 
     try {
-      const { backgroundJobs } = params.ports;
+      const owner = { sessionKey, workspaceDir: toolCtx.workspaceDir };
       ensureBackgroundCompletionTracker(backgroundJobs);
 
-      for (const syn of pendingToolAborts.consumeSyntheticMessages(sessionKey)) {
-        await appendMessage(sessionKey, syn);
+      const key = pendingToolAborts.key(sessionKey, toolCtx.workspaceDir);
+      for (const syn of pendingToolAborts.consumeSyntheticMessages(key)) {
+        try {
+          await appendMessage(sessionKey, syn);
+        } catch (error) {
+          if (Array.isArray(syn.content)) {
+            const calls = syn.content.flatMap((r) =>
+              r.type === 'tool_result' && r.tool_use_id
+                ? [{ id: r.tool_use_id, name: r.name ?? '' }]
+                : []
+            );
+            pendingToolAborts.note(key, calls, syn.content);
+          }
+          throw error;
+        }
         currentMessages.push(syn);
       }
 
@@ -418,8 +434,8 @@ export function runTurnEngine(
                 : {}),
             });
 
-            if (hasPendingBackgroundCompletions(backgroundJobs, sessionKey)) {
-              await deliverBackgroundCompletions(backgroundJobs, sessionKey, async (text) => {
+            if (hasPendingBackgroundCompletions(backgroundJobs, owner)) {
+              await deliverBackgroundCompletions(backgroundJobs, owner, async (text) => {
                 if (!text) return;
                 const msg = buildCorrectionMessage(text);
                 await appendMessage(sessionKey, msg);
@@ -711,7 +727,7 @@ export function runTurnEngine(
               if (state.outputLimitHalted) break outerLoop;
               if (
                 state.pendingMessages.length ||
-                hasPendingBackgroundCompletions(backgroundJobs, sessionKey)
+                hasPendingBackgroundCompletions(backgroundJobs, owner)
               ) {
                 state.hasMoreToolCalls = true;
                 continue;

@@ -25,6 +25,7 @@ const KILL_ESCALATION_MS = 2000;
 type BackgroundStatus = 'running' | 'exited' | 'killed' | 'error';
 
 export interface BackgroundProcSnapshot {
+  workspaceDir?: string;
   id: string;
   command: string;
   label?: string;
@@ -61,6 +62,7 @@ export type BackgroundOutputListener = (event: BackgroundOutputChunk) => void;
 export type BackgroundLifecycleListener = (snapshot: BackgroundProcSnapshot) => void;
 
 export interface BackgroundProc {
+  workspaceDir?: string;
   id: string;
   command: string;
   label?: string;
@@ -102,6 +104,7 @@ const lifecycleListeners = new Set<BackgroundLifecycleListener>();
 
 export function toSnapshot(proc: BackgroundProc): BackgroundProcSnapshot {
   return {
+    workspaceDir: proc.workspaceDir,
     id: proc.id,
     command: proc.command,
     label: proc.label,
@@ -120,14 +123,16 @@ export function toSnapshot(proc: BackgroundProc): BackgroundProcSnapshot {
   };
 }
 
-export function notifyLifecycle(proc: BackgroundProc): void {
-  if (lifecycleListeners.size === 0) return;
-  const snapshot = toSnapshot(proc);
-  for (const listener of lifecycleListeners) {
+function notify<T>(listeners: Set<(event: T) => void>, event: T) {
+  for (const listener of listeners) {
     try {
-      listener(snapshot);
+      listener(event);
     } catch {}
   }
+}
+
+export function notifyLifecycle(proc: BackgroundProc): void {
+  if (lifecycleListeners.size) notify(lifecycleListeners, toSnapshot(proc));
 }
 
 export function appendOutput(
@@ -141,13 +146,7 @@ export function appendOutput(
     proc.droppedBytes += dropped;
     proc.buffer = proc.buffer.slice(proc.buffer.length - MAX_BUFFER);
   }
-  if (proc.outputListeners.size === 0) return;
-  const event: BackgroundOutputChunk = { id: proc.id, stream, chunk };
-  for (const listener of proc.outputListeners) {
-    try {
-      listener(event);
-    } catch {}
-  }
+  if (proc.outputListeners.size) notify(proc.outputListeners, { id: proc.id, stream, chunk });
 }
 
 /**
@@ -161,13 +160,7 @@ export function replaceBackgroundOutput(proc: BackgroundProc, text: string): voi
   proc.buffer = next;
   if (proc.outputListeners.size === 0) return;
   const chunk = next.startsWith(previous) ? next.slice(previous.length) : next;
-  if (!chunk) return;
-  const event: BackgroundOutputChunk = { id: proc.id, stream: 'stdout', chunk };
-  for (const listener of proc.outputListeners) {
-    try {
-      listener(event);
-    } catch {}
-  }
+  if (chunk) notify(proc.outputListeners, { id: proc.id, stream: 'stdout', chunk });
 }
 
 export function subscribeBackgroundOutput(
