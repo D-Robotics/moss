@@ -406,6 +406,9 @@ check('blocked pipelines keep normalized check kinds on both sides of the pipe',
   for (const command of [
     'npx --no-install tsc --noEmit 2>&1 | head',
     '"/work/my tools/tsc" --noEmit | tail',
+    "bash -lc 'npx --no-install tsc --noEmit | head'",
+    "env MODE=test bash --noprofile -c 'tsc --noEmit | tail'",
+    '"C:/Program Files/Git/bin/bash.exe" -c "tsc --noEmit | head"',
   ]) {
     assert.equal(assess(writeFile(), rejected(command), direct).finish().exitCode, 0, command);
     assert.equal(assess(writeFile(), rejected(command), testRun()).gate.ok, false, command);
@@ -556,6 +559,10 @@ check(
   }
 );
 check('different launchers for a single file do not clear one another', () => {
+  const shell = "sh -c 'node test.js'";
+  const wrapped = testRun('error', shell);
+  assert.equal(assess(writeFile(), wrapped, testRun()).finish().exitCode, 9);
+  assert.equal(assess(writeFile(), wrapped, testRun('ok', shell)).finish().exitCode, 0);
   const red = testRun('error', 'node --test test.js');
   assert.equal(assess(writeFile(), red, testRun()).finish().exitCode, 9);
   assert.equal(
@@ -639,6 +646,8 @@ check(
       'tsc --noEmit 2>&1 | head',
       'tsc --noEmit; echo done',
       'node test.js 2>&1 || true',
+      "sh -c 'exit 0 && node test.js'",
+      "sh -c 'node test.js | cat'",
     ]) {
       assert.equal(assess(writeFile(), exec(command)).gate.ok, false, command);
     }

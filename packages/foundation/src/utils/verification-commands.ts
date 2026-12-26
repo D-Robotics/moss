@@ -14,39 +14,46 @@ export function blockedVerificationCommands(command: string): string[] {
   return parseSteps(command, true).map((step) => step.text);
 }
 
-function parseSteps(command: string, includePipelines: boolean) {
+type Step = { text: string; words: string[] };
+
+function parseSteps(command: string, includePipelines: boolean, depth = 0): Step[] {
   const { balanced, tokens } = tokenize(command);
-  if (!balanced) return [];
-  const steps: { text: string; words: string[] }[] = [];
-  let words: string[] = [];
-  const finish = () => {
-    let start = 0;
-    while (/^\w+=/.test(words[start] ?? '')) start++;
-    if (words[start] === 'npx') {
-      start++;
-      if (words[start] === '--no-install') start++;
-    }
-    // Classify the executable token before joining: a quoted path can
-    // contain spaces, and arguments printed by echo must never count.
-    const args = words.slice(start);
-    const executable = args[0];
-    if (executable && /(?:^|[\\/])tsc(?:\.cmd|\.exe)?$/.test(executable)) {
-      args[0] = 'tsc';
-    }
-    // Keep argument boundaries and the actual launcher for retry matching.
-    if (words.length) steps.push({ text: args.join(' '), words });
-    words = [];
-  };
+  if (!balanced || depth > 4) return [];
+  const steps: Step[] = [];
+  const commands: string[][] = [[]];
   for (const token of tokens) {
-    if (token.kind === 'word') words.push(token.text);
-    else if (
-      token.text === '&&' ||
-      (includePipelines && (token.text === '|' || token.text === '|&'))
-    )
-      finish();
+    if (token.kind === 'word') commands.at(-1)!.push(token.text);
+    else if (token.text === '&&' || (includePipelines && ['|', '|&'].includes(token.text)))
+      commands.push([]);
     else return [];
   }
-  finish();
+  for (const words of commands) {
+    if (!words.length) continue;
+    let start = 0;
+    while (/^(?:\w+=|(?:\/usr\/bin\/)?env$)/.test(words[start] ?? '')) start++;
+    if (words[start] === 'npx') start += words[start + 1] === '--no-install' ? 2 : 1;
+    const args = words.slice(start);
+    const executable = args[0] ?? '';
+    if (/^(?:!|exit|return|exec)(?:\s|$)/.test(executable)) return [];
+    if (/(?:^|[\\/])tsc(?:\.cmd|\.exe)?$/.test(executable)) args[0] = 'tsc';
+    // Classify the script, but retries must still match the original launcher and arguments.
+    let inline = false;
+    let index = 1;
+    if (/(?:^|[\\/])(?:sh|bash|dash|ash|zsh|ksh)(?:\.exe)?$/i.test(executable)) {
+      while (args[index]?.startsWith('-')) {
+        const flag = args[index++]!;
+        if (flag === '--') break;
+        if (/^-[a-zA-Z]*n/.test(flag) || (flag === '-o' && args[index] === 'noexec')) return [];
+        if (/^-[a-zA-Z]*c/.test(flag)) inline = true;
+        if (flag === '-o' || flag === '-O') index++;
+      }
+    }
+    if (inline) {
+      const nested = parseSteps(args[index] ?? '', includePipelines, depth + 1);
+      if (!nested.length) return [];
+      for (const { text } of nested) steps.push({ text, words });
+    } else steps.push({ text: args.join(' '), words });
+  }
   return steps;
 }
 

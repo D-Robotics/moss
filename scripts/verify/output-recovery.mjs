@@ -207,6 +207,7 @@ for (const batch of [
   ),
   tools(write, closeTest()),
   tools(write, putTest, closeTest('node --test check.test.js | tail')),
+  tools(write, putTest, closeTest("sh -c 'node --test missing.test.js | cat'")),
   tools(write, putTest, closeTest(), call('read-again', 'read_file', '{"path":"note.txt"}')),
   tools(write, putTest, call('missing', 'read_file', '{"path":"missing"}'), closeTest()),
 ]) {
