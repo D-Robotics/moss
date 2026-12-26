@@ -27,14 +27,12 @@ import {
   readContextToolEvidence,
   type ContextToolEvidenceQuery,
 } from './versioned-context.js';
-import type {
-  SessionDeliverySnapshot,
-  SessionMeta,
-  SessionMessage,
-  SessionReplaceOptions,
-  SessionStore,
-} from './session.js';
 import {
+  type SessionDeliverySnapshot,
+  type SessionMeta,
+  type SessionMessage,
+  type SessionReplaceOptions,
+  type SessionStore,
   linearMessageParents,
   sessionMessageIdsForReplacement,
   sessionMessageParentsForReplacement,
@@ -47,10 +45,9 @@ import {
   validatePersistedTaskIntent,
 } from './task-intent-state.js';
 
-const loadBuiltin = createRequire(import.meta.url);
-
 import { assertTaskExecutionCurrent } from '../task/task-execution-guard.js';
 
+const loadBuiltin = createRequire(import.meta.url);
 // append uses JSON.stringify for all keys. Possible matches still require a full history check.
 const MAY_SUSPEND = `active=1 AND instr(body, '"continuation"')`;
 // Redacted JSON rows use literal keys. Include every possible control call, even if a model reuses its ID.
@@ -337,19 +334,14 @@ export class VersionedSessionStore implements SessionStore {
     const start = Math.max(scope?.firstOrdinal ?? 0, firstOrdinal);
     return this.db
       .prepare(
-        `SELECT id,ordinal,origin,body,generation FROM messages ${sourceId ? 'NOT INDEXED' : ''} WHERE session=?
+        `SELECT id,ordinal,origin,body,generation FROM messages WHERE session=?
       ${includeInactive ? '' : 'AND active=1 AND ordinal>=? AND (generation IS NULL OR generation>=?)'}
-      ${
-        sourceId
-          ? `AND rowid IN (SELECT rowid FROM messages WHERE session=? AND id=?
-        UNION ALL SELECT rowid FROM messages INDEXED BY control_calls WHERE session=? AND ${CONTROL_CALLS})`
-          : ''
-      }
+      ${sourceId ? 'AND id=?' : ''}
       ORDER BY ordinal`
       )
       .all(
         ...(includeInactive ? [key] : [key, start, scope?.firstRevision ?? 0]),
-        ...(sourceId ? [key, sourceId, key] : [])
+        ...(sourceId ? [sourceId] : [])
       )
       .map((row) => ({
         id: String(row.id),
@@ -512,20 +504,27 @@ export class VersionedSessionStore implements SessionStore {
     };
   }
 
-  /** Point read in the current scope. Force rowid lookup above instead of scanning the ordinal index. */
+  /** Read through the unique (session, id) index in the current scope. */
   readToolEvidence(key: string, query: ContextToolEvidenceQuery) {
     if (typeof query.sourceId !== 'string' || !query.sourceId || query.sourceId.length > 200)
       return null;
     return this.transaction(() => {
       let messages = this.sourceRows(key, false, 0, query.sourceId);
-      const source = messages.find((row) => row.id === query.sourceId);
-      if (!source) return null;
-      // Unnamed receipts need the original business calls to determine visible block indices.
+      const source = messages[0];
+      if (!source || !['tool', 'legacy'].includes(source.origin)) return null;
       const content = source.message.content;
+      if (!Array.isArray(content)) return null;
+      // Only parse other messages for ambiguous calls. False positives use the full projection.
+      const control = this.db.prepare(`SELECT 1 FROM messages INDEXED BY control_calls
+        WHERE session=? AND ${CONTROL_CALLS} AND instr(body,?) LIMIT 1`);
       if (
-        source.origin === 'tool' &&
-        Array.isArray(content) &&
-        content.some((b) => b.type === 'tool_result' && !b.name)
+        content.some(
+          (b) =>
+            b.type === 'tool_result' &&
+            ((!b.name && source.origin === 'tool') ||
+              typeof b.tool_use_id !== 'string' ||
+              control.get(key, JSON.stringify(b.tool_use_id)))
+        )
       )
         messages = this.sourceRows(key);
       // Corrections hide prose only. The same projection filters internal calls and derived results.

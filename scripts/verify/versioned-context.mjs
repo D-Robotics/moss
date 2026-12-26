@@ -243,7 +243,7 @@ async function testSameSessionToolEvidence(workspace) {
     const query = { sourceId, match: 'ORIGINAL_MIDDLE_RECEIPT' };
     assert.deepEqual(store.readToolEvidence(key, query), excerpt);
     const reader = store.contextSourceReadTool(key);
-    const ctx = { workflow: 'test', workspaceDir: workspace, sessionKey: key };
+    const ctx = { workspaceDir: workspace, sessionKey: key };
     assert.equal(reader.name, CONTEXT_TOOL_EVIDENCE_TOOL);
     assert.equal(reader.metadata.sideEffectClass, 'readonly');
     assert.deepEqual(
@@ -284,7 +284,7 @@ async function testSameSessionToolEvidence(workspace) {
     assert.equal(readContextToolEvidence(current, { sourceId: current.messages.at(-1).id }), null);
     assert.equal(store.readToolEvidence(key, { sourceId: current.messages.at(-1).id }), null);
     for (const name of ['turn_decision', 'context_claims', CONTEXT_TOOL_EVIDENCE_TOOL, 'exec']) {
-      const id = 'named-' + name;
+      const id = 'named-"\\\n-💡-' + name;
       await add(store, key, 'assistant', [toolCall(name, id)]);
       await add(
         store,
