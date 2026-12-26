@@ -9,10 +9,10 @@ export const taskDefineTool: Tool = {
   name: 'task_define',
   description:
     'Define or update a task contract. Only for /goal or an explicit request for a task contract — not ordinary edits.\n' +
-    'acceptance_criteria are machine-checked metrics ({metric, expected}). Operators: numeric >= <= > < == != (for example >=30 or ==4); string == and != (for example ==hi); contains; not-contains; exists; matches. Redefining a task_id updates it in place.',
+    'acceptance_criteria are machine-checked metrics ({metric, expected}). Operators: numeric >= <= > < == != (for example >=30 or ==4); string == and != (for example ==hi); contains; not-contains; exists; matches. Updates may add checks. Retain existing metrics, expectations, scopes and required checks.',
   metadata: {
     leanDescription:
-      'Define/update a task contract with machine-checkable acceptance. Not for ordinary chat.',
+      'Define or extend task checks. Keep existing checks. Only for /goal or an explicit task contract.',
     sideEffectClass: 'runtime_state',
     planMode: 'allow',
   },
