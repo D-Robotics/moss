@@ -708,7 +708,7 @@ export function runTurnEngine(
               continue;
             }
             if (responseResult.control === 'break') {
-              if (state.outputLimitHalted || state.taskIntentHalted) break outerLoop;
+              if (state.outputLimitHalted) break outerLoop;
               if (
                 state.pendingMessages.length ||
                 hasPendingBackgroundCompletions(backgroundJobs, sessionKey)

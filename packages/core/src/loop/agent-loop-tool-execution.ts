@@ -556,6 +556,8 @@ export async function executeAgentLoopToolCalls(
     call: ToolCallRef,
     deps: ExecuteToolCallDeps
   ): Promise<ExecuteToolCallOutcome> => {
+    if (abortSignal.aborted)
+      return { kind: 'pre-blocked', text: 'Execution cancelled before dispatch.' };
     const executed = await state.ports.taskGuard.inAcceptanceScope(toolCtx.workspaceDir, () =>
       state.ports.executeToolCall(call, deps)
     );

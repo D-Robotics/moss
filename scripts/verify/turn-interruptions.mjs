@@ -44,6 +44,10 @@ async function run(mode) {
     contextTokens: 32000,
     maxTurns: 3,
     abortSignal: controller.signal,
+    enrichToolContext(ctx) {
+      if (mode === 'preapproval' && ctx.toolCallId === 'id-write') controller.abort();
+      return ctx;
+    },
     streamFn: createStreamFunctionFromLlmProvider({
       provider: {
         id: 'offline',
@@ -96,12 +100,12 @@ async function run(mode) {
     assert.equal(turns, mode === 'normal' ? 2 : 1);
     assert.equal(
       approvals.includes('write'),
-      mode !== 'queued',
+      mode === 'normal' || mode === 'approving',
       'cancelled queued writes must never request approval'
     );
   }
 }
-for (const mode of ['normal', 'approving', 'truncated', 'queued']) await run(mode);
+for (const mode of ['normal', 'approving', 'truncated', 'queued', 'preapproval']) await run(mode);
 console.log(
   '[turn-interruptions] cancellation during reads and approval, truncation and normal dispatch passed'
 );

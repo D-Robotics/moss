@@ -553,6 +553,8 @@ async function executeOneToolCallInner(
 
     let approvalTriggered = false;
     if (deps.checkToolApproval) {
+      if (effectiveAbortSignal.aborted)
+        throw new MossError({ code: ErrorCode.USER_ABORTED, message: 'Cancelled before approval' });
       const approval = await abortable(
         deps.checkToolApproval({ ...call, abortSignal: effectiveAbortSignal, tool }),
         effectiveAbortSignal
