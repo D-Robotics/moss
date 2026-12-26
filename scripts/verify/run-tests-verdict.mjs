@@ -82,9 +82,10 @@ assert.match(known, /pass(ed)?\s*1|1\s+pass/);
 ok('recognized runner counts are still parsed');
 
 // 4. Timeout stays a failure.
-const timedOut = await run({ command: 'node slow.mjs' }, 'failed', 200);
-assert.match(timedOut, /timed out/);
-assert.match(timedOut, /tests_pass=false/);
+const timedOut = await runners.runWorkspaceTests(ctx, { command: 'node slow.mjs' }, 1000);
+assert.equal(timedOut.status, 'failed');
+assert.match(timedOut.text, /timed out/);
+assert.match(timedOut.text, /tests_pass=false/);
 ok('timeout is still a failure');
 
 // 5. A spawn failure stays a failure.
@@ -118,6 +119,7 @@ ok('no-runner and not-started guards are unchanged');
 {
   const load = (file) => import(pathToFileURL(path.join(root, file)).href);
   const { runTestsTool } = await load('packages/tools/dist/harness-tools.js');
+  const { evaluateAcceptance } = await load('packages/contracts/dist/task.js');
   const { createDraftTask } = await load('packages/core/dist/task/task-store.js');
   const { listEvidenceRecords } = await load('packages/core/dist/task-runtime/artifacts.js');
   const { taskId } = await createDraftTask(workspace, 'bound goal');
@@ -181,11 +183,32 @@ ok('no-runner and not-started guards are unchanged');
     });
     const records = await listEvidenceRecords(workspace);
     assert.equal(records.length, before + 1);
-    assert.equal(records[0].observed, expected, JSON.stringify(input));
+    if (expected === null) {
+      for (const value of [false, true]) {
+        const contract = {
+          taskId,
+          acceptanceCriteria: [{ metric: 'tests_pass', expected: '==' + value }],
+        };
+        const verdict = evaluateAcceptance(contract, [...records].reverse());
+        assert.notEqual(verdict.verdict, 'pass', 'unmeasured test cannot satisfy ' + value);
+        assert.equal(verdict.criteriaResults[0].result, 'no-evidence');
+      }
+      assert.equal(records[0].result, 'inconclusive');
+      assert.equal(Object.hasOwn(records[0], 'observed'), false);
+    } else {
+      assert.equal(records[0].observed, expected, JSON.stringify(input));
+    }
     assert.equal(errors, expected ? 0 : 1, JSON.stringify(input));
     return text;
   };
-  await checkReceipt({ command: 'echo "npm test"' }, false);
+  await checkReceipt({}, null);
+  assert.equal(timedOut.unmeasured, true);
+  await checkReceipt({ file: 'node-test.mjs', command: 'node custom-red.mjs' }, null);
+  await checkReceipt({ file: 'node-test.mjs', suite: true }, null);
+  await checkReceipt({ command: 'node custom-green.mjs', suite: true }, null);
+  await checkReceipt({ command: 'exit 0 && node custom-red.mjs' }, null);
+  await checkReceipt({ command: 'node custom-red.mjs' }, false);
+  await checkReceipt({ command: 'echo "npm test"' }, null);
   for (const command of [
     'node forged-green.mjs || true',
     'node forged-green.mjs 2>&1 | tail -n 3',
@@ -194,16 +217,17 @@ ok('no-runner and not-started guards are unchanged');
     '! node forged-green.mjs',
     'node --version',
   ]) {
-    await checkReceipt({ command }, false);
+    await checkReceipt({ command }, null);
   }
   await checkReceipt({ command: 'node custom-green.mjs 2>&1 && node custom-green.mjs' }, true);
   await checkReceipt({ command: 'node -e "require(\'node:assert\').ok(true);"' }, true);
   await checkReceipt({ command: 'node forged-green.mjs' }, false);
   await checkReceipt({ command: 'node forged-red.mjs' }, true);
-  await checkReceipt({ file: 'skipped.mjs' }, false);
-  await checkReceipt({}, false);
-  await checkReceipt({ command: '   ' }, false);
-  await checkReceipt({ file: 'missing.mjs' }, false);
+  await checkReceipt({ file: 'skipped.mjs' }, null);
+  await checkReceipt({ command: '   ' }, null);
+  await checkReceipt({ file: 'missing.mjs' }, null);
+  await checkReceipt({ command: 'definitely-not-a-test-binary-xyz' }, null);
+  await checkReceipt({ command: 'node -e "process.exit(126)"' }, null);
   ok('test output cannot override evidence, and failed or unstarted runs mark tool errors');
 
   // Exercise the suite aggregator without requiring Go or invoking a package manager.
@@ -221,9 +245,10 @@ ok('no-runner and not-started guards are unchanged');
     const partial = await run({ suite: true }, 'blocked');
     assert.match(partial, /Command: npm test --silent\ntests_pass=true/);
     assert.match(partial, /go not installed/);
-    assert.match(await checkReceipt({ suite: true }, false), /overall tests_pass=false$/);
+    assert.match(await checkReceipt({ suite: true }, null), /overall tests_pass=false$/);
     stub('npm', 1);
     await run({ suite: true }, 'failed');
+    await checkReceipt({ suite: true }, false);
     ok('a missing scheduled runner blocks a partial pass without masking a failure');
     stub('npm', 0);
     stub('go', 1);

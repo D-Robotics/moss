@@ -92,7 +92,7 @@ async function runTests(input: Record<string, unknown>, ctx: ToolContext) {
       signal: ctx.abortSignal,
       source: 'run_tests',
       testsPassed:
-        outcome.failureKind === 'workspace_unconfirmed' ? null : outcome.status === 'passed',
+        outcome.status === 'blocked' || outcome.unmeasured ? null : outcome.status === 'passed',
       output: outcome.text,
     });
   }

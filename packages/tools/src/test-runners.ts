@@ -34,7 +34,8 @@ export interface PlannedTestRun {
 }
 
 interface SuiteOutcome {
-  failureKind?: 'workspace_unconfirmed';
+  /** A tool error without an observed test failure cannot prove tests_pass == false. */
+  unmeasured?: boolean;
   text: string;
   status: 'passed' | 'failed' | 'blocked';
 }
@@ -539,6 +540,12 @@ function judge(
   spawnError?: string
 ): SuiteOutcome {
   const blob = `${output}\n${spawnError ?? ''}`;
+  if (!timedOut && (exitCode === 126 || exitCode === 127)) {
+    return {
+      status: 'blocked',
+      text: notRunText(command, missingRunnerHint(command, exitCode, blob) || `exit ${exitCode}`),
+    };
+  }
   if (!timedOut) {
     const hint = missingRunnerHint(command, exitCode, blob);
     const parsed = hint ? matchOutput(command, output) : null;
@@ -551,6 +558,7 @@ function judge(
       const shown = body ? `\n\nOutput:\n${body.slice(0, 2000)}\n` : '\n';
       return {
         status: 'failed',
+        unmeasured: true,
         text: `Test Results: ❌ timed out\nCommand: ${command}${shown}tests_pass=false`,
       };
     }
@@ -588,6 +596,7 @@ function judge(
     const detail = body && body !== why ? `\n\nOutput:\n${body.slice(0, 2000)}` : '';
     return {
       status: 'failed',
+      unmeasured: true,
       text: `Test command failed to run: ${why}${detail}\nCommand: ${command}\ntests_pass=false`,
     };
   }
@@ -599,6 +608,7 @@ function judge(
   ) {
     return {
       status: 'failed',
+      unmeasured: true,
       text: `Test Results:\nCommand: ${command}\nno tests\ntests_pass=false`,
     };
   }
@@ -606,6 +616,7 @@ function judge(
     !timedOut && exitCode === 0 && matched.result.failed === 0 && !noExecuted(matched.result);
   return {
     status: pass ? 'passed' : 'failed',
+    unmeasured: timedOut || !!spawnError || noExecuted(matched.result),
     text: formatCounts(matched.result, command, pass, timedOut, exitCode),
   };
 }
@@ -716,7 +727,12 @@ async function executePlan(
     views.length === 1 && displayNote.length === 0
       ? (views[0]?.text ?? '')
       : `${blocks.join('\n\n')}\n\noverall tests_pass=${passed}`;
-  return { text, status: passed ? 'passed' : failed ? 'failed' : 'blocked' };
+  const observedFailure = views.some((view) => view.status === 'failed' && !view.unmeasured);
+  return {
+    text,
+    status: passed ? 'passed' : failed ? 'failed' : 'blocked',
+    unmeasured: !passed && !observedFailure,
+  };
 }
 
 function noRunnerMessage(): string {
@@ -751,6 +767,13 @@ async function planFromInput(
   const env = childEnv();
   {
     const fileRaw = input?.file ? String(input.file).trim() : '';
+    const command = typeof input?.command === 'string' ? input.command.trim() : '';
+    if ([fileRaw, command, input?.suite === true].filter(Boolean).length > 1) {
+      return {
+        message:
+          'Test Results: not run\nChoose one target per call (command, file or suite).\ntests_pass=false',
+      };
+    }
     if (fileRaw) {
       const root = path.resolve(ctx.workspaceDir);
       const abs = path.resolve(root, fileRaw);
@@ -796,12 +819,11 @@ async function planFromInput(
         direct: { cmd: process.execPath, args: ['--test', abs] },
       };
     }
-    const command = typeof input?.command === 'string' ? input.command.trim() : '';
     if (command) {
       const steps = verificationCommands(command);
       if (
         !steps.length ||
-        steps.some((step) => /^!(?:\s|$)/.test(step)) ||
+        steps.some((step) => /^(?:!|exit)(?:\s|$)/.test(step)) ||
         steps.every(
           (step) =>
             /^(?:echo|printf|true|:|exit|cd)(?:\s|$)/i.test(step) || informationalCommand(step)
@@ -840,8 +862,8 @@ export async function runWorkspaceTests(
   } else {
     const unchanged = await captureAcceptanceInputs(ctx.workspaceDir, ctx.abortSignal);
     outcome = await executePlan(ctx, plan, Math.max(0, deadline - Date.now()));
-    if (outcome.status === 'passed' && !(await unchanged())) {
-      outcome = { text: UNSTABLE_INPUTS, status: 'blocked', failureKind: 'workspace_unconfirmed' };
+    if (!outcome.unmeasured && !(await unchanged())) {
+      outcome = { text: UNSTABLE_INPUTS, status: 'blocked' };
     }
   }
   ctx.reportVerification?.(target, outcome.status);
