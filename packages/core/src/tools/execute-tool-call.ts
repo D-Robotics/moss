@@ -37,25 +37,8 @@ import {
   type ToolWaitTimeout,
 } from './task-observation.js';
 
-/**
- * O88: text the model (and the tool row) gets when approval is refused. It
- * always opens with an explicit "blocked/denied" so the model never mistakes it
- * for success. A hook's own reason already opens with 「已拦截：」/`Blocked`, so
- * it is used as-is instead of being wrapped in an untranslated prefix.
- * The outcome kind ('denied') and TOOL_NOT_ALLOWED code are unaffected.
- *
- * The guidance is chosen by the *denial class* the decision point attached
- * (`DenialClass`), never by one blanket sentence. Why: the four sources imply
- * different next actions, and a blanket "do not retry" directly contradicts a
- * mode-block reason that already says "then run it again". Claude Code gets away
- * with one sentence because its `denied` has one source (the permission system,
- * acting for the user); Moss's denial has four, so the class must travel with
- * the decision and the copy must agree with the reason it accompanies.
- *
- * The sentence stays on the same line after the reason so the prefix-based
- * classifiers in `tool-loop-guard.ts` / `run-completion.ts` keep matching their
- * first sentence unchanged.
- */
+/** Preserve the blocked/denied prefix. Only user refusal ends dispatch.
+ * Mode, workspace policy and missing approval channels have distinct recovery paths. */
 const DENIED_GUIDANCE: Record<DenialClass | 'unspecified', { en: string; zh: string }> = {
   user: {
     en: 'The user declined this call. Do not retry it unchanged; adjust the request (narrower, safer, or read-only) or ask the user how to proceed.',
@@ -143,43 +126,16 @@ const TRANSIENT_RETRY_TOOLS = new Set([
   'mesh_list_peers',
 ]);
 
-const MAX_RETRY_ATTEMPTS = (() => {
-  const env = process.env.MOSS_TOOL_RETRY_MAX;
-  if (env !== undefined) {
-    const parsed = Number.parseInt(env, 10);
-    if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 5) return parsed;
-  }
-  return 2;
-})();
+function retrySetting(raw: string | undefined, fallback: number, min: number, max = Infinity) {
+  const value = Number.parseInt(raw ?? '', 10);
+  return Number.isInteger(value) && value >= min && value <= max ? value : fallback;
+}
 
-const RETRY_BACKOFF_BASE_MS = (() => {
-  const env = process.env.MOSS_TOOL_RETRY_BACKOFF_BASE_MS;
-  if (env !== undefined) {
-    const parsed = Number.parseInt(env, 10);
-    if (Number.isInteger(parsed) && parsed >= 50) return parsed;
-  }
-  return 200;
-})();
+const MAX_RETRY_ATTEMPTS = retrySetting(process.env.MOSS_TOOL_RETRY_MAX, 2, 0, 5);
+const RETRY_BACKOFF_BASE_MS = retrySetting(process.env.MOSS_TOOL_RETRY_BACKOFF_BASE_MS, 200, 50);
+const RETRY_BACKOFF_MAX_MS = retrySetting(process.env.MOSS_TOOL_RETRY_BACKOFF_MAX_MS, 5_000, 100);
 
-const RETRY_BACKOFF_MAX_MS = (() => {
-  const env = process.env.MOSS_TOOL_RETRY_BACKOFF_MAX_MS;
-  if (env !== undefined) {
-    const parsed = Number.parseInt(env, 10);
-    if (Number.isInteger(parsed) && parsed >= 100) return parsed;
-  }
-  return 5_000;
-})();
-
-/**
- * Tools often encode failure in the returned string (`Error: …`,
- * `Command failed (exit 1)`, `exit_code: 1`) without throwing. Without this
- * check, is_error stays false and completion gates / tool-loop failure
- * counters never see the failure.
- *
- * Important: do NOT use multiline `^Error:` over the whole body — successful
- * test/log output often contains lines like `Error: expected …` and would
- * be false-positive failures.
- */
+/** Legacy string tools signal errors in the prefix. Later lines may be quoted logs. */
 export function isStringToolFailureResult(text: string | undefined): boolean {
   if (!text) return false;
   const head = text.slice(0, 400);
@@ -1047,7 +1003,10 @@ async function executeOneToolCallInner(
             !deadlineElapsed &&
             err.context?.denialClass === 'user'
           )
-            return { ...refused(err.message, 'user'), startEmitted };
+            return {
+              ...refused(err.message, 'user'),
+              ...(startEmitted ? { dispatched: false as const } : {}),
+            };
           attemptText = policyBlockedToolResult(err);
           attemptError = err;
         } else if (failureClassification.kind === 'timeout') {

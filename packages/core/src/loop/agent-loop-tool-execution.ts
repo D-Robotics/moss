@@ -247,11 +247,7 @@ function recordToolOutcome(
     ctx.state.taskWaitTimeout = outcome.waitTimeout;
   }
   syncAssistantToolUseInput(ctx.assistantContent, call);
-  if (
-    outcome.kind === 'completed'
-      ? outcome.dispatched === undefined
-      : outcome.kind !== 'denied' || !outcome.startEmitted
-  ) {
+  if (!('dispatched' in outcome)) {
     ctx.push({
       type: 'tool_execution_start',
       toolCallId: call.id,

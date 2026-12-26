@@ -1,10 +1,4 @@
 import { taskStoragePath } from '@rdk-moss/foundation/utils/task-storage.js';
-/**
- * Deterministic workflow executor. The runner is injected: the CLI supplies one
- * that starts a fresh headless session per step, while probes supply a fake.
- * Persistence lives here so a resume, a crash, and a failed step all see the
- * same state file.
- */
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -346,9 +340,8 @@ async function schedule<T extends DependencyStep>(
     const worker = async () => {
       try {
         while (!interrupted) {
-          const item = queue.next();
-          if (item.done) return;
-          const step = item.value;
+          const { value: step, done } = queue.next();
+          if (done) return;
           const deps = step.dependsOn.filter((id) => failed.has(id));
           const reason = signal?.aborted
             ? 'cancelled'

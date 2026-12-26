@@ -1,20 +1,5 @@
-/**
- * D8 code intelligence, first slice: one aggregated, normalized view of the
- * workspace's compiler and linter findings.
- *
- * `exec` can already reach `tsc`/`eslint`, but it returns one undifferentiated
- * blob and the model pays for re-parsing it every turn. This tool runs the
- * workspace's own toolchains once — `tsc --noEmit --pretty false` and
- * `eslint . --format json` — normalizes both into
- * `{file, line, column, severity, code, message, source}`, and renders a
- * compact, sorted, capped list. A repair loop can then re-run it after an edit
- * and see the remaining findings without a second round of grep/exec.
- *
- * Readonly: `--noEmit` writes no JS, eslint runs without `--fix`, and the tools
- * resolve from the workspace (or `MOSS_TSC_PATH` / `MOSS_ESLINT_PATH`) instead
- * of whatever happens to be on PATH. A missing toolchain is reported as
- * actionable text, never thrown.
- */
+/** Aggregate workspace tsc, ESLint and pytest findings. An unavailable
+ * toolchain must not be mistaken for a successful check with zero findings. */
 import fs from 'node:fs';
 import path from 'node:path';
 import { runProcess, ProcessError } from '@rdk-moss/foundation/utils/run-process.js';

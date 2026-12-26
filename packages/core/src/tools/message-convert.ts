@@ -250,7 +250,8 @@ export type ExecuteToolCallOutcome =
     }
   | {
       kind: 'denied';
-      startEmitted?: boolean;
+      /** A final transport veto can follow the start event without dispatch. */
+      dispatched?: false;
       denial?: ToolResult['denial'];
       text: string;
       error?: ToolResult['error'];
