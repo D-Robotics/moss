@@ -141,7 +141,14 @@ function parseNode(output: string, result: TestResult): boolean {
   next.durationMs = sumMatches(output, /(?:ℹ|#)\s*duration_ms\s+([\d.]+)/g);
   next.total = tests.reduce((sum, match) => sum + Number(match[1]), 0);
   const files = output.match(/\[test\]\s+passed\s+(\d+)\s+file/);
-  if (tests.length === 0 && !files && next.passed === 0 && next.failed === 0) return false;
+  if (
+    tests.length === 0 &&
+    !files &&
+    next.passed === 0 &&
+    next.failed === 0 &&
+    !/^(?:ℹ|#)\s+pass\s+0\s*$/m.test(output)
+  )
+    return false;
   if (files) {
     next.testFiles = parseInt(files[1] ?? '0', 10);
     if (tests.length === 0) {
@@ -550,6 +557,26 @@ function formatCounts(
   return output;
 }
 
+function emptyReport(output: string) {
+  return (
+    /^\s*No test(?:s| files) found\b/im.test(output) ||
+    output.includes(
+      'node:test run() is being called recursively within a test file. skipping running files.'
+    )
+  );
+}
+
+function reportPassed(result: TestResult) {
+  return result.failed === 0 && result.passed > 0;
+}
+
+/** Interpret a reporter summary only. Callers must still verify command identity and exit. */
+export function testReportStatus(command: string, output: string): 'passed' | 'failed' | undefined {
+  if (emptyReport(output)) return 'failed';
+  const matched = matchOutput(command, output);
+  if (matched) return reportPassed(matched.result) ? 'passed' : 'failed';
+}
+
 export function judgeTestRun(
   command: string,
   exitCode: number,
@@ -558,13 +585,7 @@ export function judgeTestRun(
   spawnError?: string
 ): SuiteOutcome {
   const blob = `${output}\n${spawnError ?? ''}`;
-  if (
-    exitCode === 0 &&
-    (/^\s*No test(?:s| files) found\b/im.test(output) ||
-      output.includes(
-        'node:test run() is being called recursively within a test file. skipping running files.'
-      ))
-  ) {
+  if (exitCode === 0 && emptyReport(output)) {
     return { status: 'failed', unmeasured: true, text: notRunText(command, 'no tests ran') };
   }
   if (!timedOut && (exitCode === 126 || exitCode === 127)) {
@@ -639,8 +660,7 @@ export function judgeTestRun(
       text: `Test Results:\nCommand: ${command}\nno tests\ntests_pass=false`,
     };
   }
-  const pass =
-    !timedOut && exitCode === 0 && matched.result.failed === 0 && !noExecuted(matched.result);
+  const pass = !timedOut && exitCode === 0 && reportPassed(matched.result);
   return {
     status: pass ? 'passed' : 'failed',
     unmeasured: timedOut || !!spawnError || noExecuted(matched.result),

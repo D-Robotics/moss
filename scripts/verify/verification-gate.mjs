@@ -1002,7 +1002,21 @@ console.log('[verification-gate] no-change directive ok');
   assert.ok(checksForCommand('node --test').includes('test'));
   assert.ok(checksForCommand('npm test').includes('test'));
   assert.deepEqual(checksForCommand('node app.js'), []);
-  const { analyzeVerificationCommand, execTool } = await import('@rdk-moss/agent');
+  const { analyzeVerificationCommand, execTool, testReportStatus } =
+    await import('@rdk-moss/agent');
+  for (const [report, expected] of [
+    ['# tests 0\n# pass 0', 'failed'],
+    ['ℹ pass 0', 'failed'],
+    ['Tests: 1 skipped, 1 total', 'failed'],
+    ['Tests  1 passed (1)', 'passed'],
+    ['Ran 2 tests in 0.05s\nOK', 'passed'],
+    ['Ran 2 tests in 0.05s\nOK (skipped=2)', 'failed'],
+    ['Tests: 1 failed, 1 passed, 2 total', 'failed'],
+    ['No test files found', 'failed'],
+    ['OK', undefined],
+  ]) {
+    assert.equal(testReportStatus('custom', report), expected, report);
+  }
   assert.deepEqual(analyzeVerificationCommand('./node_modules/.bin/vitest run'), {
     steps: [['./node_modules/.bin/vitest', 'run']],
     checks: ['test'],

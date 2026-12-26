@@ -78,6 +78,8 @@ try {
 - 普通对话用 `taskFlow: false` 关闭任务工具。未显式指定条件时，Moss 汇总本轮可识别的测试与构建等检查。测试 A 失败后，测试 B 成功不能消除 A 的失败。已知文件变更使之前的通过记录失效。宿主工具必须报告 `changes`。任意外部编辑和未报告副作用无法从对话推断。需要耐久验收时用任务和带版本的观测。
 - 长任务支持 `runTask(goal, { acceptanceCriteria })`，也可用 `acceptanceCommand`。命令退出 0 是命令验收的通过条件。命令优先于所有未标记 `hostOnly` 的契约项，包括宿主传入的普通条件。新增的 `hostOnly: true` 条件即使与命令并用也必须独立满足。命令不可用或超时会阻塞，普通非零退出进入有限修复。设备条件需匹配 `targetDeviceId` 和执行证据，设备测试不能满足本地条件。
 
+旧版报告缺少结构化验证结果时，可用 `testReportStatus(command, output)` 读取测试统计。返回 `passed`、`failed` 或 `undefined`（未识别）。只将它用于检查报告内容，仍须核实退出码、执行目标与回执身份。新运行直接使用 `receipt.verification`，展示文本可能被截断或已脱敏。
+
 ### 宿主测量
 
 `expected` 支持数值比较、相等、包含、存在等表达式。模型不能通过把 `source` 写成 `host` 来满足 `hostOnly`。普通对话保留六个本地指标 `tests_pass`、`build_ok`、`typecheck_ok`、`lint_ok`、`format_ok`、`check_ok`，由对应检查产生。外部测试系统请使用独立指标名。下面是普通对话的例子。

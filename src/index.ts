@@ -105,6 +105,7 @@ export {
 } from '@rdk-moss/tools/builtin.js';
 
 export { readWorkspaceFile } from '@rdk-moss/tools/file-tools.js';
+export { testReportStatus } from '@rdk-moss/tools/test-runners.js';
 export type { FileChangePreview } from '@rdk-moss/core/tools/tool-types.js';
 export type { WorkspaceFileContext } from '@rdk-moss/tools/tool-helpers.js';
 
