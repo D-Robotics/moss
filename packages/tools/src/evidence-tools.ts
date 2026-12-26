@@ -162,6 +162,8 @@ export const recordEvidenceTool: Tool = {
     const task = await evidenceTask(ctx, input.task_id);
     if (typeof task === 'string') return task;
     const taskId = task?.taskId;
+    if (task?.acceptanceCriteria.some((c) => c.metric === metric && c.hostOnly))
+      return 'Error: record_evidence: this metric requires a host measurement.';
     if (
       task?.targetDeviceId &&
       task.acceptanceCriteria.some((c) => c.metric === metric && c.scope !== 'local')

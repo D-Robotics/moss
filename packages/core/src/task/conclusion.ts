@@ -6,6 +6,7 @@ import {
 } from '@rdk-moss/contracts/task.js';
 import { isResumableTaskPhase, type TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
 import type { ChatResult } from '../agent/moss-agent-types.js';
+import { captureAcceptanceInputs } from './acceptance-inputs.js';
 import {
   VerificationEvidence,
   executed,
@@ -208,14 +209,26 @@ export async function evaluateChatConclusion(
     });
   }
   if (!stop && acceptance?.collectEvidence) {
+    const hostMetrics = new Set(criteria.filter((c) => c.hostOnly).map((c) => c.metric));
+    const inputs =
+      workspaceDir && hostMetrics.size
+        ? await captureAcceptanceInputs(workspaceDir, signal, true)
+        : undefined;
     const rows = await acceptance.collectEvidence({ taskId, revision, signal });
-    for (const row of rows)
-      if (
-        row.taskId === taskId &&
-        (row.taskRevision ?? 0) === revision &&
-        (!Object.values(metrics).includes(row.metric) || !!row.deviceExecution)
-      )
-        evidence.push(row);
+    const stable = !inputs || (!signal?.aborted && (await inputs()));
+    for (const row of rows) {
+      if (row.taskId !== taskId || (row.taskRevision ?? 0) !== revision) continue;
+      if (Object.values(metrics).includes(row.metric) && !row.deviceExecution) continue;
+      const stale =
+        hostMetrics.has(row.metric) &&
+        (!stable ||
+          (row.hostInputVersion !== undefined && row.hostInputVersion !== inputs?.version));
+      evidence.push({
+        ...row,
+        hostOrigin: true,
+        ...(stale && { result: 'inconclusive', observed: undefined }),
+      });
+    }
     if (signal?.aborted) stop = 'cancelled';
   }
   const verdict = evaluateAcceptance(

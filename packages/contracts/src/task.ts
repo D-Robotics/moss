@@ -18,6 +18,8 @@ export interface AcceptanceCriterion {
   expected: string;
   /** Default true. Optional criteria may miss without failing acceptance. */
   required?: boolean;
+  /** Require an SDK host measurement. A model-authored note cannot satisfy this check. */
+  hostOnly?: true;
   /** Targeted tasks default to device measurements. Local criteria opt out explicitly. */
   scope?: 'device' | 'local';
   description?: string;
@@ -48,6 +50,7 @@ export interface CriterionVerdict {
   metric: string;
   expected: string;
   required: boolean;
+  hostOnly?: true;
   description?: string;
   evidenceId?: string;
   observed?: string | number | boolean;
@@ -97,6 +100,7 @@ export function evaluateAcceptance(
       metric: criterion.metric,
       expected: criterion.expected,
       required,
+      ...(criterion.hostOnly && { hostOnly: true as const }),
       ...(criterion.description ? { description: criterion.description } : {}),
     };
     const device =
@@ -104,6 +108,11 @@ export function evaluateAcceptance(
     let record: EvidenceRecord | undefined;
     for (const row of taskEvidence) {
       if (row.metric !== criterion.metric) continue;
+      if (
+        criterion.hostOnly &&
+        (row.hostOrigin !== true || row.taskRevision !== (task.revision ?? 0))
+      )
+        continue;
       if (
         device &&
         (!task.targetDeviceId || row.deviceId !== task.targetDeviceId || !row.deviceExecution)
@@ -116,9 +125,11 @@ export function evaluateAcceptance(
       return {
         ...base,
         result: 'no-evidence' as const,
-        ...(device
-          ? { explanation: 'Run device_exec with task_id and metric on the target device.' }
-          : {}),
+        ...(criterion.hostOnly
+          ? { explanation: 'A current host measurement is required.' }
+          : device
+            ? { explanation: 'Run device_exec with task_id and metric on the target device.' }
+            : {}),
       };
     if (
       record.deviceExecution &&

@@ -28,6 +28,10 @@ export interface EvidenceRecord {
   taskRevision?: number;
   /** Workspace input version captured by the task-bound test runner. */
   testInputVersion?: string;
+  /** Assigned by the SDK evidence channel, never inferred from the source label. */
+  hostOrigin?: true;
+  /** Mounted workspace inputs measured by the host. */
+  hostInputVersion?: string;
   deviceId?: string;
   /** Host receipt for the command whose stdout was measured. Absent on manual notes. */
   deviceExecution?: { deploymentId: string | null; exitCode: number | null; timedOut: boolean };

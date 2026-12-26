@@ -119,19 +119,18 @@ export const taskDefine: Tool['execute'] = async (input, ctx) => {
     return 'Error: task_define: device checks require target_device.';
   const scope = (c: AcceptanceCriterion, target?: string) =>
     c.scope ?? (target ? 'device' : undefined);
-  if (
-    existingTask?.acceptanceCriteria.some(
-      (old) =>
-        !criteria.some(
-          (c) =>
-            c.metric === old.metric &&
-            c.expected === old.expected &&
-            scope(c, targetDeviceId) === scope(old, existingTask?.targetDeviceId) &&
-            (old.required === false || c.required !== false)
-        )
-    )
-  )
-    return 'Error: task_define: replacing, removing or weakening acceptance checks requires a task revision.';
+  for (const old of existingTask?.acceptanceCriteria ?? []) {
+    const retained = criteria.find(
+      (c) =>
+        c.metric === old.metric &&
+        c.expected === old.expected &&
+        scope(c, targetDeviceId) === scope(old, existingTask?.targetDeviceId) &&
+        (old.required === false || c.required !== false)
+    );
+    if (!retained)
+      return 'Error: task_define: replacing, removing or weakening acceptance checks requires a task revision.';
+    if (old.hostOnly) retained.hostOnly = true;
+  }
   const task: TaskContract = {
     ...existingTask,
     taskId,
@@ -158,7 +157,8 @@ export const taskDefine: Tool['execute'] = async (input, ctx) => {
     });
   }
   const rows = task.acceptanceCriteria.map(
-    (c) => `  - ${c.metric} ${c.expected}${c.required === false ? ' (optional)' : ''}`
+    (c) =>
+      `  - ${c.metric} ${c.expected}${c.required === false ? ' (optional)' : ''}${c.hostOnly ? ' (host measurement)' : ''}`
   );
   return (
     `Task contract ${task.taskId} (${task.status}):\n` +

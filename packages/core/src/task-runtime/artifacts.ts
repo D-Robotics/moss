@@ -19,6 +19,7 @@ import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js'
 import { ensureMossRuntimeGitignore } from '@rdk-moss/foundation/utils/workspace-paths.js';
 import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 import { TaskExecutionSupersededError } from '../task/task-execution-guard.js';
+import { UNSTABLE_INPUTS, workspaceInputVersion } from '../task/acceptance-inputs.js';
 import {
   withTaskEventLock,
   withTaskArtifactReadLock,
@@ -293,6 +294,26 @@ export async function appendTaskRecordUnlocked(
   current?: TaskContract
 ): Promise<void> {
   current ??= (await readTaskRecords(workspaceDir)).get(task.taskId);
+  // A concurrent writer may have added a host check since task_define read its copy.
+  if (
+    current?.acceptanceCriteria.some(
+      (old) =>
+        old.hostOnly &&
+        (task.targetDeviceId !== current.targetDeviceId ||
+          !task.acceptanceCriteria.some(
+            (c) =>
+              c.hostOnly &&
+              c.metric === old.metric &&
+              c.expected === old.expected &&
+              c.scope === old.scope &&
+              (old.required === false || c.required !== false)
+          ))
+    )
+  )
+    throw new MossError({
+      code: ErrorCode.EXECUTION_REVISION_CONFLICT,
+      message: `task ${task.taskId}: changing host checks requires a task revision`,
+    });
   if (
     current?.status === 'accepted' &&
     (await getTaskStateSnapshot(workspaceDir, task.taskId))?.phase === 'accepted' &&
@@ -375,7 +396,54 @@ export async function appendEvidenceRecord(
   workspaceDir: string,
   record: EvidenceRecord
 ): Promise<void> {
-  await appendEvidenceRecordWithSignal(workspaceDir, record);
+  const note = { ...record };
+  delete note.hostOrigin;
+  delete note.hostInputVersion;
+  await appendEvidenceRecordWithSignal(workspaceDir, note);
+}
+
+/** Bind an external measurement to the current task revision and mounted workspace. */
+export async function recordHostEvidence(
+  workspaceDir: string,
+  record: EvidenceRecord & { taskId: string; taskRevision: number },
+  signal?: AbortSignal
+): Promise<void> {
+  signal?.throwIfAborted();
+  const row = { ...record };
+  if (
+    !row.taskId ||
+    !Number.isSafeInteger(row.taskRevision) ||
+    row.taskRevision < 0 ||
+    !row.evidenceId ||
+    !Number.isFinite(row.timestamp) ||
+    !row.metric ||
+    !row.source
+  )
+    throw new MossError({
+      code: ErrorCode.USER_INPUT_INVALID,
+      message:
+        'Host evidence requires taskId, taskRevision, evidenceId, timestamp, metric and source.',
+    });
+  if (row.metric === 'tests_pass')
+    throw new MossError({
+      code: ErrorCode.USER_INPUT_INVALID,
+      message: 'Use run_tests for tests_pass.',
+    });
+  const version = await workspaceInputVersion(workspaceDir, signal);
+  if (!version || (row.hostInputVersion !== undefined && row.hostInputVersion !== version))
+    throw new TaskExecutionSupersededError(UNSTABLE_INPUTS);
+  await appendEvidenceRecordWithSignal(
+    workspaceDir,
+    { ...row, hostOrigin: true, hostInputVersion: version },
+    signal,
+    (task) => {
+      if (!task || !task.acceptanceCriteria.some((c) => c.metric === row.metric))
+        throw new MossError({
+          code: ErrorCode.USER_INPUT_INVALID,
+          message: `task ${row.taskId}: unknown task or evidence metric`,
+        });
+    }
+  );
 }
 
 /** Internal harness path; the public two-argument artifact API stays unchanged. */

@@ -305,23 +305,23 @@ export async function previousLocalTests(
 async function currentVerdict(root: string, task: TaskContract, signal?: AbortSignal) {
   const { evidence, observations } = await taskEvidenceSnapshot(root, task.taskId, true);
   signal?.throwIfAborted();
-  const input = observations.map((row) => (row.metric === 'tests_pass' ? { ...row } : row));
-  if (checksLocalTests(task)) {
-    const revision = task.revision ?? 0;
-    const tests = input.filter(
-      (row) => row.metric === 'tests_pass' && (row.taskRevision ?? 0) === revision
-    );
-    const version = tests.some((row) => row.testInputVersion)
-      ? await workspaceInputVersion(root, signal)
-      : undefined;
-    // Retain the latest row, even when stale, so older successes cannot resurface.
-    for (const row of tests) {
-      if (row.deviceExecution && task.targetDeviceId) continue;
-      if (row.source === 'run_tests' && version && row.testInputVersion === version) continue;
-      row.result = 'inconclusive';
-      delete row.observed;
-    }
-  }
+  const localTests = checksLocalTests(task);
+  const current = observations.filter((row) => (row.taskRevision ?? 0) === (task.revision ?? 0));
+  const version = current.some((row) => row.hostOrigin || (localTests && row.testInputVersion))
+    ? await workspaceInputVersion(root, signal)
+    : undefined;
+  const input = current.map((row) => {
+    const test =
+      localTests && row.metric === 'tests_pass' && !(row.deviceExecution && task.targetDeviceId);
+    const stale = row.hostOrigin && (!version || row.hostInputVersion !== version);
+    if (
+      !stale &&
+      (!test || (row.source === 'run_tests' && version && row.testInputVersion === version))
+    )
+      return row;
+    // Keep the latest stale reading in order, so older successes cannot resurface.
+    return { ...row, result: 'inconclusive' as const, observed: undefined };
+  });
   return { verdict: evaluateAcceptance(task, input), evidence };
 }
 

@@ -238,7 +238,12 @@ export { ErrorCode } from '@rdk-moss/foundation/errors.js';
 export type { MossErrorOutcome } from '@rdk-moss/foundation/errors.js';
 
 // Shared task-artifact IO + CLI-shell projection layer.
-export { appendAcceptanceVerdict, loadTaskArtifacts } from './task-runtime/artifacts.js';
+export {
+  appendAcceptanceVerdict,
+  loadTaskArtifacts,
+  recordHostEvidence,
+} from './task-runtime/artifacts.js';
+export { hostEvidenceInputVersion } from './task/acceptance-inputs.js';
 export type { TaskArtifacts } from './task-runtime/artifacts.js';
 export { TaskRuntime, classifyTaskKind, describeToolCall } from './task-runtime/runtime.js';
 export type {

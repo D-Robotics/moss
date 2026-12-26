@@ -79,6 +79,11 @@ export async function workspaceInputVersion(root: string, signal?: AbortSignal, 
   }
 }
 
+/** Capture before an asynchronous host measurement and pass back as hostInputVersion. */
+export function hostEvidenceInputVersion(workspaceDir: string, signal?: AbortSignal) {
+  return workspaceInputVersion(workspaceDir, signal);
+}
+
 export async function captureAcceptanceInputs(root: string, signal?: AbortSignal, durable = false) {
   // One-shot commands may create reports. Reusable receipts also cover new input paths.
   const paths = durable ? undefined : await inputPaths(root, signal).catch(() => null);
