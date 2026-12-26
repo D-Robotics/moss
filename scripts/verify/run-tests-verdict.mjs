@@ -353,6 +353,83 @@ ok('no-runner and not-started guards are unchanged');
   const { acceptanceAlreadySatisfied, createTaskVerdictProvider, createCommandVerdictProvider } =
     await load('packages/core/dist/task/verdict.js');
   const { recordEvidenceTool } = await load('packages/tools/dist/evidence-tools.js');
+  {
+    const { normalizeToolCallInput } = await load(
+      'packages/core/dist/loop/agent-loop-tool-helpers.js'
+    );
+    const { validateToolInputObject } = await load('packages/core/dist/tools/tool-pipeline.js');
+    const { evaluateExpectation } = await load('packages/contracts/dist/evidence.js');
+    const dir = fs.mkdtempSync(path.join(workspace, 'observation-'));
+    const task = await createDraftTask(dir, 'Measure a numeric result');
+    const metric = 'measured_value';
+    const expected = '==0';
+    const contract = { ...task, status: 'active', acceptanceCriteria: [{ metric, expected }] };
+    await appendTaskRecord(dir, contract);
+    const context = { workspaceDir: dir, taskId: task.taskId, sessionKey: 'measurement' };
+    const input = { metric, expected, source: 'local measurement' };
+    const ready = () => acceptanceAlreadySatisfied(dir, task.taskId);
+    const validate = (observed) =>
+      validateToolInputObject(
+        recordEvidenceTool,
+        normalizeToolCallInput(
+          { name: 'record_evidence', input: { ...input, observed } },
+          [recordEvidenceTool],
+          context
+        )
+      );
+    for (const observed of [[0], [[0]], {}, Number.NaN, Infinity]) {
+      assert.equal(
+        validate(observed).ok,
+        false,
+        'non-scalar or non-finite observation reached the tool'
+      );
+      assert.match(
+        await recordEvidenceTool.execute({ ...input, observed }, context),
+        /^Error:.*observed/
+      );
+    }
+    assert.deepEqual(await listEvidenceRecords(dir), []);
+    for (const observed of [false, true, 0, '0']) {
+      assert.equal(validate(observed).value.observed, String(observed));
+    }
+    assert.equal(validate(null).value.observed, undefined);
+    for (const [op, value] of [
+      ['==0', false],
+      ['<=1', true],
+      ['!=0', false],
+      ['1', true],
+      ['exists', [true]],
+    ]) {
+      assert.equal(evaluateExpectation(op, value).result, 'inconclusive');
+    }
+    assert.equal(evaluateExpectation('==false', false).result, 'pass');
+    assert.equal(evaluateExpectation('exists', false).result, 'fail');
+    assert.equal(evaluateExpectation('exists', true).result, 'pass');
+    assert.equal(evaluateExpectation('exists', 0).result, 'fail');
+    assert.equal(evaluateExpectation('exists', '3').result, 'pass');
+    const missing = await recordEvidenceTool.execute({ ...input, result: 'pass' }, context);
+    assert.match(missing, /INCONCLUSIVE.*\n.*observed.*details/);
+    const unclear = await recordEvidenceTool.execute(
+      {
+        ...input,
+        expected: 'exists',
+        observed: 'The application meets requirements.',
+        result: 'pass',
+      },
+      context
+    );
+    assert.match(unclear, /INCONCLUSIVE.*\n.*boolean.*count/);
+    await recordEvidenceTool.execute({ ...input, observed: false }, context);
+    assert.equal(await ready(), false, 'false is not a measured zero');
+    const [row] = await listEvidenceRecords(dir);
+    for (const observed of [[0], {}, false]) {
+      const invalid = { ...row, observed, result: 'pass', automaticResult: 'pass' };
+      assert.notEqual(evaluateAcceptance(contract, [invalid]).verdict, 'pass');
+    }
+    await recordEvidenceTool.execute(validate(0).value, context);
+    assert.equal(await ready(), true);
+    ok('task observations retain scalar types and explain inconclusive measurements');
+  }
   const contractTask = await createDraftTask(workspace, 'Deliver the measured workspace');
   await appendTaskRecord(workspace, {
     ...contractTask,
