@@ -43,7 +43,9 @@ for (const name of TASK) {
 assert.deepEqual([...deferred.deferredToolGroupNames()].sort(), [
   'background',
   'checklist',
+  'diagnostics',
   'media',
+  'move',
   'review',
   'subagent',
   'task',
@@ -62,6 +64,13 @@ assert.match(note, /machine-checkable acceptance criteria/);
 assert.match(note, /no evidence means not done/);
 for (const name of TASK) assert.equal(offer.isOffered(name), true);
 assert.equal(offer.isRevealed('subagent'), false);
+for (const [name, group] of [
+  ['diagnostics', 'diagnostics'],
+  ['move_file', 'move'],
+]) {
+  assert.equal(deferred.deferredGroupFor(name), group);
+  assert.equal(offer.isOffered(name), false);
+}
 ok('revealing task does not reveal sub-agent tools, and the note teaches the contract');
 
 const restricted = new deferred.DeferredToolOffer();
