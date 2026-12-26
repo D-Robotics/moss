@@ -214,13 +214,24 @@ ok('no-runner and not-started guards are unchanged');
   };
   write('go.mod', 'module example\n');
   write('package.json', JSON.stringify({ scripts: { test: 'unused' } }));
+  write('Makefile', 'test:\n\t@exit 1\n');
   try {
     process.env.PATH = workspace;
+    stub('npm', 0);
+    const partial = await run({ suite: true }, 'blocked');
+    assert.match(partial, /Command: npm test --silent\ntests_pass=true/);
+    assert.match(partial, /go not installed/);
+    assert.match(await checkReceipt({ suite: true }, false), /overall tests_pass=false$/);
+    stub('npm', 1);
+    await run({ suite: true }, 'failed');
+    ok('a missing scheduled runner blocks a partial pass without masking a failure');
     stub('npm', 0);
     stub('go', 1);
     assert.match(await checkReceipt({ suite: true }, false), /overall tests_pass=false$/);
     stub('go', 0);
-    assert.match(await checkReceipt({ suite: true }, true), /overall tests_pass=true$/);
+    const complete = await checkReceipt({ suite: true }, true);
+    assert.match(complete, /skipped: make test/);
+    assert.match(complete, /overall tests_pass=true$/);
     ok('one non-zero command fails the suite and a fresh passing rerun updates the evidence');
   } finally {
     if (savedPath === undefined) delete process.env.PATH;
