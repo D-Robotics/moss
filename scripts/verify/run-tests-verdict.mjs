@@ -178,9 +178,8 @@ ok('no-runner and not-started guards are unchanged');
   const { appendTaskRecord, appendEvidenceRecord } = await load(
     'packages/core/dist/task-runtime/artifacts.js'
   );
-  const { acceptanceAlreadySatisfied, createTaskVerdictProvider } = await load(
-    'packages/core/dist/task/verdict.js'
-  );
+  const { acceptanceAlreadySatisfied, createTaskVerdictProvider, createCommandVerdictProvider } =
+    await load('packages/core/dist/task/verdict.js');
   const { recordEvidenceTool } = await load('packages/tools/dist/evidence-tools.js');
   const contractTask = await createDraftTask(workspace, 'Deliver the measured workspace');
   await appendTaskRecord(workspace, {
@@ -190,6 +189,23 @@ ok('no-runner and not-started guards are unchanged');
   });
   const bound = { ...ctx, taskId: contractTask.taskId };
   const ready = () => acceptanceAlreadySatisfied(workspace, bound.taskId);
+  const { runProcess } = await load('packages/foundation/dist/utils/run-process.js');
+  const reopened = async () => {
+    const result = await runProcess(process.execPath, {
+      cwd: root,
+      args: [
+        '--input-type=module',
+        '-e',
+        "import { acceptanceAlreadySatisfied } from './packages/core/dist/task/verdict.js';" +
+          'console.log(await acceptanceAlreadySatisfied(process.argv[1], process.argv[2]));',
+        workspace,
+        bound.taskId,
+      ],
+      timeout: 15000,
+    });
+    assert.equal(result.exitCode, 0, result.stderr);
+    return result.stdout.trim();
+  };
   const accept = () =>
     createTaskVerdictProvider({ workspaceDir: workspace }).evaluate(bound.taskId);
   write('case.cjs', "if (require('./value.cjs') !== 1) process.exit(1)");
@@ -198,7 +214,9 @@ ok('no-runner and not-started guards are unchanged');
   version(1);
   assert.equal((await measure()).verification, 'passed');
   assert.equal(await ready(), true);
+  assert.equal(await reopened(), 'true');
   version(2);
+  assert.equal(await reopened(), 'false');
   assert.equal(await ready(), false, 'an equal-size edit must expire a green receipt');
   assert.equal((await accept()).passed, false);
   assert.equal((await measure()).verification, 'failed');
@@ -233,6 +251,10 @@ ok('no-runner and not-started guards are unchanged');
   assert.equal(fresh.verification, 'passed');
   assert.equal(await ready(), true);
   assert.equal((await accept()).passed, true);
+  const command = (cmd) =>
+    createCommandVerdictProvider(cmd, { workspaceDir: workspace }).evaluate(bound.taskId);
+  assert.equal((await command('node custom-red.mjs')).passed, false);
+  assert.equal((await command('node custom-green.mjs')).passed, true);
   ok('task acceptance requires a current measured test result and recovers on a fresh run');
 
   const checkReceipt = async (input, expected) => {

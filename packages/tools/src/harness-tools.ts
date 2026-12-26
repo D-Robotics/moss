@@ -1,23 +1,9 @@
-/**
- * Harness tools — engineering-strength tools for self-iteration.
- *
- * These give the agent first-class code engineering capabilities:
- * - `run_tests`: run the test suite, parse results, identify failures
- *
- * Unlike raw `exec` (which just runs a shell command), these return STRUCTURED
- * output the LLM can act on: pass/fail counts, failure messages, specific
- * failing test names, build errors with file:line.
- *
- * @public
- */
 import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { runWorkspaceTests } from './test-runners.js';
 import { listTaskRecords } from '@rdk-moss/core/task-runtime/artifacts.js';
 import { recordHarnessSuiteEvidence } from '@rdk-moss/core/task/suite-evidence.js';
 
 const DEFAULT_TEST_TIMEOUT_MS = 120_000;
-
-// ── run_tests tool ──────────────────────────────────────────────────────────
 
 export const runTestsTool: Tool = {
   name: 'run_tests',
@@ -75,7 +61,6 @@ export const runTestsTool: Tool = {
 };
 
 async function runTests(input: Record<string, unknown>, ctx: ToolContext) {
-  // Floor is 5s so a caller cannot set a budget shorter than one scheduler slice.
   const timeoutMs = Math.max(5000, Number(input?.timeout_ms) || DEFAULT_TEST_TIMEOUT_MS);
   // Capture before the command starts. A late result cannot certify a revised task.
   const task = ctx.taskId
@@ -91,6 +76,7 @@ async function runTests(input: Record<string, unknown>, ctx: ToolContext) {
       taskRevision: task.revision ?? 0,
       signal: ctx.abortSignal,
       source: 'run_tests',
+      testInputVersion: outcome.testInputVersion,
       testsPassed:
         outcome.status === 'blocked' || outcome.unmeasured ? null : outcome.status === 'passed',
       output: outcome.text,
@@ -100,8 +86,6 @@ async function runTests(input: Record<string, unknown>, ctx: ToolContext) {
 }
 
 export const harnessTools: Tool[] = [runTestsTool];
-
-// ── Helpers ─────────────────────────────────────────────────────────────────
 
 export function extractVerificationFailurePreview(
   toolName: string,

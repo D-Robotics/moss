@@ -34,6 +34,7 @@ export interface PlannedTestRun {
 }
 
 interface SuiteOutcome {
+  testInputVersion?: string;
   /** A tool error without an observed test failure cannot prove tests_pass == false. */
   unmeasured?: boolean;
   text: string;
@@ -856,7 +857,11 @@ export async function runWorkspaceTests(
   if ('message' in plan) {
     outcome = { text: plan.message, status: 'blocked' };
   } else {
-    const unchanged = await captureAcceptanceInputs(ctx.workspaceDir, ctx.abortSignal);
+    const unchanged = await captureAcceptanceInputs(
+      ctx.workspaceDir,
+      ctx.abortSignal,
+      !!ctx.taskId
+    );
     outcome = await executePlan(ctx, plan, Math.max(0, deadline - Date.now()));
     if (!outcome.unmeasured && !(await unchanged())) {
       // Preserve a repairable failure, but do not certify a negative criterion on stale inputs.
@@ -864,7 +869,7 @@ export async function runWorkspaceTests(
         outcome.status === 'failed'
           ? { ...outcome, unmeasured: true }
           : { text: UNSTABLE_INPUTS, status: 'blocked' };
-    }
+    } else if (ctx.taskId && !outcome.unmeasured) outcome.testInputVersion = unchanged.version;
   }
   ctx.reportVerification?.(target, outcome.status);
   if (outcome.status !== 'passed') ctx.markResultError?.();

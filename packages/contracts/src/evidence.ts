@@ -26,6 +26,8 @@ export interface EvidenceRecord {
   taskId?: string;
   /** Assigned by the task runtime when the observation is recorded. */
   taskRevision?: number;
+  /** Workspace input version captured by the task-bound test runner. */
+  testInputVersion?: string;
   deviceId?: string;
   /** Host receipt for the command whose stdout was measured. Absent on manual notes. */
   deviceExecution?: { deploymentId: string | null; exitCode: number | null; timedOut: boolean };
