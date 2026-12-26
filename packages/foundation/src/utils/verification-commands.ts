@@ -20,31 +20,41 @@ function parseSteps(command: string, includePipelines: boolean, depth = 0): Step
   const { balanced, tokens } = tokenize(command);
   if (!balanced || depth > 4) return [];
   const steps: Step[] = [];
-  let words: string[] = [];
-  tokens.push({ kind: 'op', text: '&&' });
+  const commands: string[][] = [[]];
   for (const token of tokens) {
-    if (token.kind === 'word') {
-      words.push(token.text);
-      continue;
-    }
-    if (token.text !== '&&' && !(includePipelines && ['|', '|&'].includes(token.text))) return [];
+    if (token.kind === 'word') commands.at(-1)!.push(token.text);
+    else if (token.text === '&&' || (includePipelines && ['|', '|&'].includes(token.text)))
+      commands.push([]);
+    else return [];
+  }
+  for (const words of commands) {
     if (!words.length) continue;
     let start = 0;
-    while (/^\w+=/.test(words[start] ?? '')) start++;
+    while (/^(?:\w+=|(?:\/usr\/bin\/)?env$)/.test(words[start] ?? '')) start++;
     if (words[start] === 'npx') start += words[start + 1] === '--no-install' ? 2 : 1;
     const args = words.slice(start);
-    const [executable = '', flag = '', script = ''] = args;
+    const executable = args[0] ?? '';
+    if (/^(?:!|exit|return|exec)(?:\s|$)/.test(executable)) return [];
     if (/(?:^|[\\/])tsc(?:\.cmd|\.exe)?$/.test(executable)) args[0] = 'tsc';
     // Classify the script, but retries must still match the original launcher and arguments.
-    if (
-      /(?:^|[\\/])(?:ba|da|a|z|k)?sh(?:\.exe)?$/i.test(executable) &&
-      /^-[a-zA-Z]*c[a-zA-Z]*$/.test(flag)
-    ) {
+    let script: string | undefined;
+    if (/(?:^|[\\/])(?:sh|bash|dash|ash|zsh|ksh)(?:\.exe)?$/i.test(executable)) {
+      for (let i = 1; i < args.length; i++) {
+        const flag = args[i]!;
+        if (!flag.startsWith('-') || flag === '--') break;
+        if (/^-[a-zA-Z]*n/.test(flag)) return [];
+        if (/^-[a-zA-Z]*c/.test(flag)) {
+          script = args[i + 1] ?? '';
+          break;
+        }
+        if (flag === '-o' || flag === '-O') i++;
+      }
+    }
+    if (script !== undefined) {
       const nested = parseSteps(script, includePipelines, depth + 1);
-      if (!nested.length || flag.includes('n')) return [];
+      if (!nested.length) return [];
       for (const { text } of nested) steps.push({ text, words });
     } else steps.push({ text: args.join(' '), words });
-    words = [];
   }
   return steps;
 }

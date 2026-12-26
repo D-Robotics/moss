@@ -843,7 +843,6 @@ async function planFromInput(
       const steps = verificationCommands(command);
       if (
         !steps.length ||
-        steps.some(({ text }) => /^(?:!|exit|return|exec)(?:\s|$)/.test(text)) ||
         steps.every(
           ({ text }) =>
             !text || /^(?:echo|printf|true|:|cd)(?:\s|$)/i.test(text) || informationalCommand(text)
