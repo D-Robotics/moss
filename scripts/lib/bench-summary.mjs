@@ -65,6 +65,47 @@ export function delivered(row) {
   );
 }
 
+// A protocol describes the requested tasks. Only tasks with the required
+// environment on both sides can enter a gate. Verify the raw sample keys before
+// using any aggregate, including hardScore, which can hide a missing hard task.
+export function gateScores(summary, expected, tasks, active) {
+  if (!matchesBenchmark(summary.meta, expected))
+    throw new Error(
+      'benchmark protocol mismatch (model, tasks, sample count, temperature or harness)'
+    );
+  const { samples } = expected;
+  if (!active.size) throw new Error('no executable tasks for comparison');
+  const keys = new Set();
+  for (const { task, sample, pass, excludedAsHarnessFlake } of summary.rows) {
+    const key = `${task}#${sample}`;
+    if (
+      !active.has(task) ||
+      !Number.isInteger(sample) ||
+      sample < 1 ||
+      sample > samples ||
+      typeof pass !== 'boolean' ||
+      (excludedAsHarnessFlake !== undefined && typeof excludedAsHarnessFlake !== 'boolean') ||
+      keys.has(key)
+    )
+      throw new Error(`unexpected or duplicate sample: ${key}`);
+    keys.add(key);
+  }
+  if (keys.size !== active.size * samples) throw new Error('incomplete benchmark sample set');
+  const scores = summarizeBenchmark(tasks, summary.rows);
+  for (const task of scores.perTask) {
+    if (active.has(task.task) && task.scoredSamples < MINIMUM_GATED_SAMPLES)
+      throw new Error(
+        `${task.task}: need at least ${MINIMUM_GATED_SAMPLES} scored samples after retries`
+      );
+  }
+  if (
+    !isDeepStrictEqual(summary.perTask, scores.perTask) ||
+    !isDeepStrictEqual(summary.capability, scores.capability)
+  )
+    throw new Error('benchmark scores or task tags disagree with the raw samples');
+  return scores;
+}
+
 // Retries are limited to zero-usage harness flakes. totalWallMs already includes
 // those attempts, but wallMs and the paired diagnostics describe only the last one.
 export function deliveryStats(rows) {

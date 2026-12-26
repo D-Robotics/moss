@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { captureProcess } from './lib/proc.mjs';
-import { benchmarkProtocol } from '../lib/bench-summary.mjs';
+import { benchmarkProtocol, summarizeBenchmark } from '../lib/bench-summary.mjs';
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'moss-score-')));
 const script = path.resolve(import.meta.dirname, '../compare-bench-results.mjs');
@@ -34,6 +34,80 @@ async function compare(control, head, status = 0) {
   assert.equal(result.status, status, result.stderr);
   assert.doesNotMatch(result.stdout, /NaN|Infinity|undefined/);
   return result.stdout + result.stderr;
+}
+
+async function gates() {
+  const tasks = [
+    { id: 'gate-edit', tags: ['tier:hard'] },
+    { id: 'gate-skip', tags: [], requiresEnv: ['MISSING_OFFLINE_FIXTURE'] },
+  ];
+  for (const task of tasks) {
+    const dir = path.join(root, 'bench/tasks', task.id);
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'task.json'), JSON.stringify({ ...task, prompt: 'offline' }));
+    fs.writeFileSync(
+      path.join(dir, 'check.mjs'),
+      "import fs from 'node:fs'; fs.accessSync('math.js');"
+    );
+  }
+  const meta = {
+    model: 'offline',
+    temperature: 0,
+    samples: 3,
+    protocol: benchmarkProtocol(
+      tasks.map((t) => t.id),
+      3,
+      0,
+      'isolated-home-tmp-config-v2'
+    ),
+  };
+  const rows = [1, 2, 3].map((sample) => row(sample, { task: 'gate-edit', pass: false }));
+  const base = { meta, ...summarizeBenchmark(tasks, rows) };
+  const exhausted = rows.map((r) => ({ ...r, excludedAsHarnessFlake: true }));
+  const dir = path.join(root, 'bench/results/reference');
+  fs.mkdirSync(dir);
+  const reference = path.join(dir, 'summary.json');
+  const run = (label, ...args) =>
+    captureProcess(
+      process.execPath,
+      ['scripts/run-benchmark.mjs', '--task', 'gate-', '--label', label, ...args],
+      {
+        cwd: root,
+        timeoutMs: 30000,
+        env: {
+          PATH: process.env.PATH,
+          HOME: root,
+          TMPDIR: root,
+          MOSS_BENCH_CLI: path.join(root, 'fixture.mjs'),
+          MOSS_BENCH_API_KEY: 'unused',
+          MOSS_BENCH_MODEL: 'offline',
+          MOSS_BENCH_BASE_URL: 'https://invalid.invalid',
+        },
+      }
+    );
+  const launches = () => fs.statSync(path.join(root, 'homes.jsonl')).size;
+  const before = launches();
+  for (const [label, report, gate] of [
+    ['empty', { ...base, rows: [] }, '--baseline'],
+    ['exhausted', { meta, ...summarizeBenchmark(tasks, exhausted) }, '--baseline'],
+    ['duplicate', { ...base, rows: [rows[0], rows[0], rows[2]] }, '--baseline'],
+    ['missing', { ...base, rows: rows.slice(1) }, '--capability-gate'],
+    ['model', { ...base, meta: { ...meta, model: 'other' } }, '--capability-gate'],
+    ['legacy', { ...base, meta: { ...meta, protocol: undefined } }, '--baseline'],
+    ['stale', { ...base, capability: { ...base.capability, hardScore: 100 } }, '--capability-gate'],
+    ['reference', base, '--baseline'],
+  ]) {
+    fs.writeFileSync(reference, JSON.stringify(report));
+    const rejected = await run(label, gate, 'reference');
+    assert.equal(rejected.status, 2, label + ' ' + rejected.stdout + rejected.stderr);
+    assert.equal(launches(), before, 'invalid inputs must stop before CLI launch');
+    assert.equal(fs.readFileSync(reference, 'utf8'), JSON.stringify(report));
+  }
+  const valid = await run('candidate', '--baseline', 'reference', '--capability-gate', reference);
+  assert.equal(valid.status, 0, valid.stdout + valid.stderr);
+  assert.match(valid.stdout, /baseline gate passed/);
+  assert.match(valid.stdout, /hard score: 0 -> 100/);
+  assert.match(valid.stdout, /SKIP gate-skip/);
 }
 
 async function interleave() {
@@ -388,6 +462,7 @@ try {
     /pass, two-sided exact over discordant pairs: p=1\.0000/
   );
   await interleave();
+  await gates();
   assert.match(
     await compare([row(1)], [row(1, { tokensOut: undefined })]),
     /output tokens \| n\/a/

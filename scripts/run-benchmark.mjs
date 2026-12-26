@@ -23,7 +23,7 @@ import {
   MINIMUM_GATED_SAMPLES,
   isHarnessFlakeSample,
 } from './lib/bench-flake.mjs';
-import { benchmarkProtocol, summarizeBenchmark } from './lib/bench-summary.mjs';
+import { benchmarkProtocol, gateScores, summarizeBenchmark } from './lib/bench-summary.mjs';
 import { distResolve } from './verify/lib/dist-resolve.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -56,10 +56,12 @@ function usage() {
     '  --base-url <url>     Provider base URL (overrides MOSS_BENCH_BASE_URL)',
     '  --label <name>       Result directory name (default run-<timestamp>)',
     '  --baseline <name>    Compare against a prior run (label or results path).',
-    '  --capability-gate <name>  Release gate: hard-tier score must beat the named',
-    '                       baseline run by >=10 points; exit 1 otherwise.',
     '                       Reads bench/results/noise-band.json when present; exit 1',
     '                       if any task pass-rate drops beyond the noise band.',
+    '  --capability-gate <name>  Release gate: hard-tier score must beat the named',
+    '                       baseline run by >=10 points; exit 1 otherwise.',
+    '                       Both gates need a fresh output label, the same protocol',
+    '                       and >=3 scored samples per executable task on each side.',
     '  --keep               Keep temporary workspaces without the provider config',
     '  --keep-artifacts     Copy <workspace>/.moss to bench/results/<label>/<task>-NN.moss',
     '                       before the workspace is deleted',
@@ -456,6 +458,14 @@ function snapshotCliEntry() {
   process.once('exit', cleanup);
 }
 
+function readReference(name, meta, tasks, active) {
+  const byLabel = path.resolve(resultsRoot, name, 'summary.json');
+  const file = fs.existsSync(byLabel) ? byLabel : name;
+  const summary = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const scores = gateScores(summary, meta, tasks, active);
+  return { label: path.basename(path.dirname(file)), meta: summary.meta, ...scores };
+}
+
 async function main() {
   snapshotCliEntry();
   const args = parseArgs(process.argv.slice(2));
@@ -500,16 +510,36 @@ async function main() {
   }
 
   const taskSet = tasks.map((task) => task.id);
-  const protocol = benchmarkProtocol(
-    taskSet,
-    args.samples,
-    args.temperature,
-    'isolated-home-tmp-config-v2'
+  const meta = {
+    model: provider.model,
+    temperature: args.temperature ?? 'not-pinned',
+    samples: args.samples,
+    protocol: benchmarkProtocol(
+      taskSet,
+      args.samples,
+      args.temperature,
+      'isolated-home-tmp-config-v2'
+    ),
+  };
+  const missing = new Map(
+    tasks.map((task) => [task.id, task.requiresEnv.filter((key) => process.env[key] === undefined)])
   );
+  const active = new Set(taskSet.filter((id) => !missing.get(id).length));
 
   const label = args.label ?? `run-${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 13)}`;
   const runDir = path.join(resultsRoot, label);
-  fs.mkdirSync(runDir, { recursive: true });
+  // Validate both references before starting any billable work or writing even
+  // a single transcript. Never read a baseline back from the candidate directory.
+  const baseline = args.baseline && readReference(args.baseline, meta, tasks, active);
+  const hardBase = args.capabilityGate && readReference(args.capabilityGate, meta, tasks, active);
+  if (hardBase && hardBase.capability.hardScore === null)
+    throw new Error('no executable hard-tier tasks for capability gate');
+  if (baseline || hardBase) {
+    if (fs.existsSync(runDir))
+      throw new Error('gated run needs a new --label to preserve existing results');
+    fs.mkdirSync(path.dirname(runDir), { recursive: true });
+    fs.mkdirSync(runDir);
+  } else fs.mkdirSync(runDir, { recursive: true });
 
   const scratchRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'moss-bench-'));
   const runtimeDir = fs.mkdtempSync(path.join(scratchRoot, 'runtime-'));
@@ -529,7 +559,7 @@ async function main() {
 
   try {
     for (const task of tasks) {
-      const missingEnv = task.requiresEnv.filter((key) => process.env[key] === undefined);
+      const missingEnv = missing.get(task.id);
       if (missingEnv.length > 0) {
         console.log(
           `[bench] SKIP ${task.id} — missing required env: ${missingEnv.join(', ')} (device task; set it to include this benchmark)`
@@ -764,11 +794,8 @@ async function main() {
       mossVersion: require(path.join(repoRoot, 'package.json')).version,
       nodeVersion: process.version,
       platform: `${os.platform()}/${os.arch()}`,
-      model: provider.model,
+      ...meta,
       baseUrl: '[omitted]',
-      temperature: args.temperature ?? 'not-pinned',
-      samples: args.samples,
-      protocol,
       ...(args.tasks
         ? {
             taskSample: { count: tasks.length, seed: args.seed, ids: tasks.map((task) => task.id) },
@@ -802,21 +829,11 @@ async function main() {
   );
   console.log(`report: ${path.join(runDir, 'summary.json')}`);
 
-  if (args.capabilityGate) {
-    const resultsRoot = path.join(repoRoot, 'bench', 'results');
-    const gatePath = path.isAbsolute(args.capabilityGate)
-      ? args.capabilityGate
-      : fs.existsSync(path.join(resultsRoot, args.capabilityGate, 'summary.json'))
-        ? path.join(resultsRoot, args.capabilityGate, 'summary.json')
-        : args.capabilityGate;
-    const base = JSON.parse(fs.readFileSync(gatePath, 'utf8'));
-    const baseHard = base.capability?.hardScore;
+  if (baseline || hardBase) gateScores(summary, meta, tasks, active);
+  if (hardBase) {
+    const baseHard = hardBase.capability.hardScore;
     const curHard = capability.hardScore;
-    console.log(`\n===== capability gate (vs ${path.basename(path.dirname(gatePath))}) =====`);
-    if (typeof baseHard !== 'number' || curHard === null) {
-      console.error('[bench] capability gate: missing hard-tier scores on one side — BLOCKED');
-      process.exit(1);
-    }
+    console.log(`\n===== capability gate (vs ${hardBase.label}) =====`);
     const delta = curHard - baseHard;
     const okGate = delta >= 10;
     console.log(
@@ -828,50 +845,26 @@ async function main() {
     }
   }
 
-  if (args.baseline) {
-    const resultsRoot = path.join(repoRoot, 'bench', 'results');
-    const baselinePath = path.isAbsolute(args.baseline)
-      ? args.baseline
-      : fs.existsSync(path.join(resultsRoot, args.baseline, 'summary.json'))
-        ? path.join(resultsRoot, args.baseline, 'summary.json')
-        : args.baseline;
-    const baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
+  if (baseline) {
     let band = { maxDropPerTask: 0 };
     const noisePath = path.join(resultsRoot, 'noise-band.json');
     if (fs.existsSync(noisePath)) {
       band = JSON.parse(fs.readFileSync(noisePath, 'utf8'));
     }
-    const base = new Map(
-      (baseline.perTask ?? [])
-        .map((t) => {
-          const denominator = t.scoredSamples ?? t.samples;
-          return [t.task, denominator > 0 ? t.passes / denominator : null];
-        })
-        .filter(([, rate]) => rate !== null)
-    );
-    const cur = new Map(
-      perTask
-        .filter((t) => t.scoredSamples > 0)
-        .map((t) => [t.task, t.scoredSamples > 0 ? t.passes / t.scoredSamples : null])
-    );
     const allowed = Math.max(band.maxDropPerTask ?? 0, 0.0);
     const regressions = [];
-    console.log(`\n===== baseline comparison (${path.basename(path.dirname(baselinePath))}) =====`);
-    for (const [task, rate] of cur) {
-      const before = base.get(task);
-      if (before === undefined) {
-        console.log(`${task.padEnd(24)} NEW (no baseline)`);
-        continue;
-      }
+    console.log(`\n===== baseline comparison (${baseline.label}) =====`);
+    for (const [index, { task, passes, scoredSamples }] of perTask.entries()) {
+      if (!active.has(task)) continue;
+      const prior = baseline.perTask[index];
+      const before = prior.passes / prior.scoredSamples;
+      const rate = passes / scoredSamples;
       const drop = before - rate;
       const status = drop > allowed + 1e-9 ? 'REGRESSION' : 'ok';
       if (status === 'REGRESSION') regressions.push({ task, before, now: rate });
       console.log(
         `${task.padEnd(24)} ${(before * 100).toFixed(0)}% -> ${(rate * 100).toFixed(0)}%  ${status} (band ${(allowed * 100).toFixed(0)}%)`
       );
-    }
-    for (const [task] of base) {
-      if (!cur.has(task)) console.log(`${task.padEnd(24)} MISSING in this run`);
     }
     if (regressions.length > 0) {
       console.error(
