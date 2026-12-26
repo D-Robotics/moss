@@ -4,7 +4,7 @@
  * Persistence lives here so a resume, a crash, and a failed step all see the
  * same state file.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
@@ -21,6 +21,7 @@ export type WorkflowStepStatus = 'pending' | 'running' | 'passed' | 'failed' | '
 export interface WorkflowStepState {
   id: string;
   status: WorkflowStepStatus;
+  attemptId?: string;
   startedAt?: string;
   finishedAt?: string;
   durationMs?: number;
@@ -61,7 +62,10 @@ export interface WorkflowStepResult {
   model?: string;
 }
 
-export type WorkflowStepRunner = (step: WorkflowStep) => Promise<WorkflowStepResult>;
+export type WorkflowStepRunner = (
+  step: WorkflowStep,
+  attemptId: string
+) => Promise<WorkflowStepResult>;
 
 const OUTPUT_TAIL_CHARS = 4_000;
 
@@ -137,8 +141,19 @@ export function createWorkflowState(options: {
 export function saveWorkflowState(workspaceDir: string, state: WorkflowState): void {
   state.updatedAt = new Date().toISOString();
   const file = workflowStatePath(workspaceDir, state.runId);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
+  const tmp = `${file}.${randomUUID()}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } catch (cause) {
+    fs.rmSync(tmp, { force: true });
+    throw new MossError({
+      code: ErrorCode.EXECUTION_STATE_INVALID,
+      message: `Cannot save workflow state ${state.runId}`,
+      cause,
+    });
+  }
 }
 
 export function loadWorkflowState(
@@ -226,7 +241,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<Workflow
     });
   const issue = workflowRetryIssue(state, options.retryRunning);
   if (issue) throw new MossError({ code: ErrorCode.EXECUTION_STATE_INVALID, message: issue });
-  const stepState = new Map(state.steps.map((entry) => [entry.id, entry]));
+  const indices = new Map(state.steps.map(({ id }, i) => [id, i]));
   const failedOrBlocked = new Set<string>();
   const waves = planWaves(plan, passedStepIds(state));
 
@@ -235,9 +250,11 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<Workflow
     for (const step of wave) {
       const blockedBy = step.dependsOn.filter((dep) => failedOrBlocked.has(dep));
       if (blockedBy.length > 0) {
-        const entry = stepState.get(step.id)!;
-        entry.status = 'blocked';
-        entry.error = `blocked by failed step(s): ${blockedBy.join(', ')}`;
+        state.steps[indices.get(step.id)!] = {
+          id: step.id,
+          status: 'blocked',
+          error: `blocked by failed step(s): ${blockedBy.join(', ')}`,
+        };
         failedOrBlocked.add(step.id);
         onProgress?.(`  ${step.id}: blocked (${blockedBy.join(', ')} failed)`);
         continue;
@@ -250,45 +267,47 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<Workflow
       const batch = runnable.slice(index, index + concurrency);
       await Promise.all(
         batch.map(async (step) => {
-          const entry = stepState.get(step.id)!;
-          entry.status = 'running';
-          entry.startedAt = new Date().toISOString();
+          const attemptId = randomUUID();
+          const entry: WorkflowStepState = {
+            id: step.id,
+            status: 'running',
+            startedAt: new Date().toISOString(),
+            attemptId,
+          };
+          state.steps[indices.get(step.id)!] = entry;
           saveWorkflowState(workspaceDir, state);
           onProgress?.(`  ${step.id}: running`);
           const startedMs = Date.now();
+          let result: WorkflowStepResult;
           try {
-            const result = await runner(step);
-            entry.finishedAt = new Date().toISOString();
-            entry.durationMs = result.durationMs ?? Date.now() - startedMs;
-            entry.exitCode = result.exitCode;
-            entry.outputTail = tail(result.output);
-            if (result.sessionKey) entry.sessionKey = result.sessionKey;
-            if (result.usage) entry.usage = result.usage;
-            if (result.model) entry.model = result.model;
-            if (result.passed && (result.exitCode ?? 0) === 0) {
-              entry.status = 'passed';
-              delete entry.error;
-              failedOrBlocked.delete(step.id);
-            } else {
-              entry.status = 'failed';
-              entry.error = result.error ?? 'step failed';
-              failedOrBlocked.add(step.id);
-            }
-            onProgress?.(`  ${step.id}: ${entry.status}`);
+            result = await runner(step, attemptId);
           } catch (err) {
-            entry.finishedAt = new Date().toISOString();
-            entry.durationMs = Date.now() - startedMs;
+            result = {
+              passed: false,
+              output: '',
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+          entry.finishedAt = new Date().toISOString();
+          entry.durationMs = result.durationMs ?? Date.now() - startedMs;
+          entry.exitCode = result.exitCode;
+          entry.outputTail = tail(result.output);
+          entry.sessionKey = result.sessionKey;
+          entry.usage = result.usage;
+          entry.model = result.model;
+          if (result.passed && (result.exitCode ?? 0) === 0) entry.status = 'passed';
+          else {
             entry.status = 'failed';
-            entry.error = err instanceof Error ? err.message : String(err);
+            entry.error = result.error ?? 'step failed';
             failedOrBlocked.add(step.id);
-            onProgress?.(`  ${step.id}: failed (${entry.error})`);
           }
           saveWorkflowState(workspaceDir, state);
+          onProgress?.(`  ${step.id}: ${entry.status}`);
         })
       );
     }
   }
-  saveWorkflowState(workspaceDir, state);
+  if (failedOrBlocked.size) saveWorkflowState(workspaceDir, state);
   return state;
 }
 

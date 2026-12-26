@@ -164,10 +164,10 @@ export function createChildSessionRunner(options: {
   timeoutMs?: number;
   extraArgs?: string[];
   /** B164: where child `-p` runs drop their usage JSON for aggregation. */
-  usageDir?: string;
+  usageDir: string;
 }): WorkflowStepRunner {
-  return async (step) => {
-    const sessionKey = `workflow-${options.state.runId}-${step.id}`;
+  return async (step, attemptId) => {
+    const sessionKey = `workflow-${options.state.runId}-${step.id}-${attemptId}`;
     const args = [
       options.cliPath,
       '-p',
@@ -177,72 +177,54 @@ export function createChildSessionRunner(options: {
       ...(options.extraArgs ?? []),
     ];
     const startedMs = Date.now();
-    const usageFile = options.usageDir
-      ? path.join(options.usageDir, `${step.id}.usage.json`)
-      : undefined;
-    if (usageFile) fs.rmSync(usageFile, { force: true });
+    const usageFile = path.join(options.usageDir, `${attemptId}.usage.json`);
     const readUsage = (): { usage?: RunRecordUsage; model?: string } => {
-      if (!usageFile) return {};
       try {
         const raw = JSON.parse(fs.readFileSync(usageFile, 'utf8')) as unknown;
         if (!raw || typeof raw !== 'object') return {};
-        const record = raw as { usage?: unknown; model?: unknown };
+        const { usage, model } = raw as Record<string, unknown>;
         // B164 wrote the usage object directly; B177 wraps it with the model id.
-        if (record.usage === undefined && typeof (raw as RunRecordUsage).inputTokens === 'number') {
+        if (usage === undefined && typeof (raw as RunRecordUsage).inputTokens === 'number') {
           return { usage: raw as RunRecordUsage };
         }
         return {
-          ...(record.usage && typeof record.usage === 'object'
-            ? { usage: record.usage as RunRecordUsage }
-            : {}),
-          ...(typeof record.model === 'string' && record.model.trim()
-            ? { model: record.model }
-            : {}),
+          usage: usage && typeof usage === 'object' ? (usage as RunRecordUsage) : undefined,
+          model: typeof model === 'string' && model.trim() ? model : undefined,
         };
       } catch {
         // A child that died before writing usage yields no numbers, never a guess.
       }
       return {};
     };
-    try {
-      const result = await runProcess(process.execPath, {
-        args,
-        cwd: options.workspaceDir,
-        // The workflow row covers its steps; a per-step chat row would duplicate it.
-        env: {
-          ...process.env,
-          MOSS_NO_TUI: '1',
-          MOSS_NO_RUN_LEDGER: '1',
-          ...(usageFile ? { MOSS_USAGE_FILE: usageFile } : {}),
-        },
-        timeout: options.timeoutMs ?? WORKFLOW_STEP_TIMEOUT_MS,
-      });
-      const report = readUsage();
-      return {
-        passed: true,
-        output: `${result.stdout}${result.stderr}`.trim(),
-        sessionKey,
-        durationMs: Date.now() - startedMs,
-        exitCode: result.exitCode,
-        ...(report.usage ? { usage: report.usage } : {}),
-        ...(report.model ? { model: report.model } : {}),
-      };
-    } catch (err) {
-      if (!(err instanceof ProcessError)) throw err;
-      const report = readUsage();
-      return {
-        passed: false,
-        output: `${err.stdout}${err.stderr}`.trim(),
-        sessionKey,
-        durationMs: Date.now() - startedMs,
-        ...(err.exitCode !== null ? { exitCode: err.exitCode } : {}),
-        ...(report.usage ? { usage: report.usage } : {}),
-        ...(report.model ? { model: report.model } : {}),
-        error: err.timedOut
-          ? `step timed out after ${String(err.timeoutMs ?? options.timeoutMs ?? WORKFLOW_STEP_TIMEOUT_MS)}ms`
-          : `step exited ${String(err.exitCode ?? err.signal ?? 'unknown')}`,
-      };
-    }
+    const result = await runProcess(process.execPath, {
+      args,
+      cwd: options.workspaceDir,
+      // The workflow row covers its steps; a per-step chat row would duplicate it.
+      env: {
+        ...process.env,
+        MOSS_NO_TUI: '1',
+        MOSS_NO_RUN_LEDGER: '1',
+        MOSS_USAGE_FILE: usageFile,
+      },
+      timeout: options.timeoutMs ?? WORKFLOW_STEP_TIMEOUT_MS,
+    }).catch((err: unknown) => {
+      if (err instanceof ProcessError) return err;
+      throw err;
+    });
+    const failed = result instanceof ProcessError;
+    return {
+      passed: !failed,
+      output: `${result.stdout}${result.stderr}`.trim(),
+      sessionKey,
+      durationMs: Date.now() - startedMs,
+      exitCode: result.exitCode ?? undefined,
+      ...readUsage(),
+      error: !failed
+        ? undefined
+        : result.timedOut
+          ? `step timed out after ${String(result.timeoutMs ?? options.timeoutMs ?? WORKFLOW_STEP_TIMEOUT_MS)}ms`
+          : `step exited ${String(result.exitCode ?? result.signal ?? 'unknown')}`,
+    };
   };
 }
 
@@ -331,8 +313,7 @@ async function runPlan(
   } catch {
     /* the workflow state file is the source of truth */
   }
-  // B164: one usage file per step under the workflow's own state dir, then
-  // aggregated into the single workflow run row.
+  // A late child from a previous attempt must never supply the retry's usage.
   const usageDir = path.join(context.workspaceDir, '.moss', 'workflows', state.runId, 'usage');
   fs.mkdirSync(usageDir, { recursive: true });
   const runner = createChildSessionRunner({
@@ -341,7 +322,7 @@ async function runPlan(
     plan,
     state,
     usageDir,
-    ...(context.stepTimeoutMs !== undefined ? { timeoutMs: context.stepTimeoutMs } : {}),
+    timeoutMs: context.stepTimeoutMs,
     ...(context.mock ? { extraArgs: ['--mock'] } : {}),
   });
   const runStartedAt = Date.now();

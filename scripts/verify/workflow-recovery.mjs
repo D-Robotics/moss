@@ -10,6 +10,7 @@ import {
   runWorkflow,
   saveWorkflowState,
   workflowExitCode,
+  workflowStatePath,
 } from '../../packages/core/dist/workflow/workflow-runner.js';
 
 const plan = { name: 'interrupt', steps: [{ id: 'apply', task: 'apply once' }] };
@@ -69,6 +70,7 @@ async function verify(runId) {
     if (runId === 'unknown' || runId === 'running') {
       await assert.rejects(resume(), /--retry-running=apply/);
       assert.equal(fs.existsSync(file), started);
+      assert.ok(state.steps[0].attemptId);
     } else {
       await resume();
       await resume();
@@ -82,5 +84,62 @@ async function verify(runId) {
   }
 }
 
+async function verifyRetry() {
+  const workspaceDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'moss-retry-')));
+  try {
+    const runId = 'retry';
+    const state = createWorkflowState({ workspaceDir, runId, plan, planFile: 'plan.json' });
+    const options = { workspaceDir, state, plan };
+    await runWorkflow({
+      ...options,
+      runner: async () => ({
+        passed: false,
+        exitCode: 2,
+        output: 'old',
+        model: 'old',
+        usage: { inputTokens: 1 },
+        sessionKey: 'old',
+      }),
+    });
+    const prior = state.steps[0].attemptId;
+    const read = () => loadWorkflowState(workspaceDir, runId, true).steps[0];
+    await assert.rejects(
+      runWorkflow({
+        ...options,
+        runner: async (step, attemptId) => {
+          assert.ok(prior && attemptId && prior !== attemptId);
+          const saved = read();
+          assert.deepEqual(saved, {
+            id: step.id,
+            status: 'running',
+            startedAt: saved.startedAt,
+            attemptId,
+          });
+          return { passed: true, exitCode: 0, output: 'new' };
+        },
+        onProgress(line) {
+          if (line.includes('passed')) throw new Error('observer failed');
+        },
+      }),
+      /observer failed/
+    );
+    const saved = read();
+    assert.equal(saved.status, 'passed');
+    assert.equal(saved.outputTail, 'new');
+    assert.equal(saved.usage, undefined);
+    assert.equal(saved.sessionKey, undefined);
+    const bytes = () => fs.readFileSync(workflowStatePath(workspaceDir, runId), 'utf8');
+    const before = bytes();
+    await runWorkflow({ ...options, runner: async () => assert.fail('unexpected retry') });
+    assert.equal(bytes(), before);
+    console.log('[workflow-recovery] ok retry isolation and observer failure');
+  } finally {
+    fs.rmSync(workspaceDir, { recursive: true, force: true });
+  }
+}
+
 if (process.argv[2] === '--worker') await interrupt(process.cwd(), process.argv[3]);
-else for (const runId of ['pending', 'running', 'unknown', 'passed']) await verify(runId);
+else {
+  for (const runId of ['pending', 'running', 'unknown', 'passed']) await verify(runId);
+  await verifyRetry();
+}
