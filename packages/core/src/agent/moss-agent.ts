@@ -1810,7 +1810,8 @@ ${result.stderr ?? ''}`.trim();
                   correctionsOnly
                 )
             : undefined,
-          this.config.validateTaskIntentDecision
+          this.config.validateTaskIntentDecision,
+          this.config.allowInitialToolDecision
         )
       : undefined;
     await intentTurn?.prepare();

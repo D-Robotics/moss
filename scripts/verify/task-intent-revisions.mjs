@@ -113,6 +113,31 @@ function register(agent, name, execute) {
 }
 
 try {
+  const phases = [];
+  const initial = createAgent(
+    (_, count) => (count === 1 ? response(toolCall('proposed_edit')) : response(text('Stopped.'))),
+    {
+      allowInitialToolDecision: true,
+      validateTaskIntentDecision(decision) {
+        phases.push(decision.plan);
+      },
+      hooks: {
+        async onBeforeToolExec({ tool }) {
+          phases.push(tool.name);
+          return { approved: false, denialClass: 'user' };
+        },
+      },
+    }
+  );
+  register(initial.agent, 'proposed_edit', async () => phases.push('started'));
+  await initial.agent.chat('initial', 'Edit the selected file', {
+    userInput: { id: 'first' },
+    taskFlow: false,
+    maxTurns: 3,
+  });
+  assert.deepEqual(phases, [['proposed_edit'], 'proposed_edit']);
+  console.log('PASS implicit initial plan passes host validation and user denial stops execution');
+
   const workspaceSteps = [];
   const admittedWorkspace = path.join(workspace, 'admitted');
   const admitted = createAgent(

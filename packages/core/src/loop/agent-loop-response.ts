@@ -167,10 +167,9 @@ export async function processLlmResponse(
     outputLimited,
     abortSignal,
     runId,
-    Boolean(
-      replyText &&
-      !/^(?:```(?:json)?\s*)?\{\s*"(?:turn_decision|context_claims)"\s*:/.test(replyText)
-    )
+    !!replyText &&
+      !/^(?:```(?:json)?\s*)?\{\s*"(?:turn_decision|context_claims)"\s*:/.test(replyText),
+    streamStopReason === 'toolUse' && !params.invalidToolCall ? params.offeredTools : undefined
   );
   if (intentResponse?.retry || intentResponse?.superseded) {
     if (intentResponse.superseded) state.claimRecovery = undefined;

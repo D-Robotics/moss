@@ -16,6 +16,8 @@ agent.steer(sessionKey, correction, { id: stableCorrectionId, taskId });
 
 The model proposes field-level changes and a plan through `turn_decision` in its normal response. Runtime checks input identity, exact source quotations, schema and the captured revision before committing. Unmentioned fields survive. This validates protocol and provenance, not the semantic correctness of an interpretation. Missing user information should produce `clarify`.
 
+Hosts can opt into `allowInitialToolDecision: true` with `taskIntent`. On the first ordinary, unbound input only, a complete batch of offered tool calls can supply a missing `execute` declaration with no changes or supply an absent plan using the actual tool names. For this batch Moss also normalizes quoted scalar `add` and list `set` operations before checking their sources. It records no synthetic tool call or receipt. Validation and approval still apply. Later inputs, steering, invalidation, repair, claims and truncated batches keep strict handling.
+
 A complete final text response can answer the current input without a decision.
 For an ordinary input batch, Moss records a `replied` inbox receipt, preserves the
 task state and plan, and grants no execution authorization. A batch with a

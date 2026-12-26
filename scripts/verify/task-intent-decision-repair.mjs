@@ -38,9 +38,95 @@ function fixture(entries = [], context, validateDecision) {
     os.tmpdir(),
     context
   );
-  const turn = () => new TaskIntentTurn(coordinator, undefined, () => [], validateDecision);
+  const turn = (allow = false) =>
+    new TaskIntentTurn(coordinator, undefined, () => [], validateDecision, allow);
   return { inbox, coordinator, turn };
 }
+
+const offered = [{ name: 'turn_decision' }, { name: 'read' }];
+const read = { id: 'real', name: 'read', input: {} };
+const initial = fixture();
+initial.coordinator.admit({ id: 'init', text: request });
+const implicit = initial.turn(true);
+await implicit.prepare();
+const businessCalls = [read];
+const accepted = await implicit.process(businessCalls, false, undefined, 'run', false, offered);
+assert.equal(accepted.retry, undefined);
+assert.deepEqual(accepted.results, [], 'no fabricated decision receipt');
+assert.deepEqual(businessCalls, [read]);
+assert.deepEqual(initial.coordinator.read().plan, ['read']);
+initial.coordinator.admit({ id: 'revise', text: request });
+await implicit.prepare();
+assert.ok((await implicit.process([read], false, undefined, 'run', false, offered)).retry);
+implicit.clearRepair();
+
+for (const [label, actions] of [
+  ['strict', [read]],
+  ['interrupted', [read]],
+  ['invalidate', [read]],
+  ['steer', [read]],
+  ['duplicate identity', [read, read]],
+  ['correction', [...call({ disposition: 'execute', contextCorrections: [{}] }), read]],
+  ['unavailable', [read, { ...read, id: 'other', name: 'unknown' }]],
+  ['claims', [read, { ...read, id: 'claims', name: 'context_claims' }]],
+  ['conflict', [...call({ disposition: 'cancel', changes: [] }), read]],
+  [
+    'missing quote',
+    [
+      ...call({
+        disposition: 'execute',
+        changes: [{ field: 'constraints', operation: 'set', value: request }],
+      }),
+      read,
+    ],
+  ],
+  [
+    'wrong quote',
+    [...call({ disposition: 'execute', changes: [{ ...goal('wrong'), operation: 'add' }] }), read],
+  ],
+]) {
+  const sample = fixture();
+  sample.coordinator.admit(
+    { id: 'first', text: request, invalidateTask: label === 'invalidate' },
+    label === 'steer' ? { runId: 'run', producer: {} } : undefined
+  );
+  const candidate = sample.turn(label !== 'strict');
+  await candidate.prepare();
+  const tools = [...offered, { name: 'context_claims' }];
+  assert.ok(
+    (await candidate.process(actions, label === 'interrupted', undefined, 'run', false, tools))
+      .retry,
+    label
+  );
+  assert.deepEqual(actions, [], label);
+  assert.ok(
+    (await candidate.process([read], false, undefined, 'run', false, tools)).retry,
+    'repair remains strict'
+  );
+  candidate.clearRepair();
+}
+const quoted = fixture();
+quoted.coordinator.admit({ id: 'quoted', text: request });
+const quotedTurn = quoted.turn(true);
+await quotedTurn.prepare();
+const quotedCalls = [
+  ...call({
+    disposition: 'execute',
+    changes: [
+      { ...goal(), operation: 'add' },
+      { ...goal(), field: 'constraints' },
+    ],
+  }),
+  read,
+];
+const checked = await quotedTurn.process(quotedCalls, false, undefined, 'run', false, offered);
+assert.equal(checked.retry, undefined);
+assert.deepEqual(quotedCalls, [read]);
+assert.deepEqual(quoted.coordinator.read().state.constraints, [request]);
+assert.equal(quoted.coordinator.read().state.goal, request);
+console.log(
+  'PASS initial offered calls can supply a plan without bypassing repair or source validation'
+);
 
 const first = fixture();
 first.coordinator.admit({ id: 'first', text: request });

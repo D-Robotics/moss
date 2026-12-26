@@ -141,7 +141,7 @@ function strings(value: unknown, name: string, limit: number): string[] {
   return value as string[];
 }
 
-export function parseTurnDecision(input: unknown): TurnDecision {
+export function parseTurnDecision(input: unknown, normalizeQuoted = false): TurnDecision {
   const value = record(input);
   const dispositions = ['answer', 'execute', 'clarify', 'cancel'];
   if (
@@ -160,10 +160,14 @@ export function parseTurnDecision(input: unknown): TurnDecision {
   }
   const problems: string[] = [];
   const changes = value.changes.map((raw, index): TaskIntentChange => {
-    const item = record(raw);
+    let item = record(raw);
     const location = `changes[${index}]`;
     const scalar = ['goal', 'target', 'executionSurface'].includes(String(item.field));
     const list = ['constraints', 'responseRequirements'].includes(String(item.field));
+    if (normalizeQuoted && typeof item.quote === 'string' && item.quote.trim()) {
+      if (scalar && item.operation === 'add') item = { ...item, operation: 'set' };
+      if (list && item.operation === 'set') item = { ...item, operation: 'add' };
+    }
     if (!scalar && !list) problems.push(`${location}.field must name a task intent field`);
     if (
       (scalar && item.operation !== 'set') ||

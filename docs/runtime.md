@@ -95,6 +95,7 @@ Moss 在命令执行前后核对任务历史，提交时再次核对任务、验
 ## 宿主与维护者
 
 - **嵌入 SDK**　区分[工具挂起](tool-continuation.md)、[输入投递回执](sdk-durable-steering.md)和[任务修订](sdk-task-intent-revisions.md)。自定义存储能否跨进程去重取决于它提供的持久化能力。
+- **首轮工具调用**　启用 `taskIntent` 后默认仍要求显式执行决定。宿主可选 `allowInitialToolDecision: true`，仅允许首条未绑定任务的普通输入用本轮已提供且模型实际调用的工具补齐执行决定或计划。审批、拒绝和修订检查仍然生效。
 - **核对验收**　见[提交与取消协议](studio-sdk-task-acceptance.md#commit-and-recovery)和[联合验收示例](../examples/joint-acceptance.mjs)。示例中的设备结果由离线输入提供。
 - **复验实现**　在仓库根目录运行下面的命令，覆盖模型交接、工具结果、工作流恢复、测试证据和任务接续。
 

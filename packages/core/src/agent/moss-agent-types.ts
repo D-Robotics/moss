@@ -208,6 +208,8 @@ export interface MossAgentConfig
 
   /** Require same-response task updates before acting on genuine user inputs. */
   taskIntent?: boolean;
+  /** Allow actual offered tool calls to supply an execute decision or plan on the initial input only. */
+  allowInitialToolDecision?: boolean;
 
   /**
    * Synchronously check a parsed decision before it commits. Throw a

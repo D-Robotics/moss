@@ -53,7 +53,8 @@ export class TaskIntentTurn {
       pendingTexts: readonly string[],
       correctionsOnly?: boolean
     ) => Array<{ id: string; origin: string; role: string; text: string }>,
-    private readonly validateDecision?: (decision: Readonly<TurnDecision>) => void
+    private readonly validateDecision?: (decision: Readonly<TurnDecision>) => void,
+    private readonly allowInitialToolDecision = false
   ) {}
 
   async prepare(): Promise<void> {
@@ -284,8 +285,8 @@ export class TaskIntentTurn {
     return latest.id;
   }
 
-  private parseDecision(input: Record<string, unknown>, batch: TaskIntentBatch) {
-    if (!this.correctionTargets) return parseTurnDecision(input);
+  private parseDecision(input: Record<string, unknown>, batch: TaskIntentBatch, initial: boolean) {
+    if (!this.correctionTargets) return parseTurnDecision(input, initial);
     // A reply-only decision cannot authorize its redundant plan. Keep the reply, not the plan.
     const replyOnly =
       ['answer', 'clarify', 'cancel'].includes(String(input.disposition)) &&
@@ -339,7 +340,7 @@ export class TaskIntentTurn {
           ];
         })
       : input.contextCorrections;
-    return parseTurnDecision({
+    const sourced = {
       ...input,
       baseRevision: batch.snapshot.revision,
       inputSeq: batch.snapshot.inputSeq,
@@ -348,7 +349,8 @@ export class TaskIntentTurn {
       plan: replyOnly ? [] : (input.plan ?? []),
       ...(replyOnly ? { planDependsOn: [] } : {}),
       contextCorrections: corrections,
-    });
+    };
+    return parseTurnDecision(sourced, initial);
   }
 
   private takeClaims(
@@ -445,7 +447,8 @@ export class TaskIntentTurn {
     interrupted: boolean,
     abortSignal?: AbortSignal,
     runId = 'unbound',
-    hasTerminalReply = false
+    hasTerminalReply = false,
+    offered?: readonly Tool[]
   ): Promise<TaskIntentResponse> {
     const declarations = calls.filter((call) => call.name === TURN_DECISION_TOOL);
     const canReply = hasTerminalReply && declarations.length === calls.length;
@@ -460,14 +463,44 @@ export class TaskIntentTurn {
       }
       abortSignal?.throwIfAborted();
       this.repair?.assertCurrent();
-      if (this.coordinator.read().inputSeq !== this.batch!.snapshot.inputSeq) {
+      const batch = this.batch!;
+      if (this.coordinator.read().inputSeq !== batch.snapshot.inputSeq) {
         throw new TaskExecutionSupersededError('A newer user input superseded this response');
       }
       if (interrupted) throw new TaskDecisionRejection('truncated');
-      if (declarations.length === 0) throw new TaskDecisionRejection('missing');
-      if (declarations.length !== 1) throw new TaskDecisionRejection('duplicate');
-      const input = declarations[0]!.input;
-      const decision = this.parseDecision(input, this.batch!);
+      if (declarations.length > 1) throw new TaskDecisionRejection('duplicate');
+      const declaration = declarations[0];
+      const [entry] = batch.inputs;
+      const names = this.allowInitialToolDecision ? offered?.map((t) => t.name) : undefined;
+      const plan = names ? calls.filter((c) => c !== declaration).map((c) => c.name) : [];
+      const initial =
+        !!names?.includes(TURN_DECISION_TOOL) &&
+        !this.repair &&
+        !this.hasBoundTask &&
+        batch.snapshot.inputSeq === 1 &&
+        batch.inputs.length === 1 &&
+        entry?.delivery === 'queue' &&
+        entry.intent?.status === 'pending' &&
+        !entry.intent.invalidateTask &&
+        plan.length > 0 &&
+        !declaration?.input.contextCorrections &&
+        new Set(calls.map((c) => c.id)).size === calls.length &&
+        plan.every((name) => name !== CONTEXT_CLAIMS_TOOL && names.includes(name));
+      if (!declaration && !initial) throw new TaskDecisionRejection('missing');
+      const input: Record<string, unknown> = declaration
+        ? declaration.input
+        : {
+            baseRevision: batch.snapshot.revision,
+            inputSeq: batch.snapshot.inputSeq,
+            messageIds: [entry!.id],
+            disposition: 'execute',
+            changes: [],
+          };
+      const supplement =
+        initial &&
+        input.disposition === 'execute' &&
+        (input.plan === undefined || (Array.isArray(input.plan) && !input.plan.length));
+      const decision = this.parseDecision(supplement ? { ...input, plan } : input, batch, initial);
       if (
         (this.isRepairingDecision && calls.length !== declarations.length) ||
         (decision.disposition !== 'execute' &&
@@ -489,7 +522,7 @@ export class TaskIntentTurn {
       const repair = this.repair;
       committing = true;
       this.binding = await this.coordinator.commit(
-        this.batch!,
+        batch,
         decision,
         () => {
           abortSignal?.throwIfAborted();
@@ -502,23 +535,20 @@ export class TaskIntentTurn {
         }
       );
       this.assertCurrent(decision.disposition !== 'execute');
-      this.batch = { ...this.batch!, snapshot: this.binding, inputs: [] };
+      this.batch = { ...batch, snapshot: this.binding, inputs: [] };
       const hold = decision.disposition !== 'execute';
       const { results, claim } = this.takeClaims(calls, interrupted, {
         readOnly: hold,
         corrected: Boolean(decision.contextCorrections?.length),
       });
-      results.push({
-        type: 'tool_result',
-        tool_use_id: declarations[0]!.id,
-        content: JSON.stringify({
-          committed: true,
-          revision: this.binding.revision,
-          planId: this.binding.planId,
-        }),
-      });
-      for (let index = calls.length - 1; index >= 0; index--) {
-        if (calls[index]!.name === TURN_DECISION_TOOL) calls.splice(index, 1);
+      if (declaration) {
+        const { revision, planId } = this.binding;
+        results.push({
+          type: 'tool_result',
+          tool_use_id: declaration.id,
+          content: JSON.stringify({ committed: true, revision, planId }),
+        });
+        calls.splice(calls.indexOf(declaration), 1);
       }
       const answer = input.answer;
       return {
