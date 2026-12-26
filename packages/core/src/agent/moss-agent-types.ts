@@ -304,6 +304,8 @@ export interface MossAgentConfig
    * catalog into the dynamic prompt suffix. The port is read every turn.
    */
   skills?: import('@rdk-moss/contracts/skill.js').SkillCatalogPort;
+  /** Consulted on each catalog render and load. Tool approval is still required. */
+  skillFilter?: (skill: import('@rdk-moss/contracts/skill.js').SkillManifest) => boolean;
 
   /** Instance-local declarative experts available to sub-agent tools. @beta */
   subagentExperts?: readonly import('../subagent/expert-registry.js').SubagentExpertDefinition[];
@@ -349,9 +351,29 @@ export interface MossAgentConfig
   bufferAssistantUntilComplete?: boolean;
 }
 
+export type CapabilityExpansion =
+  | { kind: 'tool_group'; name: string; tools: readonly string[] }
+  | { kind: 'skill'; name: string; mode: 'inline' | 'background' | 'fork' };
+
+export interface CapabilityDiscoveryOptions {
+  taskFlow?: boolean;
+  userQuestions?: boolean;
+  deviceConfigured?: boolean;
+  contextWindowTokens?: number;
+  ephemeralTools?: Tool[];
+  toolFilter?: ToolFilter;
+}
+export interface CapabilityDiscovery {
+  offeredTools: string[];
+  deferredGroups: Record<string, string[]>;
+  skills: string[];
+  match: import('../task/capability.js').TaskCapabilityMatch;
+}
+
 export interface ChatOptions {
   /** Same public events whether the caller consumes the stream or awaits a result. */
   onEvent?: (event: MossAgentEvent) => void;
+  onCapabilityExpansion?: (event: CapabilityExpansion) => void;
   /** Optional run-local acceptance. This alone never creates a task ledger. */
   acceptance?: import('../task/conclusion.js').ChatAcceptance;
   /** Opt in to provisional text events that a host can retract. Canonical text is still guarded. */
@@ -445,6 +467,7 @@ export interface ChatOptions {
 }
 
 export interface ChatResult {
+  capabilityExpansions?: readonly CapabilityExpansion[];
   conclusion?: import('../task/conclusion.js').TaskConclusion;
   suspendedTool?: import('../tools/tool-suspension.js').SuspendedToolCall;
   harnessAdapter?: HarnessAdapterReceipt;

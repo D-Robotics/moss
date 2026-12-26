@@ -181,6 +181,7 @@ export function createSkillTool(
       const manifests = list();
       const skill = findSkill(manifests, String(input.name ?? '').trim());
       if (!skill) {
+        ctx.markResultError?.();
         const available =
           manifests
             .filter((s) => s.modelInvocable)
@@ -189,6 +190,7 @@ export function createSkillTool(
         return `Unknown skill "${input.name}". Available skills: ${available}`;
       }
       if (!skill.modelInvocable) {
+        ctx.markResultError?.();
         // Spec `disable-model-invocation: true`: the model never sees this skill
         // in the catalog; loading it would bypass the user's intent to run a
         // release/deploy procedure only by hand.
@@ -212,6 +214,7 @@ export function createSkillTool(
       // background loads all leave the session under the skill's guard.
       const skillHooks = activateHooksForSkill(skill);
       if (skillHooks.error) {
+        ctx.markResultError?.();
         return `Skill "${skill.name}" was not loaded: ${skillHooks.error}. Fix the hooks file (or remove the \`hooks\` field) and retry.`;
       }
       const hookNote = [...skillHooks.warnings, skillHooks.note ?? ''].filter(Boolean).join('\n');
@@ -219,6 +222,7 @@ export function createSkillTool(
       try {
         body = skill.body ?? parseSkillFile(fs.readFileSync(skill.file, 'utf8')).body;
       } catch {
+        ctx.markResultError?.();
         return `Skill "${skill.name}" could not be read from ${skill.file}`;
       }
       if (body.includes('$ARGUMENTS')) body = body.replaceAll('$ARGUMENTS', args);
@@ -230,6 +234,7 @@ export function createSkillTool(
         const spawn = ctx.spawnSubagent;
         const registry = ctx.asyncTaskRegistry;
         if (!spawn || !registry) {
+          ctx.markResultError?.();
           return `Skill "${skill.name}" declares \`background: true\`, but this host has no background sub-agent runner; run it in an interactive/full host, or remove that field to load it inline.`;
         }
         const taskId = `${ctx.runId ?? ctx.sessionKey}/skill-${randomUUID().slice(0, 8)}`;
@@ -275,6 +280,7 @@ export function createSkillTool(
         );
         run.loaded.set(activation, true);
         recordSkillUse(ctx.workspaceDir, skill.name);
+        run.onLoaded?.(skill);
         return [
           `# Skill: ${skill.name} (background task ${taskId}) STARTED`,
           '',
@@ -288,6 +294,7 @@ export function createSkillTool(
         // parent context pays for the summary instead of the whole skill. The
         // body is the child's task; args are already substituted above.
         if (!ctx.spawnSubagent) {
+          ctx.markResultError?.();
           return `Skill "${skill.name}" declares \`context: fork\`, but this host has no sub-agent runner; run it in an interactive/full host, or remove that field to load it inline.`;
         }
         const pending = ctx.spawnSubagent({
@@ -310,6 +317,8 @@ export function createSkillTool(
           throw error;
         }
         recordSkillUse(ctx.workspaceDir, skill.name);
+        run.onLoaded?.(skill);
+        if (!forked.success) ctx.markResultError?.();
         const status = forked.success
           ? 'completed'
           : `failed${forked.error ? `: ${forked.error}` : ''}`;
@@ -327,6 +336,7 @@ export function createSkillTool(
       const wrapped = buildWrapper(skill, clipped);
       run.loaded.set(activation, true);
       const notes = run.apply(skill);
+      run.onLoaded?.(skill);
       if (hookNote) notes.push(hookNote);
       recordSkillUse(ctx.workspaceDir, skill.name);
       return notes.length > 0 ? `${wrapped}\n\n${notes.join('\n')}` : wrapped;

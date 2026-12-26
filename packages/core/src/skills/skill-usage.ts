@@ -6,6 +6,7 @@
  * skill load over stats.
  */
 import fs from 'node:fs';
+import { taskStorageRoot } from '@rdk-moss/foundation/utils/task-storage.js';
 import path from 'node:path';
 
 export interface SkillUsageEntry {
@@ -18,7 +19,7 @@ export type SkillUsage = Record<string, SkillUsageEntry>;
 const MAX_ENTRIES = 200;
 
 export function skillUsagePath(workspaceDir: string): string {
-  return path.join(workspaceDir, '.moss', 'skills-usage.json');
+  return path.join(taskStorageRoot(workspaceDir), '.moss', 'skills-usage.json');
 }
 
 export function loadSkillUsage(workspaceDir: string): SkillUsage {

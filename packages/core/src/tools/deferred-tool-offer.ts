@@ -179,7 +179,12 @@ export class DeferredToolOffer {
   }
 
   /** Reveal one group. Returns the model-facing note. */
-  reveal(group: string, allowed?: (name: string) => boolean, query?: string): string {
+  reveal(
+    group: string,
+    allowed?: (name: string) => boolean,
+    query?: string,
+    onReveal?: (group: string, tools: readonly string[]) => void
+  ): string {
     if (!group && query) {
       group =
         this.groupNames().find(
@@ -195,7 +200,9 @@ export class DeferredToolOffer {
       );
       return `Error: unknown tool group "${group}". Groups: ${groups.join(', ')}.`;
     }
+    const fresh = !this.revealed.has(group);
     this.revealed.add(group);
+    if (fresh) onReveal?.(group, names);
     const guidance =
       group === 'task' && TASK_DEFERRED_TOOLS.every((name) => names.includes(name))
         ? 'task_define takes a goal plus machine-checkable acceptance criteria; record_evidence records Expected/Observed/Result for each criterion, and task_acceptance evaluates the latest evidence (no evidence means not done).'

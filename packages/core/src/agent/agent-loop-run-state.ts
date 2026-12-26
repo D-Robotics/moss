@@ -10,6 +10,7 @@ export interface AgentLoopRunState {
 }
 
 export interface AgentLoopRun {
+  capabilityExpansions: readonly import('./moss-agent-types.js').CapabilityExpansion[];
   params: AgentLoopParams;
   state: AgentLoopRunState;
   hooks: AgentHooks | undefined;

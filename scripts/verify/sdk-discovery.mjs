@@ -1,0 +1,127 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import * as sdk from '@rdk-moss/agent';
+
+const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'moss-discovery-')));
+try {
+  for (const name of ['checkout', 'private-check', 'release']) {
+    const dir = path.join(root, name);
+    await fs.mkdir(dir);
+    await fs.writeFile(
+      path.join(dir, 'SKILL.md'),
+      `---
+name: ${name}
+description: Checkout payment testing
+${name === 'release' ? 'disable-model-invocation: true' : ''}
+---
+BODY-${name}`
+    );
+  }
+  const skills = sdk.loadSkillCatalog([{ dir: root, scope: 'workspace' }]);
+  assert.equal(skills.length, 3);
+  assert.doesNotMatch(sdk.renderModelCatalog(skills).text, /release/);
+  const requests = [];
+  const calls = [];
+  const provider = {
+    id: 'catalog',
+    displayName: 'catalog',
+    capabilities: { streaming: false },
+    async complete(request) {
+      requests.push(request);
+      const next = calls.shift();
+      if (!next) return { stopReason: 'end_turn', content: [{ type: 'text', text: 'done' }] };
+      return {
+        stopReason: 'tool_use',
+        content: [
+          { type: 'tool_use', id: 'call-' + requests.length, name: next[0], input: next[1] },
+        ],
+      };
+    },
+  };
+  const agent = new sdk.MossAgent({
+    workspaceDir: root,
+    sessionStore: new sdk.InMemorySessionStore(),
+    llmProvider: provider,
+    skills: { manifests: () => skills },
+    skillFilter: (skill) => skill.name !== 'private-check',
+    deferredToolGroups: { payment: ['checkout_total', 'checkout_secret'] },
+    hooks: {
+      async onBeforeToolExec({ sessionKey }) {
+        return sessionKey === 'deny'
+          ? { approved: false, reason: 'not enabled', denialClass: 'policy' }
+          : { approved: true };
+      },
+    },
+  });
+  try {
+    sdk.registerBuiltinTools(agent);
+    for (const name of ['checkout_total', 'checkout_secret'])
+      agent.tools.register({
+        name,
+        description: name,
+        inputSchema: { type: 'object', properties: {} },
+        metadata: { sideEffectClass: 'readonly' },
+        async execute() {
+          throw new Error('discovery must not execute tools');
+        },
+      });
+    const toolFilter = ({ name }) => ['checkout_total', 'skill', 'tool_search'].includes(name);
+    const discover = () => agent.discoverCapabilities('Checkout payment testing', { toolFilter });
+    assert.deepEqual(discover().skills, ['checkout']);
+    assert.deepEqual(
+      discover().match.candidates.map((c) => c.name),
+      ['checkout']
+    );
+    assert.deepEqual(discover().deferredGroups, { payment: ['checkout_total'] });
+    assert.deepEqual(discover().offeredTools.sort(), ['skill', 'tool_search']);
+    assert.deepEqual(
+      agent.discoverCapabilities('checkout', { toolFilter: () => false }).skills,
+      []
+    );
+    assert.doesNotMatch(agent.composeSystemPrompt().full, /private-check|BODY-release/);
+    const sequence = [
+      ['tool_search', { group: 'payment' }],
+      ['skill', { name: 'checkout' }],
+    ];
+    const events = [];
+    calls.push(...sequence);
+    const denied = await agent.chat('deny', 'checkout', {
+      toolFilter,
+      onCapabilityExpansion: (event) => events.push(event),
+    });
+    assert.equal(denied.capabilityExpansions?.length ?? 0, 0);
+    assert.deepEqual(events, []);
+    calls.push(...sequence, ['skill', { name: 'private-check' }], ['skill', { name: 'release' }]);
+    const loaded = await agent.chat('ok', 'checkout', {
+      toolFilter,
+      onCapabilityExpansion: (event) => events.push(event),
+    });
+    assert.deepEqual(
+      events.map((e) => [e.kind, e.name]),
+      [
+        ['tool_group', 'payment'],
+        ['skill', 'checkout'],
+      ]
+    );
+    assert.deepEqual(events, loaded.capabilityExpansions);
+    assert.deepEqual(events[0].tools, ['checkout_total']);
+    assert.equal(events[1].mode, 'inline');
+    assert(loaded.toolResults.some((r) => r.content.includes('BODY-checkout')));
+    assert(loaded.toolResults.slice(-2).every((r) => r.isError));
+    assert.doesNotMatch(
+      JSON.stringify(requests),
+      /BODY-private-check|BODY-release|checkout_secret/
+    );
+    assert(requests.at(-1).tools.some((t) => t.name === 'checkout_total'));
+    assert.deepEqual(discover().deferredGroups, { payment: ['checkout_total'] });
+    await agent.chat('no-catalog', 'hello', { toolFilter: () => false });
+    assert.doesNotMatch(JSON.stringify(requests.at(-1)), /Checkout payment testing/);
+    console.log('SDK discovery, host authorization, actual expansion and run isolation verified');
+  } finally {
+    await agent.close();
+  }
+} finally {
+  await fs.rm(root, { recursive: true, force: true });
+}

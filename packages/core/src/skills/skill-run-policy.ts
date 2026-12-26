@@ -19,6 +19,7 @@ function matches(patterns: readonly string[], name: string): boolean {
 const key = Symbol('skillRun');
 type SkillContext = ToolContext & { [key]?: SkillRun };
 export class SkillRun {
+  constructor(readonly onLoaded?: (skill: SkillManifest) => void) {}
   readonly loaded = new Map<string, true | Promise<unknown>>();
   policy?: SkillRunPolicy;
   private readonly scopes: Pick<SkillManifest, 'allowedTools' | 'disallowedTools'>[] = [];

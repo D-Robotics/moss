@@ -326,6 +326,27 @@ export type {
 } from './task/verdict.js';
 export { matchTaskCapabilities, buildCapabilityPromptLayer } from './task/capability.js';
 export type {
+  SkillCatalogPort,
+  SkillManifest,
+  SkillScope,
+  SkillIssue,
+  SkillResources,
+} from '@rdk-moss/contracts/skill.js';
+export { loadSkillCatalog, selectActiveSkills } from './skills/skill-registry.js';
+export type { SkillDir, LoadSkillsOptions, SkillSkip } from './skills/skill-registry.js';
+export { renderModelCatalog, skillCatalogBudgetForWindow } from './skills/skill-catalog.js';
+export type {
+  ModelCatalogOptions,
+  SkillCatalogStats,
+  SkillCatalogResult,
+} from './skills/skill-catalog.js';
+export { createSkillTool } from './skills/skill-tool.js';
+export type {
+  CapabilityExpansion,
+  CapabilityDiscovery,
+  CapabilityDiscoveryOptions,
+} from './agent/moss-agent-types.js';
+export type {
   CapabilityCandidate,
   CapabilityInventory,
   TaskCapabilityMatch,

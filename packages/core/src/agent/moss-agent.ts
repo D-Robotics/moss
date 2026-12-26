@@ -63,6 +63,12 @@ import { snapshotHarnessAdapter } from './harness-adapter.js';
 import { getUserQuestionAsker } from '../tools/user-question-asker.js';
 import { mergeLeasePatch } from '../subagent/worktree-isolation.js';
 import type { AgentLoopRun } from './agent-loop-run-state.js';
+import type {
+  CapabilityExpansion,
+  CapabilityDiscovery,
+  CapabilityDiscoveryOptions,
+} from './moss-agent-types.js';
+import { matchTaskCapabilities } from '../task/capability.js';
 import type { SkillCatalogPort } from '@rdk-moss/contracts/skill.js';
 import { renderModelCatalog, type SkillCatalogStats } from '../skills/skill-catalog.js';
 import { loadSkillUsage } from '../skills/skill-usage.js';
@@ -561,30 +567,69 @@ export class MossAgent {
   }
 
   /** Estimate a fresh offer, before any skill activations or model requests. */
-  offeredTools(
-    options: {
-      taskFlow?: boolean;
-      userQuestions?: boolean;
-      deviceConfigured?: boolean;
-      contextWindowTokens?: number;
-    } = {}
-  ): Tool[] {
+  offeredTools(options: CapabilityDiscoveryOptions = {}): Tool[] {
+    return this.initialOffer(options).tools;
+  }
+
+  /** Preview the permitted inventory without loading skill bodies or changing later turns. */
+  discoverCapabilities(
+    goal: string,
+    options: CapabilityDiscoveryOptions = {}
+  ): CapabilityDiscovery {
+    const { tools, eligible, deferred } = this.initialOffer(options);
+    const offeredTools = tools.map((t) => t.name);
+    const deferredGroups: Record<string, string[]> = {};
+    if (offeredTools.includes(TOOL_SEARCH_NAME)) {
+      for (const tool of eligible) {
+        const group = deferred.groupFor(tool.name);
+        if (group && !deferred.isRevealed(group)) (deferredGroups[group] ??= []).push(tool.name);
+      }
+    }
+    const skills = offeredTools.includes('skill')
+      ? this.visibleSkills().filter((s) => s.modelInvocable)
+      : [];
+    return {
+      offeredTools,
+      deferredGroups,
+      skills: skills.map((s) => s.name),
+      match: matchTaskCapabilities(goal, {
+        skills,
+        mcpTools: tools.filter((t) => t.name.startsWith('mcp__')),
+      }),
+    };
+  }
+
+  private canOffer(
+    tool: Tool,
+    tiny: boolean,
+    options: CapabilityDiscoveryOptions,
+    skillRun?: SkillRun
+  ) {
+    return (
+      (!tiny || toolAllowedOnTinyWindow(tool.name)) &&
+      (skillRun?.allows(tool.name) ?? true) &&
+      toolVisibleForRun(tool, {
+        taskFlow: options.taskFlow,
+        deviceConfigured: options.deviceConfigured,
+        userQuestions: options.userQuestions,
+        deviceTargetResolver: this.config.deviceTargetResolver,
+        planMode: this.config.planModeActive?.() === true,
+      }) &&
+      (options.toolFilter?.(tool) ?? true)
+    );
+  }
+
+  private initialOffer(options: CapabilityDiscoveryOptions) {
     const tiny = tinyWindowToolSurfaceEnabled({
       effectiveContextTokens: options.contextWindowTokens ?? this.config.contextTokens ?? 0,
     });
-    const eligible = this.tools.getAll().filter(
-      (tool) =>
-        (!tiny || toolAllowedOnTinyWindow(tool.name)) &&
-        toolVisibleForRun(tool, {
-          ...options,
-          deviceTargetResolver: this.config.deviceTargetResolver,
-          planMode: this.config.planModeActive?.() === true,
-        })
+    const eligible = [...this.tools.getAll(), ...(options.ephemeralTools ?? [])].filter((tool) =>
+      this.canOffer(tool, tiny, options)
     );
     const deferred = this.deferredTools.forRun();
     if (options.taskFlow && deferred.groupNames().includes('task')) deferred.reveal('task');
     const tools = deferred.select(eligible);
-    return tiny ? tools.map(slimTool) : tools;
+    return { eligible, deferred, tools: tiny ? tools.map(slimTool) : tools };
   }
 
   /**
@@ -759,6 +804,7 @@ export class MossAgent {
    * Provider caches key off `stable`.
    */
   composeSystemPrompt(options?: {
+    omitSkillCatalog?: boolean;
     platform?: string;
     omitExtraPromptLayers?: boolean;
     omitSubagentExperts?: boolean;
@@ -781,7 +827,10 @@ export class MossAgent {
     // Skill catalog ownership: a host with its own layer table renders it (see
     // renderSkillCatalog) so the table stays the single source of truth; other
     // hosts get it appended here, which is what makes SDK agents whole.
-    const skillCatalogText = this.config.promptLayers ? undefined : this.renderSkillCatalogLayer();
+    const skillCatalogText =
+      this.config.promptLayers || options?.omitSkillCatalog
+        ? undefined
+        : this.renderSkillCatalogLayer();
     const dynamic =
       options?.omitExtraPromptLayers === true
         ? ''
@@ -811,9 +860,14 @@ export class MossAgent {
     }
     this.config.skills = catalog;
     if (!this.tools.get('skill')) {
-      this.catalogTool = createSkillTool(() => this.config.skills?.manifests() ?? []);
+      this.catalogTool = createSkillTool(() => this.visibleSkills());
       this.tools.register(this.catalogTool);
     }
+  }
+
+  private visibleSkills() {
+    const skills = this.config.skills?.manifests() ?? [];
+    return this.config.skillFilter ? skills.filter(this.config.skillFilter) : skills;
   }
 
   /** Stats of the last rendered catalog (undefined when no skills or no port). */
@@ -833,7 +887,7 @@ export class MossAgent {
     // model catalog, so their entry costs the model nothing.
     const workspaceDir = this.config.workspaceDir;
     const usage = workspaceDir ? loadSkillUsage(workspaceDir) : undefined;
-    const rendered = renderModelCatalog(catalog.manifests(), {
+    const rendered = renderModelCatalog(this.visibleSkills(), {
       contextTokens: this.config.contextTokens,
       ...(catalog.budgetChars === undefined ? {} : { budgetChars: catalog.budgetChars }),
       ...(usage ? { usage } : {}),
@@ -1805,6 +1859,7 @@ ${result.stderr ?? ''}`.trim();
     let readOnlyIntentSurface = false;
     let renderedInputId: string | undefined;
     const promptOptions = (tools: readonly Tool[]) => ({
+      omitSkillCatalog: !tools.some((t) => t.name === 'skill'),
       omitSubagentExperts: !tools.some(
         (t) => t.name === 'create_subagent' || t.name === 'fan_out_subagents'
       ),
@@ -1994,20 +2049,26 @@ ${result.stderr ?? ''}`.trim();
     });
     // B66: a window too small for the standard surface gets a core tool set, or
     // the very first request exceeds the provider context limit.
-    const skillRun = new SkillRun();
+    const capabilityExpansions: CapabilityExpansion[] = [];
+    const expanded = (event: CapabilityExpansion) => {
+      capabilityExpansions.push(Object.freeze(event));
+      options?.onCapabilityExpansion?.(event);
+    };
+    const skillRun = new SkillRun((skill) =>
+      expanded({
+        kind: 'skill',
+        name: skill.name,
+        mode: skill.background ? 'background' : (skill.context ?? 'inline'),
+      })
+    );
+    const discoveryOptions = {
+      taskFlow: ledgerVisible ? true : options?.taskFlow,
+      deviceConfigured: options?.deviceConfigured,
+      userQuestions,
+      toolFilter: options?.toolFilter,
+    };
     const eligibleForRun = (tool: Tool): boolean =>
-      (!tinyToolSurface || toolAllowedOnTinyWindow(tool.name)) &&
-      // D11: a skill that declared allowed-tools/disallowed-tools narrows this
-      // run; the filter runs per turn, so it applies right after the load.
-      skillRun.allows(tool.name) &&
-      toolVisibleForRun(tool, {
-        taskFlow: ledgerVisible ? true : options?.taskFlow,
-        deviceConfigured: options?.deviceConfigured,
-        deviceTargetResolver: this.config.deviceTargetResolver,
-        userQuestions,
-        planMode: this.config.planModeActive?.() === true,
-      }) &&
-      (options?.toolFilter?.(tool) ?? true);
+      this.canOffer(tool, tinyToolSurface, discoveryOptions, skillRun);
     const visibleForRun = (tool: Tool) => deferred.isOffered(tool.name) && eligibleForRun(tool);
     const resolveRunTools = (): ReturnType<typeof filterToolsForRun> => {
       if (intentTurn?.isAnswerOnly) {
@@ -2083,7 +2144,10 @@ ${result.stderr ?? ''}`.trim();
       supportsImages: this.config.supportsImages !== false,
       userQuestionMode,
       resolveMissingTool: resolveMissingToolForRun,
-      revealDeferredTools: (group, query) => deferred.reveal(group, eligibleName, query),
+      revealDeferredTools: (group, query) =>
+        deferred.reveal(group, eligibleName, query, (name, tools) =>
+          expanded({ kind: 'tool_group', name, tools: Object.freeze(tools) })
+        ),
       describeMissingTool: (name) => {
         // A deferred tool is real but not in this turn's list. "Unknown tool"
         // sent the model looking for another name instead of loading the group.
@@ -2859,6 +2923,7 @@ ${result.stderr ?? ''}`.trim();
 
     return {
       params,
+      capabilityExpansions,
       state: {
         activeToolCalls: new Map(),
         lastAgentFatalError: undefined,
@@ -2977,6 +3042,8 @@ ${result.stderr ?? ''}`.trim();
         done.result.toolCalls.unshift(continuation.call);
         done.result.toolResults.unshift(continuation.result);
       }
+      if (run.capabilityExpansions.length)
+        done.result.capabilityExpansions = run.capabilityExpansions;
       if (
         options?.goalExecWait &&
         !run.abortSignal.aborted &&
