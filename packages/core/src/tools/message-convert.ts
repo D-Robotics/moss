@@ -238,6 +238,7 @@ export type ExecuteToolCallOutcome =
     }
   | {
       kind: 'denied';
+      denial?: ToolResult['denial'];
       text: string;
       error?: ToolResult['error'];
     };

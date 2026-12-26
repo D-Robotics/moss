@@ -77,21 +77,7 @@ export interface AgentLoopToolInput {
   getToolsForRun?: () => Tool[];
   toolCtx: ToolContext;
   prepareToolBatch?: AgentHooks['prepareToolBatch'];
-  checkToolApproval?: (call: {
-    id: string;
-    name: string;
-    input: unknown;
-    abortSignal: AbortSignal;
-    /** Set when the executor already resolved the tool, including a late MCP tool. */
-    tool?: Tool;
-  }) => Promise<{
-    approved: boolean;
-    decision: string;
-    reason?: string;
-    denialClass?: import('@rdk-moss/contracts/tool-denial.js').DenialClass;
-    /** PreToolUse hook rewrite: replaces the whole tool input before execution. */
-    updatedInput?: Record<string, unknown>;
-  } | null>;
+  checkToolApproval?: ExecuteToolCallDeps['checkToolApproval'];
   toolAbortSignalFor?: (toolCallId: string) => AbortSignal | undefined;
   enrichToolContext?: (baseCtx: ToolContext, sessionKey: string) => ToolContext;
   toolHooks?: ToolHookRegistry;

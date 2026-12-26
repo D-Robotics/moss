@@ -92,6 +92,25 @@ async function scenario(replies, settings = {}, buffered = false) {
   }
 }
 
+// Untyped SDK hooks may supply arbitrary strings. Only the known enums reach
+// the host. A reason resembling a policy diagnosis cannot create one.
+for (const [denialClass, expected] of [
+  ['user', { denialClass: 'user' }],
+  ['invalid-class', undefined],
+]) {
+  const denied = await scenario([tools(read), done], {
+    hooks: {
+      async onBeforeToolExec() {
+        return { approved: false, reason: 'deny-rule', denialClass, denialKind: 'private/path' };
+      },
+    },
+  });
+  const receipt = denied.result.toolResults[0];
+  assert.equal(receipt.outcome, 'denied');
+  assert.deepEqual(receipt.denial, expected);
+  assert.ok(!JSON.stringify(denied.requests[1].messages).includes('private/path'));
+}
+
 await assert.rejects(
   scenario([tools(read), tools(write), done, done], { verificationGate: true }),
   { code: 'EXECUTION_INCOMPLETE', recoverable: false }

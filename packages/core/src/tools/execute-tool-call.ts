@@ -22,7 +22,7 @@ import {
   wrapAsMoss,
 } from '@rdk-moss/foundation/errors.js';
 import { isEffectiveUiZh } from '@rdk-moss/foundation/utils/ui-language.js';
-import type { DenialClass } from '@rdk-moss/contracts/tool-denial.js';
+import { toolDenial, type DenialClass, type DenialKind } from '@rdk-moss/contracts/tool-denial.js';
 import { createStreamingTextRedactor } from '@rdk-moss/foundation/safety/redact-stream.js';
 import { ToolSuspension } from './tool-suspension.js';
 import {
@@ -390,12 +390,15 @@ export interface ExecuteToolCallDeps {
     name: string;
     input: unknown;
     abortSignal: AbortSignal;
+    /** Set when the executor already resolved the tool, including a late MCP tool. */
     tool?: Tool;
   }) => Promise<{
     approved: boolean;
     decision: string;
     reason?: string;
     denialClass?: DenialClass;
+    denialKind?: DenialKind;
+    /** PreToolUse hook rewrite: replaces the whole tool input before execution. */
     updatedInput?: Record<string, unknown>;
   } | null>;
 
@@ -570,9 +573,11 @@ async function executeOneToolCallInner(
         });
         if (!approval.approved) {
           const reason = approval.reason?.trim();
-          const text = deniedToolResultText(reason, undefined, approval.denialClass);
+          const denial = toolDenial(approval.denialClass, approval.denialKind);
+          const text = deniedToolResultText(reason, undefined, denial?.denialClass);
           return {
             kind: 'denied',
+            ...(denial ? { denial } : {}),
             text,
             error: new MossError({ code: ErrorCode.TOOL_NOT_ALLOWED, message: text }),
           };

@@ -10,7 +10,7 @@
  */
 import * as path from 'node:path';
 import micromatch from 'micromatch';
-import type { DenialClass } from '@rdk-moss/contracts/tool-denial.js';
+import type { DenialClass, DenialKind } from '@rdk-moss/contracts/tool-denial.js';
 import { isCommandDangerous } from '@rdk-moss/foundation/safety/channel-safety.js';
 import {
   classifyDeviceOperation,
@@ -129,14 +129,7 @@ export type ApprovalPolicyOutcome =
   | {
       action: 'deny';
       denialClass: DenialClass;
-      kind:
-        | 'workspace-block'
-        | 'hard-block'
-        | 'deny-rule'
-        | 'mode-block'
-        | 'protected-headless'
-        | 'hook-headless'
-        | 'approval-headless';
+      kind: DenialKind;
       /** Ready-made reason for the kinds the policy can phrase itself. */
       reason?: string;
       /** The rule/mode blocker detail the adapter renders into the final copy. */

@@ -415,6 +415,8 @@ export interface ToolResult {
   isError?: boolean;
 
   outcome?: ToolResultOutcome;
+  /** Bounded approval classification for host events only. */
+  denial?: import('@rdk-moss/contracts/tool-denial.js').ToolDenial;
   verification?: ContentBlock['verification'];
 
   durationMs?: number;

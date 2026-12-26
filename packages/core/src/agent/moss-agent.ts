@@ -2249,6 +2249,7 @@ ${result.stderr ?? ''}`.trim();
                   decision: 'deny',
                   reason: decision.reason,
                   ...(decision.denialClass ? { denialClass: decision.denialClass } : {}),
+                  ...(decision.denialKind ? { denialKind: decision.denialKind } : {}),
                 };
           }
         : undefined;

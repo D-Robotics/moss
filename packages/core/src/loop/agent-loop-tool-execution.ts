@@ -399,6 +399,7 @@ function recordToolOutcome(
     isError,
     args: call.input,
     outcome: toolOutcome,
+    ...(outcome.kind === 'denied' && outcome.denial ? { denial: outcome.denial } : {}),
     ...(verification ? { verification } : {}),
     durationMs,
     content: truncatedResult,

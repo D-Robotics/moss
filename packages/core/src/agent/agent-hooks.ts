@@ -28,6 +28,8 @@ export type ToolApprovalDecision =
       reason: string;
       /** Which denial this is; selects the model-facing next-action guidance. */
       denialClass?: import('@rdk-moss/contracts/tool-denial.js').DenialClass;
+      /** Optional host diagnostic from the policy that denied this call. */
+      denialKind?: import('@rdk-moss/contracts/tool-denial.js').DenialKind;
     };
 
 export interface InputGuardrailRequest {

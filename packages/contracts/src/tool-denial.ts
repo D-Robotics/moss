@@ -9,4 +9,27 @@
  * `deniedToolResultText`, so the guidance in the tool result cannot contradict
  * the reason the host produced.
  */
-export type DenialClass = 'user' | 'mode' | 'policy' | 'headless';
+const denialClasses = ['user', 'mode', 'policy', 'headless'] as const;
+export type DenialClass = (typeof denialClasses)[number];
+
+const denialKinds = [
+  'workspace-block',
+  'hard-block',
+  'deny-rule',
+  'mode-block',
+  'protected-headless',
+  'hook-headless',
+  'approval-headless',
+] as const;
+export type DenialKind = (typeof denialKinds)[number];
+
+export interface ToolDenial {
+  denialClass: DenialClass;
+  kind?: DenialKind;
+}
+
+/** Project only known enum values, including for untyped SDK hooks. */
+export function toolDenial(denialClass?: DenialClass, kind?: DenialKind): ToolDenial | undefined {
+  if (!denialClass || !denialClasses.includes(denialClass)) return;
+  return kind && denialKinds.includes(kind) ? { denialClass, kind } : { denialClass };
+}

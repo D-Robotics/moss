@@ -910,14 +910,18 @@ export function createCliToolApprovalHook(
     if (outcome.action === 'allow') return settle({ approved: true });
 
     if (outcome.action === 'deny') {
+      const denial = {
+        approved: false,
+        denialClass: outcome.denialClass,
+        denialKind: outcome.kind,
+      } as const;
       switch (outcome.kind) {
         case 'workspace-block':
         case 'hard-block':
         case 'deny-rule':
           return settle({
-            approved: false,
+            ...denial,
             reason: outcome.reason ?? `Tool "${tool.name}" denied.`,
-            denialClass: outcome.denialClass,
           });
         case 'mode-block': {
           const modeCopy =
@@ -929,8 +933,7 @@ export function createCliToolApprovalHook(
                 : 'Switch to "manual", "accept-edits", or "full" mode (Shift+Tab in the TUI, /mode in the REPL) to execute changes. '
               : 'The read-only ceiling only lifts with --workspace-write/--full-access. ';
           return settle({
-            approved: false,
-            denialClass: 'mode',
+            ...denial,
             reason: `Tool "${tool.name}" is blocked (${outcome.blockReason}). ${modeCopy}Then run "${tool.name}" again.`,
           });
         }
@@ -939,15 +942,14 @@ export function createCliToolApprovalHook(
           const firstHit = protectedHits[0]!;
           console.error(protectedPathHeadlessNotice(firstHit, zh));
           return settle({
-            approved: false,
+            ...denial,
             reason: protectedPathHeadlessReason(firstHit, zh),
-            denialClass: 'headless',
           });
         }
         case 'hook-headless': {
           const reason = hookAskHeadlessReason(hookAsks!, printMode ? 'print' : 'headless');
           if (options.detailMode !== 'quiet') console.error(`[hooks] ${reason}`);
-          return settle({ approved: false, reason, denialClass: 'headless' });
+          return settle({ ...denial, reason });
         }
         case 'approval-headless': {
           const deviceGatedAsk = outcome.deviceGatedAsk === true;
@@ -977,8 +979,7 @@ export function createCliToolApprovalHook(
             headlessNoticeShown = true;
           }
           return settle({
-            approved: false,
-            denialClass: 'headless',
+            ...denial,
             reason: destructiveCopy
               ? destructiveCopy.headlessReason
               : formatHeadlessBlockReason(tool.name, effectiveMode),

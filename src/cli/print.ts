@@ -1,4 +1,5 @@
 import type { ChatResult, MossAgentEvent } from '@rdk-moss/core';
+import { toolDenial, type ToolDenial } from '@rdk-moss/contracts/tool-denial.js';
 import { redactSensitiveData } from '@rdk-moss/foundation/safety/redact.js';
 import { OUTPUT_CONTINUATION_NOTICE, OUTPUT_LIMIT_EXHAUSTED_NOTICE, tui } from './ui-copy.js';
 import {
@@ -85,6 +86,7 @@ export type HeadlessToolResultBlock = {
   tool_use_id: string;
   content: string;
   is_error?: boolean;
+  denial?: ToolDenial;
   structured_content?: unknown;
 };
 
@@ -567,6 +569,10 @@ export function formatHeadlessStreamEvent(
         content: redactText(event.result),
       };
       if (event.isError) toolResult.is_error = true;
+      if (event.outcome === 'denied' && event.denial) {
+        const denial = toolDenial(event.denial.denialClass, event.denial.kind);
+        if (denial) toolResult.denial = denial;
+      }
       if (event.structuredContent)
         toolResult.structured_content = redactValue(event.structuredContent);
       const userEvent: HeadlessUserEvent = {

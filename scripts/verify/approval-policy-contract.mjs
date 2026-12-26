@@ -74,6 +74,93 @@ function expectDenied(name, result, denialClass) {
 }
 
 try {
+  // Exercise the actual stream projection with a scripted, offline model.
+  const { runProcess } = await load('packages/foundation/dist/utils/run-process.js');
+  const fixture = path.join(workspace, 'provider.mjs');
+  const configDir = path.join(workspace, 'config');
+  await fs.mkdir(configDir);
+  await fs.writeFile(
+    path.join(configDir, 'config.json'),
+    JSON.stringify({
+      provider: 'deepseek',
+      model: 'deepseek-v4-flash',
+      apiKeyEnv: 'DEEPSEEK_API_KEY',
+    })
+  );
+  await fs.writeFile(
+    fixture,
+    `
+    let turn = 0;
+    globalThis.fetch = async (_, {body}) => {
+      const request = JSON.parse(body);
+      if (request.messages.some(m => 'denial' in m)) throw Error('Host denial leaked into messages');
+      const command = ['node --version', 'node -v'][turn++];
+      const delta = command ? { tool_calls: [{
+        index: 0, id: 'call-' + turn, type: 'function',
+        function: {name:'exec', arguments:JSON.stringify({command})}
+      }] } : {content:'Finished.'};
+      const data = {choices:[{index:0,delta,finish_reason:command?'tool_calls':'stop'}]};
+      return new Response('data: ' + JSON.stringify(data) + '\\n\\ndata: [DONE]\\n\\n', {
+        headers: {'content-type':'text/event-stream'}
+      });
+    };
+  `
+  );
+  const cli = await runProcess(process.execPath, {
+    args: [
+      '--import',
+      pathToFileURL(fixture).href,
+      path.join(root, 'dist/cli.js'),
+      '-p',
+      '--output-format',
+      'stream-json',
+      '--disallowed-tools',
+      'exec(node --version)',
+      '--model',
+      'deepseek-v4-flash',
+      'Check Node.',
+    ],
+    env: {
+      PATH: process.env.PATH,
+      HOME: workspace,
+      MOSS_CONFIG_DIR: configDir,
+      MOSS_NO_RDK_DOCS: '1',
+      MOSS_NO_TUI: '1',
+      MOSS_JEV_ENABLED: '0',
+      MOSS_PROVIDER: 'deepseek',
+      DEEPSEEK_API_KEY: 'offline',
+    },
+    cwd: await fs.realpath(workspace),
+    timeout: 20000,
+  }).catch((error) => {
+    if (error.exitCode !== 9) throw error;
+    return error;
+  });
+  const blocks = cli.stdout
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+    .flatMap((event) => (event.type === 'user' ? event.message.content : []));
+  assert.equal(cli.exitCode, 9, cli.stderr);
+  assert.equal(blocks.length, 2, cli.stderr);
+  assert.equal(blocks[0].is_error, true);
+  assert.deepEqual(blocks[0].denial, { denialClass: 'policy', kind: 'deny-rule' });
+  assert.ok(!blocks[1].is_error && !('denial' in blocks[1]));
+  ok('stream-json distinguishes denied and allowed calls and keeps an incomplete exit');
+
+  const { createHeadlessPrintState, formatHeadlessStreamEvent } = await load('dist/cli/print.js');
+  const events = formatHeadlessStreamEvent(createHeadlessPrintState({ sessionId: 'probe' }), {
+    type: 'tool_end',
+    toolCallId: 'untyped',
+    toolName: 'exec',
+    isError: true,
+    result: 'blocked',
+    outcome: 'denied',
+    denial: { denialClass: 'policy', kind: 'private/path', operand: 'hidden', reason: 'hidden' },
+  });
+  assert.deepEqual(events.at(-1).message.content[0].denial, { denialClass: 'policy' });
+  ok('stream-json emits only known denial enum values');
+
   // ── the readonly fast path still decides exec without a prompt ──
   for (const command of ['ls -la', 'cat a.txt | head -5', 'git status && ls -la']) {
     assert.equal(isReadonlyExecCommand(command), true, `${command} is readonly`);
@@ -89,6 +176,7 @@ try {
 
   const writeExecHeadless = await decide({ tool: execTool, input: { command: 'rm -f note.txt' } });
   expectDenied('exec write headless', writeExecHeadless, 'headless');
+  assert.equal(writeExecHeadless.decision.denialKind, 'approval-headless');
 
   const writeExecYes = await decide({
     tool: execTool,
@@ -103,6 +191,7 @@ try {
     answer: 'n',
   });
   expectDenied('exec write declined', writeExecNo, 'user');
+  assert.equal(writeExecNo.decision.denialKind, undefined);
   ok('exec approval asks once, honors yes/no, and denies without a terminal');
 
   // ── workspace file edits: mode ceilings, trust grants, and headless ──
@@ -119,6 +208,7 @@ try {
     options: { workspaceDir: workspace, interactionMode: () => 'plan' },
   });
   expectDenied('plan mode write', planWrite, 'mode');
+  assert.equal(planWrite.decision.denialKind, 'mode-block');
   assert.match(planWrite.decision.reason, /Plan mode is an exploration ceiling/);
 
   const fullWrite = await decide({
@@ -237,6 +327,7 @@ try {
     input: { path: '.env', content: 'SECRET=1' },
   });
   expectDenied('protected path headless', protectedHeadless, 'headless');
+  assert.equal(protectedHeadless.decision.denialKind, 'protected-headless');
   ok('protected paths ask once per mode and keep the session grant');
 
   // ── host hook asks force a confirmation in every mode ──
@@ -247,6 +338,7 @@ try {
     context: hookAskContext,
   });
   expectDenied('hook ask headless', hookAskHeadless, 'headless');
+  assert.equal(hookAskHeadless.decision.denialKind, 'hook-headless');
   const hookAskYes = await decide({
     tool: execTool,
     input: { command: 'ls -la' },
