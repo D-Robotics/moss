@@ -117,7 +117,9 @@ for (const task of tasks) {
       const { model, protocol, temperature } = summary.meta;
       const pinned = temperature === 'not-pinned' ? null : temperature;
       const policy = protocol?.homePolicy;
-      const combined = policy ? benchmarkProtocol(tasks, samples, pinned, policy) : undefined;
+      const combined = policy
+        ? benchmarkProtocol(tasks, samples, pinned, policy, protocol.suiteSha256)
+        : undefined;
       if (
         (protocol &&
           (!matchesBenchmark(summary.meta) ||

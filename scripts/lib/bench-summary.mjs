@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
   HARNESS_FLAKE_RETRY_LIMIT,
@@ -6,8 +8,30 @@ import {
   scoredBenchmarkRows,
 } from './bench-flake.mjs';
 
+// Some checks import helpers from sibling tasks. Pin the whole suite, even
+// for one-task invocations, so interleaved samples share a common identity.
+export function benchmarkSuiteHash(root) {
+  const hash = createHash('sha256');
+  function visit(dir, prefix) {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      const relative = prefix + entry.name;
+      const file = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        hash.update(JSON.stringify([relative, null]));
+        visit(file, relative + '/');
+      } else if (entry.isFile()) {
+        const digest = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+        hash.update(JSON.stringify([relative, digest]));
+      } else throw new Error(`unsupported benchmark entry: ${relative}`);
+    }
+  }
+  visit(root, '');
+  return hash.digest('hex');
+}
+
 // Keep the serialization order stable so direct runs and interleaved runs agree.
-export function benchmarkProtocol(taskSet, samples, temperature, homePolicy) {
+export function benchmarkProtocol(taskSet, samples, temperature, homePolicy, suiteSha256) {
   const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
   const harnessFlakeRetryLimit = HARNESS_FLAKE_RETRY_LIMIT;
   return {
@@ -16,12 +40,14 @@ export function benchmarkProtocol(taskSet, samples, temperature, homePolicy) {
     minimumGatedSamples: MINIMUM_GATED_SAMPLES,
     taskSet,
     taskSetSha256: hash(taskSet),
+    ...(suiteSha256 === undefined ? {} : { suiteSha256 }),
     protocolId: hash({
       taskSet,
       samples,
       temperature: temperature ?? null,
       harnessFlakeRetryLimit,
       homePolicy,
+      suiteSha256,
     }),
   };
 }
@@ -30,7 +56,7 @@ export function benchmarkProtocol(taskSet, samples, temperature, homePolicy) {
 // pinned model separately (the model isn't part of the historical protocol ID).
 export function matchesBenchmark(meta, expected = meta) {
   const { model, samples, temperature, protocol } = meta ?? {};
-  const { taskSet, homePolicy } = protocol ?? {};
+  const { taskSet, homePolicy, suiteSha256 } = protocol ?? {};
   if (
     typeof model !== 'string' ||
     !model.trim() ||
@@ -46,6 +72,8 @@ export function matchesBenchmark(meta, expected = meta) {
   if (
     typeof homePolicy !== 'string' ||
     !homePolicy ||
+    (suiteSha256 !== undefined &&
+      (typeof suiteSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(suiteSha256))) ||
     !Array.isArray(taskSet) ||
     !taskSet.length ||
     taskSet.some((id) => typeof id !== 'string' || !id) ||
@@ -55,7 +83,10 @@ export function matchesBenchmark(meta, expected = meta) {
   const pinned = temperature === 'not-pinned' ? null : temperature;
   return (
     isDeepStrictEqual(protocol, expected.protocol) &&
-    isDeepStrictEqual(protocol, benchmarkProtocol(taskSet, samples, pinned, homePolicy))
+    isDeepStrictEqual(
+      protocol,
+      benchmarkProtocol(taskSet, samples, pinned, homePolicy, suiteSha256)
+    )
   );
 }
 
@@ -71,13 +102,14 @@ export function delivered(row) {
 export function gateScores(summary, expected, tasks, active) {
   if (
     !matchesBenchmark(summary.meta, expected) ||
+    !expected.protocol.suiteSha256 ||
     !isDeepStrictEqual(
       tasks.map((task) => task.id),
       expected.protocol.taskSet
     )
   )
     throw new Error(
-      'benchmark protocol mismatch (model, tasks, sample count, temperature or harness)'
+      'benchmark protocol mismatch (model, task files, sample count, temperature or harness)'
     );
   const { samples } = expected;
   if (!active.size) throw new Error('no executable tasks for comparison');

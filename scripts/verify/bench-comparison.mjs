@@ -4,7 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { captureProcess } from './lib/proc.mjs';
-import { benchmarkProtocol, summarizeBenchmark } from '../lib/bench-summary.mjs';
+import {
+  benchmarkProtocol,
+  benchmarkSuiteHash,
+  summarizeBenchmark,
+} from '../lib/bench-summary.mjs';
 import { aggregateNoise } from '../bench-noise.mjs';
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'moss-score-')));
@@ -60,7 +64,8 @@ async function gates() {
       tasks.map((t) => t.id),
       3,
       0,
-      'isolated-home-tmp-config-v2'
+      'isolated-home-tmp-config-v2',
+      benchmarkSuiteHash(path.join(root, 'bench/tasks'))
     ),
   };
   const rows = [1, 2, 3].map((sample) => row(sample, { task: 'gate-edit', pass: false }));
@@ -68,7 +73,13 @@ async function gates() {
   const four = {
     ...meta,
     samples: 4,
-    protocol: benchmarkProtocol(meta.protocol.taskSet, 4, 0, meta.protocol.homePolicy),
+    protocol: benchmarkProtocol(
+      meta.protocol.taskSet,
+      4,
+      0,
+      meta.protocol.homePolicy,
+      meta.protocol.suiteSha256
+    ),
   };
   const exhaustedLast = row(4, {
     task: 'gate-edit',
@@ -167,6 +178,31 @@ async function gates() {
   assert.match(valid.stdout, /baseline gate passed/);
   assert.match(valid.stdout, /hard score: 0 -> 100/);
   assert.match(valid.stdout, /SKIP gate-skip/);
+  fs.rmSync(bandFile);
+  const checksBefore = launches();
+  fs.appendFileSync(
+    path.join(root, 'bench/tasks/gate-edit/check.mjs'),
+    '\nprocess.exitCode = 1;\n'
+  );
+  const changed = await run('new-check', '--baseline', 'reference');
+  assert.equal(changed.status, 2, changed.stdout + changed.stderr);
+  assert.equal(launches(), checksBefore);
+  assert.match(changed.stderr, /protocol mismatch/);
+  fs.writeFileSync(
+    path.join(root, 'bench/tasks/gate-edit/check.mjs'),
+    `
+    import fs from 'node:fs';
+    fs.appendFileSync(new URL('../gate-skip/task.json', import.meta.url), ' ');
+  `
+  );
+  const drift = await run('changed-during-run', '--samples', '1');
+  assert.equal(drift.status, 2, drift.stdout + drift.stderr);
+  assert.match(drift.stderr, /changed during the run/);
+  const diagnostic = JSON.parse(
+    fs.readFileSync(path.join(root, 'bench/results/changed-during-run/summary.json'), 'utf8')
+  );
+  assert.equal(diagnostic.rows.length, 1);
+  assert.equal(diagnostic.meta.protocol, undefined);
 }
 
 async function interleave() {
@@ -380,6 +416,8 @@ async function interleave() {
       'summary.json'
     );
     assert.equal(merged.meta.protocol?.homePolicy, single.meta.protocol.homePolicy);
+    assert.equal(merged.meta.protocol.suiteSha256, single.meta.protocol.suiteSha256);
+    assert.match(merged.meta.protocol.suiteSha256, /^[a-f0-9]{64}$/);
     assert.notEqual(merged.meta.protocol.protocolId, single.meta.protocol.protocolId);
     assert.equal(
       merged.meta.protocol.protocolId,

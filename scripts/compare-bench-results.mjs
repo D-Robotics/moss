@@ -196,6 +196,8 @@ if (!control.meta?.protocol || !head.meta?.protocol) {
     'protocol mismatch: check model, task set, samples, temperature and harness settings'
   );
   process.exit(2);
+} else if (!head.meta.protocol.suiteSha256) {
+  console.warn('diagnostic only: task files were not fingerprinted');
 } else if (
   pairs.length !== controlRows.size ||
   pairs.length !== headRows.size ||

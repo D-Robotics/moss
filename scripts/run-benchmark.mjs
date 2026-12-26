@@ -23,7 +23,12 @@ import {
   MINIMUM_GATED_SAMPLES,
   isHarnessFlakeSample,
 } from './lib/bench-flake.mjs';
-import { benchmarkProtocol, gateScores, summarizeBenchmark } from './lib/bench-summary.mjs';
+import {
+  benchmarkProtocol,
+  benchmarkSuiteHash,
+  gateScores,
+  summarizeBenchmark,
+} from './lib/bench-summary.mjs';
 import { bandProblems } from './rsi/lib/rule.mjs';
 import { distResolve } from './verify/lib/dist-resolve.mjs';
 
@@ -500,6 +505,7 @@ async function main() {
     console.log(usage());
     return;
   }
+  const suiteSha256 = args.list ? undefined : benchmarkSuiteHash(tasksRoot);
   let tasks = loadTasks(args.taskFilters);
   if (args.tasks) {
     const seed = args.seed ?? 'moss-bench';
@@ -545,7 +551,8 @@ async function main() {
       taskSet,
       args.samples,
       args.temperature,
-      'isolated-home-tmp-config-v2'
+      'isolated-home-tmp-config-v2',
+      suiteSha256
     ),
   };
   const missing = new Map(
@@ -832,7 +839,11 @@ async function main() {
     },
     ...aggregates,
   };
+  const changed = benchmarkSuiteHash(tasksRoot) !== suiteSha256;
+  if (changed) delete summary.meta.protocol;
   fs.writeFileSync(path.join(runDir, 'summary.json'), JSON.stringify(summary, null, 2));
+  if (changed)
+    throw new Error('benchmark task files changed during the run, report is diagnostic only');
 
   console.log('\n===== benchmark summary =====');
   console.log('task                     pass    turns   tokIn   tokOut  tools  compact   wall(s)');
