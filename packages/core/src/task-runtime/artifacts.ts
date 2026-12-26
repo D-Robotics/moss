@@ -1,3 +1,4 @@
+import { taskStorageRoot } from '@rdk-moss/foundation/utils/task-storage.js';
 /**
  * Task artifact store (robotics closed loop) — the canonical reader/writer
  * layer for the workspace `.moss/` JSONL artifacts (tasks, evidence,
@@ -321,8 +322,12 @@ export async function appendTaskRecordUnlocked(
       }
     }
   }
-  ensureMossRuntimeGitignore(workspaceDir);
-  await appendJsonlFile(path.join(workspaceDir, '.moss', 'tasks.jsonl'), task, signal);
+  ensureMossRuntimeGitignore(taskStorageRoot(workspaceDir));
+  await appendJsonlFile(
+    path.join(taskStorageRoot(workspaceDir), '.moss', 'tasks.jsonl'),
+    task,
+    signal
+  );
 }
 
 export async function listTaskRecords(workspaceDir: string, limit = 50): Promise<TaskContract[]> {
@@ -337,7 +342,9 @@ export async function readTaskHistory(workspaceDir: string, taskId: string) {
 }
 
 async function readTaskRecords(workspaceDir: string, events?: TaskEvent[]) {
-  const parsed = await readJsonlFile<TaskContract>(path.join(workspaceDir, '.moss', 'tasks.jsonl'));
+  const parsed = await readJsonlFile<TaskContract>(
+    path.join(taskStorageRoot(workspaceDir), '.moss', 'tasks.jsonl')
+  );
   // Latest version of each taskId wins (contracts are re-defined as they evolve).
   const byId = new Map(parsed.map((task) => [task.taskId, task]));
   if (!byId.size) return byId;
@@ -387,9 +394,9 @@ export async function appendEvidenceRecordWithSignal(
     if (record.taskRevision !== undefined && record.taskRevision !== revision) {
       throw new TaskExecutionSupersededError(`task ${record.taskId}: stale evidence revision`);
     }
-    ensureMossRuntimeGitignore(workspaceDir);
+    ensureMossRuntimeGitignore(taskStorageRoot(workspaceDir));
     await appendJsonlFile(
-      path.join(workspaceDir, '.moss', 'evidence.jsonl'),
+      path.join(taskStorageRoot(workspaceDir), '.moss', 'evidence.jsonl'),
       redactEvidenceRecord({ ...record, ...(task ? { taskRevision: revision } : {}) }),
       signal
     );
@@ -401,7 +408,7 @@ export async function listEvidenceRecords(
   limit = 100
 ): Promise<EvidenceRecord[]> {
   const parsed = await readJsonlFile<EvidenceRecord>(
-    path.join(workspaceDir, '.moss', 'evidence.jsonl')
+    path.join(taskStorageRoot(workspaceDir), '.moss', 'evidence.jsonl')
   );
   return parsed.slice(-limit).reverse();
 }
@@ -424,7 +431,9 @@ export async function taskEvidenceSnapshot(
   const ids = new Set(typeof taskId === 'string' ? [taskId] : taskId);
   if (!ids.size) return { evidence: [], observations: [] };
   const rows = (
-    await readJsonlFile<EvidenceRecord>(path.join(workspaceDir, '.moss', 'evidence.jsonl'))
+    await readJsonlFile<EvidenceRecord>(
+      path.join(taskStorageRoot(workspaceDir), '.moss', 'evidence.jsonl')
+    )
   ).filter((row) => row?.taskId && ids.has(row.taskId));
   if (!rows.some((row) => row.deviceExecution)) return { evidence: rows, observations: rows };
   const deployments = await listDeploymentRecords(workspaceDir, Number.MAX_SAFE_INTEGER);
@@ -486,8 +495,8 @@ export async function commitAcceptance(
       !isDeepStrictEqual(evidence, await listTaskEvidenceRecords(workspaceDir, taskId))
     )
       throw new TaskExecutionSupersededError(`task ${taskId}: acceptance evidence changed`);
-    ensureMossRuntimeGitignore(workspaceDir);
-    const file = path.join(workspaceDir, '.moss', 'acceptance.jsonl');
+    ensureMossRuntimeGitignore(taskStorageRoot(workspaceDir));
+    const file = path.join(taskStorageRoot(workspaceDir), '.moss', 'acceptance.jsonl');
     for (const [index, row] of rows.entries())
       await appendJsonlFile(file, { ...row, taskRevision: revision }, index ? undefined : signal);
     if (!task) return;
@@ -508,7 +517,7 @@ export async function listAcceptanceVerdicts(
   limit = 200
 ): Promise<AcceptanceVerdict[]> {
   const parsed = await readJsonlFile<AcceptanceVerdict>(
-    path.join(workspaceDir, '.moss', 'acceptance.jsonl')
+    path.join(taskStorageRoot(workspaceDir), '.moss', 'acceptance.jsonl')
   );
   return parsed.slice(-limit);
 }

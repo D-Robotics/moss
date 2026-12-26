@@ -1,5 +1,6 @@
 import { COMPACTION_SUMMARY_PREFIX, type Message } from '@rdk-moss/contracts/messages.js';
 import { lstatSync } from 'node:fs';
+import { taskStorageRoot } from '@rdk-moss/foundation/utils/task-storage.js';
 import { evaluateChatConclusion } from '../task/conclusion.js';
 import path from 'node:path';
 import os from 'node:os';
@@ -19,7 +20,7 @@ const log = getRootLogger().child('agent');
 // Check names only. A new conversation can create records in a resident session.
 function hasTaskRecords(workspace?: string): boolean {
   if (!workspace) return false;
-  const { runtimeDir } = getMossWorkspacePaths(workspace);
+  const { runtimeDir } = getMossWorkspacePaths(taskStorageRoot(workspace));
   try {
     if (!lstatSync(runtimeDir, { throwIfNoEntry: false })?.isDirectory()) return false;
     return ['tasks', 'evidence', 'deployments', 'task-failures', 'task-events'].some((name) =>
@@ -921,7 +922,7 @@ export class MossAgent {
     const workspaceDir = this.config?.workspaceDir;
     if (!workspaceDir) return undefined;
     return path.join(
-      getMossWorkspacePaths(workspaceDir).runtimeDir,
+      getMossWorkspacePaths(taskStorageRoot(workspaceDir)).runtimeDir,
       'inbox',
       `${encodeURIComponent(sessionKey)}.json`
     );
@@ -1221,7 +1222,7 @@ export class MossAgent {
     const workspaceDir = this.config?.workspaceDir;
     if (!workspaceDir) return undefined;
     return path.join(
-      getMossWorkspacePaths(workspaceDir).runtimeDir,
+      getMossWorkspacePaths(taskStorageRoot(workspaceDir)).runtimeDir,
       'events',
       `${encodeURIComponent(sessionKey)}.jsonl`
     );
@@ -1265,7 +1266,7 @@ export class MossAgent {
     const workspaceDir = this.config?.workspaceDir;
     if (!workspaceDir) return undefined;
     return path.join(
-      getMossWorkspacePaths(workspaceDir).runtimeDir,
+      getMossWorkspacePaths(taskStorageRoot(workspaceDir)).runtimeDir,
       'context-epoch',
       `${encodeURIComponent(sessionKey)}.json`
     );

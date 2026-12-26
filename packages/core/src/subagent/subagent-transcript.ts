@@ -1,3 +1,4 @@
+import { taskStorageRoot } from '@rdk-moss/foundation/utils/task-storage.js';
 /**
  * Persisted sub-agent conversations (backlog B11).
  *
@@ -34,7 +35,7 @@ export interface StoredSubagentTranscript {
 export const MAX_TRANSCRIPT_BYTES = 8 * 1024 * 1024;
 
 function transcriptDir(workspaceDir: string): string {
-  return path.join(workspaceDir, '.moss', 'runtime', 'subagents');
+  return path.join(taskStorageRoot(workspaceDir), '.moss', 'runtime', 'subagents');
 }
 
 /** File names are derived from ids, never trusted as paths. */
@@ -71,7 +72,7 @@ export function saveSubagentTranscript(options: {
   const body = `${lines.join('\n')}\n`;
   if (Buffer.byteLength(body, 'utf8') > MAX_TRANSCRIPT_BYTES) return null;
   try {
-    ensureMossRuntimeGitignore(workspaceDir);
+    ensureMossRuntimeGitignore(taskStorageRoot(workspaceDir));
     fs.mkdirSync(transcriptDir(workspaceDir), { recursive: true, mode: 0o700 });
     const file = transcriptPath(workspaceDir, id);
     fs.writeFileSync(file, body, { encoding: 'utf8', mode: 0o600 });

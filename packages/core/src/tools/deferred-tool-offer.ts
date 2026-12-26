@@ -1,3 +1,4 @@
+import { taskStorageRoot } from '@rdk-moss/foundation/utils/task-storage.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Tool } from './tool-types.js';
@@ -221,7 +222,7 @@ export function messageRequestsTaskLedger(text: string): boolean {
  */
 export function workspaceHasTaskLedger(workspaceDir: string): boolean {
   try {
-    return fs.statSync(path.join(workspaceDir, '.moss', 'tasks.jsonl')).size > 0;
+    return fs.statSync(path.join(taskStorageRoot(workspaceDir), '.moss', 'tasks.jsonl')).size > 0;
   } catch {
     return false;
   }

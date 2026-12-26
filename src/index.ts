@@ -1,5 +1,6 @@
 export * from '@rdk-moss/contracts';
 export * from '@rdk-moss/core';
+export { withTaskStorage } from '@rdk-moss/foundation/utils/task-storage.js';
 
 export {
   sanitizeSecrets,

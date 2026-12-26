@@ -1,3 +1,4 @@
+import { taskStorageRoot } from '@rdk-moss/foundation/utils/task-storage.js';
 /**
  * Goal-run rollup (`.moss/goals.jsonl`).
  *
@@ -62,7 +63,7 @@ export interface GoalRunInput {
 }
 
 function goalRunsPath(workspaceDir: string): string {
-  return path.join(workspaceDir, '.moss', GOAL_RUNS_FILE);
+  return path.join(taskStorageRoot(workspaceDir), '.moss', GOAL_RUNS_FILE);
 }
 
 function newRunId(now: number): string {
@@ -92,9 +93,9 @@ export async function recordGoalRun(
     ...(input.blockedReason ? { blockedReason: input.blockedReason } : {}),
     ...(input.sessionKey ? { sessionKey: input.sessionKey } : {}),
   };
-  const dir = path.join(workspaceDir, '.moss');
+  const dir = path.join(taskStorageRoot(workspaceDir), '.moss');
   await fs.mkdir(dir, { recursive: true });
-  ensureMossRuntimeGitignore(workspaceDir);
+  ensureMossRuntimeGitignore(taskStorageRoot(workspaceDir));
   await fs.appendFile(goalRunsPath(workspaceDir), `${JSON.stringify(record)}\n`, 'utf8');
   return record;
 }

@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'node:path';
+import { taskStorageRoot } from '@rdk-moss/foundation/utils/task-storage.js';
 import type { TaskVerdict } from './verdict.js';
 import {
   assertTaskExecutionCurrent,
@@ -22,7 +23,7 @@ const nativeSettlements = new AsyncLocalStorage<{
 const pendingPassSettlements = new Map<string, Set<object>>();
 const scopes = new AsyncLocalStorage<AcceptanceScope>();
 const workspaceKey = (workspaceDir: string): string => {
-  const resolved = path.resolve(workspaceDir);
+  const resolved = path.resolve(taskStorageRoot(workspaceDir));
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 };
 

@@ -77,3 +77,50 @@ try {
 } finally {
   await fs.rm(root, { recursive: true, force: true });
 }
+
+const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'moss-state-')));
+try {
+  const workspaceDir = path.join(base, 'source');
+  await fs.mkdir(workspaceDir);
+  const owners = ['one', 'two'];
+  const results = await Promise.all(
+    owners.map((owner) =>
+      sdk.withTaskStorage(workspaceDir, path.join(base, owner), async () => {
+        const result = await sdk.runTask(
+          {
+            workspaceDir,
+            maxTurns: 2,
+            runTurn: async () => 'ready',
+            acceptanceExecutor: async (spec) => {
+              assert.equal(spec.workspaceDir, workspaceDir);
+              return {
+                exitCode: 0,
+                passed: true,
+                timedOut: false,
+                endedAt: Date.now(),
+                tail: 'observed',
+              };
+            },
+          },
+          owner,
+          { acceptanceCommand: 'external' }
+        );
+        assert.equal(result.conclusion.status, 'accepted');
+        assert.equal(result.conclusion.criteria[0].observed, 0);
+        assert.equal(result.conclusion.evidenceIds.length, 1);
+        assert.equal((await sdk.listTaskRecords(workspaceDir)).length, 1);
+        return result.snapshot.taskId;
+      })
+    )
+  );
+  assert.notEqual(...results);
+  assert.equal((await sdk.listTaskRecords(workspaceDir)).length, 0);
+  assert.deepEqual(await fs.readdir(workspaceDir), []);
+  for (const [i, owner] of owners.entries())
+    assert.deepEqual(
+      (await sdk.listTaskRecords(path.join(base, owner))).map((t) => t.taskId),
+      [results[i]]
+    );
+} finally {
+  await fs.rm(base, { recursive: true, force: true });
+}
