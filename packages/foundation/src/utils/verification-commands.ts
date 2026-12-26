@@ -5,19 +5,19 @@ import { tokenize } from '../safety/shell-write-detect.js';
  * Only use this projection for classifying receipts. Never execute its output.
  * Keep quoted arguments intact while recognizing real shell operators.
  */
-export function verificationCommands(command: string): string[] {
+export function verificationCommands(command: string) {
   return parseSteps(command, false);
 }
 
 /** Only for recording outstanding checks. A pipeline can never prove success. */
 export function blockedVerificationCommands(command: string): string[] {
-  return parseSteps(command, true);
+  return parseSteps(command, true).map((step) => step.text);
 }
 
-function parseSteps(command: string, includePipelines: boolean): string[] {
+function parseSteps(command: string, includePipelines: boolean) {
   const { balanced, tokens } = tokenize(command);
   if (!balanced) return [];
-  const steps: string[] = [];
+  const steps: { text: string; words: string[] }[] = [];
   let words: string[] = [];
   const finish = () => {
     let start = 0;
@@ -28,12 +28,13 @@ function parseSteps(command: string, includePipelines: boolean): string[] {
     }
     // Classify the executable token before joining: a quoted path can
     // contain spaces, and arguments printed by echo must never count.
-    const executable = words[start];
+    const args = words.slice(start);
+    const executable = args[0];
     if (executable && /(?:^|[\\/])tsc(?:\.cmd|\.exe)?$/.test(executable)) {
-      words[start] = 'tsc';
+      args[0] = 'tsc';
     }
-    const step = words.slice(start).join(' ');
-    if (step) steps.push(step);
+    // Keep argument boundaries and the actual launcher for retry matching.
+    if (words.length) steps.push({ text: args.join(' '), words });
     words = [];
   };
   for (const token of tokens) {

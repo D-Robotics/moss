@@ -245,7 +245,7 @@ export function evaluateVerificationCompletionGate(request: {
       correction:
         status +
         'A verification failed and has not passed since.' +
-        (pending ? ' Unresolved test invocation(s): ' + pending + '.' : '') +
+        (pending ? ' Unresolved checks: ' + pending + '.' : '') +
         ' Reading files or running a different test does not resolve that failure.',
     };
   }

@@ -414,6 +414,27 @@ check(
     assert.equal(assess(error(test), writeFile(), exec(test)).finish().exitCode, 0);
   }
 );
+check('each compiler, lint and build failure requires its own invocation', () => {
+  for (const [a, b] of [
+    ['tsc --noEmit -p packages/a', 'tsc --noEmit -p packages/b'],
+    ['eslint a.ts', 'eslint b.ts'],
+    ['eslint "a b.ts"', 'eslint a b.ts'],
+    ['cd a && npm run build', 'cd b && npm run build'],
+    ['CI=1 tsc --noEmit', 'tsc --noEmit'],
+    ['npx tsc --noEmit', 'tsc --noEmit'],
+  ]) {
+    const red = receipt('exec', a, 'error');
+    const steps = [writeFile(), red, exec(b)];
+    const mismatch = assess(...steps);
+    assert.equal(mismatch.gate.ok, false, a);
+    assert.equal(mismatch.finish().exitCode, 9, a);
+    assert.match(mismatch.gate.correction, /call #2\b/);
+    assert.equal(assess(...steps, receipt('exec', a, 'replayed')).finish().exitCode, 9);
+    const recovered = assess(...steps, exec(a));
+    assert.equal(recovered.gate.ok, true);
+    assert.equal(recovered.finish().exitCode, 0);
+  }
+});
 check('a direct compiler path verifies the change only in executable position', () => {
   const finish = (entry) => entry.finish({ finalText: 'Typecheck passed.' }).exitCode;
   for (const cmd of [
@@ -480,7 +501,8 @@ check('an exit hidden by shell operators is explained, never trusted as a check'
     assert.equal(gate.ok, false);
     assert.match(gate.correction, /exit status/i);
     assert.match(gate.correction, /echo/i);
-    assert.equal(assess(...steps, exec('tsc --noEmit')).gate.ok, true);
+    assert.equal(assess(...steps, exec('tsc --noEmit')).gate.ok, before.length === 0);
+    assert.equal(assess(...steps, exec('npx tsc --noEmit')).gate.ok, true);
   }
 });
 check(

@@ -134,16 +134,14 @@ function checkKinds(cmd: string): VerificationCheck[] {
 }
 
 export function checksForCommand(command: string): VerificationCheck[] {
-  return [...new Set(verificationCommands(command).flatMap(checkKinds))];
+  return [...new Set(verificationCommands(command).flatMap(({ text }) => checkKinds(text)))];
 }
 
-function testKey({ name, input }: VerificationCall, command: string, scope: string[]): string {
-  const file = name === 'run_tests' && typeof input.file === 'string' ? input.file.trim() : '';
-  const target = file
-    ? [file.endsWith('.py') ? 'python-file' : 'node --test', file.replace(/^\.\//, '')]
-    : ['command', command || '<suite>'];
-  const node = /^(node(?: --test)?) (?:\.\/)?([^\s-]\S*)$/.exec(command);
-  return JSON.stringify([name === 'device_exec', input.cwd, scope, node ? node.slice(1) : target]);
+function normalizedWords(words: string[]) {
+  const index = words[0] === 'node' && words[1] === '--test' ? 2 : 1;
+  if ((words[0] === 'node' || words[0] === 'cd') && words.length === index + 1)
+    return [...words.slice(0, index), words[index]!.replace(/^\.\/(?=[^/-])/, '')];
+  return words;
 }
 
 /** Per-run semantics shared by the completion gate and the CLI. A write expires
@@ -195,37 +193,40 @@ export class VerificationEvidence {
       return false;
     }
     let lastWrite = changed ? parts.length - 1 : -1;
-    while (lastWrite >= 0 && !writes(parts[lastWrite]!)) lastWrite--;
+    while (lastWrite >= 0 && !writes(parts[lastWrite]!.text)) lastWrite--;
     if (changed && lastWrite < 0) return false;
-    const steps = parts.slice(lastWrite + 1);
-    // A test is scoped by the directory operations before it. Preserve their
-    // order (including any before the edit), without keying on unrelated reads.
-    let scope: string[] = [];
-    const checks: { step: string; kinds: VerificationCheck[]; scope: string[] }[] = [];
-    for (const [index, step] of parts.entries()) {
-      if (/^(?:cd|pushd|popd)\b/.test(step)) scope = [...scope, step];
+    const scope: string[][] = [];
+    const keyFor = (target: unknown) =>
+      JSON.stringify([name === 'device_exec', input.cwd, scope, target]);
+    const checks: { key: string; kinds: VerificationCheck[] }[] = [];
+    let inspected = false;
+    for (const [index, { text, words }] of parts.entries()) {
+      if (!text || /^(?:cd|pushd|popd|export|unset|source|set)(?:\s|$)/.test(text)) {
+        scope.push(normalizedWords(words));
+        continue;
+      }
       if (index <= lastWrite) continue;
-      const kinds = checkKinds(step);
-      if (kinds.length) checks.push({ step, kinds, scope });
+      if (
+        /^(?:cat|head|tail|less|ls|stat|diff|git\s+(?:diff|status|show)|moss\s+(?:verify|check|bench))\b/.test(
+          text
+        )
+      )
+        inspected = true;
+      const kinds = checkKinds(text);
+      if (kinds.length) checks.push({ key: keyFor(normalizedWords(words)), kinds });
     }
     // A host test runner can use an arbitrary reporter, a single file, or a suite.
-    if (runner && !checks.length) checks.push({ step: parts.join(' && '), kinds: ['test'], scope });
-    if (!checks.length)
-      return (
-        passed &&
-        steps.some((cmd) =>
-          /^(?:cat|head|tail|less|ls|stat|diff|git\s+(?:diff|status|show)|moss\s+(?:verify|check|bench))\b/.test(
-            cmd
-          )
-        )
-      );
+    if (runner && !checks.length) {
+      const file = typeof input.file === 'string' ? input.file.trim().replace(/^\.\//, '') : '';
+      const target = file && !file.endsWith('.py') ? ['node', '--test', file] : { file, command };
+      checks.push({ key: keyFor(target), kinds: ['test'] });
+    }
+    if (!checks.length) return passed && inspected;
 
     // A failed && chain cannot tell us which checks actually ran. Require
     // proof of each check, never a replay of an earlier mutation.
-    for (const { step, kinds, scope } of checks) {
+    for (const { key, kinds } of checks) {
       for (const kind of kinds) this.checks.set(kind, passed);
-      if (!kinds.includes('test')) continue;
-      const key = testKey(call, step, scope);
       if (passed) this.openFailures.delete(key);
       else if (verification !== 'blocked') this.openFailures.set(key, ordinal);
     }
