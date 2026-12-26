@@ -451,6 +451,16 @@ export class VersionedSessionStore implements SessionStore {
     return this.sourceRows(key, true);
   }
 
+  /** Ordinary appends keep the revision. Check other writers and this connection separately. */
+  captureReadGuard() {
+    const db = this.db;
+    const query = db.prepare(
+      "SELECT data_version || ':' || total_changes() AS stamp FROM pragma_data_version"
+    );
+    const stamp = query.get()!.stamp;
+    return () => this.connection === db && query.get()!.stamp === stamp;
+  }
+
   snapshot(key: string): VersionedContextSnapshot {
     return this.transaction(
       () => ({

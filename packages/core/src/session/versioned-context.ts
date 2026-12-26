@@ -385,6 +385,9 @@ export interface PreparedContextProjection {
 export class VersionedContextPipeline {
   private readonly jobs = new Map<string, Promise<ContextCheckpoint>>();
   private readonly backgroundJobs = new Set<string>();
+  private intentView?: (
+    key: string
+  ) => { snapshot: VersionedContextSnapshot; sources: ContextSourceMessage[] } | undefined;
 
   constructor(private readonly store: VersionedSessionStore) {}
 
@@ -394,8 +397,16 @@ export class VersionedContextPipeline {
     pendingTexts: readonly string[],
     correctionsOnly = false
   ) {
+    const unchanged = this.store.captureReadGuard();
     const snapshot = this.store.snapshot(sessionKey);
     const sources = contextSourceView(snapshot);
+    // At most one synchronous handoff to prepare. A host may write between
+    // building the intent prompt and measuring the provider request.
+    this.intentView = (key) =>
+      key === sessionKey && unchanged() ? { snapshot, sources } : undefined;
+    queueMicrotask(() => {
+      this.intentView = undefined;
+    });
     const checkpoint = this.store.checkpoint(
       sessionKey,
       snapshot.revision,
@@ -440,8 +451,10 @@ export class VersionedContextPipeline {
   }
 
   async prepare(input: ProjectionInput): Promise<PreparedContextProjection> {
-    const snapshot = this.store.snapshot(input.sessionKey);
-    const sources = contextSourceView(snapshot);
+    const view = this.intentView?.(input.sessionKey);
+    this.intentView = undefined;
+    const snapshot = view?.snapshot ?? this.store.snapshot(input.sessionKey);
+    const sources = view?.sources ?? contextSourceView(snapshot);
     const corrections = correctionMessage(snapshot);
     const unsettled = this.store.unsettledInvocations(input.sessionKey);
     if (unsettled.length > 0) {
