@@ -107,6 +107,10 @@ await fs.writeFile(path.join(ws, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf
   assert.equal(verdict.criteriaResults[0].result, 'no-evidence');
   assert.notEqual(verdict.verdict, 'pass');
   assert.equal((await check()).verification, 'failed');
+  assert.equal((await listEvidenceRecords(project))[0].result, 'inconclusive');
+  await fs.unlink(path.join(project, 'change'));
+  assert.equal((await check()).verification, 'failed');
+  assert.equal((await listEvidenceRecords(project))[0].observed, false);
   ok('run_tests refuses stale success and supersedes previous PASS with an unknown result');
 }
 

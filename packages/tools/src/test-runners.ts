@@ -863,7 +863,11 @@ export async function runWorkspaceTests(
     const unchanged = await captureAcceptanceInputs(ctx.workspaceDir, ctx.abortSignal);
     outcome = await executePlan(ctx, plan, Math.max(0, deadline - Date.now()));
     if (!outcome.unmeasured && !(await unchanged())) {
-      outcome = { text: UNSTABLE_INPUTS, status: 'blocked' };
+      // Preserve a repairable failure, but do not certify a negative criterion on stale inputs.
+      outcome =
+        outcome.status === 'failed'
+          ? { ...outcome, unmeasured: true }
+          : { text: UNSTABLE_INPUTS, status: 'blocked' };
     }
   }
   ctx.reportVerification?.(target, outcome.status);
