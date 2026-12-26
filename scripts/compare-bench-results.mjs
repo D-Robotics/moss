@@ -7,6 +7,7 @@
 // task and sample, and only pairs where both rows pass feed the metric table. Every random
 // draw goes through one seeded generator, so two runs of this script print the same numbers.
 import fs from 'node:fs';
+import { deliveryStats } from './lib/bench-summary.mjs';
 import path from 'node:path';
 
 const [controlDir, headDir] = process.argv.slice(2);
@@ -35,7 +36,7 @@ function indexRows(rows, label) {
   }
   return map;
 }
-indexRows(head.rows, 'head');
+const headRows = indexRows(head.rows, 'head');
 const controlRows = indexRows(control.rows, 'control');
 const pairs = head.rows
   .map((h) => ({ task: h.task, sample: h.sample, c: controlRows.get(key(h)), h }))
@@ -53,7 +54,7 @@ const isMillis = (field) => field === 'wallMs' || field === 'durationMs';
 const fmt = (field, value) => (isMillis(field) ? (value / 1000).toFixed(1) : String(value));
 
 const sum = (xs) => xs.reduce((a, b) => a + b, 0);
-const mean = (xs) => (xs.length ? sum(xs) / xs.length : Number.NaN);
+const mean = (xs) => (xs.length && xs.every(Number.isFinite) ? sum(xs) / xs.length : Number.NaN);
 const median = (xs) => {
   const sorted = [...xs].sort((a, b) => a - b);
   const n = sorted.length;
@@ -146,14 +147,35 @@ function ratioInterval(controlValues, headValues, draws, rand) {
   return [ratios[Math.floor(0.025 * draws)], ratios[Math.floor(0.975 * draws) - 1]];
 }
 
-function binomialCdf(k, n, p) {
-  let cdf = 0;
-  for (let i = 0; i <= k; i++) {
-    let choose = 1;
-    for (let t = 0; t < i; t++) choose = (choose * (n - t)) / (t + 1);
-    cdf += choose * p ** i * (1 - p) ** (n - i);
+// Normalize the two symmetric tails relative to the modal binomial mass.
+// Direct binomial coefficients overflow when many samples disagree.
+function exactPassP(left, right) {
+  const n = left + right;
+  const limit = Math.min(left, right);
+  const mode = Math.floor(n / 2);
+  if (limit === mode) return 1;
+  let mass = 1;
+  let total = n % 2 === 0 ? 1 : 2;
+  let tails = 0;
+  for (let i = mode; i > 0; i--) {
+    mass *= i / (n - i + 1);
+    total += 2 * mass;
+    if (i - 1 <= limit) tails += 2 * mass;
   }
-  return cdf;
+  return tails / total;
+}
+
+const valueOrNA = (value, precision) => (Number.isFinite(value) ? value.toFixed(precision) : 'n/a');
+function reportArm(label, rows, other) {
+  const s = deliveryStats([...rows.values()]);
+  const missing = [...other.keys()].filter((id) => !rows.has(id));
+  console.log(`missing in ${label}: ${missing.join(', ') || 'none'}`);
+  console.log(
+    `${label}: checks=${s.checks}/${s.samples} exit0=${s.exit0}/${s.samples} delivered=${s.delivered}/${s.samples} attempts=${s.attempts} timeouts=${s.timeouts} exhausted=${s.exhausted}`
+  );
+  console.log(
+    `${label}: totalWallMs=${s.totalWallMs ?? 'n/a'} wallMs/delivery=${s.wallMsPerDelivery ?? 'n/a'} input/delivery=${s.inputPerDelivery ?? 'n/a'} output/delivery=${s.outputPerDelivery ?? 'n/a'}`
+  );
 }
 
 const rand = mulberry32(20261126);
@@ -161,82 +183,96 @@ const passControl = pairs.filter((pair) => pair.c.pass).length;
 const passHead = pairs.filter((pair) => pair.h.pass).length;
 const onlyControl = pairs.filter((pair) => pair.c.pass && !pair.h.pass).map((pair) => key(pair.c));
 const onlyHead = pairs.filter((pair) => !pair.c.pass && pair.h.pass).map((pair) => key(pair.h));
-const discordant = onlyControl.length + onlyHead.length;
-const passP =
-  discordant === 0
-    ? 1
-    : Math.min(
-        binomialCdf(onlyHead.length, discordant, 0.5),
-        binomialCdf(onlyControl.length, discordant, 0.5)
-      );
-
 console.log(`control ${controlDir} (${control.rows.length} rows)`);
 console.log(`head    ${headDir} (${head.rows.length} rows)`);
+console.log('all recorded samples, including unpaired rows, failed attempts and exhausted retries');
+reportArm('control', controlRows, headRows);
+reportArm('head', headRows, controlRows);
+const passP = pairs.length ? valueOrNA(exactPassP(onlyControl.length, onlyHead.length), 4) : 'n/a';
 console.log(`paired  ${pairs.length}`);
 console.log(`pass    control ${passControl}/${pairs.length}  head ${passHead}/${pairs.length}`);
 console.log(`only control passes: ${onlyControl.join(', ') || 'none'}`);
 console.log(`only head passes:    ${onlyHead.join(', ') || 'none'}`);
-console.log(`pass, two-sided exact over discordant pairs: p=${passP.toFixed(4)}`);
+console.log(`pass, two-sided exact over discordant pairs: p=${passP}`);
 
 const both = pairs.filter((pair) => pair.c.pass && pair.h.pass);
 console.log(`\nboth pass: ${both.length} pairs`);
-console.log(
-  'metric | control | head | head/control | ratio 95% interval | wilcoxon p | sign-flip p | fewer/equal/more'
-);
-for (const [field, label] of METRICS) {
-  const c = both.map((pair) => pair.c[field]);
-  const h = both.map((pair) => pair.h[field]);
-  const differences = h.map((value, i) => value - c[i]);
-  const [low, high] = ratioInterval(c, h, 20000, rand);
-  let fewer = 0;
-  let equal = 0;
-  let more = 0;
-  for (const d of differences) {
-    if (d < 0) fewer++;
-    else if (d > 0) more++;
-    else equal++;
+if (both.length) {
+  console.log(
+    'metric | control | head | head/control | ratio 95% interval | wilcoxon p | sign-flip p | fewer/equal/more'
+  );
+  for (const [field, label] of METRICS) {
+    const c = both.map((pair) => pair.c[field]);
+    const h = both.map((pair) => pair.h[field]);
+    const differences = h.map((value, i) => value - c[i]);
+    if (!c.every(Number.isFinite) || !h.every(Number.isFinite)) {
+      console.log(`${label} | n/a (missing observations)`);
+      continue;
+    }
+    const ratio = c.every((v) => v > 0) ? ratioInterval(c, h, 20000, rand) : null;
+    const interval = ratio ? `[${ratio[0].toFixed(3)}, ${ratio[1].toFixed(3)}]` : 'n/a';
+    let fewer = 0;
+    let equal = 0;
+    let more = 0;
+    for (const d of differences) {
+      if (d < 0) fewer++;
+      else if (d > 0) more++;
+      else equal++;
+    }
+    const w = wilcoxon(differences);
+    console.log(
+      `${label} | ${fmt(field, sum(c))} | ${fmt(field, sum(h))} | ${valueOrNA(sum(h) / sum(c), 4)} | ` +
+        `${interval} | ${w.p.toFixed(4)} (n=${w.n}) | ${signFlip(differences, 50000, rand).toFixed(4)} | ` +
+        `${fewer}/${equal}/${more}`
+    );
   }
-  const w = wilcoxon(differences);
+
+  const perTurn = (label, set) => {
+    const valid = (row) =>
+      row.numTurns > 0 && Number.isFinite(row.wallMs) && Number.isFinite(row.tokensOut);
+    if (!set.every(({ c, h }) => valid(c) && valid(h))) return;
+    const turns = [
+      sum(set.map((pair) => pair.c.numTurns)),
+      sum(set.map((pair) => pair.h.numTurns)),
+    ];
+    const wall = [sum(set.map((pair) => pair.c.wallMs)), sum(set.map((pair) => pair.h.wallMs))];
+    const out = [
+      sum(set.map((pair) => pair.c.tokensOut)),
+      sum(set.map((pair) => pair.h.tokensOut)),
+    ];
+    console.log(
+      `${label} (${set.length} pairs): wall per turn ${(wall[0] / turns[0] / 1000).toFixed(2)} -> ` +
+        `${(wall[1] / turns[1] / 1000).toFixed(2)} s, output per turn ${(out[0] / turns[0]).toFixed(0)} -> ` +
+        `${(out[1] / turns[1]).toFixed(0)} tokens`
+    );
+  };
+  perTurn('all', both);
+  const largest = both.reduce((a, pair) => (pair.h.wallMs > a.h.wallMs ? pair : a), both[0]);
+  if (both.length > 1) {
+    perTurn(
+      `without ${key(largest.h)}`,
+      both.filter((pair) => pair !== largest)
+    );
+  }
+  const perSampleRatio = both
+    .filter(
+      ({ c, h }) => c.numTurns > 0 && h.numTurns > 0 && c.wallMs > 0 && Number.isFinite(h.wallMs)
+    )
+    .map((pair) => pair.h.wallMs / pair.h.numTurns / (pair.c.wallMs / pair.c.numTurns));
   console.log(
-    `${label} | ${fmt(field, sum(c))} | ${fmt(field, sum(h))} | ${(sum(h) / sum(c)).toFixed(4)} | ` +
-      `[${low.toFixed(3)}, ${high.toFixed(3)}] | ${w.p.toFixed(4)} (n=${w.n}) | ${signFlip(differences, 50000, rand).toFixed(4)} | ` +
-      `${fewer}/${equal}/${more}`
+    `median per-sample ratio of wall per turn (head/control): ${valueOrNA(median(perSampleRatio), 3)}`
   );
 }
-
-const perTurn = (label, set) => {
-  const turns = [sum(set.map((pair) => pair.c.numTurns)), sum(set.map((pair) => pair.h.numTurns))];
-  const wall = [sum(set.map((pair) => pair.c.wallMs)), sum(set.map((pair) => pair.h.wallMs))];
-  const out = [sum(set.map((pair) => pair.c.tokensOut)), sum(set.map((pair) => pair.h.tokensOut))];
-  console.log(
-    `${label} (${set.length} pairs): wall per turn ${(wall[0] / turns[0] / 1000).toFixed(2)} -> ` +
-      `${(wall[1] / turns[1] / 1000).toFixed(2)} s, output per turn ${(out[0] / turns[0]).toFixed(0)} -> ` +
-      `${(out[1] / turns[1]).toFixed(0)} tokens`
-  );
-};
-perTurn('all', both);
-const largest = both.reduce((a, pair) => (pair.h.wallMs > a.h.wallMs ? pair : a), both[0]);
-if (both.length > 1) {
-  perTurn(
-    `without ${key(largest.h)}`,
-    both.filter((pair) => pair !== largest)
-  );
-}
-const perSampleRatio = both.map(
-  (pair) => pair.h.wallMs / pair.h.numTurns / (pair.c.wallMs / pair.c.numTurns)
-);
-console.log(
-  `median per-sample ratio of wall per turn (head/control): ${median(perSampleRatio).toFixed(3)}`
-);
-
 console.log(
   '\nper task: pass | turns | input | output | tool calls | wall seconds  (control -> head, means over samples)'
 );
-for (const task of [...new Set(pairs.map((pair) => pair.task))].sort()) {
-  const set = pairs.filter((pair) => pair.task === task);
+const byTask = Map.groupBy(pairs, (pair) => pair.task);
+for (const task of [...byTask.keys()].sort()) {
+  const set = byTask.get(task);
   const passC = set.filter((pair) => pair.c.pass).length;
   const passH = set.filter((pair) => pair.h.pass).length;
   const text = (field, value) => {
+    if (!Number.isFinite(value)) return 'n/a';
     if (isMillis(field)) return (value / 1000).toFixed(1);
     if (field === 'numTurns' || field === 'toolCalls') return value.toFixed(1);
     return String(Math.round(value));
@@ -254,5 +290,5 @@ const timedOut = (side) =>
 console.log(
   `\ntimed out: control [${timedOut('c').join(', ')}]  head [${timedOut('h').join(', ')}]`
 );
-console.log(`control harness flakes: ${JSON.stringify(control.harnessFlakes)}`);
-console.log(`head harness flakes: ${JSON.stringify(head.harnessFlakes)}`);
+console.log(`control harness flakes: ${JSON.stringify(control.harnessFlakes ?? null)}`);
+console.log(`head harness flakes: ${JSON.stringify(head.harnessFlakes ?? null)}`);

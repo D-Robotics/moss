@@ -23,8 +23,8 @@ import {
   HARNESS_FLAKE_RETRY_LIMIT,
   MINIMUM_GATED_SAMPLES,
   isHarnessFlakeSample,
-  scoredBenchmarkRows,
 } from './lib/bench-flake.mjs';
+import { summarizeBenchmark } from './lib/bench-summary.mjs';
 import { distResolve } from './verify/lib/dist-resolve.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -635,6 +635,12 @@ async function main() {
             candidate.harnessFlake = true;
             harnessFlakeAttempts.push(candidate);
             if (attempt <= HARNESS_FLAKE_RETRY_LIMIT) {
+              if (attempt === 1) {
+                const first = path.join(runDir, `${sampleStem}-attempt-01`);
+                fs.renameSync(standardJson, `${first}.jsonl`);
+                if (fs.existsSync(standardStderr))
+                  fs.renameSync(standardStderr, `${first}.stderr.log`);
+              }
               console.error(
                 `[bench] harness_flake ${task.id} #${sample} attempt ${attempt}: zero-turn error with no model/tool usage; retrying`
               );
@@ -650,7 +656,7 @@ async function main() {
             candidate.excludedAsHarnessFlake = true;
             candidate.checkOutput =
               'harness_flake: zero-turn error with no model/tool usage after retries; excluded from scored denominator';
-            row = candidate;
+            row = { ...candidate, harnessFlakeAttempts: harnessFlakeAttempts.slice(0, -1) };
             fs.copyFileSync(attemptJson, standardJson);
             if (fs.existsSync(attemptStderr)) fs.copyFileSync(attemptStderr, standardStderr);
             releaseBenchWorkspace({
@@ -700,62 +706,8 @@ async function main() {
     if (!args.keep) fs.rmSync(scratchRoot, { recursive: true, force: true });
   }
 
-  const perTask = tasks.map((task) => {
-    const runs = rows.filter((r) => r.task === task.id);
-    const scoredRuns = scoredBenchmarkRows(runs);
-    const mean = (pick) => {
-      const values = scoredRuns.map(pick).filter((v) => typeof v === 'number');
-      return values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : null;
-    };
-    return {
-      task: task.id,
-      tags: task.tags,
-      passes: scoredRuns.filter((r) => r.pass).length,
-      samples: runs.length,
-      scoredSamples: scoredRuns.length,
-      harnessFlakes: {
-        retried: runs.filter((r) => r.harnessFlake && !r.excludedAsHarnessFlake).length,
-        exhausted: runs.filter((r) => r.excludedAsHarnessFlake).length,
-      },
-      meanTurns: mean((r) => r.numTurns),
-      meanWallMs: mean((r) => r.wallMs),
-      meanTokensIn: mean((r) => r.tokensIn),
-      meanTokensOut: mean((r) => r.tokensOut),
-      meanToolCalls: mean((r) => r.toolCalls),
-      meanCompactions: mean((r) => r.compactions),
-    };
-  });
-
-  // v0.10 capability score: tier:hard tasks weigh 3, everything else 1.
-  // Exhausted zero-turn harness flakes leave the scored denominator instead of
-  // becoming false capability failures.
-  const weightOf = (tags) => (Array.isArray(tags) && tags.includes('tier:hard') ? 3 : 1);
-  const hardTasks = perTask.filter((t) => weightOf(t.tags) === 3);
-  const easyTasks = perTask.filter((t) => weightOf(t.tags) !== 3);
-  const rateOf = (t) => (t.scoredSamples > 0 ? t.passes / t.scoredSamples : null);
-  const meanRate = (items) => {
-    const rates = items.map(rateOf).filter((rate) => rate !== null);
-    return rates.length === 0 ? null : rates.reduce((a, b) => a + b, 0) / rates.length;
-  };
-  const scoredPerTask = perTask.filter((t) => rateOf(t) !== null);
-  const weightedDenominator = scoredPerTask.reduce((n, t) => n + weightOf(t.tags), 0);
-  const capability = {
-    hardScore: meanRate(hardTasks) === null ? null : Number((meanRate(hardTasks) * 100).toFixed(1)),
-    easyScore: meanRate(easyTasks) === null ? null : Number((meanRate(easyTasks) * 100).toFixed(1)),
-    weightedScore:
-      weightedDenominator === 0
-        ? null
-        : Number(
-            (
-              (scoredPerTask.reduce((n, t) => n + (rateOf(t) ?? 0) * weightOf(t.tags), 0) /
-                weightedDenominator) *
-              100
-            ).toFixed(1)
-          ),
-    hardTasks: hardTasks.length,
-    scoredHardTasks: hardTasks.filter((t) => rateOf(t) !== null).length,
-  };
-
+  const aggregates = summarizeBenchmark(tasks, rows);
+  const { perTask, capability, delivery } = aggregates;
   const summary = {
     meta: {
       startedAt,
@@ -781,30 +733,7 @@ async function main() {
           }
         : {}),
     },
-    overall: {
-      passes: scoredBenchmarkRows(rows).filter((r) => r.pass).length,
-      runs: rows.length,
-      scoredRuns: scoredBenchmarkRows(rows).length,
-      passRate: scoredBenchmarkRows(rows).length
-        ? scoredBenchmarkRows(rows).filter((r) => r.pass).length / scoredBenchmarkRows(rows).length
-        : null,
-    },
-    harnessFlakes: {
-      retryLimit: HARNESS_FLAKE_RETRY_LIMIT,
-      retried: rows.filter((r) => r.harnessFlake && !r.excludedAsHarnessFlake).length,
-      exhausted: rows.filter((r) => r.excludedAsHarnessFlake).length,
-      exhaustedRows: rows
-        .filter((r) => r.excludedAsHarnessFlake)
-        .map((r) => ({ task: r.task, sample: r.sample, attempts: r.attempt })),
-    },
-    capability,
-    tokensByModel: rows.reduce((acc, r) => {
-      for (const [model, tokens] of Object.entries(r.tokensByModel ?? {}))
-        acc[model] = (acc[model] ?? 0) + tokens;
-      return acc;
-    }, {}),
-    perTask,
-    rows,
+    ...aggregates,
   };
   fs.writeFileSync(path.join(runDir, 'summary.json'), JSON.stringify(summary, null, 2));
 
@@ -826,6 +755,9 @@ async function main() {
       `capability: hard ${capability.hardScore}/100 (${capability.hardTasks} task(s)) · easy ${capability.easyScore}/100 · weighted ${capability.weightedScore}`
     );
   }
+  console.log(
+    `delivery: ${delivery.delivered}/${delivery.samples}, attempts=${delivery.attempts}, total wall ms=${delivery.totalWallMs}`
+  );
   console.log(`report: ${path.join(runDir, 'summary.json')}`);
 
   if (args.capabilityGate) {

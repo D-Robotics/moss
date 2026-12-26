@@ -1,0 +1,124 @@
+import { HARNESS_FLAKE_RETRY_LIMIT, scoredBenchmarkRows } from './bench-flake.mjs';
+
+export function delivered(row) {
+  return (
+    row.pass === true && row.mossExitCode === 0 && !row.timedOut && !row.excludedAsHarnessFlake
+  );
+}
+
+// Retries are limited to zero-usage harness flakes. totalWallMs already includes
+// those attempts, but wallMs and the paired diagnostics describe only the last one.
+export function deliveryStats(rows) {
+  const count = rows.filter(delivered).length;
+  const total = (pick) => {
+    let sum = 0;
+    for (const row of rows) {
+      const value = pick(row);
+      if (!Number.isFinite(value)) return null;
+      sum += value;
+    }
+    return sum;
+  };
+  const totalWallMs = total((row) => row.totalWallMs ?? (row.attempt > 1 ? null : row.wallMs));
+  const perDelivery = (value) => (count && value !== null ? value / count : null);
+  return {
+    samples: rows.length,
+    checks: rows.filter((row) => row.pass === true).length,
+    exit0: rows.filter((row) => row.mossExitCode === 0).length,
+    delivered: count,
+    attempts: total((row) => row.attempt ?? 1),
+    timeouts: rows.filter((row) => row.timedOut).length,
+    exhausted: rows.filter((row) => row.excludedAsHarnessFlake).length,
+    totalWallMs,
+    wallMsPerDelivery: perDelivery(totalWallMs),
+    inputPerDelivery: perDelivery(total((row) => row.tokensIn)),
+    outputPerDelivery: perDelivery(total((row) => row.tokensOut)),
+  };
+}
+
+export function summarizeBenchmark(tasks, rows) {
+  const byTask = Map.groupBy(rows, (row) => row.task);
+  const perTask = tasks.map((task) => {
+    const runs = byTask.get(task.id) ?? [];
+    const scoredRuns = scoredBenchmarkRows(runs);
+    const mean = (pick) => {
+      const values = scoredRuns.map(pick).filter((v) => typeof v === 'number');
+      return values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : null;
+    };
+    return {
+      task: task.id,
+      tags: task.tags,
+      passes: scoredRuns.filter((r) => r.pass).length,
+      samples: runs.length,
+      scoredSamples: scoredRuns.length,
+      harnessFlakes: {
+        retried: runs.filter((r) => r.harnessFlake && !r.excludedAsHarnessFlake).length,
+        exhausted: runs.filter((r) => r.excludedAsHarnessFlake).length,
+      },
+      meanTurns: mean((r) => r.numTurns),
+      meanWallMs: mean((r) => r.wallMs),
+      meanTokensIn: mean((r) => r.tokensIn),
+      meanTokensOut: mean((r) => r.tokensOut),
+      meanToolCalls: mean((r) => r.toolCalls),
+      meanCompactions: mean((r) => r.compactions),
+    };
+  });
+
+  // v0.10 capability score: tier:hard tasks weigh 3, everything else 1.
+  // Exhausted zero-turn harness flakes leave the scored denominator instead of
+  // becoming false capability failures.
+  const weightOf = (tags) => (Array.isArray(tags) && tags.includes('tier:hard') ? 3 : 1);
+  const hardTasks = perTask.filter((t) => weightOf(t.tags) === 3);
+  const easyTasks = perTask.filter((t) => weightOf(t.tags) !== 3);
+  const rateOf = (t) => (t.scoredSamples > 0 ? t.passes / t.scoredSamples : null);
+  const meanRate = (items) => {
+    const rates = items.map(rateOf).filter((rate) => rate !== null);
+    return rates.length === 0 ? null : rates.reduce((a, b) => a + b, 0) / rates.length;
+  };
+  const scoredPerTask = perTask.filter((t) => rateOf(t) !== null);
+  const weightedDenominator = scoredPerTask.reduce((n, t) => n + weightOf(t.tags), 0);
+  const capability = {
+    hardScore: meanRate(hardTasks) === null ? null : Number((meanRate(hardTasks) * 100).toFixed(1)),
+    easyScore: meanRate(easyTasks) === null ? null : Number((meanRate(easyTasks) * 100).toFixed(1)),
+    weightedScore:
+      weightedDenominator === 0
+        ? null
+        : Number(
+            (
+              (scoredPerTask.reduce((n, t) => n + (rateOf(t) ?? 0) * weightOf(t.tags), 0) /
+                weightedDenominator) *
+              100
+            ).toFixed(1)
+          ),
+    hardTasks: hardTasks.length,
+    scoredHardTasks: hardTasks.filter((t) => rateOf(t) !== null).length,
+  };
+
+  const scored = scoredBenchmarkRows(rows);
+  const passes = scored.filter((r) => r.pass).length;
+  return {
+    delivery: deliveryStats(rows),
+    overall: {
+      passes,
+      runs: rows.length,
+      scoredRuns: scored.length,
+      passRate: scored.length ? passes / scored.length : null,
+    },
+    harnessFlakes: {
+      retryLimit: HARNESS_FLAKE_RETRY_LIMIT,
+      retried: rows.filter((r) => r.harnessFlake && !r.excludedAsHarnessFlake).length,
+      exhausted: rows.filter((r) => r.excludedAsHarnessFlake).length,
+      exhaustedRows: rows
+        .filter((r) => r.excludedAsHarnessFlake)
+        .map((r) => ({ task: r.task, sample: r.sample, attempts: r.attempt })),
+    },
+    capability,
+    tokensByModel: rows.reduce((acc, r) => {
+      for (const [model, tokens] of Object.entries(r.tokensByModel ?? {}))
+        acc[model] = (acc[model] ?? 0) + tokens;
+      return acc;
+    }, {}),
+    perTask,
+    rows,
+  };
+}
