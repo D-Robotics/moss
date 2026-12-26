@@ -58,7 +58,9 @@ async function interleave() {
     const home = os.homedir();
     fs.appendFileSync(path.join(import.meta.dirname, 'homes.jsonl'), JSON.stringify({
       home, profile:process.env.USERPROFILE, config:process.env.MOSS_CONFIG_DIR,
-      exists: fs.existsSync(home), workspace:process.cwd()
+      exists: fs.existsSync(home), workspace:process.cwd(),
+      configured: fs.existsSync(path.join(process.env.MOSS_CONFIG_DIR,'config.json')),
+      devicePathResolved: process.env.MOSS_DEVICE_KEY === path.join(import.meta.dirname,'device-fixture')
     })+'\\n');
     const first = process.env.MOSS_BENCH_RETRY_ATTEMPT === '1';
     if (!first) {
@@ -122,12 +124,30 @@ async function interleave() {
     assert.equal(profile, home);
     assert.equal(fs.existsSync(home), false);
   }
+  const probe = path.join(root, 'bench/tasks/home-probe');
+  fs.mkdirSync(probe);
+  fs.writeFileSync(
+    path.join(probe, 'task.json'),
+    JSON.stringify({
+      id: 'home-probe',
+      prompt: 'Offline home check',
+      passEnv: ['MOSS_DEVICE_KEY'],
+    })
+  );
+  fs.writeFileSync(
+    path.join(probe, 'check.mjs'),
+    `
+    import fs from 'node:fs';
+    import os from 'node:os';
+    fs.writeFileSync('check-home.txt', os.homedir());
+  `
+  );
   const kept = await captureProcess(
     process.execPath,
     [
       'scripts/run-benchmark.mjs',
       '--task',
-      'single-edit',
+      'home-probe',
       '--samples',
       '1',
       '--label',
@@ -142,6 +162,7 @@ async function interleave() {
         HOME: root,
         TMPDIR: root,
         MOSS_BENCH_CLI: path.join(root, 'fixture.mjs'),
+        MOSS_DEVICE_KEY: '~/device-fixture',
         MOSS_BENCH_API_KEY: 'unused',
         MOSS_BENCH_MODEL: 'offline',
         MOSS_BENCH_BASE_URL: 'https://invalid.invalid',
@@ -150,6 +171,15 @@ async function interleave() {
   );
   assert.equal(kept.status, 0, kept.stderr);
   const last = homes().at(-1);
+  assert.equal(last.configured, true);
+  assert.equal(last.devicePathResolved, true);
+  const checkHome = fs.readFileSync(path.join(last.workspace, 'check-home.txt'), 'utf8');
+  assert.notEqual(checkHome, root);
+  assert.notEqual(checkHome, last.home);
+  assert.equal(
+    read('bench/results/retained/summary.json').meta.protocol.homePolicy,
+    'isolated-per-attempt-and-check'
+  );
   assert.ok(fs.existsSync(last.workspace));
   assert.equal(fs.existsSync(path.join(last.config, 'config.json')), false);
   for (const arm of ['a', 'b']) {

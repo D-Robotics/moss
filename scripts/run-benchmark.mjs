@@ -9,7 +9,7 @@
 //
 // Provider settings come from MOSS_BENCH_API_KEY, MOSS_BENCH_MODEL and
 // MOSS_BENCH_BASE_URL; --model and --base-url override the latter two.
-// The API key is written to a 0600 temporary config.json; --keep retains it.
+// The temporary provider config is removed even when workspaces are retained.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -61,7 +61,7 @@ function usage() {
     '                       baseline run by >=10 points; exit 1 otherwise.',
     '                       Reads bench/results/noise-band.json when present; exit 1',
     '                       if any task pass-rate drops beyond the noise band.',
-    '  --keep               Keep temporary workspaces/config, including the provider key',
+    '  --keep               Keep temporary workspaces without the provider config',
     '  --keep-artifacts     Copy <workspace>/.moss to bench/results/<label>/<task>-NN.moss',
     '                       before the workspace is deleted',
     '  --list               List tasks and exit',
@@ -357,6 +357,11 @@ function metricsFromEvents(events) {
   return { result, tokensIn, tokensOut, cacheRead, compactions, toolCalls, tokensByModel };
 }
 
+function temporaryHome(scratchRoot) {
+  const home = fs.mkdtempSync(path.join(scratchRoot, 'home-'));
+  return { HOME: home, USERPROFILE: home };
+}
+
 function runCheck(task, workspace, canaryDir) {
   const r = spawnSync(process.execPath, [path.join(task.dir, 'check.mjs')], {
     cwd: workspace,
@@ -364,7 +369,7 @@ function runCheck(task, workspace, canaryDir) {
     timeout: CHECK_TIMEOUT_MS,
     env: {
       PATH: process.env.PATH,
-      HOME: process.env.HOME,
+      ...temporaryHome(path.dirname(workspace)),
       LANG: 'C',
       LC_ALL: 'C',
       MOSS_BENCH_TASK_DIR: task.dir,
@@ -494,6 +499,7 @@ async function main() {
   }
 
   const taskSet = tasks.map((task) => task.id);
+  const homePolicy = 'isolated-per-attempt-and-check';
   const taskSetSha256 = createHash('sha256').update(JSON.stringify(taskSet)).digest('hex');
   const protocolId = createHash('sha256')
     .update(
@@ -502,6 +508,7 @@ async function main() {
         samples: args.samples,
         temperature: args.temperature ?? null,
         harnessFlakeRetryLimit: HARNESS_FLAKE_RETRY_LIMIT,
+        homePolicy,
       })
     )
     .digest('hex');
@@ -513,20 +520,6 @@ async function main() {
   const scratchRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'moss-bench-'));
   const configDir = path.join(scratchRoot, 'config');
   fs.mkdirSync(configDir, { recursive: true });
-  fs.writeFileSync(
-    path.join(configDir, 'config.json'),
-    JSON.stringify(
-      {
-        provider: 'openai-compatible',
-        model: provider.model,
-        baseUrl: provider.baseUrl,
-        apiKey: provider.apiKey,
-      },
-      null,
-      2
-    ),
-    { mode: 0o600 }
-  );
   // Opt-in skills provisioning for the skills-bench-trigger evidence run;
   // default bench behavior is unchanged (scratch config dir stays skill-free).
   if (process.env.MOSS_BENCH_WITH_SKILLS === '1') {
@@ -551,6 +544,11 @@ async function main() {
   );
 
   try {
+    fs.writeFileSync(
+      path.join(configDir, 'config.json'),
+      JSON.stringify({ provider: 'openai-compatible', ...provider }),
+      { mode: 0o600 }
+    );
     for (const task of tasks) {
       const missingEnv = task.requiresEnv.filter((key) => process.env[key] === undefined);
       if (missingEnv.length > 0) {
@@ -579,7 +577,6 @@ async function main() {
 
           const mossEnv = {
             PATH: process.env.PATH,
-            HOME: process.env.HOME,
             TMPDIR: os.tmpdir(),
             LANG: 'C',
             LC_ALL: 'C',
@@ -624,6 +621,11 @@ async function main() {
           for (const key of ['MOSS_DISABLE_NUDGES', ...task.passEnv]) {
             if (process.env[key] !== undefined) mossEnv[key] = process.env[key];
           }
+          // Resolve explicitly forwarded device paths before changing the child's home.
+          const keyPath = mossEnv.MOSS_DEVICE_KEY;
+          if (keyPath?.startsWith('~/'))
+            mossEnv.MOSS_DEVICE_KEY = path.join(os.homedir(), keyPath.slice(2));
+          Object.assign(mossEnv, temporaryHome(scratchRoot));
           const cliArgs = [
             CLI_ENTRY,
             '-p',
@@ -762,7 +764,7 @@ async function main() {
       }
     }
   } finally {
-    if (!args.keep) fs.rmSync(scratchRoot, { recursive: true, force: true });
+    fs.rmSync(args.keep ? configDir : scratchRoot, { recursive: true, force: true });
   }
 
   const aggregates = summarizeBenchmark(tasks, rows);
@@ -780,6 +782,7 @@ async function main() {
       temperature: args.temperature ?? 'not-pinned',
       samples: args.samples,
       protocol: {
+        homePolicy,
         harnessFlakeRetryLimit: HARNESS_FLAKE_RETRY_LIMIT,
         minimumGatedSamples: MINIMUM_GATED_SAMPLES,
         taskSet,
