@@ -177,8 +177,20 @@ async function testRequestArchive(workspace) {
   await usingAgent(
     workspace,
     async ({ agent, store, modelRequests }) => {
+      let catalogReads = 0;
+      agent.setSkillCatalog({
+        manifests() {
+          catalogReads++;
+          return [];
+        },
+      });
       await agent.chat(key, 'Continue from the original message.');
       assert.equal(modelRequests.length, 1);
+      assert(modelRequests[0].tools.includes('skill'));
+      assert(
+        catalogReads > 0 && catalogReads <= 2,
+        `A versioned request needs at most a run and a turn catalog read, got ${catalogReads}`
+      );
       assert(JSON.stringify(modelRequests[0].messages).includes(original));
       const revision = store.revision(key);
       assert.equal(store.recordRequest(key, revision + 1, {}), false);
