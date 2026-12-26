@@ -12,7 +12,6 @@ import { classifyLlmError } from '@rdk-moss/ai/provider/llm-error-classifier.js'
 import {
   ensureKeepAliveDispatcherInstalled,
   hasProxyConfigured,
-  scheduleKeepAliveDispatcherInstalled,
   wasConnectionReused,
 } from '@rdk-moss/ai/provider/keep-alive-dispatcher.js';
 import { resolveToolFollowupBypassCap } from '@rdk-moss/foundation/utils/max-agent-turns.js';
@@ -146,12 +145,10 @@ export function runTurnEngine(
   if (!params.pendingToolAborts) defaults.set(backgroundJobs, pendingToolAborts);
 
   (async () => {
-    // The first model request must see HTTPS_PROXY: with a proxy, block until the
-    // dispatcher exists. Without one the install only buys the keep-alive window
-    // for later turns, so it must not spend its ~80ms of undici import on the
-    // first turn's critical path.
+    // A custom SDK stream can issue its own first request, so keep the proxy
+    // barrier here. Otherwise fetchWithConnectionContext schedules keep-alive
+    // on actual HTTP use, leaving the host dispatcher alone for local turns.
     if (hasProxyConfigured()) await ensureKeepAliveDispatcherInstalled();
-    else scheduleKeepAliveDispatcherInstalled();
     const {
       runId,
       sessionKey,

@@ -82,6 +82,11 @@ const bootGraph = async (extraEnv, args = [], checkOutput) => {
       MOSS_NO_RDK_DOCS: '1',
       MOSS_TRUST_WORKSPACE: '1',
       MOSS_MODCOUNT_OUT: out,
+      // Only the explicit proxy case should exercise eager dispatcher setup.
+      HTTP_PROXY: '',
+      HTTPS_PROXY: '',
+      http_proxy: '',
+      https_proxy: '',
       ...extraEnv,
     },
     timeoutMs: 60_000,
@@ -215,11 +220,24 @@ await check('a configured proxy still installs the dispatcher during boot', asyn
   );
 });
 
-await check('timing is off by default', async () => {
-  const result = await run({});
-  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
-  assert.ok(!`${result.stdout}${result.stderr}`.includes('[startup] timing:'));
-});
+await check(
+  'timing stays off and an offline turn does not install an HTTP dispatcher',
+  async () => {
+    const files = await bootGraph(
+      {},
+      ['-p', 'hi', '--mock', '--output-format', 'json'],
+      (output) => {
+        assert.equal(output.subtype, 'success');
+        assert.equal(output.num_turns, 1);
+        assert.match(output.result, /Mock mode/);
+      }
+    );
+    assert.ok(!lastBootStderr.includes('[startup] timing:'));
+    assert.ok(files.some((file) => file.endsWith('/dist/loop/agent-loop.js')));
+    const httpModules = files.filter((file) => file.includes('/node_modules/undici/'));
+    assert.equal(httpModules.length, 0, `offline turn loaded ${httpModules.length} HTTP modules`);
+  }
+);
 
 await check('the flag is read as a boolean, not any non-empty string', async () => {
   const result = await run({ MOSS_STARTUP_TIMING: '0' });
