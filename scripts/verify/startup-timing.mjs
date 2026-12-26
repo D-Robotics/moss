@@ -150,6 +150,10 @@ await check(
       files.some((file) => file.includes('/dist/cli/runtime.js')),
       'the REPL boot graph must include cli/runtime.js (probe did not reach the real boot path)'
     );
+    assert.ok(
+      !files.some((file) => file.endsWith('/dist/rsi/index.js')),
+      'session startup pulled in the optional RSI module through the core barrel'
+    );
     for (const name of [
       'ssh-device-connection',
       'workspace-sync',

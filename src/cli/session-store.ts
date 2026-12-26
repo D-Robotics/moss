@@ -1,6 +1,8 @@
 import path from 'node:path';
-import { JsonlSessionStore, VersionedSessionStore, type SessionStore } from '@rdk-moss/core';
 import { resolveContextEngine } from '@rdk-moss/core/session/context-engine.js';
+import { JsonlSessionStore } from '@rdk-moss/core/session/jsonl-session-store.js';
+import type { SessionStore } from '@rdk-moss/core/session/session.js';
+import { VersionedSessionStore } from '@rdk-moss/core/session/versioned-session-store.js';
 
 export interface WorkspaceSessionStoreInput {
   /** The workspace's `.moss/` directory. */
