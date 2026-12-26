@@ -1,4 +1,4 @@
-import { COMPACTION_SUMMARY_PREFIX } from '@rdk-moss/contracts/messages.js';
+import { COMPACTION_SUMMARY_PREFIX, type Message } from '@rdk-moss/contracts/messages.js';
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -278,12 +278,11 @@ export class MossAgent {
   async getPendingTool(
     sessionKey: string
   ): Promise<import('../tools/tool-suspension.js').SuspendedToolCall | undefined> {
+    const store = this.versionedStore;
+    if (store && !(await store.mayHaveSuspendedTool(sessionKey))) return;
     const { pendingToolInMessages } = await import('../tools/tool-suspension.js');
-    return pendingToolInMessages(
-      (await this.config.sessionStore.loadMessages(
-        sessionKey
-      )) as unknown as import('@rdk-moss/contracts/messages.js').Message[]
-    );
+    const history = await this.config.sessionStore.loadMessages(sessionKey);
+    return pendingToolInMessages(history as unknown as Message[]);
   }
 
   /** Resume the original tool call; never introduces a fresh user instruction. */
@@ -301,9 +300,7 @@ export class MossAgent {
     this.resumingTools.add(sessionKey);
     try {
       const store = this.config.sessionStore;
-      const history = (await store.loadMessages(
-        sessionKey
-      )) as unknown as import('@rdk-moss/contracts/messages.js').Message[];
+      const history = (await store.loadMessages(sessionKey)) as unknown as Message[];
       const callIndex = history.findIndex(
         (m) =>
           Array.isArray(m.content) &&

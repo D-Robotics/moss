@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { MossAgent } from '../../packages/core/dist/agent/moss-agent.js';
 import { VersionedSessionStore } from '../../packages/core/dist/session/versioned-session-store.js';
 import { pendingToolInMessages } from '../../packages/core/dist/tools/tool-suspension.js';
@@ -50,6 +51,16 @@ const check = async (session, id) => {
   assert.deepEqual(actual, pendingToolInMessages(await store.loadMessages(session)));
 };
 try {
+  await check(imported, 'old');
+  // Reopen a pre-index database containing a suspended call. Existing rows
+  // must participate immediately, before a subsequent append or update.
+  store.close();
+  const previous = new DatabaseSync(file);
+  try {
+    previous.exec('DROP INDEX IF EXISTS suspended_candidates');
+  } finally {
+    previous.close();
+  }
   await check(imported, 'old');
   await check(key, undefined);
   await writer.appendMessage(key, { role: 'user', content: 'Inspect' });
