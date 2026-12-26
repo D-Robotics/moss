@@ -20,6 +20,7 @@ const probe = (name, description) => ({
 });
 
 export const offlineProbes = [
+  probe('turn-delivery', 'Check same-key workspace isolation and failed tool result recovery'),
   probe(
     'turn-interruptions',
     'Interruptions and truncation preserve tool result pairing without late approvals'
