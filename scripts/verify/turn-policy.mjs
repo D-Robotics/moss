@@ -38,6 +38,11 @@ async function drive(mode) {
     ],
     checkToolApproval: async () => {
       approvals++;
+      if (mode === 'during-approval') {
+        await new Promise((resolve) => setImmediate(resolve));
+        steer();
+        return { approved: true, decision: 'allow-once' };
+      }
       return null;
     },
     modelDef: {
@@ -96,6 +101,7 @@ async function drive(mode) {
             if (mode === 'in-flight') steer();
             if (
               mode === 'tool' ||
+              mode === 'during-approval' ||
               mode === 'steer-failure' ||
               mode === 'in-flight' ||
               ((mode === 'projection' || mode === 'stale-revision') && !history.includes(corrected))
@@ -122,7 +128,11 @@ async function drive(mode) {
   assert.equal(trace.filter((t) => t === 'agent_end' || t === 'agent_error').length, 1);
   assert.equal(trace.includes('agent_error'), mode === 'queue-failure' || mode === 'steer-failure');
   assert.deepEqual(starts, mode === 'tool' ? ['write'] : []);
-  assert.equal(approvals, starts.length);
+  assert.equal(approvals, mode === 'during-approval' ? 1 : starts.length);
+  if (mode === 'during-approval') {
+    assert.deepEqual(receipts, ['original']);
+    assert.equal(blocks.find((b) => b.type === 'tool_result').is_error, true);
+  }
   if (mode === 'steer-failure') assert.equal(polls, 3);
   const expected = {
     plain: ['initial'],
@@ -136,6 +146,7 @@ async function drive(mode) {
     projection: ['current'],
     'stale-revision': ['current'],
     'in-flight': ['initial', 'current'],
+    'during-approval': ['initial', 'current'],
     truncate: ['initial', 'initial'],
   }[mode];
   assert.deepEqual(issued, expected);
@@ -157,6 +168,7 @@ for (const mode of [
   'projection',
   'stale-revision',
   'in-flight',
+  'during-approval',
   'cancel-prepare',
 ]) {
   try {

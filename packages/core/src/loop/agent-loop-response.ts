@@ -711,7 +711,7 @@ export async function processLlmResponse(
     });
   }
   pushTurnEnd();
-  state.pendingMessages = toolExecution.pendingMessages;
+  state.pendingMessages.push(...toolExecution.pendingMessages);
 
   if (state.taskAcceptanceCommitted || state.suspendedTool || state.taskWaitTimeout) {
     state.pendingMessages = [];

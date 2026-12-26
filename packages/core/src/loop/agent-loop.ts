@@ -238,29 +238,19 @@ export function runTurnEngine(
 
     const flushAssistantBuffer = async (buffer: Message[]): Promise<void> => {
       while (buffer.length > 0) {
-        const msg = buffer[0]!;
+        const msg = buffer.shift()!;
         try {
           await appendMessage(sessionKey, msg);
+          currentMessages.push(msg);
         } catch (err) {
-          // Persistence failed for this message. Log and skip it — don't
-          // block the entire turn. Previously this threw out of the loop,
-          // losing ALL remaining buffered messages (msg2+msg3 if msg1 failed).
-          // The caller's finally-block catch logs the error but the messages
-          // were already lost from the buffer. Now we skip the failed message
-          // and continue flushing the rest, so a single I/O failure doesn't
-          // lose the entire turn's assistant output.
-          // (Found by moss self-iteration — glm-5.2 reviewed this function.)
+          // A failed append must not discard later messages in this turn.
           log.error('flush_assistant_message_failed', {
             error: describeError(err),
             remainingBuffer: buffer.length,
             sessionKey,
             messageRole: msg.role,
           });
-          buffer.shift();
-          continue;
         }
-        currentMessages.push(msg);
-        buffer.shift();
       }
     };
 
@@ -343,10 +333,7 @@ export function runTurnEngine(
       };
       const step = async (preparingAgain: boolean): Promise<TurnDisposition | 'reproject'> => {
         const turnAssistantBuffer: Message[] = [];
-        // v0.10 W2: verification-gated best-of-n escalation. Two consecutive
-        // failures of the SAME verification command = the loop is stuck in a
-        // contaminated context; hand the failing state to independent fixer
-        // sub-agents (host-provided engine), once per run.
+        // Escalate repeated failures of the same verification command once per run.
         if (
           params.bestOfNFix &&
           !params.taskIntentTurn?.repair &&
@@ -659,6 +646,32 @@ export function runTurnEngine(
           }
           turnToolCalls = llmResult.toolCalls;
 
+          // Raw hosts can also receive a correction while an approval is open.
+          // Share one destructive inbox read across concurrent tools in this batch.
+          let startGuard = params.toolStartGuard;
+          let poll: Promise<void> | undefined;
+          if (
+            turnToolCalls.length &&
+            getSteeringMessages &&
+            !startGuard &&
+            !params.taskIntentTurn &&
+            !params.runtimeJudge
+          ) {
+            let stale = false;
+            startGuard = {
+              async prepare() {
+                if (!stale)
+                  await (poll ??= collectSteering().then((changed) => {
+                    stale = changed;
+                    poll = undefined;
+                  }));
+              },
+              denialReason: () =>
+                stale ? 'New user input arrived before tool execution.' : undefined,
+              superseded: () => stale,
+              allowsPriorRecovery: () => !stale,
+            };
+          }
           const responseResult = await processLlmResponse({
             taskIntentTurn: params.taskIntentTurn,
             assertContextCurrent:
@@ -711,7 +724,7 @@ export function runTurnEngine(
             maxToolCalls,
             checkToolApproval: params.checkToolApproval,
             prepareToolBatch: params.prepareToolBatch,
-            toolStartGuard: params.toolStartGuard,
+            toolStartGuard: startGuard,
             runtimeJudge: params.runtimeJudge,
             guardAssistantOutput: params.guardAssistantOutput,
             completionGate: params.completionGate,
@@ -727,6 +740,9 @@ export function runTurnEngine(
 
           state.consecutiveTurnErrors = 0;
 
+          // A tool may have converted an inbox failure to a receipt. Preserve
+          // that receipt, then surface the host failure instead of retrying.
+          if (poll) await poll;
           await flushAssistantBuffer(turnAssistantBuffer);
 
           if (state.taskWaitTimeout) {
@@ -823,13 +839,10 @@ export function runTurnEngine(
 
           const resolvedToolResultIds = new Set<string>();
           for (const m of currentMessages) {
-            if (m.role === 'user' && Array.isArray(m.content)) {
-              for (const b of m.content) {
-                if (b && typeof b === 'object' && (b as { type?: string }).type === 'tool_result') {
-                  resolvedToolResultIds.add((b as { tool_use_id?: string }).tool_use_id ?? '');
-                }
-              }
-            }
+            if (m.role !== 'user' || !Array.isArray(m.content)) continue;
+            for (const b of m.content)
+              if (b?.type === 'tool_result' && b.tool_use_id)
+                resolvedToolResultIds.add(b.tool_use_id);
           }
           const pendingToolUses = turnToolCalls.filter((tc) => !resolvedToolResultIds.has(tc.id));
           const correctionMessages: Message[] = [];
