@@ -2,6 +2,7 @@
  * toolchain must not be mistaken for a successful check with zero findings. */
 import fs from 'node:fs';
 import path from 'node:path';
+import { ErrorCode, isMossError } from '@rdk-moss/foundation/errors.js';
 import { runProcess, ProcessError } from '@rdk-moss/foundation/utils/run-process.js';
 import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 
@@ -333,6 +334,7 @@ async function runToolchain(
       timedOut: false,
     };
   } catch (err) {
+    if (isMossError(err) && err.code === ErrorCode.TOOL_NOT_ALLOWED) throw err;
     if (err instanceof ProcessError) {
       return {
         stdout: err.stdout,

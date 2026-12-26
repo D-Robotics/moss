@@ -4,7 +4,7 @@ import { spillToolOutput, SPILL_MAX_BYTES } from '@rdk-moss/context/tool-output-
 import { presentToolOutput } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import { captureAcceptanceInputs, UNSTABLE_INPUTS } from '@rdk-moss/core/task/acceptance-inputs.js';
 import type { ToolContext } from '@rdk-moss/core/tools/tool-types.js';
-import { errorMessage } from '@rdk-moss/foundation/errors.js';
+import { errorMessage, ErrorCode, isMossError } from '@rdk-moss/foundation/errors.js';
 import {
   ProcessError,
   runProcess,
@@ -411,7 +411,8 @@ async function exitsZero(
     });
     return (result.exitCode ?? 1) === 0;
   } catch (err) {
-    if (ctx.abortSignal?.aborted) throw err;
+    if (ctx.abortSignal?.aborted || (isMossError(err) && err.code === ErrorCode.TOOL_NOT_ALLOWED))
+      throw err;
     return false;
   }
 }
@@ -736,6 +737,7 @@ async function spawnOne(
       timedOut
     );
   } catch (err) {
+    if (isMossError(err) && err.code === ErrorCode.TOOL_NOT_ALLOWED) throw err;
     const failed = err instanceof ProcessError ? err : null;
     if (failed) ctx.reportProcessExit?.(failed.exitCode, failed.timedOut);
     else if (ctx.executionAdapter)

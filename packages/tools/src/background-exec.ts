@@ -10,7 +10,7 @@ import { withWindowsSystemRoot } from '@rdk-moss/foundation/utils/system-root.js
 import { isCommandDangerous } from '@rdk-moss/foundation/safety/channel-safety.js';
 import { assertShellWritesWithinRoots } from '@rdk-moss/foundation/safety/shell-write-sandbox.js';
 import { buildOsSandboxPlan, type SandboxPlan } from '@rdk-moss/foundation/safety/os-sandbox.js';
-import { errorMessage } from '@rdk-moss/foundation/errors.js';
+import { errorMessage, ErrorCode, isMossError } from '@rdk-moss/foundation/errors.js';
 import { deviceEnvFootnote } from '@rdk-moss/foundation/utils/safe-child-env.js';
 import { commandMentionsMossCredential } from '@rdk-moss/foundation/safety/read-scope.js';
 import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
@@ -383,7 +383,7 @@ export const execBackgroundTool: Tool = {
       rawBackgroundOutput.delete(proc.id);
     };
 
-    const settled = new Promise<void>((resolve) => {
+    const settled = new Promise<void>((resolve, reject) => {
       let done = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const onAbort = () => {
@@ -495,7 +495,10 @@ export const execBackgroundTool: Tool = {
           .then(settle)
           .catch((err: unknown) => {
             if (err instanceof ProcessError) settle(err);
-            else fail(err);
+            else {
+              if (isMossError(err) && err.code === ErrorCode.TOOL_NOT_ALLOWED) reject(err);
+              fail(err);
+            }
           });
       }
     });

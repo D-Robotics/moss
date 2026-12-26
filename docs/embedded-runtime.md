@@ -139,4 +139,6 @@ const reply = await runtime.chat('提高质量评分', {
 
 已有子任务执行端与持久化服务的产品可用 `scheduleWorkflowSteps({ steps, concurrency, signal, failFast, run, onBlocked })`。每个节点提供唯一 `id` 和 `dependsOn`。执行端在子任务真正结算后返回布尔结果，失败会阻止下游节点启动。调度器等待进行中的节点释放资源，返回执行轮数、失败位置和未通过数量。需要模型拆分、会话和恢复时直接使用 `runAgentWorkflow`。
 
+命令因信号退出且没有退出码时，执行适配器可抛出从 SDK 根导入的 `new ProcessError(null, stdout, stderr, false, timeoutMs, signal)`，保留输出并将回执记为 `unknown`。沙箱在启动前拦截时抛出 `new MossError({ code: ErrorCode.TOOL_NOT_ALLOWED, message })`，回执为 `not_executed`。
+
 参阅 [详细宿主端口](sdk-host-integration.md)、[运行时](runtime.md) 和 [挂起工具示例](../examples/tool-continuation.mjs)。

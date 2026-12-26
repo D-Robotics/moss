@@ -246,6 +246,8 @@ export {
   type MossErrorOutcome,
 } from '@rdk-moss/foundation/errors.js';
 
+export { ProcessError } from '@rdk-moss/foundation/utils/run-process.js';
+
 /** Per-agent local compaction override and inherited zero-retry provider policy. */
 export const mossScopedInferenceVersion = 1;
 

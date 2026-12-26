@@ -6,6 +6,7 @@ import {
   ErrorCode,
   MossAgent,
   MossError,
+  ProcessError,
   VersionedSessionStore,
   execTool,
 } from '../../dist/index.js';
@@ -25,6 +26,8 @@ const calls = [
   ['observation', {}, 'replayed'],
   ['refused', {}, 'denied'],
   ['host_veto', {}, 'denied'],
+  ['exec', { command: 'node interrupted.js' }, 'unknown'],
+  ['exec', { command: 'node prohibited.js' }, 'not_executed'],
 ];
 let index = 0;
 let observations = 0;
@@ -54,7 +57,11 @@ const agent = new MossAgent({
   },
   executionAdapter: {
     target: 'receipt-target',
-    async execute() {
+    async execute({ command }) {
+      if (command === 'node interrupted.js')
+        throw new ProcessError(null, 'partial', '', false, undefined, 'SIGTERM');
+      if (command === 'node prohibited.js')
+        throw new MossError({ code: ErrorCode.TOOL_NOT_ALLOWED, message: 'Sandbox policy' });
       return {
         exitCode: [0, 17, null][index - 1],
         timedOut: index === 3,
@@ -153,6 +160,13 @@ try {
   assert.equal(veto.toolResults[0].receipt.status, 'denied');
   assert.equal(veto.toolResults[0].receipt.dispatched, false);
   assert.deepEqual(veto.toolResults[0].receipt, hooks.at(-1).receipt);
+  const interrupted = await agent.chat('signals', 'Run the two checks');
+  assert.deepEqual(
+    interrupted.toolResults.map((r) => r.receipt.status),
+    ['unknown', 'not_executed']
+  );
+  assert.equal(interrupted.toolResults[0].receipt.exitCode, null);
+  assert.equal(interrupted.toolResults[1].receipt.exitCode, undefined);
   const reader = new VersionedSessionStore(db);
   try {
     const saved = (await reader.loadMessages(session))
