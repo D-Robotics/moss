@@ -1,16 +1,9 @@
-/**
- * Verdict providers (Task OS M3) — the merge of the two historical
- * "is it done?" mechanisms into one interface:
- *   command  — exit-code acceptance from the goal loop (external authority)
- *   contract — criteria × evidence acceptance (no evidence, no success)
- * Command verdicts outrank contract verdicts when both are configured, so a
- * failing external check always vetoes a criteria-only pass.
- */
+/** Explicit acceptance commands outrank evidence-based contract verdicts. */
 import type { AcceptanceVerdict, TaskContract } from '@rdk-moss/contracts/task.js';
 import type { TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
 import { evaluateAcceptance, formatAcceptanceVerdict } from '@rdk-moss/contracts/task.js';
 import { assertCurrentCommand, persistedAcceptanceCommand } from './acceptance-authority.js';
-import { UNSTABLE_INPUTS } from './acceptance-inputs.js';
+import { UNSTABLE_INPUTS, workspaceInputVersion } from './acceptance-inputs.js';
 import { runAcceptanceCommandInWorkspace } from './acceptance-command.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from './acceptance-command.js';
 import { recordHarnessSuiteEvidence } from './suite-evidence.js';
@@ -236,10 +229,30 @@ export async function settleTaskVerification(
   }
 }
 
-/**
- * True when recorded evidence already meets the contract. Does not persist a
- * verdict — a planning turn can be checked before spending another model turn.
- */
+async function currentVerdict(root: string, task: TaskContract, signal?: AbortSignal) {
+  const evidence = await listTaskEvidenceRecords(root, task.taskId, true);
+  const localTests = task.acceptanceCriteria.some(
+    (c) => c.metric === 'tests_pass' && (c.scope === 'local' || !task.targetDeviceId)
+  );
+  if (localTests) {
+    const revision = task.revision ?? 0;
+    const tests = evidence.filter(
+      (row) => row.metric === 'tests_pass' && (row.taskRevision ?? 0) === revision
+    );
+    const version = tests.some((row) => row.testInputVersion)
+      ? await workspaceInputVersion(root, signal)
+      : undefined;
+    // Retain the latest row, even when stale, so older successes cannot resurface.
+    for (const row of tests) {
+      if (row.deviceExecution && task.targetDeviceId) continue;
+      if (row.source === 'run_tests' && version && row.testInputVersion === version) continue;
+      row.result = 'inconclusive';
+      delete row.observed;
+    }
+  }
+  return evaluateAcceptance(task, evidence);
+}
+
 export async function acceptanceAlreadySatisfied(
   workspaceDir: string,
   taskId: string
@@ -248,8 +261,7 @@ export async function acceptanceAlreadySatisfied(
   const tasks = await listTaskRecords(workspaceDir, Number.MAX_SAFE_INTEGER);
   const task = tasks.find((candidate) => candidate.taskId === taskId);
   if (!task || task.acceptanceCriteria.length === 0) return false;
-  const evidence = await listTaskEvidenceRecords(workspaceDir, task.taskId, true);
-  return evaluateAcceptance(task, evidence).verdict === 'pass';
+  return (await currentVerdict(workspaceDir, task)).verdict === 'pass';
 }
 
 export async function evaluateContractAcceptance(
@@ -278,9 +290,8 @@ async function evaluateContractWithAuthority(
   if ((await getTaskStateSnapshot(workspaceDir, task.taskId))?.needsReplan)
     throw new TaskExecutionSupersededError(`task ${task.taskId}: a current plan is required`);
 
-  const evidence = await listTaskEvidenceRecords(workspaceDir, task.taskId, true);
+  const verdict = await currentVerdict(workspaceDir, task, signal);
   signal?.throwIfAborted();
-  const verdict = evaluateAcceptance(task, evidence);
   // The last abort check is at append dispatch. Once the PASS commit starts,
   // finish its ledger despite later cancellation. Failed IO never attests PASS.
   const contractAudit = !commandPassed || task.acceptanceCriteria.length > 0;

@@ -1,10 +1,3 @@
-/**
- * A test, build, or typecheck run is evidence only for the metric it
- * measured: tests_pass, build_ok, or typecheck_ok, by exact name. Other
- * acceptance items still need record_evidence.
- *
- * Only an explicitly bound task can receive evidence from a suite run.
- */
 import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
 import { appendEvidenceRecordWithSignal } from '../task-runtime/artifacts.js';
 import { isTaskExecutionSupersededError } from './task-execution-guard.js';
@@ -17,6 +10,7 @@ export async function recordHarnessSuiteEvidence(input: {
   workspaceDir: string;
   taskId?: string;
   taskRevision?: number;
+  testInputVersion?: string;
   /** `verify_fix` stays accepted so evidence files written before the merge still parse. */
   source: 'run_tests' | 'verify_fix' | 'acceptance_command';
   /** null supersedes a prior observation when this run could not confirm a result. */
@@ -30,35 +24,34 @@ export async function recordHarnessSuiteEvidence(input: {
     input.signal?.throwIfAborted();
     const { taskId } = input;
     if (!taskId) return 0;
-    const rows: Array<{ metric: string; passed: boolean | null }> = [];
-    if (input.testsPassed !== undefined) {
-      rows.push({ metric: 'tests_pass', passed: input.testsPassed });
-    }
-    if (input.buildPassed !== undefined) {
-      rows.push({ metric: 'build_ok', passed: input.buildPassed });
-    }
-    if (input.typecheckPassed !== undefined) {
-      rows.push({ metric: 'typecheck_ok', passed: input.typecheckPassed });
-    }
-    if (rows.length === 0) return 0;
+    const rows = {
+      tests_pass: input.testsPassed,
+      build_ok: input.buildPassed,
+      typecheck_ok: input.typecheckPassed,
+    };
+    let count = 0;
     const output = (input.output ?? '').slice(0, 500);
     const base = Date.now();
-    for (const [index, row] of rows.entries()) {
+    for (const [metric, passed] of Object.entries(rows)) {
+      if (passed === undefined) continue;
       const record: EvidenceRecord = {
-        evidenceId: evidenceId(row.metric),
+        evidenceId: evidenceId(metric),
         taskId,
         ...(input.taskRevision !== undefined ? { taskRevision: input.taskRevision } : {}),
         source: input.source,
-        metric: row.metric,
+        metric,
+        ...(metric === 'tests_pass' && input.testInputVersion
+          ? { testInputVersion: input.testInputVersion }
+          : {}),
         expected: '==true',
-        ...(row.passed === null ? {} : { observed: row.passed }),
-        result: row.passed === null ? 'inconclusive' : row.passed ? 'pass' : 'fail',
-        timestamp: base + index,
+        ...(passed === null ? {} : { observed: passed }),
+        result: passed === null ? 'inconclusive' : passed ? 'pass' : 'fail',
+        timestamp: base + count++,
         ...(output ? { details: output } : {}),
       };
       await appendEvidenceRecordWithSignal(input.workspaceDir, record, input.signal);
     }
-    return rows.length;
+    return count;
   } catch (error) {
     if (isTaskExecutionSupersededError(error)) throw error;
     input.signal?.throwIfAborted();

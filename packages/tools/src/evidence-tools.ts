@@ -98,7 +98,7 @@ export const recordEvidenceTool: Tool = {
   name: 'record_evidence',
   description:
     'Record one evidence row for an open /goal or task contract (metric, expected, observed) in .moss/evidence.jsonl. Do not call this for ordinary chat.\n' +
-    'Pass expected + observed to auto-evaluate (expected ">=30", observed 31.2). An explicit result is only for external verdicts such as human observation. A result that conflicts with expected/observed is stored as inconclusive, not rewritten. source names the check (run_tests, exec, device_exec, human).',
+    'Use run_tests for tests_pass. Pass expected + observed to auto-evaluate other metrics (expected ">=30", observed 31.2). An explicit result is only for external verdicts such as human observation. A result conflicting with expected/observed is inconclusive.',
   metadata: {
     leanDescription:
       'Record one evidence row for an open task (metric, expected, observed). Not for prose claims.',
@@ -129,7 +129,7 @@ export const recordEvidenceTool: Tool = {
       },
       source: {
         type: 'string',
-        description: 'Where the observation came from (device_exec, run_tests, human…)',
+        description: 'Where the observation came from (device_exec, exec, human…)',
       },
       device_id: { type: 'string', description: 'Device this evidence was measured on (optional)' },
       task_id: { type: 'string', description: 'Task this evidence belongs to (optional)' },
@@ -170,6 +170,7 @@ export const recordEvidenceTool: Tool = {
       task.acceptanceCriteria.some((c) => c.metric === metric && c.scope !== 'local')
     )
       return 'Error: record_evidence: use device_exec with task_id and metric for target measurements.';
+    if (metric === 'tests_pass') return 'Error: record_evidence: use run_tests for tests_pass.';
     const observed =
       input.observed === undefined || input.observed === null
         ? undefined

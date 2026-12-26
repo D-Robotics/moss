@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { runGit } from '@rdk-moss/foundation/utils/git-spawn.js';
@@ -5,8 +6,6 @@ import { runGit } from '@rdk-moss/foundation/utils/git-spawn.js';
 export const UNSTABLE_INPUTS =
   'Workspace inputs changed or could not be confirmed during verification. Stabilize the workspace and resume the task.';
 
-// Check pre-existing inputs, not newly created reports. Never load file contents
-// or follow a directory symlink. This is a drift check, not an immutable checkout.
 async function inputPaths(root: string, signal?: AbortSignal): Promise<string[]> {
   const git = await runGit(
     ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '.'],
@@ -34,15 +33,8 @@ async function inputPaths(root: string, signal?: AbortSignal): Promise<string[]>
   return files;
 }
 
-export async function captureAcceptanceInputs(
-  root: string,
-  signal?: AbortSignal
-): Promise<() => Promise<boolean>> {
-  const inputs = await inputPaths(root, signal).catch(() => null);
-  signal?.throwIfAborted();
-  if (!inputs) return async () => false;
-  // inode catches atomic replacement. ctime catches equal-size rewrites even
-  // when a formatter restores mtime. Deleted paths may still be in the index.
+// Metadata only. ctime catches equal-size rewrites, inode catches atomic replacement.
+export async function workspaceInputVersion(root: string, signal?: AbortSignal, paths?: string[]) {
   const stamp = async (name: string) => {
     const st = await lstat(path.join(root, name), { bigint: true }).catch(
       (error: NodeJS.ErrnoException) => {
@@ -52,21 +44,28 @@ export async function captureAcceptanceInputs(
     );
     return st ? [st.dev, st.ino, st.mode, st.size, st.mtimeNs, st.ctimeNs].join('/') : '';
   };
-  const initial: string[] = [];
-  const check = async (capture: boolean): Promise<boolean> => {
+  try {
+    const inputs = paths ?? (await inputPaths(root, signal)).sort();
+    const hash = createHash('sha256');
     for (let i = 0; i < inputs.length; i += 32) {
       signal?.throwIfAborted();
-      const batch = await Promise.all(inputs.slice(i, i + 32).map(stamp));
-      if (capture) initial.push(...batch);
-      else if (batch.some((value, j) => value !== initial[i + j])) return false;
+      const names = inputs.slice(i, i + 32);
+      hash.update(JSON.stringify([names, await Promise.all(names.map(stamp))]));
     }
-    return true;
-  };
-  const captured = await check(true).catch(() => false);
-  signal?.throwIfAborted();
-  return async () => {
-    const confirmed = captured && (await check(false).catch(() => false));
+    return hash.digest('hex');
+  } catch {
+    return undefined;
+  } finally {
     signal?.throwIfAborted();
-    return confirmed;
-  };
+  }
+}
+
+export async function captureAcceptanceInputs(root: string, signal?: AbortSignal, durable = false) {
+  // One-shot commands may create reports. Reusable receipts also cover new input paths.
+  const paths = durable ? undefined : await inputPaths(root, signal).catch(() => null);
+  signal?.throwIfAborted();
+  const version = paths === null ? undefined : await workspaceInputVersion(root, signal, paths);
+  const unchanged = async () =>
+    !!version && version === (await workspaceInputVersion(root, signal, paths ?? undefined));
+  return Object.assign(unchanged, { version });
 }
