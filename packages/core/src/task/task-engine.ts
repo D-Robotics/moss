@@ -559,30 +559,22 @@ async function buildRunResult(
   if (!record) throw new Error(`task ${taskId} disappeared from the store`);
   const { snapshot, events } = record;
   const outcome = outcomeFromSnapshot(snapshot, events);
-  const failureDetail = latestTaskFailureDetail(events);
-  const blockedReason = latestBlockedReason(events);
+  // A tool can commit PASS inside a repair turn, after the engine's last failed check.
+  const verdictDetail =
+    outcome === 'pass' && !state.lastVerdict?.passed
+      ? record.acceptedDetail
+      : state.lastVerdict?.detail;
+  const failureDetail = outcome === 'fail' ? latestTaskFailureDetail(events) : undefined;
+  const { blockedReason } = snapshot;
   return {
     snapshot,
     outcome,
-    ...(state.lastVerdict ? { verdictDetail: state.lastVerdict.detail } : {}),
+    ...(verdictDetail ? { verdictDetail } : {}),
     ...(failureDetail && failureDetail !== 'aborted' ? { failureDetail } : {}),
     ...(blockedReason ? { blockedReason } : {}),
     timeline: formatTaskTimeline(buildTaskTimeline(events)),
     turns: state.turns,
   };
-}
-
-/** Latest `blocked_on_user` reason. Blocks are terminal-ish: the harness, not the agent, must change. */
-function latestBlockedReason(
-  events: readonly { type: string; data?: Record<string, unknown> }[]
-): string | undefined {
-  for (let i = events.length - 1; i >= 0; i -= 1) {
-    const event = events[i];
-    if (event?.type !== 'blocked_on_user') continue;
-    const reason = event.data?.reason;
-    return typeof reason === 'string' && reason.trim() ? reason : undefined;
-  }
-  return undefined;
 }
 
 // Planning includes implementation. The configured command can check that work

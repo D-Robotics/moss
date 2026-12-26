@@ -482,7 +482,10 @@ export async function readTaskHistorySnapshot(workspaceDir: string, taskId: stri
     let attempt = 0;
     let updatedAt = Math.max(contract.updatedAt, 0);
     let taskSession: string | undefined;
+    let acceptedDetail: string | undefined;
     for (const { type, timestamp, data } of applied) {
+      if (type === 'acceptance_pass')
+        acceptedDetail = typeof data?.detail === 'string' ? data.detail : undefined;
       if (
         typeof data?.taskSession === 'string' &&
         (type === 'planning_started' ||
@@ -517,7 +520,7 @@ export async function readTaskHistorySnapshot(workspaceDir: string, taskId: stri
       createdAt: contract.createdAt,
       updatedAt,
     };
-    return { snapshot, contract, events, evidence, taskSession };
+    return { snapshot, contract, events, evidence, taskSession, acceptedDetail };
   });
 }
 

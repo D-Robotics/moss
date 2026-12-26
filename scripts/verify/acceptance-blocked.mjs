@@ -20,7 +20,9 @@ const load = (relative) => import(pathToFileURL(path.join(root, relative)).href)
 const { runAcceptanceCommandInWorkspace } = await load(
   'packages/core/dist/task/acceptance-command.js'
 );
-const { runTask, resumeTask } = await load('packages/core/dist/task/task-engine.js');
+const { runTask, resumeTask, summarizeTaskRun } = await load(
+  'packages/core/dist/task/task-engine.js'
+);
 const { persistedAcceptanceCommand, setPersistedAcceptanceCommand } = await load(
   'packages/core/dist/task/acceptance-authority.js'
 );
@@ -267,6 +269,7 @@ const resumed = await resumeTask(
 );
 assert.equal(resumed.outcome, 'pass');
 assert.equal(resumed.snapshot.phase, 'accepted');
+assert.equal(resumed.blockedReason, undefined);
 assert.equal(await persistedAcceptanceCommand(ws, blockedResult.snapshot.taskId), 'true');
 ok('resume --accept replaces the persisted oracle and the task can pass');
 assert.ok(resumed.timeline.includes('Acceptance command updated'), resumed.timeline);
@@ -597,6 +600,37 @@ for (const throughTool of [false, true]) {
   assert.equal(calls, 1, 'a failed check cannot turn green through automatic retries');
   assert.equal(failedOnce.outcome, 'fail');
   ok('one failed task_acceptance enters repair once');
+
+  const recovered = await resumeTask(
+    {
+      workspaceDir: ws,
+      maxRepairAttempts: 1,
+      acceptanceExecutor: async () => {
+        const passed = ++calls === 3;
+        return {
+          passed,
+          exitCode: passed ? 0 : 1,
+          timedOut: false,
+          tail: passed ? 'fixed receipt' : 'old receipt mismatch',
+          endedAt: Date.now(),
+        };
+      },
+      runTurn: async (_prompt, phase, binding) => {
+        assert.equal(phase, 'repairing');
+        return taskAcceptanceTool.execute({}, { workspaceDir: ws, taskId: binding.taskId });
+      },
+    },
+    failedOnce.snapshot.taskId
+  );
+  assert.equal(calls, 3);
+  assert.equal(recovered.outcome, 'pass');
+  assert.match(recovered.verdictDetail, /fixed receipt/);
+  assert.doesNotMatch(
+    summarizeTaskRun(recovered).split('Timeline (tail):')[0],
+    /old receipt mismatch/
+  );
+  assert.equal(recovered.failureDetail, undefined);
+  ok('acceptance inside repair supersedes the earlier failed verdict in the run summary');
 }
 
 // Fork the same accepted history for each recheck, including the original blocked attempt.

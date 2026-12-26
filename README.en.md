@@ -78,7 +78,7 @@ A task tracks a goal across attempts. A run records one execution, including its
 | `BLOCKED`   | Check for a missing command, a timeout or an unresolved write      |
 | Interrupted | Run `moss goal --resume` to continue the latest resumable task     |
 
-A resume normally starts by verifying the workspace. If the check already passes, the task can finish without another model turn. See [recovery options](docs/cli-commands.md#中断与恢复) to select a task or correct its acceptance command.
+A resume normally starts by verifying the workspace. If the check already passes, the task can finish without another model turn. After a successful repair, the summary shows the final check and the timeline keeps earlier failures. See [recovery options](docs/cli-commands.md#中断与恢复) to select a task or correct its acceptance command.
 
 ## Connect a device
 
