@@ -348,12 +348,15 @@ async function evaluateTaskVerification(
   const expectedRevision = before.revision;
   assertSavedCommand(acceptanceCommandFromEvents(record.events), state.command);
   const failed = state.checks?.failure;
-  if (failed && (failed.taskRevision ?? expectedRevision) === expectedRevision) {
+  if (
+    failed &&
+    (failed.taskRevision ?? expectedRevision) === expectedRevision &&
+    !(await evidenceReady(deps, state, failed))
+  ) {
     state.lastVerdict = failed;
     return { kind: 'failed', verdict: failed };
   }
-  // Tolerant: the agent may already have entered verification via the
-  // task_acceptance tool during its turn.
+  // A task_acceptance tool call may already have started verification.
   await tryAppendTaskEvent(workspaceDir, state.taskId, 'verification_started', {
     taskRevision: expectedRevision,
   });
@@ -461,11 +464,8 @@ async function verifyRepairLoop(
     const verdict = verified.verdict;
 
     if (state.repairsUsed >= maxRepairAttempts) {
-      // The agent may verify inside its own turn (`/task verify` tool), which
-      // appends its own `verification_started`. The ledger then counts more
-      // attempts than the engine's repair count, and "after 1 attempts" made
-      // `task list` (att:2) contradict the failure line. Report the number the
-      // ledger will show, with singular/plural grammar.
+      // In-turn checks add their own verification_started events. Use the
+      // ledger count so the failure summary agrees with task list.
       const settled = await getTaskStateSnapshot(workspaceDir, state.taskId);
       const attempts = Math.max(settled?.attempt ?? 0, state.repairsUsed + 1);
       await appendTaskEvent(workspaceDir, state.taskId, 'task_failed', {
@@ -506,17 +506,13 @@ async function verifyRepairLoop(
       current?.goal
     );
     if (repaired !== 'ok') return;
-    // task_acceptance during the repair turn can accept the task. repair_applied
-    // is illegal from a terminal or blocked phase and would surface as
-    // "run crashed" even though the goal already finished.
+    // A tool can settle the task during repair. Reconcile cancellation at the loop top.
     const afterRepair = await getTaskStateSnapshot(workspaceDir, state.taskId);
-    // Same as the execution turn: Esc after acceptance must not append task_failed.
-    // Esc during the repair turn itself goes back to the top and records aborted.
     if (phaseIsSettled(afterRepair?.phase) || deps.signal?.aborted) continue;
     await appendTaskEvent(workspaceDir, state.taskId, 'repair_applied', {
       detail: `repair attempt ${state.repairsUsed}`,
     });
-    pendingVerifyFirst = Boolean(state.checks?.failure || (state.command && state.checks?.edited));
+    pendingVerifyFirst = await readyToVerify(deps, state, verdict);
   }
 }
 
@@ -577,13 +573,15 @@ async function buildRunResult(
   };
 }
 
-// Planning includes implementation. The configured command can check that work
-// directly. A contract still needs evidence before skipping the execution turn.
-async function readyToVerify(deps: TaskEngineDeps, state: RunLoopState): Promise<boolean> {
-  return (
-    Boolean(state.checks?.failure || (state.command && state.checks?.edited)) ||
-    acceptanceAlreadySatisfied(deps.workspaceDir, state.taskId, deps.signal)
-  );
+async function readyToVerify(deps: TaskEngineDeps, state: RunLoopState, retry?: TaskVerdict) {
+  if (state.checks?.failure || (state.command && state.checks?.edited)) return true;
+  return evidenceReady(deps, state, retry);
+}
+
+// New evidence can reverse a contract failure. It cannot retry a command or a host check.
+async function evidenceReady(deps: TaskEngineDeps, state: RunLoopState, retry?: TaskVerdict) {
+  if (retry && (retry.source === 'command' || deps.verdictProvider)) return false;
+  return acceptanceAlreadySatisfied(deps.workspaceDir, state.taskId, deps.signal);
 }
 
 function defaultVerdictProvider(deps: TaskEngineDeps, command?: string): VerdictProvider {
