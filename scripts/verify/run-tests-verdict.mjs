@@ -547,6 +547,7 @@ ok('no-runner and not-started guards are unchanged');
     "bash --help -c 'node custom-red.mjs'",
     "bash +e -c 'node custom-red.mjs; echo ok'",
     "env -- sh -c 'node custom-red.mjs; echo ok'",
+    "/bin/env -- sh -c 'node custom-red.mjs; echo ok'",
     "env -i sh -c 'node custom-red.mjs; echo ok'",
     "sh -c 'echo ok # skipped && node custom-red.mjs'",
     `sh -c 'node "$1"' sh custom-red.mjs`,

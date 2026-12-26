@@ -638,6 +638,7 @@ check(
       'node test.js 2>&1',
       "sh -c 'tsc --noEmit'",
       "bash --noprofile --norc -lc 'node test.js'",
+      "/bin/env MODE=test bash -o pipefail -c 'tsc --noEmit'",
     ]) {
       assert.equal(assess(writeFile(), exec(command)).gate.ok, true, command);
     }
