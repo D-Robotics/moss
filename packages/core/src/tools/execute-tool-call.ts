@@ -3,6 +3,7 @@
 import type { ExecuteToolCallOutcome } from './message-convert.js';
 import type { RuntimeJudgeRun } from '../agent/runtime-judge.js';
 import type {
+  ProcessExit,
   ProtectedPathChangeReport,
   Tool,
   ToolContext,
@@ -484,7 +485,7 @@ async function executeOneToolCallInner(
     const hooked = await runPreToolHookChain(call.name, schemaCheck.value, deps.sessionKey);
     if (!hooked.ok) {
       return {
-        kind: 'pre-blocked',
+        kind: 'hook-blocked',
         text: hooked.message,
         error: new MossError({ code: ErrorCode.TOOL_NOT_ALLOWED, message: hooked.message }),
       };
@@ -619,6 +620,7 @@ async function executeOneToolCallInner(
     let text = '';
     let errFlag = false;
     let reachedExecute = false;
+    let processExit: ProcessExit | undefined;
     let aborted: { by: 'user' | 'timeout' } | undefined;
     let structuredBlocks: ToolContentBlock[] | undefined;
     let verification: import('./tool-types.js').ToolResult['verification'];
@@ -657,6 +659,7 @@ async function executeOneToolCallInner(
       let heartbeatHandle: ReturnType<typeof setInterval> | null = null;
       let attemptErrFlag = false;
       verification = undefined;
+      processExit = undefined;
       let attemptText = '';
       let attemptTimeout = false;
       let attemptError: MossError | undefined;
@@ -818,6 +821,12 @@ async function executeOneToolCallInner(
               deps.runtimeJudge?.noteVerification(call.id, target, status);
           }
           structuralError = false;
+          let exit: ProcessExit | undefined;
+          if (tool.name === 'exec') {
+            rpcCtx.reportProcessExit = (exitCode, timedOut) => {
+              exit = { exitCode, timedOut };
+            };
+          }
           rpcSignal.throwIfAborted();
           const effect = tool.metadata?.sideEffectClass;
           let unknownMutation = false;
@@ -844,9 +853,13 @@ async function executeOneToolCallInner(
               };
             }
             const text = await abortable(tool.execute(validation.value, rpcCtx), rpcSignal);
+            processExit = exit;
             return {
               text,
-              isError: unknownMutation || structuralError || isStringToolFailureResult(text),
+              isError:
+                unknownMutation ||
+                structuralError ||
+                (exit ? exit.exitCode !== 0 || exit.timedOut : isStringToolFailureResult(text)),
             };
           } catch (error) {
             // A host-provided device tool may throw after dispatch. Normal nonzero
@@ -1099,7 +1112,8 @@ async function executeOneToolCallInner(
       text,
       isError: errFlag,
       durationMs: Date.now() - startMs,
-      ...(errFlag && text.startsWith('Operation blocked by workspace policy.')
+      ...(processExit && !aborted ? { processExit } : {}),
+      ...(!processExit && errFlag && text.startsWith('Operation blocked by workspace policy.')
         ? { outcome: 'blocked' as const }
         : {}),
       ...(aborted ? { aborted } : {}),

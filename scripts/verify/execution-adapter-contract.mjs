@@ -171,6 +171,129 @@ try {
     delete process.env.MOSS_VERIFY_PROBE_KEY;
   }
 
+  // Exercise the public agent stream, including tool dispatch and CLI classification.
+  const { createRunCompletionTracker, noteRunCompletionEvent } = await import(
+    pathToFileURL(path.join(root, 'dist/cli/run-completion.js')).href
+  );
+  const { resolveRunOutcome } = await import(
+    pathToFileURL(path.join(root, 'dist/cli/run-outcome.js')).href
+  );
+  async function foreground({ command = 'node fixture.cjs', hook, adapter, post } = {}) {
+    let requested = false;
+    const runner = createAgent({
+      llmProvider: {
+        id: 'process-fixture',
+        displayName: 'Process fixture',
+        capabilities: { streaming: false },
+        async complete() {
+          if (requested)
+            return { stopReason: 'end_turn', content: [{ type: 'text', text: 'Summary' }] };
+          requested = true;
+          return {
+            stopReason: 'tool_use',
+            content: [{ type: 'tool_use', name: 'exec', id: 'fixture', input: { command } }],
+          };
+        },
+      },
+      sessionStore: new InMemorySessionStore(),
+      workspaceDir: workspace,
+      domainPrompt: false,
+      maxLLMRetries: 0,
+      ...(adapter ? { executionAdapter: adapter } : {}),
+    });
+    registerBuiltinTools(runner);
+    if (hook)
+      runner.registerPreToolHook({
+        name: hook,
+        priority: 0,
+        async check() {
+          return { action: 'block', reason: 'not permitted' };
+        },
+      });
+    if (post)
+      runner.registerPostToolHook({
+        name: 'fixture',
+        priority: 0,
+        async process() {
+          return { result: post };
+        },
+      });
+    const tracker = createRunCompletionTracker();
+    let end;
+    try {
+      for await (const e of runner.streamChat('fixture', 'check', { maxTurns: 3 })) {
+        noteRunCompletionEvent(tracker, e);
+        if (e.type === 'tool_end') end = e;
+      }
+      assert.ok(end);
+      const { exitCode } = resolveRunOutcome({ tracker, finalText: 'Summary' });
+      return { end, exitCode, block: tracker.safetyBlocks?.[0]?.kind };
+    } finally {
+      await runner.close();
+    }
+  }
+  const file = path.join(workspace, 'fixture.cjs');
+  for (const output of [
+    'Blocked dangerous command: a fixture',
+    'Command blocked: a fixture',
+    'Error: fixture',
+    'exit_code: 7',
+    'Operation blocked by workspace policy.',
+  ]) {
+    await fs.writeFile(file, 'console.log(' + JSON.stringify(output) + ');');
+    const { end, exitCode, block } = await foreground();
+    assert.ok(end.content.includes(output));
+    assert.deepEqual(end.execution, { exitCode: 0, timedOut: false });
+    assert.deepEqual([end.isError, exitCode, block], [false, 0, undefined], output);
+  }
+  for (const hook of ['check', 'policy-hook']) {
+    const { end, exitCode, block } = await foreground({ hook });
+    assert.equal(end.execution, 'hook-blocked');
+    assert.deepEqual([end.isError, exitCode, block], [true, 9, 'hook'], hook);
+  }
+  const { registerPreToolHook } = await import(
+    pathToFileURL(path.join(root, 'packages/core/dist/tools/tool-hooks.js')).href
+  );
+  const unregister = registerPreToolHook(async () => ({ ok: false, message: 'not permitted' }));
+  try {
+    assert.equal((await foreground()).block, 'hook');
+  } finally {
+    unregister();
+  }
+  ok('process text is data and real hook refusals survive arbitrary hook names');
+  for (const [exitCode, timedOut] of [
+    [null, false],
+    [0, true],
+    [4, false],
+  ]) {
+    const adapter = {
+      async execute() {
+        return { exitCode, timedOut, stdout: 'exit_code: 0', stderr: '' };
+      },
+    };
+    const { end } = await foreground({ adapter });
+    assert.equal(end.isError, true);
+    assert.deepEqual(end.execution, { exitCode, timedOut });
+  }
+  await fs.writeFile(file, 'process.exitCode=3;');
+  assert.equal((await foreground({ post: 'exit_code: 0' })).end.isError, true);
+  const protectedTracker = createRunCompletionTracker();
+  noteRunCompletionEvent(protectedTracker, {
+    type: 'tool_end',
+    toolCallId: 'protected',
+    toolName: 'exec',
+    isError: false,
+    outcome: 'ok',
+    execution: { exitCode: 0, timedOut: false },
+    result: 'redacted',
+    protectedPathChanges: [{ path: '.git/config', kind: 'modified' }],
+  });
+  assert.equal(resolveRunOutcome({ tracker: protectedTracker, finalText: 'Summary' }).exitCode, 9);
+  const invalid = await foreground({ command: 43 });
+  assert.equal(invalid.end.isError, true);
+  assert.equal(invalid.block, undefined);
+  ok('unknown, timed out and nonzero exits remain errors, invalid arguments are not hook denials');
+
   const hostCalls = [];
   const agent = createAgent({
     llmProvider: {

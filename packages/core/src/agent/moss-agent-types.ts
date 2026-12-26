@@ -485,6 +485,7 @@ export type MossAgentEvent =
       content?: string;
       isError: boolean;
       outcome?: ToolResult['outcome'];
+      execution?: ToolResult['execution'];
       denial?: ToolResult['denial'];
       verification?: ToolResult['verification'];
       durationMs?: number;

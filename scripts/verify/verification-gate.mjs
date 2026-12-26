@@ -207,6 +207,24 @@ for (const zh of [false, true]) {
     }
   );
 }
+check('only an executed edit of the same target resolves a partial read', () => {
+  const refused = writeFile();
+  Object.assign(refused.result.content[0], {
+    outcome: 'error',
+    is_error: true,
+    content: 'You only read a partial window of a.txt (1-5).',
+  });
+  for (const outcome of ['replayed', 'suppressed', 'blocked', 'error', 'denied']) {
+    const retry = writeFile();
+    retry.result.content[0].outcome = outcome;
+    assert.equal(assess(refused, retry, testRun()).finish().exitCode, 9, outcome);
+  }
+  const other = call('edit_file', { path: 'other.txt' });
+  assert.equal(assess(refused, other, testRun()).finish().exitCode, 9);
+  const fixed = call('edit_file', { path: 'a.txt' });
+  fixed.result.content[0].outcome = 'ok';
+  assert.equal(assess(refused, fixed, testRun()).finish().exitCode, 0);
+});
 check('denials cannot become recoverable errors through redaction or misleading text', () => {
   for (const content of [
     '',

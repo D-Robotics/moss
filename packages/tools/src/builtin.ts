@@ -413,6 +413,7 @@ export const execTool: Tool = {
             }
           : {}),
       });
+      ctx.reportProcessExit?.(result.exitCode, result.timedOut);
       if (eventCollector) {
         eventCollector.push(result.stderr, 'stderr');
         eventCollector.flush();
@@ -470,9 +471,10 @@ export const execTool: Tool = {
         o101NoticeAfter(commandText)
       );
       if (err instanceof ProcessError) {
+        ctx.reportProcessExit?.(err.exitCode, err.timedOut);
+        ctx.markResultError?.();
         const output = [err.stdout.trim(), err.stderr.trim()].filter(Boolean).join('\n');
         if (err.timedOut) {
-          ctx.markResultError?.();
           const waited = err.timeoutMs && err.timeoutMs > 0 ? err.timeoutMs : timeoutMs;
           // Cursor's idle_timeout_seconds answers "hung or still working?" by
           // killing early. Report the same signal without changing the kill.
@@ -496,7 +498,6 @@ export const execTool: Tool = {
           );
         }
         if (err.signal) {
-          ctx.markResultError?.();
           return (
             `Command killed by ${err.signal}:\n${output || err.message}${eventTail}${l3Notice}` +
             writebackWarning +

@@ -285,6 +285,12 @@ function recordToolOutcome(
     );
   }
   const verification = outcome.kind === 'completed' ? outcome.verification : undefined;
+  const execution =
+    outcome.kind === 'completed'
+      ? outcome.processExit
+      : outcome.kind === 'hook-blocked'
+        ? outcome.kind
+        : undefined;
   const durationMs = outcome.kind === 'completed' ? outcome.durationMs : 0;
   let structuredContent = rawStructuredContent;
   let structuredContentTruncated: number | undefined;
@@ -399,6 +405,7 @@ function recordToolOutcome(
     isError,
     args: call.input,
     outcome: toolOutcome,
+    ...(execution ? { execution } : {}),
     ...(outcome.kind === 'denied' && outcome.denial ? { denial: outcome.denial } : {}),
     ...(verification ? { verification } : {}),
     durationMs,

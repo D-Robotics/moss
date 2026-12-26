@@ -44,6 +44,7 @@ type MiniAgentEventPayload =
       content?: string;
       args?: unknown;
       outcome?: ToolResultOutcome;
+      execution?: ToolResult['execution'];
       denial?: ToolResult['denial'];
       verification?: ToolResult['verification'];
       durationMs?: number;

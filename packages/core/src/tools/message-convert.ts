@@ -9,7 +9,12 @@ import type {
 import { shouldRoundTripAssistantThinking } from '@rdk-moss/ai/provider/reasoning-policy.js';
 import type { ToolContentBlock } from '@rdk-moss/contracts/messages.js';
 import { pruneHistoricalImages } from '@rdk-moss/context/image-budget.js';
-import type { ProtectedPathChangeReport, ToolResult, ToolResultOutcome } from './tool-types.js';
+import type {
+  ProcessExit,
+  ProtectedPathChangeReport,
+  ToolResult,
+  ToolResultOutcome,
+} from './tool-types.js';
 import type { SuspendedToolCall } from './tool-suspension.js';
 import type { ToolWaitTimeout } from './task-observation.js';
 
@@ -214,6 +219,7 @@ export type ExecuteToolCallOutcome =
       isError: boolean;
       durationMs: number;
       outcome?: ToolResultOutcome;
+      processExit?: ProcessExit;
       verification?: ToolResult['verification'];
       aborted?: { by: 'user' | 'timeout' };
       structuredContent?: ToolContentBlock[];

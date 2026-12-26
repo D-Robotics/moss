@@ -3,7 +3,10 @@ import type { ToolContentBlock, ToolResultOutcome } from '@rdk-moss/contracts/me
 import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import type { TaskObservationPolicy, ToolWaitProgress } from './task-observation.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from '../task/acceptance-command.js';
-import type { CommandExecutionAdapter } from '@rdk-moss/contracts/execution.js';
+import type {
+  CommandExecutionAdapter,
+  CommandExecutionResult,
+} from '@rdk-moss/contracts/execution.js';
 import type {
   DeviceApprovalPolicy,
   DeviceConnectionFactory,
@@ -38,6 +41,8 @@ export interface ProtectedPathChangeReport {
   reason?: string;
   restoreOutcome?: string;
 }
+
+export type ProcessExit = Pick<CommandExecutionResult, 'exitCode' | 'timedOut'>;
 
 export interface ToolContext {
   /** For embedded hosts whose interactive approval gate runs inside a wrapped tool. */
@@ -100,6 +105,8 @@ export interface ToolContext {
   acceptanceLocation?: AcceptanceLocation;
   /** Host-selected local command execution. Device tools keep their own adapter. */
   executionAdapter?: CommandExecutionAdapter;
+  /** Foreground exec only. Never infer an exit or refusal from command output. */
+  reportProcessExit?: (exitCode: number | null, timedOut: boolean) => void;
   /** Host-answered device target; when set, the device tools use only it (null is final). */
   deviceTargetResolver?: DeviceTargetResolver;
   /** Host-built device connection for the resolved target; when set, the device tools never build an SSH one. */
@@ -415,7 +422,9 @@ export interface ToolResult {
   isError?: boolean;
 
   outcome?: ToolResultOutcome;
-  /** Bounded approval classification for host events only. */
+  /** Provenance when a process ran or a pre-tool hook refused it. */
+  execution?: ProcessExit | 'hook-blocked';
+  /** Host-only classification of an approval refusal. */
   denial?: import('@rdk-moss/contracts/tool-denial.js').ToolDenial;
   verification?: ContentBlock['verification'];
 

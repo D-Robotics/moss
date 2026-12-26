@@ -232,6 +232,7 @@ export function classifySafetyBlock(
   });
   // A host denial is final. Its wording may refine the display label, but
   // must never turn it into a recoverable tool error.
+  if (outcome === 'hook-blocked') return make('hook', step);
   const denied = outcome === 'denied';
   if (!denied) {
     // O97: edit refused because only a partial window was read (edit tools
@@ -315,7 +316,13 @@ export function noteRunCompletionEvent(tracker: RunCompletionTracker, event: Mos
     event.outcome === 'error' ||
     (!event.outcome && isExecLikeTool(toolName) && execFailed(event.result));
   // O121: every safety / approval refusal goes into the block record.
-  const block = classifySafetyBlock(toolName, input, event.result, event.outcome);
+  // Process output may contain literal examples of any refusal or L3 notice.
+  const outcome = event.execution === 'hook-blocked' ? event.execution : event.outcome;
+  const diagnostic =
+    typeof event.execution === 'object' && outcome !== 'denied' && outcome !== 'blocked'
+      ? undefined
+      : event.result;
+  const block = classifySafetyBlock(toolName, input, diagnostic, outcome);
   if (block?.kind === 'loop-guard') {
     tracker.loopGuardStops = [
       ...(tracker.loopGuardStops ?? []),
@@ -327,7 +334,8 @@ export function noteRunCompletionEvent(tracker: RunCompletionTracker, event: Mos
   }
   // O128 (PM): a gate-type block is resolved once the same file (realpath)
   // is changed successfully through the gate's prescribed tools.
-  if (!failed && !block && tracker.safetyBlocks?.some((b) => b.resolvable)) {
+  const performed = started?.toolName === event.toolName && executed(event.outcome) && !block;
+  if (performed && !failed && tracker.safetyBlocks?.some((b) => b.resolvable)) {
     const keys = new Set(rawMutationPaths(toolName, input).map(gatePathKey));
     tracker.safetyBlocks = tracker.safetyBlocks.filter(
       (b) =>
@@ -338,16 +346,16 @@ export function noteRunCompletionEvent(tracker: RunCompletionTracker, event: Mos
     const step = describeStep(toolName, input);
     tracker.lastFailedStep = step;
     // O113: remember safety/approval blocks separately so the last line can say 被拦.
-    if (block?.kind !== 'loop-guard' && isSafetyOrApprovalBlockResult(event.result)) {
+    if (diagnostic && block?.kind !== 'loop-guard' && isSafetyOrApprovalBlockResult(diagnostic)) {
       tracker.lastBlockedStep = step;
-      const what = protectedBlockSummary(event.result);
+      const what = protectedBlockSummary(diagnostic);
       if (what) {
         tracker.protectedPathBlocks = [...(tracker.protectedPathBlocks ?? []), { step, what }];
       }
     }
   }
 
-  if (started && executed(event.outcome) && !block) {
+  if (performed) {
     const call = {
       name: toolName,
       input,
@@ -390,8 +398,8 @@ export function noteRunCompletionEvent(tracker: RunCompletionTracker, event: Mos
     );
   }
   // O101 layer 3: post-run protected-path modifications → incomplete.
-  if (typeof event.result === 'string') {
-    const mods = parseProtectedPathModMarker(event.result);
+  if (typeof diagnostic === 'string') {
+    const mods = parseProtectedPathModMarker(diagnostic);
     if (mods && mods.length > 0) {
       const command = typeof input.command === 'string' ? input.command : toolName;
       mergeProtectedPathChanges(
