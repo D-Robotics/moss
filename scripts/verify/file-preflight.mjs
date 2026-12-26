@@ -29,6 +29,13 @@ try {
     assert.match(await sdk.readFileTool.execute({ path: file }, ctx), /old/);
   }
   const snapshot = await sdk.readWorkspaceFile('app.txt', scope);
+  await assert.rejects(sdk.readWorkspaceFile('app.txt', scope, undefined, 1));
+  await assert.rejects(sdk.readWorkspaceFile('app.txt', scope, undefined, Number.NaN));
+  assert.equal(
+    (await sdk.readWorkspaceFile('app.txt', scope, snapshot.version, Buffer.byteLength(original)))
+      .content,
+    original
+  );
   assert.equal(snapshot.content, original);
   assert.equal((await sdk.readWorkspaceFile('app.txt', scope)).content, original);
   const requests = [];

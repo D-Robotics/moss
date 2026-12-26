@@ -197,6 +197,7 @@ export {
   TASK_DEFERRED_TOOLS,
   TOOL_SEARCH_NAME,
   DeferredToolOffer,
+  createToolSearchTool,
   deferredGroupFor,
   deferredToolGroupNames,
   isDeferredToolName,

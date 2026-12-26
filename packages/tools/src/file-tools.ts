@@ -1,3 +1,4 @@
+import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileMutation, stageTextFile, stageMove, type FileMutation } from './file-mutation.js';
@@ -264,14 +265,34 @@ function readRangeKey(input: { offset?: unknown; limit?: unknown }): string {
 export async function readWorkspaceFile(
   displayPath: string,
   ctx: WorkspaceFileContext,
-  expectedVersion?: string
+  expectedVersion?: string,
+  maxBytes = READ_MAX_FILE_BYTES
 ) {
   try {
     const filePath = await safePath(displayPath, ctx.workspaceDir, ctx.fileWriteRoots);
-    const stat = await fs.stat(filePath);
-    if (!stat.isFile() || stat.size > READ_MAX_FILE_BYTES)
-      throw new Error('Expected a regular text file up to 50 MiB.');
-    const raw = await fs.readFile(filePath);
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 0)
+      throw new Error('Expected a nonnegative byte limit.');
+    const limit = Math.min(maxBytes, READ_MAX_FILE_BYTES);
+    const handle = await fs.open(filePath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    let raw: Buffer;
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.size > limit)
+        throw new Error(`Expected a regular text file up to ${formatBytes(limit)}.`);
+      // Read at most one byte beyond the measured size. A concurrent append
+      // must not bypass the host limit or turn a partial read into permission.
+      const buffer = Buffer.allocUnsafe(stat.size + 1);
+      let offset = 0;
+      while (offset < buffer.length) {
+        const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset);
+        if (!bytesRead) break;
+        offset += bytesRead;
+      }
+      if (offset !== stat.size) throw new Error('Workspace file changed during read.');
+      raw = buffer.subarray(0, offset);
+    } finally {
+      await handle.close();
+    }
     const version = fileVersion(raw);
     if (expectedVersion !== undefined && version !== expectedVersion)
       throw new Error('Workspace file version changed.');

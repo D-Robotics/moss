@@ -294,6 +294,17 @@ type ToolFailureClassification = {
   retryable: boolean;
 };
 
+function refused(reason: string | undefined, denialClass?: DenialClass, kind?: DenialKind) {
+  const denial = toolDenial(denialClass, kind);
+  const text = deniedToolResultText(reason?.trim(), undefined, denial?.denialClass);
+  return {
+    kind: 'denied' as const,
+    ...(denial ? { denial } : {}),
+    text,
+    error: new MossError({ code: ErrorCode.TOOL_NOT_ALLOWED, message: text }),
+  };
+}
+
 function classifyThrownToolFailure(
   err: unknown,
   rawMessage: string,
@@ -617,15 +628,7 @@ async function executeOneToolCallInner(
           decision,
         });
         if (!approval.approved) {
-          const reason = approval.reason?.trim();
-          const denial = toolDenial(approval.denialClass, approval.denialKind);
-          const text = deniedToolResultText(reason, undefined, denial?.denialClass);
-          return {
-            kind: 'denied',
-            ...(denial ? { denial } : {}),
-            text,
-            error: new MossError({ code: ErrorCode.TOOL_NOT_ALLOWED, message: text }),
-          };
+          return refused(approval.reason, approval.denialClass, approval.denialKind);
         }
         // A PreToolUse hook may rewrite the whole input. The user/hook validates
         // the rewritten action, so the execution-boundary schema check runs
@@ -1035,6 +1038,16 @@ async function executeOneToolCallInner(
             });
           }
         } else if (failureClassification.kind === 'blocked' && isMossError(err)) {
+          // Some transports obtain final consent inside execute. Only an explicit
+          // refusal before execution facts exist can be treated as not dispatched.
+          if (
+            !processExit &&
+            !Object.keys(facts ?? {}).length &&
+            !verification &&
+            !deadlineElapsed &&
+            err.context?.denialClass === 'user'
+          )
+            return refused(err.message, 'user');
           attemptText = policyBlockedToolResult(err);
           attemptError = err;
         } else if (failureClassification.kind === 'timeout') {

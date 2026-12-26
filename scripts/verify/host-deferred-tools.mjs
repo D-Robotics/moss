@@ -5,6 +5,7 @@ import {
   DeferredToolOffer,
   InMemorySessionStore,
   createAgent,
+  createToolSearchTool,
   registerBuiltinTools,
 } from '@rdk-moss/agent';
 
@@ -31,6 +32,19 @@ assert.throws(
 );
 assert.throws(() => new DeferredToolOffer({ one: ['same'], two: ['same'] }), /assigned to both/);
 ok('custom groups replace defaults and startup reveal is sticky');
+
+const search = createToolSearchTool({ mesh: ['mesh_run'] });
+const fresh = new DeferredToolOffer({ mesh: ['mesh_run'] });
+assert.match(
+  await search.execute(
+    { query: 'MESH_RUN' },
+    {
+      revealDeferredTools: (group, query) => fresh.reveal(group, undefined, query),
+    }
+  ),
+  /Loaded mesh tools/
+);
+assert.equal(fresh.isRevealed('mesh'), true);
 
 const requests = [];
 const provider = {

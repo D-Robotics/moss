@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { MossAgent, VersionedSessionStore, execTool } from '../../dist/index.js';
+import {
+  ErrorCode,
+  MossAgent,
+  MossError,
+  VersionedSessionStore,
+  execTool,
+} from '../../dist/index.js';
 
 const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'moss-receipts-')));
 const db = path.join(dir, 'history.sqlite');
@@ -18,6 +24,7 @@ const calls = [
   ['observation', {}, 'succeeded'],
   ['observation', {}, 'replayed'],
   ['refused', {}, 'denied'],
+  ['host_veto', {}, 'denied'],
 ];
 let index = 0;
 let observations = 0;
@@ -68,7 +75,7 @@ const agent = new MossAgent({
   },
 });
 agent.tools.register(execTool);
-for (const name of ['refused', 'invalid', 'uncertain', 'observation', 'cancelled']) {
+for (const name of ['refused', 'invalid', 'uncertain', 'observation', 'cancelled', 'host_veto']) {
   agent.tools.register({
     name,
     description: name,
@@ -79,6 +86,12 @@ for (const name of ['refused', 'invalid', 'uncertain', 'observation', 'cancelled
       ...(name === 'invalid' ? { required: ['path'] } : {}),
     },
     async execute(_, ctx) {
+      if (name === 'host_veto')
+        throw new MossError({
+          code: ErrorCode.TOOL_NOT_ALLOWED,
+          message: 'No consent',
+          context: { denialClass: 'user' },
+        });
       if (name === 'uncertain') {
         ctx.reportUnknownMutation();
         return 'done';
@@ -105,7 +118,7 @@ try {
   const receipts = events.map((e) => e.receipt);
   assert.deepEqual(
     receipts.map((r) => r?.status),
-    calls.map((c) => c[2])
+    calls.slice(0, 9).map((c) => c[2])
   );
   assert.deepEqual(
     hooks.map((e) => e.receipt),
@@ -130,6 +143,12 @@ try {
   assert.equal(observations, 1);
   assert.equal(receipts[7].dispatched, false);
   assert.equal(receipts[7].verification, undefined);
+  const veto = await agent.chat('late', 'Ask the host before changing the file.');
+  assert.equal(veto.conclusion.status, 'denied');
+  assert.equal(index, 10, 'a final host refusal must also stop the loop');
+  assert.equal(veto.toolResults[0].receipt.status, 'denied');
+  assert.equal(veto.toolResults[0].receipt.dispatched, false);
+  assert.deepEqual(veto.toolResults[0].receipt, hooks.at(-1).receipt);
   const reader = new VersionedSessionStore(db);
   try {
     const saved = (await reader.loadMessages(session))

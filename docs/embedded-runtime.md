@@ -132,4 +132,8 @@ const reply = await runtime.chat('提高质量评分', {
 3. 先接管审批、执行适配器和真实工作区保护，再替换宿主的文件预览、输出解析、状态拼接与重复验收逻辑。禁止本地回退的产品应显式开启强制模式。按权限配置工具目录，逐步移除通用关键词路由、提示词补丁、技能搜索和重试调度。
 4. 验收迁移结果时运行 `npm run verify -- --stage embedded-runtime,embedding-parity`。双端使用本地脚本模型，对隔离的 Moss 比较器副本注入边界错误，验证拒绝未写入、重新打开会话、测试退出 1、授权修复、复测退出 0 和逐项结论。另有持久提问、重复回复、跨会话恢复、外部证据失效与编排探针。模型决策质量、网络服务可用性和硬件表现需要在目标环境单独评估。
 
+宿主需要更低读取上限时，可调用 `readWorkspaceFile(path, context, expectedVersion, maxBytes)`。上限基于打开的文件句柄，超限或长度改变时不登记完整读取。需按产品策略包装工具目录时，使用 `createToolSearchTool(groups)`，并通过 `onCapabilityExpansion` 记录获准展开的组，无需匹配工具返回文案。
+
+如果最终人工授权必须在工具实现内完成，且尚未派发任何操作，可抛出 `new MossError({ code: ErrorCode.TOOL_NOT_ALLOWED, message, context: { denialClass: 'user', deviceDispatch: 'not_started' } })`。只有明确的人工拒绝适用。设备传输已经开始、退出码已知或有变更证据时，保留实际执行事实。
+
 参阅 [详细宿主端口](sdk-host-integration.md)、[运行时](runtime.md) 和 [挂起工具示例](../examples/tool-continuation.mjs)。
