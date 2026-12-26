@@ -98,12 +98,11 @@ def read_until(needle, timeout):
   return data
 
 
-# The REPL prints its banner before accepting commands; wait for output rather
-# than a fixed string (ANSI wrapping can split it), then ask for /context.
-read_until(b'Moss', 10)
-time.sleep(0.4)
+# The banner itself contains both "Moss" and "tools". Wait for the prompt
+# and the end of the measured line, even when PTY reads split the banner.
+read_until('› '.encode(), 10)
 os.write(master, b'/context\r')
-data = read_until(b'tools', 10)
+data = read_until(b' parameters)', 10)
 os.write(master, b'/exit\r')
 read_until(b'exit', 3)
 proc.kill()
