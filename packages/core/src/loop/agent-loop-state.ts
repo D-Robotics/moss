@@ -11,7 +11,6 @@ export interface AgentLoopMutableState {
   /** Product services the engine calls; fixed for the run. */
   readonly ports: LoopPorts;
   readonly measurePrompt: ReturnType<typeof createPromptEstimator>;
-  taskIntentHalted?: boolean;
   claimRecovery?: Message[];
   claimRecoveryTurns: number;
   suspendedTool?: import('../tools/tool-suspension.js').SuspendedToolCall;
@@ -25,8 +24,6 @@ export interface AgentLoopMutableState {
   outputTokenBudget: number;
   /** Model or user ceiling. Recovery does not request more than this. */
   outputTokenCeiling: number;
-  /** Set when automatic output-limit recovery is exhausted. The run stops. */
-  outputLimitHalted: boolean;
   postToolThinkingOnlyRetryAttempts: number;
   /** O13: one-shot reasoning level for the request after a thinking-only turn. */
   reasoningOverrideNextTurn?: 'low' | 'off';
@@ -35,7 +32,6 @@ export interface AgentLoopMutableState {
   proactiveCompactionAttempted: boolean;
   promptPruneCompactionAttempted: boolean;
   promptPruneCompactionSucceeded: boolean;
-  hasMoreToolCalls: boolean;
   taskAcceptanceCommitted: boolean;
   compactionSummary: Message | undefined;
   pendingMessages: Message[];
@@ -77,14 +73,12 @@ export function createInitialLoopState(ports: LoopPorts): AgentLoopMutableState 
     carriedAssistantText: '',
     outputTokenBudget: 0,
     outputTokenCeiling: 0,
-    outputLimitHalted: false,
     postToolThinkingOnlyRetryAttempts: 0,
     emptyResponseRetryAttempts: 0,
     completionGateAttempts: 0,
     proactiveCompactionAttempted: false,
     promptPruneCompactionAttempted: false,
     promptPruneCompactionSucceeded: false,
-    hasMoreToolCalls: true,
     taskAcceptanceCommitted: false,
     compactionSummary: undefined,
     pendingMessages: [],
@@ -116,7 +110,7 @@ export function resetIterationState(state: AgentLoopMutableState): void {
   state.promptPruneCompactionAttempted = false;
   state.promptPruneCompactionSucceeded = false;
   state.compactionRetries = 0;
-  state.hasMoreToolCalls = true;
+
   state.lastReportedPromptTokens = 0;
   state.lastReportedMessageCount = 0;
 }

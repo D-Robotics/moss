@@ -20,6 +20,10 @@ const probe = (name, description) => ({
 });
 
 export const offlineProbes = [
+  probe('projection-sources', 'Check source identity and changes across long context projections'),
+  probe('turn-policy', 'Check steering, cancellation and publication across turn phases'),
+  probe('loop-boundaries', 'Check stream loss, acceptance cancellation and suspension recovery'),
+  probe('workflow-recovery', 'Check durable step attempts at process interruption boundaries'),
   probe('turn-delivery', 'Check same-key workspace isolation and failed tool result recovery'),
   probe(
     'turn-interruptions',

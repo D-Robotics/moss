@@ -58,10 +58,14 @@ async function drive(mode) {
           : undefined,
     getSteeringMessages: async () => {
       polls++;
+      if (mode === 'steer-failure' && issued.length) throw new Error('ECONNRESET from steering');
       return steers.splice(0);
     },
-    getFollowUpMessages: async () =>
-      mode === 'follow-up' && followUps++ === 0 ? [text('second question')] : [],
+    getFollowUpMessages: async () => {
+      if (mode === 'queue-failure') throw new Error('ECONNRESET from follow-up inbox');
+      if (mode === 'queue-steer' && followUps++ === 0) steer();
+      return mode === 'follow-up' && followUps++ === 0 ? [text('second question')] : [];
+    },
     prepareContextProjection: async () => {
       const messages = structuredClone(saved);
       if (++projections === 1) {
@@ -92,6 +96,7 @@ async function drive(mode) {
             if (mode === 'in-flight') steer();
             if (
               mode === 'tool' ||
+              mode === 'steer-failure' ||
               mode === 'in-flight' ||
               ((mode === 'projection' || mode === 'stale-revision') && !history.includes(corrected))
             )
@@ -114,16 +119,20 @@ async function drive(mode) {
   const report = { mode, issued, starts, approvals, accepted, projections, polls, trace };
   if (process.argv.includes('--trace')) console.log(JSON.stringify(report));
   assert.deepEqual(calls, receipts);
-  assert.equal(trace.filter((t) => t === 'agent_end').length, 1);
-  assert.ok(!trace.includes('agent_error'));
+  assert.equal(trace.filter((t) => t === 'agent_end' || t === 'agent_error').length, 1);
+  assert.equal(trace.includes('agent_error'), mode === 'queue-failure' || mode === 'steer-failure');
   assert.deepEqual(starts, mode === 'tool' ? ['write'] : []);
   assert.equal(approvals, starts.length);
+  if (mode === 'steer-failure') assert.equal(polls, 3);
   const expected = {
     plain: ['initial'],
     tool: ['initial', 'initial'],
     'empty-budget': [],
     'cancel-prepare': [],
     'follow-up': ['initial', 'follow-up'],
+    'queue-failure': ['initial'],
+    'queue-steer': ['initial', 'current'],
+    'steer-failure': ['initial'],
     projection: ['current'],
     'stale-revision': ['current'],
     'in-flight': ['initial', 'current'],
@@ -140,6 +149,9 @@ for (const mode of [
   'plain',
   'tool',
   'follow-up',
+  'queue-failure',
+  'queue-steer',
+  'steer-failure',
   'truncate',
   'empty-budget',
   'projection',
@@ -154,4 +166,4 @@ for (const mode of [
   }
 }
 assert.deepEqual(failures, []);
-console.log('[turn-policy] nine offline turn transitions passed');
+console.log('[turn-policy] offline turn transitions passed');

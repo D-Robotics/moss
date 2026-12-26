@@ -3,7 +3,7 @@ import type { StopReason } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { MiniAgentEvent } from './agent-events.js';
 import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import { MAX_CLAIM_RECOVERY_TURNS } from './agent-loop-state.js';
-import type { LoopControlSignal } from './agent-loop-context-prep.js';
+
 import type { AgentLoopExtensions, AgentLoopToolInput } from './agent-loop-types.js';
 import {
   normalizeAssistantToolCalls,
@@ -85,13 +85,11 @@ export interface ProcessLlmResponseParams extends Omit<
   buildCorrectionMessage: (systemText: string) => Message;
 }
 
-export interface ProcessLlmResponseResult {
-  control: LoopControlSignal;
-}
+export type TurnDisposition = 'request' | 'answered' | 'stop';
 
 export async function processLlmResponse(
   params: ProcessLlmResponseParams
-): Promise<ProcessLlmResponseResult> {
+): Promise<TurnDisposition> {
   const {
     state,
     runId,
@@ -149,13 +147,13 @@ export async function processLlmResponse(
     });
     state.lastTurnEndMs = Date.now();
   };
-  const retrySuperseded = (instruction: string): ProcessLlmResponseResult => {
+  const retrySuperseded = (instruction: string): TurnDisposition => {
     state.claimRecovery = undefined;
     state.finalText = '';
-    state.hasMoreToolCalls = true;
+
     state.pendingMessages = [buildCorrectionMessage(instruction)];
     pushTurnEnd();
-    return { control: 'continue' };
+    return 'request';
   };
 
   const replyText =
@@ -178,17 +176,17 @@ export async function processLlmResponse(
     if (intentResponse.superseded) state.claimRecovery = undefined;
     const repair = params.taskIntentTurn?.repair;
     const exhausted = Boolean(repair?.exhausted);
-    state.hasMoreToolCalls = !exhausted;
+
     pushTurnEnd();
     if (exhausted) {
       abortSignal.throwIfAborted();
       repair?.assertCurrent();
       repair?.record(runId, 'rounds_exhausted');
-      state.taskIntentHalted = true;
+
       push({ type: 'turn_transition', turn: state.turns, reason: 'task_intent_unresolved' });
-      return { control: 'break' };
+      return 'stop';
     }
-    return { control: 'continue' };
+    return 'request';
   }
 
   const claim = intentResponse?.claim;
@@ -326,18 +324,18 @@ export async function processLlmResponse(
     state.carriedAssistantText,
     visibleAssistantText
   );
-  state.hasMoreToolCalls = toolCalls.length > 0;
+
   const continueAfterIntentResults = Boolean(
-    intentResponse?.results.length && !intentResponse.hold && !state.hasMoreToolCalls
+    intentResponse?.results.length && !intentResponse.hold && !toolCalls.length
   );
   // These receipts still need a model turn, even when rejected calls left visible text.
   const canComplete =
     plainReply !== 'pending' &&
-    !state.hasMoreToolCalls &&
+    !toolCalls.length &&
     !outputLimited &&
     !continueAfterIntentResults &&
     !recoveringClaim;
-  if (!state.hasMoreToolCalls && stitchedAssistantText.trim()) {
+  if (!toolCalls.length && stitchedAssistantText.trim()) {
     state.finalText = stitchedAssistantText;
   }
 
@@ -375,7 +373,7 @@ export async function processLlmResponse(
         ),
       ];
       pushTurnEnd();
-      return { control: 'continue' };
+      return 'request';
     }
     state.completionGateAttempts = 0;
     if (!decision.ok) {
@@ -394,7 +392,7 @@ export async function processLlmResponse(
     if (assistantBuffer.at(-1) === assistantMsg) assistantBuffer.pop();
     state.finalText = '';
     pushTurnEnd();
-    return { control: 'continue' };
+    return 'answered';
   }
 
   if (canComplete && params.runtimeJudge && state.finalText.trim()) {
@@ -466,21 +464,20 @@ export async function processLlmResponse(
   });
 
   if (recoveringClaim && !toolCalls.length) {
-    state.hasMoreToolCalls = true;
     pushTurnEnd();
-    return { control: 'continue' };
+    return 'request';
   }
 
   if (continueAfterIntentResults) {
     state.finalText = '';
-    state.hasMoreToolCalls = true;
+
     state.pendingMessages = [
       buildCorrectionMessage(
         '[Runtime] The task update and plan are committed. Continue with the next actual tool action using that plan; do not submit another turn_decision without new user input.'
       ),
     ];
     pushTurnEnd();
-    return { control: 'continue' };
+    return 'request';
   }
 
   const postLlmAction = decidePostLlmAction({
@@ -512,7 +509,7 @@ export async function processLlmResponse(
       // O13: the retry must change the request, not just repeat it with a nudge.
       state.reasoningOverrideNextTurn = postLlmAction.reasoningOverride;
       pushTurnEnd();
-      return { control: 'continue' };
+      return 'request';
 
     case 'thinking_only_complete':
       throw new Error(
@@ -544,11 +541,10 @@ export async function processLlmResponse(
         attempt: state.outputContinuationCount,
         maxAttempts: maxOutputContinuations,
       });
-      return { control: 'continue' };
+      return 'request';
     }
 
     case 'output_limit_exhausted': {
-      state.outputLimitHalted = true;
       state.carriedAssistantText = '';
       if (stitchedAssistantText.trim()) state.finalText = stitchedAssistantText;
       // Keep the output_limit transition after turn_end so it wins in the adapter.
@@ -561,7 +557,7 @@ export async function processLlmResponse(
       });
       push({ type: 'turn_transition', turn: state.turns, reason: 'output_limit' });
       state.pendingMessages = [];
-      return { control: 'break' };
+      return 'stop';
     }
 
     case 'empty_retry':
@@ -573,7 +569,7 @@ export async function processLlmResponse(
         ),
       ];
       pushTurnEnd();
-      return { control: 'continue' };
+      return 'request';
 
     case 'empty_complete':
       throw new Error(EMPTY_MODEL_RESPONSE);
@@ -583,11 +579,11 @@ export async function processLlmResponse(
       pushTurnEnd();
       state.pendingMessages = [];
       if (intentResponse?.hold || intentResponse?.plainReply === 'pending') {
-        state.taskIntentHalted = true;
         push({ type: 'turn_transition', turn: state.turns, reason: 'task_intent_hold' });
+        return 'stop';
       }
       // Give the engine its final delivery check before ending an ordinary reply.
-      return { control: 'break' };
+      return 'answered';
 
     case 'tool_execute':
       state.carriedAssistantText = '';
@@ -718,10 +714,9 @@ export async function processLlmResponse(
   state.pendingMessages = toolExecution.pendingMessages;
 
   if (state.taskAcceptanceCommitted || state.suspendedTool || state.taskWaitTimeout) {
-    state.hasMoreToolCalls = false;
     state.pendingMessages = [];
-    return { control: 'break' };
+    return 'stop';
   }
 
-  return { control: 'continue' };
+  return 'request';
 }

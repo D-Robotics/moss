@@ -47,6 +47,7 @@ import {
 import { executeLlmTurn } from './agent-loop-llm-call.js';
 import { createVersionedTextDraft } from './versioned-text-draft.js';
 import { processLlmResponse } from './agent-loop-response.js';
+import type { TurnDisposition } from './agent-loop-response.js';
 import {
   deliverBackgroundCompletions,
   hasPendingBackgroundCompletions,
@@ -111,6 +112,16 @@ export function buildCorrectionMessage(systemText: string): Message {
     content: [{ type: 'text', text }],
     timestamp: Date.now(),
   };
+}
+
+class InboxReadError extends MossError {
+  constructor(cause: unknown) {
+    super({
+      code: ErrorCode.EXECUTION_STATE_INVALID,
+      message: 'Cannot read steering messages.',
+      cause,
+    });
+  }
 }
 
 class InvalidToolArguments extends MossError {
@@ -316,116 +327,118 @@ export function runTurnEngine(
       }
 
       const charsPerUnit = resolveContextCharsPerTokenUnit();
-      state.pendingMessages = [];
-
-      outerLoop: while (true) {
-        resetIterationState(state);
-
+      const collectSteering = async () => {
+        if (!getSteeringMessages || params.taskIntentTurn?.repair || abortSignal.aborted)
+          return false;
+        let updates: Message[];
+        try {
+          updates = await getSteeringMessages();
+        } catch (cause) {
+          throw new InboxReadError(cause);
+        }
+        if (!updates.length) return false;
+        state.claimRecovery = undefined;
+        state.pendingMessages.push(...updates);
+        return true;
+      };
+      const step = async (preparingAgain: boolean): Promise<TurnDisposition | 'reproject'> => {
         const turnAssistantBuffer: Message[] = [];
-        while (state.hasMoreToolCalls || state.pendingMessages.length > 0) {
-          // v0.10 W2: verification-gated best-of-n escalation. Two consecutive
-          // failures of the SAME verification command = the loop is stuck in a
-          // contaminated context; hand the failing state to independent fixer
-          // sub-agents (host-provided engine), once per run.
-          if (
-            params.bestOfNFix &&
-            !params.taskIntentTurn?.repair &&
-            (params.toolStartGuard?.allowsPriorRecovery() ?? true) &&
-            !state.bestOfNEscalated &&
-            state.failingVerifyStreak &&
-            state.failingVerifyStreak.count >= 2 &&
-            !abortSignal.aborted
-          ) {
-            state.bestOfNEscalated = true;
-            const streak = state.failingVerifyStreak;
-            log.warn('best-of-n fix escalation', {
+        // v0.10 W2: verification-gated best-of-n escalation. Two consecutive
+        // failures of the SAME verification command = the loop is stuck in a
+        // contaminated context; hand the failing state to independent fixer
+        // sub-agents (host-provided engine), once per run.
+        if (
+          params.bestOfNFix &&
+          !params.taskIntentTurn?.repair &&
+          (params.toolStartGuard?.allowsPriorRecovery() ?? true) &&
+          !state.bestOfNEscalated &&
+          state.failingVerifyStreak &&
+          state.failingVerifyStreak.count >= 2 &&
+          !abortSignal.aborted
+        ) {
+          state.bestOfNEscalated = true;
+          const streak = state.failingVerifyStreak;
+          log.warn('best-of-n fix escalation', {
+            command: streak.command,
+            consecutiveFailures: streak.count,
+          });
+          try {
+            const outcome = await params.bestOfNFix({
               command: streak.command,
-              consecutiveFailures: streak.count,
+              outputTail: streak.outputTail,
             });
-            try {
-              const outcome = await params.bestOfNFix({
-                command: streak.command,
-                outputTail: streak.outputTail,
-              });
-              state.failingVerifyStreak = undefined;
-              state.pendingMessages.push(buildCorrectionMessage(outcome.message));
-            } catch (err) {
-              state.pendingMessages.push(
-                buildCorrectionMessage(
-                  `[System] best-of-n fix engine crashed: ${
-                    err instanceof Error ? err.message : String(err)
-                  }. Continue fixing directly; do not claim success without a green verification.`
-                )
-              );
+            state.failingVerifyStreak = undefined;
+            state.pendingMessages.push(buildCorrectionMessage(outcome.message));
+          } catch (err) {
+            state.pendingMessages.push(
+              buildCorrectionMessage(
+                `[System] best-of-n fix engine crashed: ${
+                  err instanceof Error ? err.message : String(err)
+                }. Continue fixing directly; do not claim success without a green verification.`
+              )
+            );
+          }
+        }
+
+        const repair = params.taskIntentTurn?.beginRepairTurn(runId, abortSignal);
+        const repairSignal = repair && AbortSignal.any([abortSignal, repair.signal]);
+        const roundsBeforeTurn = repair?.roundCount;
+        const turnsBeforeThis = state.turns;
+        let turnToolCalls: { id: string; name: string; input: Record<string, unknown> }[] = [];
+        let textDraft: ReturnType<typeof createVersionedTextDraft> | undefined;
+        try {
+          if (abortSignal.aborted) {
+            repair?.finishFailedTurn(runId, abortSignal);
+            publishTurnStop('aborted_by_user');
+            return 'stop';
+          }
+          if (maxTurns !== null && state.turns >= maxTurns) {
+            const needsToolFollow =
+              !repair && !state.claimRecovery && lastMessageNeedsToolFollowUpLlm(currentMessages);
+            if (!needsToolFollow || state.turns >= toolFollowupBypassCap) {
+              publishTurnStop(needsToolFollow ? 'tool_followup_cap_reached' : 'max_turns_reached');
+              return 'stop';
             }
           }
-
-          const repair = params.taskIntentTurn?.beginRepairTurn(runId, abortSignal);
-          const repairSignal = repair && AbortSignal.any([abortSignal, repair.signal]);
-          const roundsBeforeTurn = repair?.roundCount;
-          const turnsBeforeThis = state.turns;
-          let turnToolCalls: { id: string; name: string; input: Record<string, unknown> }[] = [];
-          let textDraft: ReturnType<typeof createVersionedTextDraft> | undefined;
-          try {
-            if (abortSignal.aborted) {
-              repair?.finishFailedTurn(runId, abortSignal);
-              publishTurnStop('aborted_by_user');
-              break outerLoop;
-            }
-            if (getSteeringMessages && !repair) {
-              const steeringMessages = await getSteeringMessages();
-              if (steeringMessages.length > 0) {
-                state.claimRecovery = undefined;
-                state.pendingMessages.push(...steeringMessages);
-              }
-            }
-            if (maxTurns !== null && state.turns >= maxTurns) {
-              const needsToolFollow =
-                !repair && !state.claimRecovery && lastMessageNeedsToolFollowUpLlm(currentMessages);
-              if (!needsToolFollow || state.turns >= toolFollowupBypassCap) {
-                publishTurnStop(
-                  needsToolFollow ? 'tool_followup_cap_reached' : 'max_turns_reached'
-                );
-                break outerLoop;
-              }
-            }
-            const budgetBreach = checkRunBudgetBreach({
-              budget,
+          const budgetBreach = checkRunBudgetBreach({
+            budget,
+            tokensUsed: state.budgetTokensUsed,
+            toolCalls: state.toolExecutionMetrics.totalToolCalls,
+            turns: state.turns,
+            runStartMs,
+          });
+          if (budgetBreach) {
+            log.warn('run budget exceeded, stopping gracefully', {
+              reason: budgetBreach,
               tokensUsed: state.budgetTokensUsed,
               toolCalls: state.toolExecutionMetrics.totalToolCalls,
               turns: state.turns,
-              runStartMs,
             });
-            if (budgetBreach) {
-              log.warn('run budget exceeded, stopping gracefully', {
-                reason: budgetBreach,
-                tokensUsed: state.budgetTokensUsed,
-                toolCalls: state.toolExecutionMetrics.totalToolCalls,
-                turns: state.turns,
-              });
-              publishTurnStop(budgetBreach);
-              break outerLoop;
-            }
-            if (state.claimRecovery && state.claimRecoveryTurns >= MAX_CLAIM_RECOVERY_TURNS) {
-              publishTurnStop('budget_context_claim_recovery_reached');
-              break outerLoop;
-            }
+            publishTurnStop(budgetBreach);
+            return 'stop';
+          }
+          if (state.claimRecovery && state.claimRecoveryTurns >= MAX_CLAIM_RECOVERY_TURNS) {
+            publishTurnStop('budget_context_claim_recovery_reached');
+            return 'stop';
+          }
 
-            // After steering, bind tools and the prompt to the same snapshot.
-            repair?.assertCurrent();
-            await abortable(params.taskIntentTurn?.prepare() ?? Promise.resolve(), repairSignal);
-            repair?.assertCurrent();
-            const toolsForTurn = [...resolveToolsForRun()];
+          // After steering, bind tools and the prompt to the same snapshot.
+          if (!preparingAgain && getSteeringMessages && !repair) await collectSteering();
+          repair?.assertCurrent();
+          await abortable(params.taskIntentTurn?.prepare() ?? Promise.resolve(), repairSignal);
+          repair?.assertCurrent();
+          const toolsForTurn = [...resolveToolsForRun()];
 
-            state.turns++;
+          state.turns++;
 
-            if (state.lastTurnEndMs !== null) {
-              const silence = Date.now() - state.lastTurnEndMs;
-              state.interTurnSilenceMs.push(silence);
-              if (state.interTurnSilenceMs.length > INTER_TURN_SILENCE_WINDOW) {
-                state.interTurnSilenceMs.shift();
-              }
+          if (!preparingAgain && state.lastTurnEndMs !== null) {
+            const silence = Date.now() - state.lastTurnEndMs;
+            state.interTurnSilenceMs.push(silence);
+            if (state.interTurnSilenceMs.length > INTER_TURN_SILENCE_WINDOW) {
+              state.interTurnSilenceMs.shift();
             }
+          }
+          if (!preparingAgain)
             stream.push({
               type: 'turn_start',
               turn: state.turns,
@@ -434,449 +447,437 @@ export function runTurnEngine(
                 : {}),
             });
 
-            if (hasPendingBackgroundCompletions(backgroundJobs, owner)) {
-              await deliverBackgroundCompletions(backgroundJobs, owner, async (text) => {
-                if (!text) return;
-                const msg = buildCorrectionMessage(text);
-                await appendMessage(sessionKey, msg);
-                currentMessages.push(msg);
-              });
+          if (hasPendingBackgroundCompletions(backgroundJobs, owner)) {
+            await deliverBackgroundCompletions(backgroundJobs, owner, async (text) => {
+              if (!text) return;
+              const msg = buildCorrectionMessage(text);
+              await appendMessage(sessionKey, msg);
+              currentMessages.push(msg);
+            });
+          }
+          if (state.pendingMessages.length > 0) {
+            for (const msg of state.pendingMessages) {
+              await abortable(appendMessage(sessionKey, msg), repairSignal);
+              currentMessages.push(msg);
             }
-            if (state.pendingMessages.length > 0) {
-              for (const msg of state.pendingMessages) {
-                await abortable(appendMessage(sessionKey, msg), repairSignal);
-                currentMessages.push(msg);
-              }
-              state.pendingMessages = [];
-            }
+            state.pendingMessages = [];
+          }
 
-            const maxOut = activeOutputTokens();
-            const effectiveContextTokens = getEffectiveContextWindowTokens(contextTokens, maxOut);
+          const maxOut = activeOutputTokens();
+          const effectiveContextTokens = getEffectiveContextWindowTokens(contextTokens, maxOut);
 
-            repair?.assertCurrent();
-            refreshActiveSystemPrompt(toolsForTurn);
-            const wire = params.prepareContextProjection
-              ? prepareProjectionWire({
-                  systemPrompt: activeSystemPrompt,
-                  systemPromptParts: activeSystemPromptParts,
-                  modelDef,
-                  tools: toolsForTurn,
-                  effectiveContextTokens,
-                })
+          repair?.assertCurrent();
+          refreshActiveSystemPrompt(toolsForTurn);
+          const wire = params.prepareContextProjection
+            ? prepareProjectionWire({
+                systemPrompt: activeSystemPrompt,
+                systemPromptParts: activeSystemPromptParts,
+                modelDef,
+                tools: toolsForTurn,
+                effectiveContextTokens,
+              })
+            : undefined;
+          const projection =
+            wire && params.prepareContextProjection
+              ? await abortable(
+                  params.prepareContextProjection({
+                    window: Math.floor(contextTokens * Math.pow(0.85, projectionOverflowRetries)),
+                    output: maxOut,
+                    force: projectionOverflowRetries > 0,
+                    repairSignal,
+                    ephemeral: state.claimRecovery,
+                    measure: (messages) =>
+                      state.measurePrompt({
+                        messages,
+                        systemPrompt: activeSystemPrompt,
+                        charsPerTokenUnit: charsPerUnit,
+                        effectiveContextWindowTokens: effectiveContextTokens,
+                        includeThinking: shouldIncludeThinkingInBudget(messages, modelDef),
+                        toolsChars: wire.toolsChars,
+                      }).units,
+                  }),
+                  repairSignal
+                )
               : undefined;
-            const projection =
-              wire && params.prepareContextProjection
-                ? await abortable(
-                    params.prepareContextProjection({
-                      window: Math.floor(contextTokens * Math.pow(0.85, projectionOverflowRetries)),
-                      output: maxOut,
-                      force: projectionOverflowRetries > 0,
-                      repairSignal,
-                      ephemeral: state.claimRecovery,
-                      measure: (messages) =>
-                        state.measurePrompt({
-                          messages,
-                          systemPrompt: activeSystemPrompt,
-                          charsPerTokenUnit: charsPerUnit,
-                          effectiveContextWindowTokens: effectiveContextTokens,
-                          includeThinking: shouldIncludeThinkingInBudget(messages, modelDef),
-                          toolsChars: wire.toolsChars,
-                        }).units,
-                    }),
-                    repairSignal
-                  )
-                : undefined;
-            repair?.assertCurrent();
-            const projectionRevision = projection?.revision;
-            if (projectionRevision !== undefined)
-              params.assertContextRevision?.(projectionRevision);
-            const ctxResult: Awaited<ReturnType<typeof prepareTurnContext>> | undefined =
-              projection && wire
-                ? undefined
-                : await abortable(
-                    prepareTurnContext({
-                      state,
-                      currentMessages,
-                      systemPrompt: activeSystemPrompt,
-                      systemPromptParts: activeSystemPromptParts,
-                      effectiveContextTokens,
-                      charsPerUnit,
-                      modelDef,
-                      getToolsForRun: () => toolsForTurn,
-                      sessionKey,
-                      runId,
-                      prepareCompaction: repair
-                        ? (input) => prepareCompaction({ ...input, skipLlmCompaction: true })
-                        : prepareCompaction,
-                      compactHooks,
-                      persistCurrentMessages,
-                      push: (e) => stream.push(e),
-                      abortSignal: repairSignal ?? abortSignal,
-                      pruningSettings,
-                      hardCapMessageCount: effectiveCaps.maxMessageCount,
-                      hardCapTotalTokens: effectiveCaps.maxTotalTokens,
-                      previousPrefixSnapshot,
-                      previousToolNames,
-                      prefixDebugEnabled,
-                      maxTurns: maxTurns ?? undefined,
-                    }),
-                    repairSignal
-                  );
-            repair?.assertCurrent();
+          repair?.assertCurrent();
+          const projectionRevision = projection?.revision;
+          const ctxResult: Awaited<ReturnType<typeof prepareTurnContext>> | undefined =
+            projection && wire
+              ? undefined
+              : await abortable(
+                  prepareTurnContext({
+                    state,
+                    currentMessages,
+                    systemPrompt: activeSystemPrompt,
+                    systemPromptParts: activeSystemPromptParts,
+                    effectiveContextTokens,
+                    charsPerUnit,
+                    modelDef,
+                    getToolsForRun: () => toolsForTurn,
+                    sessionKey,
+                    runId,
+                    prepareCompaction: repair
+                      ? (input) => prepareCompaction({ ...input, skipLlmCompaction: true })
+                      : prepareCompaction,
+                    compactHooks,
+                    persistCurrentMessages,
+                    push: (e) => stream.push(e),
+                    abortSignal: repairSignal ?? abortSignal,
+                    pruningSettings,
+                    hardCapMessageCount: effectiveCaps.maxMessageCount,
+                    hardCapTotalTokens: effectiveCaps.maxTotalTokens,
+                    previousPrefixSnapshot,
+                    previousToolNames,
+                    prefixDebugEnabled,
+                    maxTurns: maxTurns ?? undefined,
+                  }),
+                  repairSignal
+                );
+          repair?.assertCurrent();
 
-            if (ctxResult) {
-              previousPrefixSnapshot = ctxResult.updatedSnapshots.previousPrefixSnapshot;
-              previousToolNames = ctxResult.updatedSnapshots.previousToolNames;
-              promptCacheTelemetry.prefixChecks += ctxResult.promptCacheTelemetry.prefixChecks;
-              promptCacheTelemetry.prefixChanges += ctxResult.promptCacheTelemetry.prefixChanges;
-              promptCacheTelemetry.toolOrderChecks +=
-                ctxResult.promptCacheTelemetry.toolOrderChecks;
-              promptCacheTelemetry.toolOrderChanges +=
-                ctxResult.promptCacheTelemetry.toolOrderChanges;
+          if (ctxResult) {
+            previousPrefixSnapshot = ctxResult.updatedSnapshots.previousPrefixSnapshot;
+            previousToolNames = ctxResult.updatedSnapshots.previousToolNames;
+            promptCacheTelemetry.prefixChecks += ctxResult.promptCacheTelemetry.prefixChecks;
+            promptCacheTelemetry.prefixChanges += ctxResult.promptCacheTelemetry.prefixChanges;
+            promptCacheTelemetry.toolOrderChecks += ctxResult.promptCacheTelemetry.toolOrderChecks;
+            promptCacheTelemetry.toolOrderChanges +=
+              ctxResult.promptCacheTelemetry.toolOrderChanges;
 
-              if (ctxResult.control === 'break') break;
-              if (ctxResult.control === 'retry') {
-                state.compactionRetries++;
-                state.turns--;
-                continue;
-              }
-            }
-            const projectedContext =
-              projection && wire ? wire.build(projection.messages) : undefined;
-            const bufferOutput = Boolean(
-              params.guardAssistantOutput || params.shouldBufferAssistantOutput?.()
-            );
-            const intent = params.taskIntentTurn;
-            const delayedVisibleDeltas =
-              projection !== undefined || bufferOutput || Boolean(intent);
-            if (
-              params.streamVersionedDrafts &&
-              projectionRevision !== undefined &&
-              params.assertContextRevision &&
-              !bufferOutput &&
-              !state.claimRecovery &&
-              !state.carriedAssistantText &&
-              (!intent ||
-                (!intent.needsDecision && intent.bindingSnapshot()?.disposition === 'execute'))
-            ) {
-              const assertIntent = intent?.executionGuard();
-              textDraft = createVersionedTextDraft(
-                (event) => stream.push(event),
-                () => {
-                  params.assertContextRevision!(projectionRevision);
-                  assertIntent?.();
-                },
-                abortSignal
-              );
-            }
-            if (state.claimRecovery) state.claimRecoveryTurns++;
-            const llmResult = await executeLlmTurn({
-              reasoningBudget: params.reasoningBudget,
-              modelTiers: params.modelTiers,
-              state,
-              modelDef,
-              piContext: projectedContext ?? ctxResult!.piContext,
-              streamFn,
-              apiKey,
-              temperature,
-              reasoning,
-              maxLLMRetries,
-              topP,
-              decisionRepair: Boolean(repair),
-              abortSignal: repairSignal ?? abortSignal,
-              maxTokens: projection?.output ?? activeOutputTokens(),
-              messagesForModel: projection?.messages ?? ctxResult!.messagesForModel,
-              toolsForRun: ctxResult?.toolsForRun ?? toolsForTurn,
-              ...(projection ? { preserveSourceHistory: true } : {}),
-              sessionKey,
-              runId,
-              runStartMs,
-              push: textDraft?.push ?? ((e) => stream.push(e)),
-              currentMessages,
-              prepareCompaction,
-              replaceMessages: params.replaceMessages,
-              compactHooks,
-              lastMessageNeedsToolFollowUpLlm,
-              // Buffer only when a guardrail must rewrite/discard text, or the
-              // host says this turn needs buffering. A always-installed
-              // completionGate alone must NOT suppress streaming — that made
-              // every coding turn non-streamed.
-              suppressVisibleDeltas: delayedVisibleDeltas && !textDraft,
-            });
-
-            if (llmResult.control === 'retry') {
+            if (ctxResult.control === 'break') return 'stop';
+            if (ctxResult.control === 'retry') {
+              state.compactionRetries++;
               state.turns--;
-              continue;
+              return 'request';
             }
-
-            repair?.assertCurrent();
-
-            // A completed generation no longer consumes the next generation’s recovery attempt.
-            projectionOverflowRetries = 0;
-            if (llmResult.invalidToolCall && llmResult.streamStopReason !== 'length') {
-              throw new InvalidToolArguments();
-            }
-            turnToolCalls = llmResult.toolCalls;
-
-            const responseResult = await processLlmResponse({
-              taskIntentTurn: params.taskIntentTurn,
-              assertContextCurrent:
-                projectionRevision === undefined
-                  ? undefined
-                  : () => params.assertContextRevision?.(projectionRevision),
-              registerToolInvocation:
-                projectionRevision === undefined || !params.registerToolInvocation
-                  ? undefined
-                  : (id, name, mutates, assertIntent) =>
-                      params.registerToolInvocation!(
-                        projectionRevision,
-                        id,
-                        name,
-                        mutates,
-                        assertIntent
-                      ),
-              provider: modelDef.provider,
-              modelId: modelDef.id,
-              state,
-              runId,
-              assistantContent: llmResult.assistantContent,
-              messageThinkingChunks: llmResult.messageThinkingChunks,
-              toolCalls: llmResult.toolCalls,
-              invalidToolCall: llmResult.invalidToolCall,
-              turnTextParts: llmResult.turnTextParts,
-              streamStopReason: llmResult.streamStopReason,
-              ...(llmResult.responseModel ? { responseModel: llmResult.responseModel } : {}),
-              maxTurns,
-              maxOutputContinuations: effectiveCaps.maxOutputContinuations,
-              abortSignal,
-              sessionKey,
-              currentMessages,
-              assistantBuffer: turnAssistantBuffer,
-              offeredTools: toolsForTurn,
-              resolveToolsForRun,
-              toolCtx: {
-                ...toolCtx,
-                ...(budget?.maxWallMs !== undefined
-                  ? { taskObservationDeadlineAt: runStartMs + budget.maxWallMs }
-                  : {}),
+          }
+          // A correction during projection invalidates both the prompt and its tool offer.
+          // Reprepare the same logical turn before publishing any provider request.
+          const changed =
+            !abortSignal.aborted && !repair && getSteeringMessages && (await collectSteering());
+          if (
+            abortSignal.aborted ||
+            (budget?.maxWallMs !== undefined && Date.now() - runStartMs >= budget.maxWallMs)
+          ) {
+            publishTurnStop(abortSignal.aborted ? 'aborted_by_user' : 'budget_wall_ms_reached');
+            return 'stop';
+          }
+          if (changed) {
+            state.turns--;
+            return 'reproject';
+          }
+          if (projectionRevision !== undefined) params.assertContextRevision?.(projectionRevision);
+          const projectedContext = projection && wire ? wire.build(projection.messages) : undefined;
+          const bufferOutput = Boolean(
+            params.guardAssistantOutput || params.shouldBufferAssistantOutput?.()
+          );
+          const intent = params.taskIntentTurn;
+          const delayedVisibleDeltas = projection !== undefined || bufferOutput || Boolean(intent);
+          if (
+            params.streamVersionedDrafts &&
+            projectionRevision !== undefined &&
+            params.assertContextRevision &&
+            !bufferOutput &&
+            !state.claimRecovery &&
+            !state.carriedAssistantText &&
+            (!intent ||
+              (!intent.needsDecision && intent.bindingSnapshot()?.disposition === 'execute'))
+          ) {
+            const assertIntent = intent?.executionGuard();
+            textDraft = createVersionedTextDraft(
+              (event) => stream.push(event),
+              () => {
+                params.assertContextRevision!(projectionRevision);
+                assertIntent?.();
               },
-              toolHooks: params.toolHooks,
-              toolTimeoutMs,
-              toolHeartbeatIntervalMs,
-              skipHeartbeatToolNames,
-              parallelSafeTools,
-              loadToolsMetaName,
-              toolLoopGuard,
-              maxToolCalls,
-              checkToolApproval: params.checkToolApproval,
-              prepareToolBatch: params.prepareToolBatch,
-              toolStartGuard: params.toolStartGuard,
-              runtimeJudge: params.runtimeJudge,
-              guardAssistantOutput: params.guardAssistantOutput,
-              completionGate: params.completionGate,
-              delayedVisibleDeltas,
-              settleTextDraft: textDraft?.settle,
-              toolAbortSignalFor: params.toolAbortSignalFor,
-              enrichToolContext: params.enrichToolContext,
-              appendMessage,
-              push: (e) => stream.push(e),
-              buildCorrectionMessage,
-              pendingToolAborts,
-            });
+              abortSignal
+            );
+          }
+          if (state.claimRecovery) state.claimRecoveryTurns++;
+          const llmResult = await executeLlmTurn({
+            reasoningBudget: params.reasoningBudget,
+            modelTiers: params.modelTiers,
+            state,
+            modelDef,
+            piContext: projectedContext ?? ctxResult!.piContext,
+            streamFn,
+            apiKey,
+            temperature,
+            reasoning,
+            maxLLMRetries,
+            topP,
+            decisionRepair: Boolean(repair),
+            abortSignal: repairSignal ?? abortSignal,
+            maxTokens: projection?.output ?? activeOutputTokens(),
+            messagesForModel: projection?.messages ?? ctxResult!.messagesForModel,
+            toolsForRun: ctxResult?.toolsForRun ?? toolsForTurn,
+            ...(projection ? { preserveSourceHistory: true } : {}),
+            sessionKey,
+            runId,
+            runStartMs,
+            push: textDraft?.push ?? ((e) => stream.push(e)),
+            currentMessages,
+            prepareCompaction,
+            replaceMessages: params.replaceMessages,
+            compactHooks,
+            lastMessageNeedsToolFollowUpLlm,
+            // Buffer only when a guardrail must rewrite/discard text, or the
+            // host says this turn needs buffering. A always-installed
+            // completionGate alone must NOT suppress streaming — that made
+            // every coding turn non-streamed.
+            suppressVisibleDeltas: delayedVisibleDeltas && !textDraft,
+          });
 
-            state.consecutiveTurnErrors = 0;
+          if (llmResult.control === 'retry') {
+            state.turns--;
+            return 'request';
+          }
 
-            await flushAssistantBuffer(turnAssistantBuffer);
+          repair?.assertCurrent();
 
-            if (state.taskWaitTimeout) {
-              const waited = state.taskWaitTimeout;
-              state.finalText = uiText(
-                `Task ${waited.taskId} is still ${waited.status}. The observation window elapsed; the external task was not cancelled. Continue to check this task and resume the remaining work.`,
-                `任务 ${waited.taskId} 的状态仍为 ${waited.status}。等待窗口已结束，外部任务未被取消；可继续查询此任务，并接着完成后续工作。`
-              );
-              stream.push({
-                type: 'turn_transition',
-                turn: state.turns,
-                reason:
-                  budget?.maxWallMs !== undefined && Date.now() - runStartMs >= budget.maxWallMs
-                    ? 'budget_wall_ms_reached'
-                    : 'tool_wait_timeout',
-              });
-              break outerLoop;
-            }
-
-            if (
-              responseResult.control === 'break' &&
-              (state.taskAcceptanceCommitted || state.suspendedTool || state.taskIntentHalted)
-            ) {
-              break outerLoop;
-            }
-
-            if (getSteeringMessages && !params.taskIntentTurn?.repair) {
-              const steeringMessages = await getSteeringMessages();
-              if (steeringMessages.length > 0) {
-                state.claimRecovery = undefined;
-                state.pendingMessages.push(...steeringMessages);
-              }
-            }
-
-            if (responseResult.control === 'continue') {
-              continue;
-            }
-            if (responseResult.control === 'break') {
-              if (state.outputLimitHalted) break outerLoop;
-              if (
-                state.pendingMessages.length ||
-                hasPendingBackgroundCompletions(backgroundJobs, owner)
-              ) {
-                state.hasMoreToolCalls = true;
-                continue;
-              }
-              break;
-            }
-          } catch (turnErr) {
-            // A terminal gate decision is never a transient provider failure.
-            if (turnErr instanceof MossError && turnErr.code === ErrorCode.EXECUTION_INCOMPLETE)
-              throw turnErr;
-            const activeRepair = params.taskIntentTurn?.repair;
-            if (activeRepair) {
-              if (repair === activeRepair && activeRepair.roundCount === roundsBeforeTurn) {
-                state.turns = turnsBeforeThis;
-              }
-              const stop = activeRepair.finishFailedTurn(runId, abortSignal);
-              if (stop === 'superseded') {
-                params.taskIntentTurn?.clearRepair();
-                state.hasMoreToolCalls = true;
-                continue;
-              }
-              if (stop) {
-                publishTurnStop(stop);
-                break outerLoop;
-              }
-              throw turnErr;
-            }
-            if (
-              params.prepareContextProjection &&
-              !abortSignal.aborted &&
-              (toMossErrorOutcome(turnErr).code === ErrorCode.PROVIDER_CONTEXT_OVERFLOW ||
-                isContextOverflowError(describeError(turnErr))) &&
-              projectionOverflowRetries < 1
-            ) {
-              projectionOverflowRetries++;
-              state.turns--;
-              continue;
-            }
-            if (abortSignal.aborted) {
-              publishTurnStop('aborted_by_user');
-              throw turnErr;
-            }
-
-            const classification =
-              turnErr instanceof InvalidToolArguments
-                ? { retryable: true, category: 'invalid_tool_arguments' }
-                : classifyLlmError(turnErr);
-            state.consecutiveTurnErrors++;
-            if (
-              !classification.retryable ||
-              state.consecutiveTurnErrors > effectiveCaps.maxConsecutiveTurnErrors
-            ) {
-              log.debug('fatal or exhausted per-turn error, propagating', {
-                error: describeError(turnErr),
-                retryable: classification.retryable,
-                category: classification.category,
-                consecutiveTurnErrors: state.consecutiveTurnErrors,
-                turn: state.turns,
-                sessionKey,
-              });
-              throw turnErr;
-            }
-
-            log.warn('per-turn error, injecting recovery message', {
-              error: describeError(turnErr),
-              retryable: classification.retryable,
-              category: classification.category,
-              attempt: state.consecutiveTurnErrors,
-              turn: state.turns,
-              sessionKey,
-            });
+          // A completed generation no longer consumes the next generation’s recovery attempt.
+          projectionOverflowRetries = 0;
+          // Raw SDK hosts without an intent classifier cannot authorize a stale tool batch.
+          // The request already happened, so keep its usage and turn in the budget.
+          if (
+            llmResult.toolCalls.length &&
+            !params.taskIntentTurn &&
+            !params.toolStartGuard &&
+            getSteeringMessages &&
+            (await collectSteering())
+          ) {
             stream.push({
               type: 'turn_end',
               turn: state.turns,
-              stopReason: 'error',
               totalToolCalls: state.toolExecutionMetrics.totalToolCalls,
             });
             state.lastTurnEndMs = Date.now();
+            return 'request';
+          }
+          if (llmResult.invalidToolCall && llmResult.streamStopReason !== 'length') {
+            throw new InvalidToolArguments();
+          }
+          turnToolCalls = llmResult.toolCalls;
 
-            state.hasMoreToolCalls = false;
-            const resolvedToolResultIds = new Set<string>();
-            for (const m of currentMessages) {
-              if (m.role === 'user' && Array.isArray(m.content)) {
-                for (const b of m.content) {
-                  if (
-                    b &&
-                    typeof b === 'object' &&
-                    (b as { type?: string }).type === 'tool_result'
-                  ) {
-                    resolvedToolResultIds.add((b as { tool_use_id?: string }).tool_use_id ?? '');
-                  }
+          const responseResult = await processLlmResponse({
+            taskIntentTurn: params.taskIntentTurn,
+            assertContextCurrent:
+              projectionRevision === undefined
+                ? undefined
+                : () => params.assertContextRevision?.(projectionRevision),
+            registerToolInvocation:
+              projectionRevision === undefined || !params.registerToolInvocation
+                ? undefined
+                : (id, name, mutates, assertIntent) =>
+                    params.registerToolInvocation!(
+                      projectionRevision,
+                      id,
+                      name,
+                      mutates,
+                      assertIntent
+                    ),
+            provider: modelDef.provider,
+            modelId: modelDef.id,
+            state,
+            runId,
+            assistantContent: llmResult.assistantContent,
+            messageThinkingChunks: llmResult.messageThinkingChunks,
+            toolCalls: llmResult.toolCalls,
+            invalidToolCall: llmResult.invalidToolCall,
+            turnTextParts: llmResult.turnTextParts,
+            streamStopReason: llmResult.streamStopReason,
+            ...(llmResult.responseModel ? { responseModel: llmResult.responseModel } : {}),
+            maxTurns,
+            maxOutputContinuations: effectiveCaps.maxOutputContinuations,
+            abortSignal,
+            sessionKey,
+            currentMessages,
+            assistantBuffer: turnAssistantBuffer,
+            offeredTools: toolsForTurn,
+            resolveToolsForRun,
+            toolCtx: {
+              ...toolCtx,
+              ...(budget?.maxWallMs !== undefined
+                ? { taskObservationDeadlineAt: runStartMs + budget.maxWallMs }
+                : {}),
+            },
+            toolHooks: params.toolHooks,
+            toolTimeoutMs,
+            toolHeartbeatIntervalMs,
+            skipHeartbeatToolNames,
+            parallelSafeTools,
+            loadToolsMetaName,
+            toolLoopGuard,
+            maxToolCalls,
+            checkToolApproval: params.checkToolApproval,
+            prepareToolBatch: params.prepareToolBatch,
+            toolStartGuard: params.toolStartGuard,
+            runtimeJudge: params.runtimeJudge,
+            guardAssistantOutput: params.guardAssistantOutput,
+            completionGate: params.completionGate,
+            delayedVisibleDeltas,
+            settleTextDraft: textDraft?.settle,
+            toolAbortSignalFor: params.toolAbortSignalFor,
+            enrichToolContext: params.enrichToolContext,
+            appendMessage,
+            push: (e) => stream.push(e),
+            buildCorrectionMessage,
+            pendingToolAborts,
+          });
+
+          state.consecutiveTurnErrors = 0;
+
+          await flushAssistantBuffer(turnAssistantBuffer);
+
+          if (state.taskWaitTimeout) {
+            const waited = state.taskWaitTimeout;
+            state.finalText = uiText(
+              `Task ${waited.taskId} is still ${waited.status}. The observation window elapsed; the external task was not cancelled. Continue to check this task and resume the remaining work.`,
+              `任务 ${waited.taskId} 的状态仍为 ${waited.status}。等待窗口已结束，外部任务未被取消；可继续查询此任务，并接着完成后续工作。`
+            );
+            stream.push({
+              type: 'turn_transition',
+              turn: state.turns,
+              reason:
+                budget?.maxWallMs !== undefined && Date.now() - runStartMs >= budget.maxWallMs
+                  ? 'budget_wall_ms_reached'
+                  : 'tool_wait_timeout',
+            });
+            return 'stop';
+          }
+
+          return responseResult;
+        } catch (turnErr) {
+          // Host delivery errors and final gate decisions must never retry the provider.
+          if (turnErr instanceof InboxReadError) throw turnErr;
+          if (turnErr instanceof MossError && turnErr.code === ErrorCode.EXECUTION_INCOMPLETE)
+            throw turnErr;
+          const activeRepair = params.taskIntentTurn?.repair;
+          if (activeRepair) {
+            if (repair === activeRepair && activeRepair.roundCount === roundsBeforeTurn) {
+              state.turns = turnsBeforeThis;
+            }
+            const stop = activeRepair.finishFailedTurn(runId, abortSignal);
+            if (stop === 'superseded') {
+              params.taskIntentTurn?.clearRepair();
+
+              return 'request';
+            }
+            if (stop) {
+              publishTurnStop(stop);
+              return 'stop';
+            }
+            throw turnErr;
+          }
+          if (
+            params.prepareContextProjection &&
+            !abortSignal.aborted &&
+            (toMossErrorOutcome(turnErr).code === ErrorCode.PROVIDER_CONTEXT_OVERFLOW ||
+              isContextOverflowError(describeError(turnErr))) &&
+            projectionOverflowRetries < 1
+          ) {
+            projectionOverflowRetries++;
+            state.turns--;
+            return 'request';
+          }
+          if (abortSignal.aborted) {
+            publishTurnStop('aborted_by_user');
+            throw turnErr;
+          }
+
+          const classification =
+            turnErr instanceof InvalidToolArguments
+              ? { retryable: true, category: 'invalid_tool_arguments' }
+              : classifyLlmError(turnErr);
+          state.consecutiveTurnErrors++;
+          if (
+            !classification.retryable ||
+            state.consecutiveTurnErrors > effectiveCaps.maxConsecutiveTurnErrors
+          ) {
+            log.debug('fatal or exhausted per-turn error, propagating', {
+              error: describeError(turnErr),
+              retryable: classification.retryable,
+              category: classification.category,
+              consecutiveTurnErrors: state.consecutiveTurnErrors,
+              turn: state.turns,
+              sessionKey,
+            });
+            throw turnErr;
+          }
+
+          log.warn('per-turn error, injecting recovery message', {
+            error: describeError(turnErr),
+            retryable: classification.retryable,
+            category: classification.category,
+            attempt: state.consecutiveTurnErrors,
+            turn: state.turns,
+            sessionKey,
+          });
+          stream.push({
+            type: 'turn_end',
+            turn: state.turns,
+            stopReason: 'error',
+            totalToolCalls: state.toolExecutionMetrics.totalToolCalls,
+          });
+          state.lastTurnEndMs = Date.now();
+
+          const resolvedToolResultIds = new Set<string>();
+          for (const m of currentMessages) {
+            if (m.role === 'user' && Array.isArray(m.content)) {
+              for (const b of m.content) {
+                if (b && typeof b === 'object' && (b as { type?: string }).type === 'tool_result') {
+                  resolvedToolResultIds.add((b as { tool_use_id?: string }).tool_use_id ?? '');
                 }
               }
             }
-            const pendingToolUses = turnToolCalls.filter((tc) => !resolvedToolResultIds.has(tc.id));
-            const correctionMessages: Message[] = [];
-            if (pendingToolUses.length > 0) {
-              correctionMessages.push({
-                role: 'user',
-                content: pendingToolUses.map((tc) => ({
-                  type: 'tool_result',
-                  tool_use_id: tc.id,
-                  is_error: true,
-                  content: `Tool execution interrupted: ${describeError(turnErr)}`,
-                })),
-                timestamp: Date.now(),
-              });
-            }
-            correctionMessages.push(buildCorrectionMessage(correctionTextForTurnError(turnErr)));
-            state.pendingMessages = correctionMessages;
-            continue;
-          } finally {
-            textDraft?.dispose();
-            try {
-              await flushAssistantBuffer(turnAssistantBuffer);
-            } catch (flushErr) {
-              log.error('flush_failed_in_finally', {
-                error: describeError(flushErr),
-                remainingBuffer: turnAssistantBuffer.length,
-                sessionKey,
-              });
-            }
+          }
+          const pendingToolUses = turnToolCalls.filter((tc) => !resolvedToolResultIds.has(tc.id));
+          const correctionMessages: Message[] = [];
+          if (pendingToolUses.length > 0) {
+            correctionMessages.push({
+              role: 'user',
+              content: pendingToolUses.map((tc) => ({
+                type: 'tool_result',
+                tool_use_id: tc.id,
+                is_error: true,
+                content: `Tool execution interrupted: ${describeError(turnErr)}`,
+              })),
+              timestamp: Date.now(),
+            });
+          }
+          correctionMessages.push(buildCorrectionMessage(correctionTextForTurnError(turnErr)));
+          state.pendingMessages = correctionMessages;
+          return 'request';
+        } finally {
+          textDraft?.dispose();
+          try {
+            await flushAssistantBuffer(turnAssistantBuffer);
+          } catch (flushErr) {
+            log.error('flush_failed_in_finally', {
+              error: describeError(flushErr),
+              remainingBuffer: turnAssistantBuffer.length,
+              sessionKey,
+            });
           }
         }
-
-        // Abort window: the inner tool loop just exited, but follow-up
-        // messages may restart a new LLM turn. If the user aborted in this
-        // window, break before fetching follow-ups — otherwise we burn one
-        // LLM call that the user already cancelled.
-        if (abortSignal.aborted) break outerLoop;
-        if (state.outputLimitHalted) break outerLoop;
-
-        if (getSteeringMessages) {
-          const steeringMessages = await getSteeringMessages();
-          if (steeringMessages.length > 0) {
-            state.pendingMessages = steeringMessages;
-            state.hasMoreToolCalls = true;
-            continue;
-          }
+      };
+      // Keep inbox I/O after a reply outside the provider retry boundary.
+      let outcome: TurnDisposition | 'reproject' = 'request';
+      while (true) {
+        outcome = await step(outcome === 'reproject');
+        if (outcome === 'stop' || abortSignal.aborted) break;
+        if (outcome !== 'answered') continue;
+        if (getSteeringMessages && (await collectSteering())) continue;
+        if (hasPendingBackgroundCompletions(backgroundJobs, owner)) continue;
+        if (!getFollowUpMessages || abortSignal.aborted) break;
+        state.pendingMessages = await getFollowUpMessages();
+        if (!state.pendingMessages.length) {
+          // A host may wait for queued work while steering or a job finishes.
+          if (getSteeringMessages && (await collectSteering())) continue;
+          if (hasPendingBackgroundCompletions(backgroundJobs, owner)) continue;
+          break;
         }
-
-        if (getFollowUpMessages) {
-          const followUp = await getFollowUpMessages();
-          if (followUp.length > 0) {
-            state.pendingMessages = followUp;
-            continue;
-          }
-        }
-        break;
+        resetIterationState(state);
       }
 
       const maxOutMetrics = activeOutputTokens();
