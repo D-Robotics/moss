@@ -62,7 +62,8 @@ try {
 | 文件         | 路径检查、读写工具、补丁与 CLI 差异显示                        | `runtime.readFile`、`readWorkspaceFile`、`fileReadScope`、`ToolApprovalRequest.fileChanges`、`prepareFileChanges`                                    | 授权目录，展示预览，处理并发编辑和最终写权限       |
 | 执行环境     | `CommandExecutionAdapter`、`AcceptanceExecutor`、设备连接端口  | `target`、`purpose`、`discoverTests`、`requireExecutionAdapter`，复用到普通命令、测试、复测、后台和子任务                                            | 沙箱、文件挂载、身份、超时、终止进程与真实设备     |
 | 生命周期     | `runTask`、`resumeTask`、`VersionedSessionStore`、工具挂起协议 | `pause`、`cancel`、`status`、`events`、`listTasks`、`revise`、`history`、`pendingTool`、`pendingQuestion`、`resumeTool`、`answer`、`withTaskStorage` | 分配存储域、保护数据、转发用户决定                 |
-| 能力和上下文 | 提示层、上下文裁剪与压缩、工具延迟展开、技能目录               | `discoverCapabilities`、`loadSkillCatalog`、`selectActiveSkills`、`renderModelCatalog`、`createSkillTool`、`skillFilter`、`onCapabilityExpansion`    | 注册工具与技能，提供权限范围、项目事实、产品上下文 |
+| 能力和上下文 | 提示层、上下文裁剪与压缩、工具延迟展开                         | `discoverCapabilities`、`onCapabilityExpansion`                                                                                                      | 注册工具与技能，提供权限范围、项目事实、产品上下文 |
+| 技能         | 目录、召回和按需加载                                           | `loadSkillCatalog`、`selectActiveSkills`、`renderModelCatalog`、`searchSkillCatalog`、`resolveSkillReference`、`createSkillTool`、`skillFilter`      | 提供授权目录并在加载前复核来源和文件版本           |
 | 多 Agent     | 声明式工作流与子 Agent                                         | `runWorkflow`、`workflows`、`runAgentWorkflow`、`parseWorkflowPlan`、`planWaves`、`loadWorkflowState`、`listWorkflowStates`、`summarizeWorkflow`     | 资源上限、可选专家、未知写入的人工核对             |
 | 统一入口     | `MossAgent`、原生 CLI、SDK 根导出                              | `createMossRuntime`、`MossRuntimeOptions`、`MossRuntimeEvent`、`subscribe`、`close`、`mossRuntimeCapabilities`                                       | 版本选择、账号权限、交互和产品数据管理             |
 
@@ -128,6 +129,8 @@ const reply = await runtime.chat('提高质量评分', {
 - `revise(id, { expectedRevision, revisionId, sourceMessageIds, changes })` 显式更新要求。沿用相同修订标识以处理重试。旧证据保留在历史中。多个订阅者按运行和回执身份去重，订阅只提供实时事件，重新连接时从 `events(id)` 与 `history()` 补读。
 - `discoverCapabilities(goal)` 返回可见工具、延迟组、可用技能和匹配结果。`skills: { manifests: () => catalog }` 接入目录，`skillFilter` 限制可见性，审批回调控制实际加载。`onCapabilityExpansion` 和 `ChatResult.capabilityExpansions` 给出本轮展开记录。模型窗口、裁剪和压缩沿用 `MossAgentConfig`。产品事实用 `extraContext` 等已有选项提供。
 - 宿主自管技能来源时，可将已授权的 `{ name, description, scope }` 数组传给 `renderModelCatalog(entries, { contextTokens, loaderToolName, searchToolName, detail: 'auto' })`。返回的 `text` 可直接用于提示层，`stats.omitted` 给出省略数量。`modelInvocable: false` 的条目会被过滤。`detail` 支持 `auto`（优先保留更多简短说明）、`short`（说明最多 60 字符）和 `names`（仅名称），省略时沿用原生目录策略。工具名仅用于提示，宿主仍需注册工具并在加载时复核权限。
+- 用 `searchSkillCatalog(query, entries)` 检索当前授权目录。`SkillSearchEntry` 只要求名称和说明，还可提供 `when`、`triggers: string[]` 和单个 `alias`。结果按相关性排序，保留原对象和同名项，不受规划阶段六项上限的限制。
+- 加载时用 `resolveSkillReference(name, entries)` 检查完整的当前授权目录，避免在截断的候选中遗漏同名项。名称优先于别名，忽略大小写并将空格和下划线归一为连字符。缺失或有歧义时返回 `undefined`。检索和解析都会排除 `modelInvocable: false`，均不读取正文或授予权限。
 - `runWorkflow({ goal })` 让模型选择一步或多步，也能传 `plan` 或 `resumeRunId`。默认只读并行，`scope: 'full'` 串行写。可给 `maxSteps/maxConcurrency/maxTurns/maxRetries`、`experts`、`toolFilter` 与逐步 `acceptance`。只读步骤允许有限重试，重复相同失败会停止，下游依赖阻塞。`workflows()` 返回编排状态，`steps[].attempts[]` 含会话、回执和结论。未知写入保留为运行中，核实后才可用 `retryRunning` 明确允许重试。普通对话不会自动切换到持久工作流。
 
 ## 从现有宿主迁移

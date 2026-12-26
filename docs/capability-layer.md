@@ -38,7 +38,9 @@ Bounded planning prompt layer
 
 ### Skills
 
-读取工作区 `.moss/skills/` 和用户配置目录下的 skills。技能名、description 和可选 `when` 参与匹配；只有匹配成功的技能才会出现在这段规划提示中。模型仍需通过正常 skill 工具加载正文。
+读取工作区 `.moss/skills/` 和用户配置目录下的 skills。技能名、description 和可选 `when` 参与匹配。隐藏的技能不参与评分。模型仍需通过正常 skill 工具加载正文。
+
+SDK 的 [`searchSkillCatalog` 和 `resolveSkillReference`](embedded-runtime.md#恢复能力装配与编排) 也可用于宿主提供的目录。目录检索和规划共用词法匹配。规划允许部分关键词命中。目录检索优先精确名称和别名，其次是明确提及的技能名，其他候选需要命中触发词或全部有效查询词。
 
 ### MCP tools
 

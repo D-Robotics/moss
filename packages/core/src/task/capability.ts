@@ -38,97 +38,16 @@ export function mcpServerFromWireName(name: string): string | undefined {
   return rest.slice(0, separator);
 }
 
-const STOP_WORDS = new Set([
-  'the',
-  'a',
-  'an',
-  'and',
-  'or',
-  'to',
-  'of',
-  'in',
-  'on',
-  'for',
-  'with',
-  'make',
-  'get',
-  'set',
-  'run',
-  'use',
-  'using',
-  'into',
-  'from',
-  'this',
-  'that',
-  'it',
-  'is',
-  'are',
-  'be',
-  'my',
-  'our',
-  '请',
-  '把',
-  '这个',
-  '一个',
-  '然后',
-  '并',
-]);
-
-/**
- * Document-shape words that carry no domain signal. They describe the shape of
- * an artifact, not what it is about, so counting them as "matches" lets a goal
- * like "list all failing tests and write a summary file" tie-break into the
- * first six generic ledger/file tools and reveal all of them.
- */
-const GENERIC_WORDS = new Set([
-  'list',
-  'lists',
-  'file',
-  'files',
-  'write',
-  'writes',
-  'summary',
-  'summarize',
-  'note',
-  'notes',
-  'output',
-  'result',
-  'results',
-  'status',
-  'info',
-  'detail',
-  'details',
-  'item',
-  'items',
-  'entry',
-  'entries',
-  'all',
-  'each',
-  'every',
-  'record',
-  'report',
-]);
-
-/**
- * zh document-shape bigrams — the Chinese face of GENERIC_WORDS. Without them
- * a goal like 列出所有信息并记录任务状态 sweeps in every "记录系统信息与任务状态"
- * tool in the catalog (verified by adversarial re-review).
- */
-const CJK_GENERIC_WORDS = new Set([
-  '信息',
-  '记录',
-  '状态',
-  '所有',
-  '查看',
-  '列出',
-  '显示',
-  '获取',
-  '保存',
-  '处理',
-  '管理',
-  '系统',
-  '任务',
-]);
+// Function words and document-shape terms carry no signal about a capability's domain.
+const STOP_WORDS = new Set(
+  `the a an and or to of in on for with make get set run use using into from this that it is are be my our
+   请 把 这个 一个 然后 并
+   list lists file files write writes summary summarize note notes output result results status info
+   detail details item items entry entries all each every record report`.split(/\s+/)
+);
+const CJK_GENERIC_WORDS = new Set(
+  '信息 记录 状态 所有 查看 列出 显示 获取 保存 处理 管理 系统 任务'.split(' ')
+);
 
 /**
  * Characters that only ever appear here as part of a generic word. A bigram
@@ -155,7 +74,7 @@ function tokenize(text: string): string[] {
         }
         tokens.push(gram);
       }
-    } else if (word.length > 1 && !STOP_WORDS.has(word) && !GENERIC_WORDS.has(word)) {
+    } else if (word.length > 1 && !STOP_WORDS.has(word)) {
       tokens.push(word);
     }
   }
@@ -168,19 +87,7 @@ function tokenize(text: string): string[] {
  * (strip es) both match exactly instead of the old single-suffix order
  * deciding which one wins.
  */
-const STEM_SUFFIXES: readonly string[] = [
-  'ing',
-  'ion',
-  'ions',
-  'ies',
-  'ied',
-  'ment',
-  'ed',
-  'es',
-  'ly',
-  'ty',
-  's',
-];
+const STEM_SUFFIXES = 'ing ion ions ies ied ment ed es ly ty s'.split(' ');
 
 function stems(token: string): Set<string> {
   const variants = new Set<string>([token]);
@@ -210,95 +117,78 @@ function stems(token: string): Set<string> {
  * zh→en capability glossary keyed on CJK bigrams, so a Chinese goal can select
  * English-described capabilities: 调整摄像头的曝光和增益 → camera/exposure/gain.
  */
-const ZH_EN_GLOSSARY: Record<string, readonly string[]> = {
-  摄像: ['camera'],
-  像头: ['camera'],
-  相机: ['camera'],
-  帧率: ['fps', 'frame'],
-  部署: ['deploy'],
-  设备: ['device'],
-  板子: ['board'],
-  机器: ['robot'],
-  器人: ['robot'],
-  导航: ['navigate', 'navigation'],
-  温度: ['temperature'],
-  网络: ['network'],
-  进程: ['process'],
-  资源: ['resource'],
-  证据: ['evidence'],
-  验收: ['acceptance'],
-  测试: ['test'],
-  修复: ['repair', 'fix'],
-  曝光: ['exposure'],
-  增益: ['gain'],
-  图像: ['image'],
-  视频: ['video'],
-  模型: ['model'],
-  音频: ['audio'],
-  电池: ['battery'],
-  电量: ['battery'],
-  麦克: ['microphone'],
-  克风: ['microphone'],
-};
+const ZH_EN_GLOSSARY = new Map(
+  Object.entries({
+    摄像: ['camera'],
+    像头: ['camera'],
+    相机: ['camera'],
+    帧率: ['fps', 'frame'],
+    部署: ['deploy'],
+    设备: ['device'],
+    板子: ['board'],
+    机器: ['robot'],
+    器人: ['robot'],
+    导航: ['navigate', 'navigation'],
+    温度: ['temperature'],
+    网络: ['network'],
+    进程: ['process'],
+    资源: ['resource'],
+    证据: ['evidence'],
+    验收: ['acceptance'],
+    测试: ['test'],
+    修复: ['repair', 'fix'],
+    曝光: ['exposure'],
+    增益: ['gain'],
+    图像: ['image'],
+    视频: ['video'],
+    模型: ['model'],
+    音频: ['audio'],
+    电池: ['battery'],
+    电量: ['battery'],
+    麦克: ['microphone'],
+    克风: ['microphone'],
+  })
+);
 
-function expandWithGlossary(set: Set<string>, token: string): Set<string> {
-  const glossary = ZH_EN_GLOSSARY[token];
-  if (!glossary) return set;
-  const expanded = new Set(set);
-  for (const stem of glossary) expanded.add(stem);
-  return expanded;
+// Only known inflections may complete a long prefix. "compute" must not match "computer".
+function containsStem(index: ReadonlySet<string>, stem: string): boolean {
+  if (index.has(stem)) return true;
+  return (
+    stem.length >= 6 &&
+    STEM_SUFFIXES.some(
+      (suffix) =>
+        index.has(stem + suffix) ||
+        (stem.length >= 6 + suffix.length &&
+          stem.endsWith(suffix) &&
+          index.has(stem.slice(0, -suffix.length)))
+    )
+  );
 }
 
-/** Prefix containment is only allowed between long stems. */
-const PREFIX_MIN_LENGTH = 6;
+function capabilityQuery(goal: string) {
+  const tokens = tokenize(goal).map((token) => ({
+    token,
+    native: [...stems(token)],
+    translated: ZH_EN_GLOSSARY.get(token),
+  }));
+  return { key: skillKey(goal), tokens };
+}
 
-function scoreCandidate(
-  goalTokens: string[],
-  text: string
-): { score: number; hits: string[]; glossaryHits: number } {
-  // Candidate side: variant sets per token, glossary-expanded for CJK bigrams.
-  const candidateStems: Set<string>[] = [];
+function scoreCandidate(query: ReturnType<typeof capabilityQuery>, text: string) {
+  const index = new Set<string>();
   for (const token of tokenize(text)) {
-    candidateStems.push(expandWithGlossary(stems(token), token));
+    for (const stem of stems(token)) index.add(stem);
+    for (const stem of ZH_EN_GLOSSARY.get(token) ?? []) index.add(stem);
   }
   const hits: string[] = [];
   let glossaryHits = 0;
-  for (const goalToken of goalTokens) {
-    const ownStems = stems(goalToken);
-    const goalStems = expandWithGlossary(ownStems, goalToken);
-    let viaNative = false;
-    let viaGlossary = false;
-    for (const candidateSet of candidateStems) {
-      for (const goalStem of goalStems) {
-        if (candidateSet.has(goalStem)) {
-          if (ownStems.has(goalStem)) viaNative = true;
-          else viaGlossary = true;
-        }
-      }
-      // Prefix containment only as inflection completion: the longer stem must
-      // be the shorter one plus a known suffix. Length alone let compute↔computer
-      // and person↔personal through — derivations that share a prefix are not
-      // the same word.
-      for (const goalStem of goalStems) {
-        if (goalStem.length < PREFIX_MIN_LENGTH) continue;
-        for (const candidateStem of candidateSet) {
-          if (candidateStem.length < PREFIX_MIN_LENGTH) continue;
-          const [shorter, longer] =
-            goalStem.length <= candidateStem.length
-              ? [goalStem, candidateStem]
-              : [candidateStem, goalStem];
-          const remainder = longer.slice(shorter.length);
-          if (longer.startsWith(shorter) && STEM_SUFFIXES.includes(remainder)) {
-            if (ownStems.has(goalStem)) viaNative = true;
-            else viaGlossary = true;
-          }
-        }
-      }
+  const matches = (stem: string) => containsStem(index, stem);
+  for (const { token, native, translated } of query.tokens) {
+    if (!native.some(matches)) {
+      if (!translated?.some(matches)) continue;
+      glossaryHits++;
     }
-    if (viaNative || viaGlossary) {
-      hits.push(goalToken);
-      if (!viaNative) glossaryHits += 1;
-    }
+    hits.push(token);
   }
   return { score: hits.length, hits, glossaryHits };
 }
@@ -316,6 +206,86 @@ function matchedReason(hits: readonly string[]): string {
  */
 function isGlossarySingleton(score: { score: number; glossaryHits: number }): boolean {
   return score.glossaryHits === score.score && score.score < 2;
+}
+
+export type SkillSearchEntry = Pick<SkillManifest, 'name' | 'description' | 'when'> & {
+  modelInvocable?: boolean;
+  alias?: string;
+  triggers?: readonly string[];
+};
+
+function skillKey(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, '-');
+}
+
+/** A search hit is never sufficient to load a skill. Check all visible names before aliases. */
+export function resolveSkillReference<T extends SkillSearchEntry>(
+  reference: string,
+  entries: readonly T[]
+): T | undefined {
+  const key = skillKey(reference);
+  if (!key) return;
+  const visible = entries.filter((entry) => entry.modelInvocable !== false);
+  const named = visible.filter((entry) => skillKey(entry.name) === key);
+  const matches = named.length
+    ? named
+    : visible.filter((entry) => entry.alias && skillKey(entry.alias) === key);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function skillMatches<T extends SkillSearchEntry>(
+  query: ReturnType<typeof capabilityQuery>,
+  entries: readonly T[],
+  mode: 'catalog' | 'plan'
+) {
+  const { key, tokens } = query;
+  const matches: { entry: T; priority: number; score: number; reason: string }[] = [];
+  if (!key) return matches;
+  const words = new Set(key.split(/[^a-z0-9]+/));
+  const mentioned = (term: string) =>
+    term.length > 0 && (/^[a-z0-9]+$/.test(term) ? words.has(term) : key.includes(term));
+  for (const entry of entries) {
+    if (entry.modelInvocable === false) continue;
+    const name = skillKey(entry.name);
+    const direct = key === name ? 2 : entry.alias && key === skillKey(entry.alias) ? 1 : 0;
+    if (direct) {
+      matches.push({
+        entry,
+        priority: direct + 1,
+        score: tokens.length + direct,
+        reason: matchedReason([key]),
+      });
+      continue;
+    }
+    const triggers = (entry.triggers ?? []).map(skillKey).filter(mentioned);
+    const named = mode === 'catalog' && mentioned(name);
+    const result = scoreCandidate(query, `${entry.name} ${entry.description} ${entry.when ?? ''}`);
+    if (!triggers.length && !named) {
+      if (!result.score || isGlossarySingleton(result)) continue;
+      if (mode === 'catalog' && result.score < tokens.length) continue;
+    }
+    const hits = result.hits.length || triggers.length ? [...result.hits, ...triggers] : [name];
+    matches.push({
+      entry,
+      priority: named ? 1 : 0,
+      score: hits.length,
+      reason: matchedReason(hits),
+    });
+  }
+  return matches;
+}
+
+/** Uncapped, stable, metadata-only search. Keep the host's opaque identity on every match. */
+export function searchSkillCatalog<T extends SkillSearchEntry>(
+  query: string,
+  entries: readonly T[]
+): T[] {
+  return skillMatches(capabilityQuery(query), entries, 'catalog')
+    .sort((a, b) => b.priority - a.priority || b.score - a.score)
+    .map((match) => match.entry);
 }
 
 export interface CapabilityInventory {
@@ -337,23 +307,17 @@ export function matchTaskCapabilities(
   goal: string,
   inventory: CapabilityInventory
 ): TaskCapabilityMatch {
-  const goalTokens = tokenize(goal);
+  const query = capabilityQuery(goal);
   const candidates: CapabilityCandidate[] = [];
 
-  for (const skill of inventory.skills ?? []) {
-    const { score, hits, glossaryHits } = scoreCandidate(
-      goalTokens,
-      `${skill.name} ${skill.description} ${skill.when ?? ''}`
-    );
-    if (score > 0 && !isGlossarySingleton({ score, glossaryHits })) {
-      candidates.push({
-        kind: 'skill',
-        name: skill.name,
-        description: skill.description,
-        reason: matchedReason(hits),
-        score,
-      });
-    }
+  for (const { entry, score, reason } of skillMatches(query, inventory.skills ?? [], 'plan')) {
+    candidates.push({
+      kind: 'skill',
+      name: entry.name,
+      description: entry.description,
+      reason,
+      score,
+    });
   }
 
   // Builtin tools are deliberately not candidates: they are always in the
@@ -370,7 +334,7 @@ export function matchTaskCapabilities(
       continue;
     }
     const { score, hits, glossaryHits } = scoreCandidate(
-      goalTokens,
+      query,
       `${tool.name.replace(/__|-|_/g, ' ')} ${tool.description ?? ''}`
     );
     if (score > 0 && !isGlossarySingleton({ score, glossaryHits })) {

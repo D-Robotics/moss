@@ -22,6 +22,67 @@ BODY-${name}`
   const skills = sdk.loadSkillCatalog([{ dir: root, scope: 'workspace' }]);
   assert.equal(skills.length, 3);
   assert.doesNotMatch(sdk.renderModelCatalog(skills).text, /release/);
+  const guide = {
+    name: 'build-report',
+    description: 'render tables',
+    alias: 'publish',
+    triggers: ['简报'],
+  };
+  const alias = { name: 'legacy', description: 'render tables', alias: 'build_report' };
+  const hidden = { ...guide, modelInvocable: false };
+  const entries = [alias, hidden, guide];
+  assert.equal(sdk.resolveSkillReference('BUILD report', entries), guide);
+  assert.equal(sdk.resolveSkillReference('publish', entries), guide);
+  assert.equal(sdk.resolveSkillReference('publish', [hidden]), undefined);
+  assert.equal(sdk.resolveSkillReference('build_report', [...entries, { ...guide }]), undefined);
+  assert.equal(
+    sdk.resolveSkillReference('publish', [guide, { ...alias, alias: 'publish' }]),
+    undefined
+  );
+  assert.equal(sdk.resolveSkillReference('render tables', entries), undefined);
+  assert.deepEqual(sdk.searchSkillCatalog('BUILD report', entries).slice(0, 2), [guide, alias]);
+  assert.deepEqual(sdk.searchSkillCatalog('生成简报', entries), [guide]);
+  assert.deepEqual(sdk.searchSkillCatalog('publish', entries), [guide]);
+  assert.deepEqual(sdk.searchSkillCatalog('build-missing', entries), []);
+  const noisy = {
+    name: 'noisy',
+    description: 'build',
+    triggers: ['build', 'report', 'build report'],
+  };
+  assert.deepEqual(sdk.searchSkillCatalog('BUILD report', [noisy, ...entries]), [
+    guide,
+    alias,
+    noisy,
+  ]);
+  assert.equal(sdk.searchSkillCatalog('please use build-report', [noisy, guide])[0], guide);
+  const coding = { name: 'debug', description: 'constructor' };
+  assert.deepEqual(sdk.searchSkillCatalog('constructor', [coding]), [coding]);
+  assert.deepEqual(sdk.searchSkillCatalog('running', [{ name: 'test', description: 'run' }]), []);
+  assert.deepEqual(
+    sdk.searchSkillCatalog('computers', [{ name: 'compute', description: 'computation' }]),
+    []
+  );
+  assert.deepEqual(sdk.searchSkillCatalog('部署', [{ name: 'deploy', description: 'deploy' }]), []);
+  const bilingual = { name: 'capture', description: 'camera exposure' };
+  assert.deepEqual(sdk.searchSkillCatalog('相机 曝光', [bilingual]), [bilingual]);
+  assert.deepEqual(sdk.searchSkillCatalog('  ', entries), []);
+  const many = Array.from({ length: 10 }, (_, i) => ({
+    name: `build-${i}`,
+    description: 'render tables',
+  }));
+  const matched = sdk.searchSkillCatalog('render tables', many);
+  assert.deepEqual(matched, many);
+  assert.deepEqual(
+    sdk
+      .matchTaskCapabilities('render tables', { skills: [...many, hidden] })
+      .candidates.map((c) => c.name),
+    matched.slice(0, 6).map((skill) => skill.name)
+  );
+  assert.deepEqual(sdk.matchTaskCapabilities('render tables', { skills: [hidden] }).candidates, []);
+  assert.deepEqual(
+    sdk.searchSkillCatalog('checkout', skills).map((skill) => skill.name),
+    ['checkout', 'private-check']
+  );
   const index = Array.from({ length: 12 }, (_, i) => ({
     name: `task-${String(i).padStart(2, '0')}`,
     description: 'D'.repeat(180),

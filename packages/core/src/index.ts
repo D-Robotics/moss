@@ -209,7 +209,12 @@ export type {
   VerdictSource,
   TaskVerdict,
 } from './task/verdict.js';
-export { matchTaskCapabilities, buildCapabilityPromptLayer } from './task/capability.js';
+export {
+  matchTaskCapabilities,
+  buildCapabilityPromptLayer,
+  searchSkillCatalog,
+  resolveSkillReference,
+} from './task/capability.js';
 export type {
   SkillCatalogPort,
   SkillManifest,
@@ -234,6 +239,7 @@ export type {
 export type {
   CapabilityCandidate,
   CapabilityInventory,
+  SkillSearchEntry,
   TaskCapabilityMatch,
 } from './task/capability.js';
 
