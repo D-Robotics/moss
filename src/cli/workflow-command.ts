@@ -176,7 +176,6 @@ export function createChildSessionRunner(options: {
       sessionKey,
       ...(options.extraArgs ?? []),
     ];
-    const startedMs = Date.now();
     const usageFile = path.join(options.usageDir, `${attemptId}.usage.json`);
     const readUsage = (): { usage?: RunRecordUsage; model?: string } => {
       try {
@@ -213,10 +212,9 @@ export function createChildSessionRunner(options: {
     });
     const failed = result instanceof ProcessError;
     return {
-      passed: !failed,
+      passed: failed && (result.timedOut || result.exitCode === null) ? null : !failed,
       output: `${result.stdout}${result.stderr}`.trim(),
       sessionKey,
-      durationMs: Date.now() - startedMs,
       exitCode: result.exitCode ?? undefined,
       ...readUsage(),
       error: !failed

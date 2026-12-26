@@ -52,7 +52,8 @@ export interface WorkflowState {
 }
 
 export interface WorkflowStepResult {
-  passed: boolean;
+  /** null means the outcome is unknown. Only an explicit retry may repeat it. */
+  passed: boolean | null;
   output: string;
   exitCode?: number;
   sessionKey?: string;
@@ -253,10 +254,10 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<Workflow
         state.steps[indices.get(step.id)!] = {
           id: step.id,
           status: 'blocked',
-          error: `blocked by failed step(s): ${blockedBy.join(', ')}`,
+          error: `blocked by incomplete step(s): ${blockedBy.join(', ')}`,
         };
         failedOrBlocked.add(step.id);
-        onProgress?.(`  ${step.id}: blocked (${blockedBy.join(', ')} failed)`);
+        onProgress?.(`  ${step.id}: blocked (${blockedBy.join(', ')} incomplete)`);
         continue;
       }
       runnable.push(step);
@@ -283,12 +284,12 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<Workflow
             result = await runner(step, attemptId);
           } catch (err) {
             result = {
-              passed: false,
+              passed: null,
               output: '',
               error: err instanceof Error ? err.message : String(err),
             };
           }
-          entry.finishedAt = new Date().toISOString();
+          if (result.passed !== null) entry.finishedAt = new Date().toISOString();
           entry.durationMs = result.durationMs ?? Date.now() - startedMs;
           entry.exitCode = result.exitCode;
           entry.outputTail = tail(result.output);
@@ -297,12 +298,13 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<Workflow
           entry.model = result.model;
           if (result.passed && (result.exitCode ?? 0) === 0) entry.status = 'passed';
           else {
-            entry.status = 'failed';
+            entry.status = result.passed === null ? 'running' : 'failed';
             entry.error = result.error ?? 'step failed';
             failedOrBlocked.add(step.id);
           }
           saveWorkflowState(workspaceDir, state);
-          onProgress?.(`  ${step.id}: ${entry.status}`);
+          const status = entry.status === 'running' ? 'interrupted' : entry.status;
+          onProgress?.(`  ${step.id}: ${status}`);
         })
       );
     }
