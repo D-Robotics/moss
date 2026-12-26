@@ -53,6 +53,8 @@ try {
 
 普通对话用 `chat`。需要跨请求修复、暂停或审计时用 `runTask`。需要模型决定如何拆分时用 `runWorkflow({ goal })`。三者共用模型、工具、执行限制和审批。一个实例对应一个会话，同一时间只运行一个请求。长期在线的进程可保留实例，在会话结束时再关闭。
 
+可分别检查 `mossRuntimeCapabilities` 的 `diagnosticChecks`、`initialToolDecision`、`subagentAssessment`、`skillSearch` 是否为 1。需要兼容模型首轮直接调用工具时，启用任务意图修订的宿主可显式设置 `allowInitialToolDecision: true`。默认关闭。只有首次单条普通输入、尚未绑定任务且模型实际请求了已提供的工具时，Moss 才能根据这批调用补齐执行计划。后续修订、截断与决策修复仍走严格校验。宿主无需解析提示词、伪造调用或回执。每次执行仍需通过权限与审批检查。
+
 ## 产品边界与接口清单
 
 | 领域         | 主线已有能力                                                   | 这次开放、合并或新增的接口                                                                                                                           | 宿主保留的责任                                     |

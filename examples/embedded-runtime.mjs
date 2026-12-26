@@ -6,6 +6,10 @@ import { join } from 'node:path';
 import { createMossRuntime, mossRuntimeCapabilities } from '@rdk-moss/agent';
 
 assert.equal(mossRuntimeCapabilities.version, 1);
+assert.equal(mossRuntimeCapabilities.diagnosticChecks, 1);
+assert.equal(mossRuntimeCapabilities.initialToolDecision, 1);
+assert.equal(mossRuntimeCapabilities.subagentAssessment, 1);
+assert.equal(mossRuntimeCapabilities.skillSearch, 1);
 const workspaceDir = await mkdtemp(join(tmpdir(), 'embedded-moss-'));
 const file = 'sum.test.mjs';
 const requests = [
