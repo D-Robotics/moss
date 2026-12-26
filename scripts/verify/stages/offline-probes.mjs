@@ -21,6 +21,10 @@ const probe = (name, description) => ({
 
 export const offlineProbes = [
   probe(
+    'turn-interruptions',
+    'Interruptions and truncation preserve tool result pairing without late approvals'
+  ),
+  probe(
     'background-delivery',
     'Background completions stay with their session until successfully appended'
   ),
