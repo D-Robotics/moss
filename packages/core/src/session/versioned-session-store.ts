@@ -42,6 +42,8 @@ const loadBuiltin = createRequire(import.meta.url);
 
 import { assertTaskExecutionCurrent } from '../task/task-execution-guard.js';
 
+// append uses JSON.stringify for all keys. Possible matches still require a full history check.
+const MAY_SUSPEND = `active=1 AND instr(body, '"continuation"')`;
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS sessions (
     key TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0,
@@ -57,6 +59,7 @@ const SCHEMA = `
     active INTEGER NOT NULL DEFAULT 1, generation INTEGER,
     PRIMARY KEY (session, ordinal), UNIQUE (session, id)
   );
+  CREATE INDEX IF NOT EXISTS suspended_candidates ON messages(session) WHERE ${MAY_SUSPEND};
   CREATE TABLE IF NOT EXISTS receipts (
     session TEXT NOT NULL REFERENCES sessions(key) ON DELETE CASCADE,
     id TEXT NOT NULL, PRIMARY KEY (session, id)
@@ -455,6 +458,13 @@ export class VersionedSessionStore implements SessionStore {
 
   async loadMessages(key: string): Promise<LLMMessage[]> {
     return (await this.loadDeliverySnapshot(key)).messages;
+  }
+
+  async mayHaveSuspendedTool(key: string): Promise<boolean> {
+    await this.adopt(key);
+    const query = `SELECT 1 FROM overlays WHERE session=?
+      UNION ALL SELECT 1 FROM messages WHERE session=? AND ${MAY_SUSPEND} LIMIT 1`;
+    return Boolean(this.db.prepare(query).get(key, key));
   }
 
   async loadDeliverySnapshot(key: string): Promise<SessionDeliverySnapshot> {
