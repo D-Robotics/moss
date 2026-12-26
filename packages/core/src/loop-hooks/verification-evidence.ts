@@ -139,13 +139,11 @@ export function checksForCommand(command: string): VerificationCheck[] {
 
 function testKey({ name, input }: VerificationCall, command: string, scope: string[]): string {
   const file = name === 'run_tests' && typeof input.file === 'string' ? input.file.trim() : '';
-  const path =
-    file ||
-    /^(?:node(?:\s+--test)?|(?:python3?\s+-m\s+)?(?:pytest|unittest))\s+([^\s-]\S*)$/.exec(
-      command
-    )?.[1];
-  const target = path ? ['file', path.replace(/^\.\//, '')] : ['command', command || '<suite>'];
-  return JSON.stringify([name === 'device_exec', input.cwd, scope, ...target]);
+  const target = file
+    ? [file.endsWith('.py') ? 'python-file' : 'node --test', file.replace(/^\.\//, '')]
+    : ['command', command || '<suite>'];
+  const node = /^(node(?: --test)?) (?:\.\/)?([^\s-]\S*)$/.exec(command);
+  return JSON.stringify([name === 'device_exec', input.cwd, scope, node ? node.slice(1) : target]);
 }
 
 /** Per-run semantics shared by the completion gate and the CLI. A write expires
@@ -153,13 +151,17 @@ function testKey({ name, input }: VerificationCall, command: string, scope: stri
 export class VerificationEvidence {
   readonly checks = new Map<VerificationCheck, boolean>();
   maskedExit = false;
-  private readonly openFailures = new Set<string>();
+  private readonly openFailures = new Map<string, number>();
+
+  get pendingCalls(): number[] {
+    return [...new Set(this.openFailures.values())];
+  }
 
   get failed(): boolean {
     return this.openFailures.size > 0 || [...this.checks.values()].includes(false);
   }
 
-  observe(call: VerificationCall): boolean {
+  observe(call: VerificationCall, ordinal = 0): boolean {
     const { name, input, outcome, verification } = call;
     if (!executed(outcome)) return false;
     const passed =
@@ -225,7 +227,7 @@ export class VerificationEvidence {
       if (!kinds.includes('test')) continue;
       const key = testKey(call, step, scope);
       if (passed) this.openFailures.delete(key);
-      else if (verification !== 'blocked') this.openFailures.add(key);
+      else if (verification !== 'blocked') this.openFailures.set(key, ordinal);
     }
     return passed;
   }

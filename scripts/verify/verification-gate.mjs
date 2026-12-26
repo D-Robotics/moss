@@ -346,7 +346,11 @@ check(
     assert.equal(fixed.finish().exitCode, 0);
     const py = call('run_tests', { file: 'test.py' });
     Object.assign(py.result.content[0], { is_error: true, verification: 'failed' });
-    assert.equal(assess(py, writeFile(), exec('pytest test.py')).finish().exitCode, 0);
+    // File mode may have selected unittest. A pytest exit alone cannot identify the runner.
+    assert.equal(assess(py, writeFile(), exec('pytest test.py')).finish().exitCode, 9);
+    const retry = call('run_tests', { file: './test.py' });
+    Object.assign(retry.result.content[0], { verification: 'passed', outcome: 'ok' });
+    assert.equal(assess(py, writeFile(), retry).finish().exitCode, 0);
     const missing = call('run_tests', { file: 'missing.js' });
     Object.assign(missing.result.content[0], { is_error: true, verification: 'blocked' });
     assert.equal(assess(writeFile(), missing).finish().exitCode, 9);
@@ -478,6 +482,26 @@ check('an exit hidden by shell operators is explained, never trusted as a check'
     assert.match(gate.correction, /echo/i);
     assert.equal(assess(...steps, exec('tsc --noEmit')).gate.ok, true);
   }
+});
+check(
+  'identify the unresolved custom check without disclosing arguments or clearing it on a suite pass',
+  () => {
+    const command = 'node -e "process.exit(privateValue)"';
+    const steps = [writeFile(), testRun(), testRun('error', command), testRun()];
+    const pending = assess(...steps);
+    assert.equal(pending.finish().exitCode, 9);
+    assert.match(pending.gate.correction, /call #3\b/);
+    assert.doesNotMatch(pending.gate.correction, /privateValue|#2|#4/);
+    assert.equal(assess(...steps, testRun('ok', command)).finish().exitCode, 0);
+  }
+);
+check('different launchers for a single file do not clear one another', () => {
+  const red = testRun('error', 'node --test test.js');
+  assert.equal(assess(writeFile(), red, testRun()).finish().exitCode, 9);
+  assert.equal(
+    assess(writeFile(), red, testRun('ok', 'node --test ./test.js')).finish().exitCode,
+    0
+  );
 });
 check('test receipts use the directory and target, ignoring preceding inspection', () => {
   const red = receipt('exec', 'cd /work && ls -R src && cat test.js && node test.js', 'error');

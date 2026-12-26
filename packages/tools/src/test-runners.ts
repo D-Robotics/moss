@@ -744,10 +744,6 @@ function noRunnerMessage(): string {
   ].join('\n');
 }
 
-function wantsSuite(input: Record<string, unknown> | undefined): boolean {
-  return input?.suite === true;
-}
-
 /** Bare run_tests must not start pytest / npm test / go test / cargo test. */
 function suiteNotStartedMessage(): string {
   return [
@@ -836,7 +832,7 @@ async function planFromInput(
       }
       return { commands: [command], skipped: [], env, direct: null };
     }
-    if (!wantsSuite(input)) return { message: suiteNotStartedMessage() };
+    if (input?.suite !== true) return { message: suiteNotStartedMessage() };
   }
   const detected = await planTestRunners(ctx.workspaceDir, () => pytestImportable(ctx, deadline));
   if (detected.run.length === 0) {

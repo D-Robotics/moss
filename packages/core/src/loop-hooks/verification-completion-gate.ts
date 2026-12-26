@@ -219,14 +219,14 @@ export function evaluateVerificationCompletionGate(request: {
   const evidence = new VerificationEvidence();
   let changed = false;
   let checkedAfter = false;
-  for (const call of calls) {
+  for (const [index, call] of calls.entries()) {
     if (!executed(call.outcome)) continue;
     if (isMutation(call)) {
       changed = true;
       checkedAfter = false;
     }
     if (
-      evidence.observe(call) ||
+      evidence.observe(call, index + 1) ||
       (!call.isError && (isFileReadTool(call.name) || CHECK_TOOLS.has(call.name)))
     )
       checkedAfter = true;
@@ -236,6 +236,7 @@ export function evaluateVerificationCompletionGate(request: {
     ? 'The compound shell result does not prove the check’s exit status. A direct command returns its own status even when silent. Pipes, ; echo and || true can mask failures. '
     : '';
   if (evidence.failed) {
+    const pending = evidence.pendingCalls.map((n) => 'call #' + n).join(', ');
     return {
       ok: false,
       gate: 'verification',
@@ -243,7 +244,9 @@ export function evaluateVerificationCompletionGate(request: {
       reason: 'a verification failed and has not passed since',
       correction:
         status +
-        'A verification failed and has not passed since. Reading files or running a different test does not resolve that failure.',
+        'A verification failed and has not passed since.' +
+        (pending ? ' Unresolved test invocation(s): ' + pending + '.' : '') +
+        ' Reading files or running a different test does not resolve that failure.',
     };
   }
   if (checkedAfter) return { ok: true, reason: 'the change was inspected after the last edit' };
