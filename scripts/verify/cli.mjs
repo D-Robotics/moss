@@ -94,6 +94,7 @@ import { stage as skillPolicyStage } from './stages/skill-policy.mjs';
 import { stage as pluginsStage } from './stages/plugins.mjs';
 import { stage as workflowStage } from './stages/workflow.mjs';
 import { stage as toolLeanStage } from './stages/tool-lean.mjs';
+import { stage as backgroundDeliveryStage } from './stages/background-delivery.mjs';
 import { stage as skillBackgroundStage } from './stages/skill-background.mjs';
 import { stage as skillHooksStage } from './stages/skill-hooks.mjs';
 import { stage as skillModelInvocationStage } from './stages/skill-model-invocation.mjs';
@@ -235,6 +236,7 @@ const STAGES = new Map(
     pluginsStage,
     workflowStage,
     toolLeanStage,
+    backgroundDeliveryStage,
     skillBackgroundStage,
     skillHooksStage,
     skillModelInvocationStage,
@@ -399,6 +401,7 @@ const FAST_GATE = [
   'plugins',
   'workflow',
   'tool-lean',
+  'background-delivery',
   'skill-background',
   'skill-hooks',
   'run-tests-verdict',
