@@ -116,8 +116,12 @@ await check('MOSS_STARTUP_TIMING=1 prints a phased, monotonic startup line', asy
   const values = Object.fromEntries(
     [...line.matchAll(/(\w+)=(\d+)ms/g)].map((match) => [match[1], Number(match[2])])
   );
-  // `entry` is process uptime at first mark, not a delta on the phase clock.
-  if (values.entry !== undefined) assert.ok(values.entry > 0, line);
+  assert.ok(values.entry > 0 && values.entry <= values.proxy, line);
+  assert.deepEqual(
+    Object.values(values),
+    Object.values(values).sort((a, b) => a - b),
+    line
+  );
   const labels = [...line.matchAll(/(\w+)=\d+ms/g)].map((match) => match[1]);
   assert.equal(new Set(labels).size, labels.length, `duplicate phase label: ${line}`);
   if (values.env !== undefined) assert.ok(values.config <= values.env, line);

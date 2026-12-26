@@ -1,14 +1,4 @@
-/**
- * H2: opt-in phased startup timing.
- *
- * The TUI feels slow or fast based on things that happen before the first
- * prompt is drawn (config read, agent construction, skills discovery, prompt
- * assembly). `MOSS_STARTUP_TIMING=1` prints one stderr line with the elapsed
- * milliseconds at each phase, so a regression can be located instead of guessed
- * at, and so the composer-skeleton work (H1) can be scoped from measurements.
- *
- * Off by default; the line is written to stderr so `-p` stdout stays clean.
- */
+/** MOSS_STARTUP_TIMING records elapsed milliseconds since process start on stderr. */
 export interface StartupTiming {
   readonly enabled: boolean;
   /** Record the elapsed time since process start under `label`. */
@@ -28,29 +18,21 @@ export function startupTimingEnabled(env: NodeJS.ProcessEnv = process.env): bool
 
 export function createStartupTiming(env: NodeJS.ProcessEnv = process.env): StartupTiming {
   const enabled = startupTimingEnabled(env);
-  const start = performance.now();
-  // Node's own boot + module-graph load happens before this file runs; uptime
-  // at first mark is the only honest measure of it, and it is a real part of
-  // the user-perceived startup.
-  const phases: Array<{ label: string; ms: number }> = enabled
-    ? [{ label: 'entry', ms: Math.round(process.uptime() * 1000) }]
-    : [];
+  // Include Node startup and module loading on the same clock as subsequent marks.
+  const elapsed = () => Math.round(process.uptime() * 1000);
+  const phases = new Map<string, number>();
+  if (enabled) phases.set('entry', elapsed());
   let printed = false;
   return {
     enabled,
     mark(label: string): void {
-      if (!enabled) return;
-      // Marking the same phase twice (the TUI path re-marks `skills` after the
-      // command namespace is built) printed `skills=… skills=…`; a phase is a
-      // position on the timeline, so the first mark wins.
-      if (phases.some((phase) => phase.label === label)) return;
-      phases.push({ label, ms: Math.round(performance.now() - start) });
+      if (enabled && !phases.has(label)) phases.set(label, elapsed());
     },
     finish(): void {
       if (!enabled || printed) return;
       printed = true;
-      const parts = phases.map((phase) => `${phase.label}=${phase.ms}ms`);
-      const total = Math.round(performance.now() - start);
+      const parts = Array.from(phases, ([label, ms]) => `${label}=${ms}ms`);
+      const total = elapsed();
       process.stderr.write(`[startup] timing: ${parts.join(' ')} total=${total}ms\n`);
     },
   };
