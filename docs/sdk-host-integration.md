@@ -329,5 +329,6 @@ The package root exports the existing task-store implementation. The draft enter
 - [Durable steering](sdk-durable-steering.md): delivery receipts and recovery for embedded steering.
 - [Task intent revisions](sdk-task-intent-revisions.md): user corrections, revision binding and versioned context.
 - [Task acceptance protocol](studio-sdk-task-acceptance.md): acceptance authority, persistence barriers and cancellation races.
+- [Joint acceptance](../examples/joint-acceptance.mjs) combines a real local check with offline device results in one host verdict.
 - [`examples/`](../examples/): offline runnable contracts for agent, custom approval, skills and continuation.
 - [Documentation index](README.md): current guides versus dated design and research records.

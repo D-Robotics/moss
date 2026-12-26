@@ -1,6 +1,8 @@
 # 命令与配置索引
 
-本页用于快速定位命令、旗标、交互命令和配置入口。`moss <command> --help` 是当前安装的参数权威来源；跨命令的恢复、退出码和账本语义见[逐命令说明](cli-commands.md)。
+[文档中心](README.md) · [结果与评审](#结果工件与评审) · [设备与 MCP](#设备与-mcp) · [全局旗标](#常用全局旗标) · [交互命令](#交互命令) · [配置](#配置与环境变量)
+
+查具体参数时使用当前安装的帮助。关于退出码、任务接续和运行记录，参见[逐命令说明](cli-commands.md)。
 
 ```bash
 moss --help
@@ -19,7 +21,8 @@ moss capabilities
 | `moss goal "<intent>" [--accept "<cmd>"]`                                                    | 运行可验收任务；`--resume [<id>]` 续跑；`moss run` 是兼容别名                        |
 | `moss goal "<intent>" --until "<cmd>"`                                                       | 进入每轮全新会话的 run → check → fix 闭环                                            |
 | `moss goal --workflow <plan.json>`                                                           | 从同一 goal 入口运行声明式计划                                                       |
-| `moss task run` / `moss task resume` / `moss task status` / `moss task timeline`             | 任务运行、恢复、快照与时间线；status/timeline 支持 `latest` 和 `--json`              |
+| `moss task run` / `moss task resume` / `moss task verify`                                    | 启动、恢复或复验指定任务。见[中断与恢复](cli-commands.md#中断与恢复)                 |
+| `moss task list` / `moss task status` / `moss task timeline`                                 | 无需模型的本地查询。status 和 timeline 支持 `latest` 和 `--json`                     |
 | `moss loop --until "<cmd>" "<prompt>"`                                                       | 独立 loop 入口；支持 `list/show/follow/prune` 离线读取与清理                         |
 | `moss workflow run` / `moss workflow resume` / `moss workflow status` / `moss workflow list` | 依赖与失败隔离。核实中断步骤可重试后用 `resume <runId> --retry-running=<id[,id...]>` |
 | `moss superagent init` / `submit` / `work` / `status`                                        | 可选本地工单协调与隔离 worker；完整控制命令见其 `--help`                             |
@@ -110,6 +113,7 @@ moss capabilities
 - `/runs` 查看统一运行账本；`/capabilities` 查看当前能力面。
 - `/status` 查看模型、工作区和模式，`--verbose` 显示完整诊断。
 - `/usage` 查看 token 和 API 用时；`/context` 查看上下文占用与预算。
+- 版本化上下文中，`/context unsettled` 列出结果未知的写入。核实实际结果后用 `/context reconcile <invocation-id> <observed outcome>` 登记。
 - `/session` 查看会话 id、消息数、模型调用和费用；`/doctor` 做会话内体检。
 - `/permissions` 查看安全与审批设置，`--verbose` 显示完整开关。
 - `/export [path]` 导出 Markdown 会话，`-` 写 stdout；`/debug` 导出排错日志，分享前先检查敏感内容。
