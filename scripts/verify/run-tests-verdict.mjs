@@ -572,6 +572,9 @@ ok('no-runner and not-started guards are unchanged');
     'node forged-green.mjs\nexit 0',
     '! node forged-green.mjs',
     'node --version',
+    './node_modules/.bin/vitest list',
+    'npx vitest list --json',
+    'node_modules/.bin/vitest --listTests=true',
     "bash -c 'node custom-red.mjs | cat'",
     "sh -c 'node custom-red.mjs; echo ignored'",
   ]) {

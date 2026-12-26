@@ -1003,6 +1003,10 @@ console.log('[verification-gate] no-change directive ok');
   assert.ok(checksForCommand('npm test').includes('test'));
   assert.deepEqual(checksForCommand('node app.js'), []);
   const { analyzeVerificationCommand, execTool } = await import('@rdk-moss/agent');
+  assert.deepEqual(analyzeVerificationCommand('./node_modules/.bin/vitest run'), {
+    steps: [['./node_modules/.bin/vitest', 'run']],
+    checks: ['test'],
+  });
   assert.deepEqual(
     analyzeVerificationCommand('cd "hello world" && pnpm run lint && npx --no-install tsc'),
     {
@@ -1021,6 +1025,10 @@ console.log('[verification-gate] no-change directive ok');
     'pytest --collect-only',
     'npx playwright test --list',
     'vitest list',
+    './node_modules/.bin/vitest list',
+    'env CI=1 node_modules/.bin/vitest list --json',
+    'npx vitest list src',
+    'vitest --listTests=true',
     'vitest --listTests',
     'npm test --help',
   ]) {

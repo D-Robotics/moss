@@ -62,8 +62,9 @@ function parseSteps(command: string, includePipelines: boolean, depth = 0): Step
 }
 
 export function informationalCommand(step: string): boolean {
-  if (/^vitest list(?: |$)/.test(step)) return true;
-  return /(?:^|\s)(?:--(?:version|help|showConfig|listFilesOnly|dry-run|listTests|list|collect-only)|-[hvV])(?:\s|$)/.test(
+  // Keep the launcher's original spelling for retry identity, including local .bin paths.
+  if (/(?:^|[\s\\/])vitest(?:\.cmd|\.exe)? list(?: |$)/i.test(step)) return true;
+  return /(?:^|\s)(?:--(?:version|help|showConfig|listFilesOnly|dry-run|listTests|list|collect-only)(?:=\S*)?|-[hvV])(?:\s|$)/.test(
     step
   );
 }
