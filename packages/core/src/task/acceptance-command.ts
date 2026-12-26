@@ -65,7 +65,7 @@ function failureKindFor(exitCode: number): AcceptanceFailureKind {
  * quotes and setting `windowsVerbatimArguments`: `/s` strips exactly that
  * wrapper and cmd parses the original command.
  *
- * POSIX uses `bash -c` so the PATH moss inherited stays in place. A login
+ * Bash pipefail preserves test failures through log filters. A login
  * shell sources the profile and replaces PATH, which drops an activated
  * virtualenv. Entries only the login shell adds are appended afterwards
  * (see mergeAcceptancePath), so profile-installed tools still resolve.
@@ -81,7 +81,7 @@ export function acceptanceShell(
       windowsVerbatimArguments: true,
     };
   }
-  return { cmd: 'bash', args: ['-c', command] };
+  return { cmd: 'bash', args: ['-o', 'pipefail', '-c', command] };
 }
 
 const LOGIN_PATH_MARKER = '@@moss-login-path@@';
