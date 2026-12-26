@@ -320,28 +320,71 @@ async function failedTask(wsDir, goal) {
   const owner = 'original-session';
   const agent = {
     chat: async () => ({ response: 'ok' }),
-    listUnsettledContextInvocations: (key) => store.unsettledInvocations(key),
+    config: { sessionStore: store },
   };
+  const orphan = await runTask(
+    {
+      workspaceDir: ws,
+      runTurn: createAgentTurnRunner(agent, 'deleted-session'),
+      verdictProvider: blocked,
+    },
+    'Lost owner'
+  );
+  await store.deleteSession('deleted-session');
+  assert.equal(store.recordRequest('deleted-session', 0, {}), true);
+  let calls = 0;
+  for (const dbFile of [db, path.join(tmp, 'empty.sqlite')]) {
+    const restored = new VersionedSessionStore(dbFile);
+    try {
+      const runner = createAgentTurnRunner(
+        { ...agent, config: { sessionStore: restored } },
+        'deleted-session'
+      );
+      const unknown = await resumeTask(
+        {
+          workspaceDir: ws,
+          runTurn: runner,
+          verdictProvider: {
+            source: 'command',
+            evaluate: async (taskId) => {
+              calls++;
+              return green.evaluate(taskId);
+            },
+          },
+        },
+        orphan.snapshot.taskId
+      );
+      assert.equal(unknown.resume.blocked, 'session_unavailable');
+      assert.equal(unknown.turns, 0);
+      assert.equal(calls, 0);
+    } finally {
+      restored.close();
+    }
+  }
+  ok('missing context history and a recreated session key both block before dispatch');
   const task = await runTask(
     { workspaceDir: ws, runTurn: createAgentTurnRunner(agent, owner), verdictProvider: blocked },
     'Inspect before retry'
   );
   const id = task.snapshot.taskId;
+  const events = path.join(ws, '.moss', 'task-events.jsonl');
+  const rows = (await fs.readFile(events, 'utf8')).trim().split('\n').map(JSON.parse);
+  const planning = rows.findIndex((row) => row.taskId === id && row.type === 'planning_started');
+  assert.notEqual(planning, -1);
+  rows.splice(planning + 1, 0, {
+    taskId: id,
+    type: 'task_resumed',
+    data: { taskSession: 'ignored' },
+    timestamp: Date.now(),
+    eventId: 'illegal-resume',
+  });
+  await fs.writeFile(events, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
   assert.equal(store.recordRequest(owner, 0, {}), true);
   store.registerInvocation(owner, 'write-once', 0, 'edit', true, () => {});
   const foreign = await resumeTask(
     {
       workspaceDir: ws,
-      runTurn: createAgentTurnRunner(
-        {
-          ...agent,
-          listUnsettledContextInvocations: (key) => {
-            assert.equal(key, 'other');
-            return [];
-          },
-        },
-        'other'
-      ),
+      runTurn: createAgentTurnRunner(agent, 'other'),
     },
     id
   );

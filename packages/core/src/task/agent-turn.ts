@@ -7,6 +7,7 @@ import { noteTaskEdit } from './acceptance-authority.js';
 import { isFileMutationTool } from '../tools/tool-classes.js';
 import type { MossAgentEvent } from '../agent/moss-agent-types.js';
 import type { HarnessAdapter } from '../agent/harness-adapter.js';
+import type { VersionedSessionStore } from '../session/versioned-session-store.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from './acceptance-command.js';
 
 export interface AgentTurnGoal {
@@ -76,12 +77,15 @@ function taskInputOptions(binding?: TaskTurnBinding): Partial<TaskChatOptions> {
   };
 }
 
-export interface AgentTurnRunner {
-  (prompt: string, phase: string, binding?: TaskTurnBinding): Promise<string>;
+export interface AgentTurnRunner<Result extends string | AgentTurnResult = string> {
+  (prompt: string, phase: string, binding?: TaskTurnBinding): Promise<Result>;
   stopReason?: string;
   captureAcceptanceGuard?(taskId: string): (() => void) | undefined;
   pendingUserInput?(): boolean;
-  recovery?: { sessionKey: string; pending(key: string): boolean | undefined };
+  recovery?(
+    taskId: string,
+    previous?: string
+  ): { taskSession: string; pending: boolean } | undefined;
   acceptanceExecutor?: AcceptanceExecutor;
   acceptanceLocation?: AcceptanceLocation;
 }
@@ -107,8 +111,8 @@ export function createAgentTurnRunner(
     chat?: ChatFn;
     captureTaskExecutionGuard?(sessionKey: string, taskId: string): (() => void) | undefined;
     getTaskIntent?(sessionKey: string): { pending: boolean } | undefined;
-    listUnsettledContextInvocations?(key: string): readonly unknown[] | undefined;
     config?: {
+      sessionStore?: Partial<Pick<VersionedSessionStore, 'taskRecovery'>>;
       acceptanceExecutor?: AcceptanceExecutor;
       acceptanceLocation?: AcceptanceLocation;
     };
@@ -117,12 +121,10 @@ export function createAgentTurnRunner(
     runner.captureAcceptanceGuard = (taskId) =>
       duck.captureTaskExecutionGuard?.(sessionKey, taskId);
     runner.pendingUserInput = () => duck.getTaskIntent?.(sessionKey)?.pending === true;
-    const pending = (key: string) => {
-      if (key !== sessionKey && !options.workspaceSessions) return;
-      const rows = duck.listUnsettledContextInvocations?.(key);
-      return rows && rows.length > 0;
-    };
-    if (pending(sessionKey) !== undefined) runner.recovery = { sessionKey, pending };
+    const store = duck.config?.sessionStore;
+    if (store?.taskRecovery)
+      runner.recovery = (taskId, previous) =>
+        store.taskRecovery?.(sessionKey, taskId, previous, options.workspaceSessions);
     runner.acceptanceExecutor = duck.config?.acceptanceExecutor;
     runner.acceptanceLocation = duck.config?.acceptanceLocation;
     return runner;

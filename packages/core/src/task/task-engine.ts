@@ -55,19 +55,7 @@ export interface TaskEngineDeps {
    * An `AgentTurnResult` object may carry `stopReason` instead. A reason
    * that starts with `budget_` ends the run unless the task is already settled.
    */
-  runTurn: {
-    (
-      prompt: string,
-      phase: string,
-      binding?: import('./agent-turn.js').TaskTurnBinding
-    ): Promise<string | AgentTurnResult>;
-    stopReason?: string;
-    captureAcceptanceGuard?(taskId: string): (() => void) | undefined;
-    pendingUserInput?(): boolean;
-    recovery?: AgentTurnRunner['recovery'];
-    acceptanceExecutor?: AcceptanceExecutor;
-    acceptanceLocation?: AcceptanceLocation;
-  };
+  runTurn: AgentTurnRunner<string | AgentTurnResult>;
   /** Defaults to contract acceptance; a command provider overrides it. */
   verdictProvider?: VerdictProvider;
   /** Host-owned command execution. */
@@ -644,7 +632,7 @@ export async function runTask(
   };
 
   await appendTaskEvent(deps.workspaceDir, taskId, 'task_understood');
-  const taskSession = deps.runTurn.recovery?.sessionKey;
+  const taskSession = deps.runTurn.recovery?.(taskId)?.taskSession;
   await appendTaskEvent(
     deps.workspaceDir,
     taskId,
@@ -724,7 +712,7 @@ export async function resumeTask(
 ): Promise<TaskRunResult> {
   const initial = await readTaskState(deps.workspaceDir, taskId);
   if (!initial) throw new Error(`task ${taskId} not found`);
-  const { snapshot, events: history } = initial;
+  const { snapshot, taskSession: previous } = initial;
   if (snapshot.phase === 'blocked' && snapshot.blockedReason === INTENT_REVISED_REASON) {
     return buildRunResult(deps.workspaceDir, taskId, { turns: 0 });
   }
@@ -732,36 +720,20 @@ export async function resumeTask(
   if (!isResumableTaskPhase(snapshot.phase)) {
     throw new Error(`task ${taskId} is ${snapshot.phase}; nothing to resume`);
   }
-  const recovery = deps.runTurn.recovery;
-  let previous: string | undefined;
-  for (const event of history) {
-    const owner = event.data?.taskSession;
-    if (
-      typeof owner === 'string' &&
-      (event.type === 'planning_started' ||
-        event.type === 'task_resumed' ||
-        ((event.type === 'note' || event.type === 'blocked_on_user') &&
-          event.data?.kind === 'resume_session'))
-    )
-      previous = owner;
-  }
-  const prior = previous === undefined ? false : recovery?.pending(previous);
-  const pending =
-    prior === false && recovery && previous !== recovery.sessionKey
-      ? recovery.pending(recovery.sessionKey)
-      : prior;
+  const recovery = deps.runTurn.recovery?.(taskId, previous);
+  const pending = recovery?.pending;
   const resume: NonNullable<TaskRunResult['resume']> = {
     revision: snapshot.revision,
     needsReplan: snapshot.needsReplan || !!options.replan,
   };
-  const owner = prior === false && recovery ? { taskSession: recovery.sessionKey } : undefined;
+  const owner = recovery && { taskSession: recovery.taskSession };
   if (phaseIsSettled(snapshot.phase)) {
     await appendTaskEvent(deps.workspaceDir, taskId, 'task_resumed', {
       detail: 'resumed by user',
       ...owner,
     });
   }
-  if (pending !== false) {
+  if (pending || (previous !== undefined && !recovery)) {
     await appendTaskEvent(deps.workspaceDir, taskId, 'blocked_on_user', {
       ...(owner ? { kind: 'resume_session', ...owner } : {}),
       reason: pending

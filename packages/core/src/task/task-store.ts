@@ -469,7 +469,15 @@ export async function readTaskState(workspaceDir: string, taskId: string) {
     let attempt = 0;
     let updatedAt = Math.max(contract.updatedAt, 0);
     let needsReplan = false;
+    let taskSession: string | undefined;
     for (const { type, timestamp, data } of applied) {
+      if (
+        typeof data?.taskSession === 'string' &&
+        (type === 'planning_started' ||
+          type === 'task_resumed' ||
+          ((type === 'note' || type === 'blocked_on_user') && data.kind === 'resume_session'))
+      )
+        taskSession = data.taskSession;
       updatedAt = Math.max(updatedAt, timestamp);
       if (type === 'verification_started') attempt++;
       if (type === 'task_revised' || type === 'replanning_started') needsReplan = true;
@@ -499,7 +507,7 @@ export async function readTaskState(workspaceDir: string, taskId: string) {
       createdAt: contract.createdAt,
       updatedAt,
     };
-    return { snapshot, contract, events, evidence };
+    return { snapshot, contract, events, evidence, taskSession };
   });
 }
 

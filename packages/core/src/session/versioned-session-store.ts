@@ -101,6 +101,10 @@ const SCHEMA = `
     id TEXT NOT NULL,
     PRIMARY KEY(scope, id)
   );
+  CREATE TABLE IF NOT EXISTS task_sessions (
+    session TEXT NOT NULL REFERENCES sessions(key) ON DELETE CASCADE,
+    task TEXT NOT NULL, binding TEXT NOT NULL UNIQUE, PRIMARY KEY(session,task)
+  );
   CREATE TABLE IF NOT EXISTS invocations (
     session TEXT NOT NULL REFERENCES sessions(key) ON DELETE CASCADE,
     id TEXT NOT NULL, revision INTEGER NOT NULL, started INTEGER NOT NULL, settled INTEGER,
@@ -856,6 +860,28 @@ export class VersionedSessionStore implements SessionStore {
         .prepare('INSERT INTO requests VALUES(?,?,?,?)')
         .run(key, randomUUID(), revision, redactJsonLine(metadata));
       return true;
+    });
+  }
+
+  /** A session key can be reused after deletion. Its task binding cannot. */
+  taskRecovery(key: string, task: string, previous?: string, workspaceSessions = false) {
+    return this.transaction(() => {
+      if (previous !== undefined) {
+        const source = this.db
+          .prepare('SELECT session FROM task_sessions WHERE binding=? AND task=?')
+          .get(previous, task)?.session;
+        if (typeof source !== 'string' || (source !== key && !workspaceSessions)) return;
+        const pending = this.unsettledInvocations(source).length > 0;
+        if (source === key || pending) return { taskSession: previous, pending };
+      }
+      this.create(key);
+      this.db
+        .prepare('INSERT INTO task_sessions VALUES(?,?,?) ON CONFLICT(session,task) DO NOTHING')
+        .run(key, task, randomUUID());
+      const binding = this.db
+        .prepare('SELECT binding FROM task_sessions WHERE session=? AND task=?')
+        .get(key, task)!.binding;
+      return { taskSession: String(binding), pending: this.unsettledInvocations(key).length > 0 };
     });
   }
 
