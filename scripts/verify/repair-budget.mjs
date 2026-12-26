@@ -22,9 +22,11 @@ const load = (relative) => import(pathToFileURL(path.join(root, relative)).href)
 const { runTask, summarizeTaskRun, DEFAULT_MAX_REPAIR_ATTEMPTS, DEFAULT_MAX_TURNS } = await load(
   'packages/core/dist/task/task-engine.js'
 );
-const { emitAcceptanceLifecycle, localizeTaskDetail } = await load(
+const { emitAcceptanceLifecycle, listAcceptanceVerdicts, localizeTaskDetail } = await load(
   'packages/core/dist/task/task-store.js'
 );
+const { taskDefineTool, taskAcceptanceTool } = await load('packages/tools/dist/task-tools.js');
+const { recordEvidenceTool } = await load('packages/tools/dist/evidence-tools.js');
 const { renderTaskCliUsage } = await load('dist/cli/task-run.js');
 
 let checks = 0;
@@ -157,6 +159,73 @@ ok('max-repairs N spends N repair turns and reports N+1 attempts');
   assert.equal(run.detail, 'turn budget exhausted (2 turns)');
   assert.match(summarizeTaskRun(run.result, 'en'), /turns: 2\b/);
   ok('a two-turn budget spends planning + one execution turn and says so');
+}
+
+// Verification spends no model turns. The final repair may supply all the
+// necessary observations, even after a failed in-turn contract check.
+{
+  const criterion = { metric: 'quality', expected: '>=30' };
+  async function lastRepair(goal, observations, { checkFirst = false, command = false } = {}) {
+    const workspaceDir = path.join(tmp, goal);
+    await fs.mkdir(workspaceDir);
+    const phases = [];
+    let commandRuns = 0;
+    const result = await runTask(
+      {
+        workspaceDir,
+        maxTurns: 3,
+        maxRepairAttempts: 1,
+        async acceptanceExecutor() {
+          commandRuns++;
+          return { passed: false, exitCode: 1, tail: '', timedOut: false, endedAt: Date.now() };
+        },
+        async runTurn(_prompt, phase, { taskId }) {
+          phases.push(phase);
+          const ctx = { workspaceDir, taskId };
+          if (phase === 'planning')
+            return taskDefineTool.execute({ goal, acceptance_criteria: [criterion] }, ctx);
+          if (phase === 'repairing') {
+            if (checkFirst) assert.match(await taskAcceptanceTool.execute({}, ctx), /FAIL/);
+            for (const observed of observations) {
+              const receipt = await recordEvidenceTool.execute(
+                { ...criterion, source: 'probe', observed },
+                ctx
+              );
+              assert.doesNotMatch(receipt, /^Error:/);
+            }
+          }
+          return 'finished';
+        },
+      },
+      goal,
+      command ? { acceptanceCommand: 'check' } : {}
+    );
+    assert.deepEqual(phases, ['planning', 'executing', 'repairing']);
+    assert.equal(result.turns, 3);
+    const expectedRuns = command ? 1 + Number(checkFirst) : 0;
+    assert.equal(commandRuns, expectedRuns, 'adding evidence cannot retry a failed command');
+    const ledger = await listAcceptanceVerdicts(workspaceDir, result.snapshot.taskId);
+    return [result.outcome, result.snapshot.phase, ledger.map((row) => row.verdict)];
+  }
+  assert.deepEqual(
+    await Promise.all([
+      lastRepair('ready', [31]),
+      lastRepair('remeasured', [31], { checkFirst: true }),
+      lastRepair('missing', []),
+      lastRepair('regression', [31, 29]),
+      lastRepair('command-only', [31], { command: true }),
+      lastRepair('command', [31], { checkFirst: true, command: true }),
+    ]),
+    [
+      ['pass', 'accepted', ['fail', 'pass']],
+      ['pass', 'accepted', ['fail', 'fail', 'pass']],
+      ['fail', 'failed', ['fail']],
+      ['fail', 'failed', ['fail']],
+      ['fail', 'failed', ['fail']],
+      ['fail', 'failed', ['fail', 'fail']],
+    ]
+  );
+  ok('a last-turn repair must earn a fresh verdict without retrying a failed command');
 }
 
 // 4. CLI help defaults come from the engine constants, not stale literals.
