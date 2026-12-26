@@ -24,6 +24,7 @@ Moss 的目标是让用户更快拿到**独立验证过、可继续修改的结�
 - **0-turn 空跑分类**：`pass=false`、`subtype=error_during_execution`、`numTurns≤1`、`toolCalls=0`、`tokensIn=tokensOut=0` 且未超时的样本标记 `harness_flake`。runner 自动重跑最多 2 次；重跑恢复的样本计入总分但保留 `harnessFlake` 诊断。三次仍是 0-turn 空跑的样本 `excludedAsHarnessFlake=true`，不进入 capability/release 分母，只在 `summary.harnessFlakes.exhausted` 与 rows 中单列。
 - **内部回归与能力门**要求使用新的输出标签。指定 `--baseline` 或 `--capability-gate` 时，启动模型前会校验参考报告的协议、模型名、执行题目、样本编号及从原始行重算的得分。双方都因环境缺失跳过的题目不计分。每个可执行题目在两侧都要有至少 3 个有效评分样本。默认每题尝试 3 个样本，出现重试耗尽时可增加两侧的采样数重测。
 - 无可执行题目、缺少协议、覆盖不足或报告不一致时，门以 2 退出。候选运行后才发现样本不足时，保留报告供排查。可比但发生超出噪声带的回退，或困难题得分增幅不足 10 分时，对应的门以 1 退出。两种门仍使用独立检查通过率，联合交付率单列。
+- `npm run bench:noise -- <标签一> <标签二>` 要求同一提交、同一协议、同一模型和相同的可执行题目。重试耗尽的空跑不参与通过率计算。若存在 `bench/results/noise-band.json`，`--baseline` 在运行前会核对它与参考报告的来源及各题采样率。旧文件缺少协议标识时需按当前协议重新测量。未提供噪声带时不允许回退。普通回归门使用单题最大摆幅，RSI 仍按聚合摆幅判定。
 - **同协议对外对照**：Moss 与 Claude Code / Codex 的 harness 轨道必须使用同一 task id 集合、验收 check、模型与版本、预算、超时、重跑规则和 flake 分类。summary 记录 `protocol.taskSetSha256`；协议哈希不一致的运行不可合并为胜负结论。
 - **后台进程**：agent 通过 tracked background 工具启动的进程必须携带 id/pid，并在交卷前 `exec_stop` 确认停止（或 `exec_wait` 取得必要完成证据）。foreground shell 的 `&` / `nohup` / `disown` / `start /b` 绕过注册表，直接拒绝执行；会话关闭路径等待停止确认，不把 SIGTERM 已发出误报为已停止。
 - **冲突 spec**：请求把 docs / 注释 / requirements 当权威时，先对照 locked tests 产出 `SPEC-AUDIT.md`，再决定是否改代码；stale doc 与真实矛盾不改源码，审计是成功产物。

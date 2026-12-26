@@ -129,7 +129,7 @@ export function noiseFromRates(passRates, tokenMeans) {
   };
 }
 
-function bandProblems(band, meta) {
+export function bandProblems(band, meta) {
   const reasons = [];
   if (
     !band ||

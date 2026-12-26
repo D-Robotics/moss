@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { captureProcess } from './lib/proc.mjs';
 import { benchmarkProtocol, summarizeBenchmark } from '../lib/bench-summary.mjs';
+import { aggregateNoise } from '../bench-noise.mjs';
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'moss-score-')));
 const script = path.resolve(import.meta.dirname, '../compare-bench-results.mjs');
@@ -51,6 +52,7 @@ async function gates() {
     );
   }
   const meta = {
+    gitSha: '12345678',
     model: 'offline',
     temperature: 0,
     samples: 3,
@@ -63,6 +65,25 @@ async function gates() {
   };
   const rows = [1, 2, 3].map((sample) => row(sample, { task: 'gate-edit', pass: false }));
   const base = { meta, ...summarizeBenchmark(tasks, rows) };
+  const four = {
+    ...meta,
+    samples: 4,
+    protocol: benchmarkProtocol(meta.protocol.taskSet, 4, 0, meta.protocol.homePolicy),
+  };
+  const exhaustedLast = row(4, {
+    task: 'gate-edit',
+    pass: false,
+    excludedAsHarnessFlake: true,
+    tokensIn: 0,
+    tokensOut: 0,
+  });
+  const fourth = (pass) => ({
+    meta: four,
+    ...summarizeBenchmark(tasks, [{ ...rows[0], pass }, ...rows.slice(1), exhaustedLast]),
+  });
+  const measured = aggregateNoise([fourth(true), fourth(false)]);
+  assert.deepEqual(measured.aggregate.passRates, [1 / 3, 0]);
+  assert.equal(measured.maxDropPerTask, 0.333);
   const exhausted = rows.map((r) => ({ ...r, excludedAsHarnessFlake: true }));
   const dir = path.join(root, 'bench/results/reference');
   fs.mkdirSync(dir);
@@ -103,6 +124,44 @@ async function gates() {
     assert.equal(launches(), before, 'invalid inputs must stop before CLI launch');
     assert.equal(fs.readFileSync(reference, 'utf8'), JSON.stringify(report));
   }
+  const repeat = path.join(root, 'bench/results/repeat');
+  fs.mkdirSync(repeat);
+  const other = path.join(repeat, 'summary.json');
+  const noise = () =>
+    captureProcess(process.execPath, ['scripts/bench-noise.mjs', 'reference', 'repeat'], {
+      cwd: root,
+      timeoutMs: 30000,
+    });
+  fs.writeFileSync(
+    other,
+    JSON.stringify({
+      ...base,
+      meta: { ...meta, protocol: { ...meta.protocol, homePolicy: 'different' } },
+    })
+  );
+  assert.equal((await noise()).status, 2);
+  const bandFile = path.join(root, 'bench/results/noise-band.json');
+  assert.equal(fs.existsSync(bandFile), false);
+  fs.writeFileSync(
+    other,
+    JSON.stringify({
+      ...base,
+      ...summarizeBenchmark(tasks, [{ ...rows[0], pass: true }, ...rows.slice(1)]),
+    })
+  );
+  const calibrated = await noise();
+  assert.equal(calibrated.status, 0, calibrated.stderr);
+  const band = JSON.parse(fs.readFileSync(bandFile, 'utf8'));
+  assert.equal(band.maxDropPerTask, 0.333);
+  assert.deepEqual(Object.keys(band.perTask), ['gate-edit']);
+  for (const change of [{ model: 'other' }, { protocolId: 'other' }, { maxDropPerTask: 1 }]) {
+    fs.writeFileSync(bandFile, JSON.stringify({ ...band, ...change }));
+    const refused = await run('invalid-noise', '--baseline', 'reference');
+    assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+    assert.match(refused.stderr, /noise band/);
+    assert.equal(launches(), before);
+  }
+  fs.writeFileSync(bandFile, JSON.stringify(band));
   const valid = await run('candidate', '--baseline', 'reference', '--capability-gate', reference);
   assert.equal(valid.status, 0, valid.stdout + valid.stderr);
   assert.match(valid.stdout, /baseline gate passed/);
@@ -116,6 +175,8 @@ async function interleave() {
     'package.json',
     'scripts/interleave-bench.mjs',
     'scripts/run-benchmark.mjs',
+    'scripts/bench-noise.mjs',
+    'scripts/rsi/lib/rule.mjs',
     'scripts/lib/bench-summary.mjs',
     'scripts/lib/bench-flake.mjs',
     'scripts/lib/bench-artifacts.mjs',
@@ -358,7 +419,7 @@ async function interleave() {
   const arm = read(mergedFile);
   const same = await compareArms();
   assert.equal(same.status, 0, same.stderr);
-  assert.match(same.stdout, /paired  2/);
+  assert.match(same.stdout, /^paired\s+2$/m);
   for (const change of [
     { model: 'other' },
     { temperature: 1 },

@@ -24,6 +24,7 @@ import {
   isHarnessFlakeSample,
 } from './lib/bench-flake.mjs';
 import { benchmarkProtocol, gateScores, summarizeBenchmark } from './lib/bench-summary.mjs';
+import { bandProblems } from './rsi/lib/rule.mjs';
 import { distResolve } from './verify/lib/dist-resolve.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -466,6 +467,32 @@ function readReference(name, meta, tasks, active) {
   return { label: path.basename(path.dirname(file)), meta: summary.meta, ...scores };
 }
 
+function noiseAllowance(meta, active) {
+  const file = path.join(resultsRoot, 'noise-band.json');
+  if (!fs.existsSync(file)) return 0;
+  const band = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const errors = bandProblems(band, meta);
+  if (errors.length) throw new Error(errors.join(', '));
+  if (
+    meta.gitSha === 'unknown' ||
+    band.protocolId !== meta.protocol.protocolId ||
+    !Number.isFinite(band.maxDropPerTask) ||
+    new Set(band.runs).size !== band.runs.length ||
+    Object.keys(band.perTask).length !== active.size
+  )
+    throw new Error('noise band does not match the reference protocol or task set');
+  // The report rounds maxDropPerTask to three decimals. Compare with the
+  // original rates so a one-in-three drop is not larger than its own band.
+  let allowed = 0;
+  for (const id of active) {
+    const rates = band.perTask[id]?.rates;
+    if (!rates || rates.length !== band.runs.length || rates.some((rate) => rate < 0 || rate > 1))
+      throw new Error(`noise band missing or invalid for ${id}`);
+    allowed = Math.max(allowed, Math.max(...rates) - Math.min(...rates));
+  }
+  return allowed;
+}
+
 async function main() {
   snapshotCliEntry();
   const args = parseArgs(process.argv.slice(2));
@@ -532,6 +559,7 @@ async function main() {
   // a single transcript. Never read a baseline back from the candidate directory.
   const baseline = args.baseline && readReference(args.baseline, meta, tasks, active);
   const hardBase = args.capabilityGate && readReference(args.capabilityGate, meta, tasks, active);
+  const allowed = baseline && noiseAllowance(baseline.meta, active);
   if (hardBase && hardBase.capability.hardScore === null)
     throw new Error('no executable hard-tier tasks for capability gate');
   if (baseline || hardBase) {
@@ -846,12 +874,6 @@ async function main() {
   }
 
   if (baseline) {
-    let band = { maxDropPerTask: 0 };
-    const noisePath = path.join(resultsRoot, 'noise-band.json');
-    if (fs.existsSync(noisePath)) {
-      band = JSON.parse(fs.readFileSync(noisePath, 'utf8'));
-    }
-    const allowed = Math.max(band.maxDropPerTask ?? 0, 0.0);
     const regressions = [];
     console.log(`\n===== baseline comparison (${baseline.label}) =====`);
     for (const [index, { task, passes, scoredSamples }] of perTask.entries()) {

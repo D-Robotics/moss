@@ -69,7 +69,13 @@ export function delivered(row) {
 // environment on both sides can enter a gate. Verify the raw sample keys before
 // using any aggregate, including hardScore, which can hide a missing hard task.
 export function gateScores(summary, expected, tasks, active) {
-  if (!matchesBenchmark(summary.meta, expected))
+  if (
+    !matchesBenchmark(summary.meta, expected) ||
+    !isDeepStrictEqual(
+      tasks.map((task) => task.id),
+      expected.protocol.taskSet
+    )
+  )
     throw new Error(
       'benchmark protocol mismatch (model, tasks, sample count, temperature or harness)'
     );
