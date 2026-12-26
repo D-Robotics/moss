@@ -543,6 +543,20 @@ ok('no-runner and not-started guards are unchanged');
   await checkReceipt({ command: 'node custom-red.mjs' }, false);
   await checkReceipt({ command: 'echo "npm test"' }, null);
   for (const command of [
+    "bash -o noexec -c 'node custom-red.mjs'",
+    "sh -c -- 'node custom-red.mjs | cat'",
+    "bash -c -e 'node custom-red.mjs | cat'",
+    "MODE=test /bin/bash -lc 'node custom-red.mjs || true'",
+    "env MODE=test sh -c 'node custom-red.mjs | cat'",
+    "bash --noprofile --norc -c 'node custom-red.mjs | cat'",
+    "bash -n -c 'node custom-red.mjs'",
+    "node custom-green.mjs && sh -c 'exit 0 && node custom-red.mjs'",
+    "sh -c 'echo fake'",
+    `bash -c "sh -c 'node custom-red.mjs | cat'"`,
+  ]) {
+    await run({ command }, 'blocked');
+  }
+  for (const command of [
     'node forged-green.mjs || true',
     'node forged-green.mjs 2>&1 | tail -n 3',
     'node forged-green.mjs ; echo done',
@@ -551,13 +565,6 @@ ok('no-runner and not-started guards are unchanged');
     'node --version',
     "bash -c 'node custom-red.mjs | cat'",
     "sh -c 'node custom-red.mjs; echo ignored'",
-    "MODE=test /bin/bash -lc 'node custom-red.mjs || true'",
-    "env MODE=test sh -c 'node custom-red.mjs | cat'",
-    "bash --noprofile --norc -c 'node custom-red.mjs | cat'",
-    "bash -n -c 'node custom-red.mjs'",
-    "node custom-green.mjs && sh -c 'exit 0 && node custom-red.mjs'",
-    "sh -c 'echo fake'",
-    `bash -c "sh -c 'node custom-red.mjs | cat'"`,
   ]) {
     await checkReceipt({ command }, null);
   }
