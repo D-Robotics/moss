@@ -56,19 +56,25 @@ async function interleave() {
     const first = process.env.MOSS_BENCH_RETRY_ATTEMPT === '1';
     if (!first) {
       fs.writeFileSync('math.js', 'export const clamp = (n,lo,hi) => Math.max(lo,Math.min(hi,n));');
-      console.log(JSON.stringify({type:'llm_usage',input_tokens:12,output_tokens:4}));
+      if(!process.argv[1].endsWith('silent.mjs')) console.log(JSON.stringify({type:'llm_usage',input_tokens:12,output_tokens:4}));
+      console.log(JSON.stringify({type:'system',subtype:'init'}));
+      console.log(JSON.stringify({type:'assistant',message:{content:[{type:'tool_use',name:'edit'}]}}));
+      process.stdout.write('{"type":"assistant","message":{"content":[{"type":"text","text":"验');
+      await new Promise(resolve => setTimeout(resolve,5));
+      console.log('证"}]}}');
     }
     console.log(JSON.stringify({type:'result',subtype:first?'error_during_execution':'success',num_turns:first?0:1}));
     if (first) process.exitCode = 1;
   `
   );
+  fs.copyFileSync(path.join(root, 'fixture.mjs'), path.join(root, 'silent.mjs'));
   const result = await captureProcess(
     process.execPath,
     [
       'scripts/interleave-bench.mjs',
       'fixture.mjs',
       'a',
-      'fixture.mjs',
+      'silent.mjs',
       'b',
       '2',
       'merged',
@@ -83,6 +89,7 @@ async function interleave() {
         TMPDIR: root,
         MOSS_BENCH_API_KEY: 'unused',
         MOSS_BENCH_MODEL: 'offline',
+        MOSS_BENCH_TIMING: '1',
         MOSS_BENCH_BASE_URL: 'https://invalid.invalid',
       },
     }
@@ -96,20 +103,25 @@ async function interleave() {
     assert.equal(merged.overall.runs, 2);
     assert.equal(merged.delivery.delivered, 2);
     assert.equal(merged.delivery.attempts, 4);
-    assert.equal(merged.delivery.inputPerDelivery, 12);
+    assert.equal(merged.delivery.inputPerDelivery, arm === 'a' ? 12 : null);
+    assert.equal(merged.delivery.usageSamples, arm === 'a' ? 2 : 0);
     assert.deepEqual(
       merged.rows,
       ledger.filter((entry) => entry.arm === arm).map((entry) => entry.row)
     );
   }
-  for (const { label, row, sample } of ledger) {
+  for (const { arm, label, row, sample } of ledger) {
     const dir = path.join('bench/results', label);
     assert.deepEqual(row, { ...read(dir, 'summary.json').rows[0], sample });
     assert.equal(read(dir, 'single-edit-01-attempt-01.jsonl').num_turns, 0);
     assert.equal(row.totalWallMs, row.wallMs + row.harnessFlakeAttempts[0].wallMs);
     const raw = fs.readFileSync(path.join(root, dir, 'single-edit-01-attempt-02.jsonl'), 'utf8');
     assert.equal(raw, fs.readFileSync(path.join(root, dir, 'single-edit-01.jsonl'), 'utf8'));
-    assert.equal(JSON.parse(raw.split('\n')[0]).input_tokens, row.tokensIn);
+    assert.equal(row.tokensIn, arm === 'a' ? JSON.parse(raw.split('\n')[0]).input_tokens : null);
+    const t = row.timing;
+    assert.ok(t.initMs >= 0 && t.firstToolMs >= t.initMs && t.firstTextMs >= t.firstToolMs);
+    assert.ok(t.resultMs >= t.firstTextMs && t.closeMs >= t.resultMs);
+    assert.equal(row.harnessFlakeAttempts[0].timing.firstTextMs, null);
   }
 }
 
