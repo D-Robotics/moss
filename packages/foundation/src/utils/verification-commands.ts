@@ -22,6 +22,7 @@ function parseSteps(command: string, includePipelines: boolean, depth = 0): Step
   const steps: Step[] = [];
   const commands: string[][] = [[]];
   for (const token of tokens) {
+    if (token.text.startsWith('#')) return [];
     if (token.kind === 'word') commands.at(-1)!.push(token.text);
     else if (token.text === '&&' || (includePipelines && ['|', '|&'].includes(token.text)))
       commands.push([]);
@@ -30,23 +31,26 @@ function parseSteps(command: string, includePipelines: boolean, depth = 0): Step
   for (const words of commands) {
     if (!words.length) continue;
     let start = 0;
-    while (/^(?:\w+=|(?:\/usr\/bin\/)?env$)/.test(words[start] ?? '')) start++;
+    while (/^\w+=|(?:^|[\\/])env(?:\.exe)?$/i.test(words[start] ?? '')) start++;
     if (words[start] === 'npx') start += words[start + 1] === '--no-install' ? 2 : 1;
     const args = words.slice(start);
     const executable = args[0] ?? '';
+    if (executable.startsWith('-')) return [];
     if (/^(?:!|exit|return|exec)(?:\s|$)/.test(executable)) return [];
     if (/(?:^|[\\/])tsc(?:\.cmd|\.exe)?$/.test(executable)) args[0] = 'tsc';
     // Classify the script, but retries must still match the original launcher and arguments.
     let inline = false;
     let index = 1;
     if (/(?:^|[\\/])(?:sh|bash|dash|ash|zsh|ksh)(?:\.exe)?$/i.test(executable)) {
-      while (args[index]?.startsWith('-')) {
+      while (/^[-+]/.test(args[index] ?? '')) {
         const flag = args[index++]!;
         if (flag === '--') break;
-        if (/^-[a-zA-Z]*n/.test(flag) || (flag === '-o' && args[index] === 'noexec')) return [];
-        if (/^-[a-zA-Z]*c/.test(flag)) inline = true;
-        if (flag === '-o' || flag === '-O') index++;
+        if (flag === '--noprofile' || flag === '--norc') continue;
+        if (flag === '-o' && args[index++] === 'pipefail') continue;
+        if (!/^-[celux]+$/.test(flag)) return [];
+        if (flag.includes('c')) inline = true;
       }
+      if (!args[index] || /[$`]/.test(args[index]!)) return [];
     }
     if (inline) {
       const nested = parseSteps(args[index] ?? '', includePipelines, depth + 1);
