@@ -1,6 +1,11 @@
-import type { Message } from '@rdk-moss/contracts/messages.js';
+import type { ContentBlock, Message, ToolExecutionReceipt } from '@rdk-moss/contracts/messages.js';
+import { hasSuccessfulToolOutcome, pairToolResults } from '../task/conclusion.js';
 import type { SpawnToolScope } from './spawn-profile.js';
-import type { ProtectedPathChangeReport, SubagentRunProgress } from '../tools/tool-types.js';
+import type {
+  ProtectedPathChangeReport,
+  SubagentRunProgress,
+  ToolContext,
+} from '../tools/tool-types.js';
 
 export interface SubAgentConfig {
   runId: string;
@@ -97,3 +102,84 @@ export type SubAgentRunner = (
   config: SubAgentConfig,
   signal: AbortSignal
 ) => Promise<SubAgentResult>;
+
+/** Assess the terminal child, never the claims in its report. Commands are for the host only. */
+export function assessSubagentResult(
+  child: Awaited<ReturnType<NonNullable<ToolContext['spawnSubagent']>>>,
+  options: {
+    signal?: AbortSignal;
+    requireEvidence?: boolean;
+    acceptReceipt?: (receipt: ToolExecutionReceipt) => boolean;
+  } = {}
+) {
+  const { runId, sessionKey, summary, messages = [], toolResults = 0 } = child;
+  const seen = new Set<string>();
+  const commands = new Map<string, ToolExecutionReceipt>();
+  const checks = new Map<string, ToolExecutionReceipt>();
+  const result = (error?: string) => ({
+    success: error === undefined,
+    error,
+    receipts: [...new Set([...commands.values(), ...checks.values()])],
+    commands: [...commands.keys()],
+    checks: [...checks.keys()],
+  });
+  if (options.signal?.aborted) return result('cancelled');
+  if (!child.success || child.error) return result(child.error || summary || 'child failed');
+  if (!runId?.trim() || !sessionKey?.trim()) return result('child returned no run identity');
+  if (!summary?.trim() || summary.trim() === '(no output)')
+    return result('child returned no summary');
+  if (!messages.length || !Number.isSafeInteger(toolResults) || toolResults < 1)
+    return result(
+      options.requireEvidence === false && !options.acceptReceipt
+        ? undefined
+        : 'no successful tool receipt'
+    );
+
+  // Call ids are turn-local. A retry invalidates the earlier observation even when unanswered.
+  for (const [i, message] of messages.entries()) {
+    if (message.role !== 'assistant' || !Array.isArray(message.content)) continue;
+    const calls = message.content.filter((b) => b.type === 'tool_use');
+    const parts: ContentBlock[] = [];
+    for (let j = i + 1; messages[j]?.role === 'user'; j++) {
+      const blocks = messages[j].content;
+      if (Array.isArray(blocks)) parts.push(...blocks.filter((b) => b.type === 'tool_result'));
+    }
+    for (const { call, name, result: part } of pairToolResults(calls, parts, child)) {
+      const exec = name === 'exec' || name === 'device_exec';
+      const input = call.input;
+      const path = input?.path ?? input?.file;
+      const cmd = input?.command ?? input?.cmd;
+      const command = typeof cmd === 'string' ? cmd.trim() : '';
+      if (!name || (exec && !command)) continue;
+      const check = typeof path === 'string' && path ? name + ' ' + path : name;
+      const receipt = part?.receipt;
+      if (receipt?.changes?.length || receipt?.mutationOutcome) {
+        checks.clear();
+        commands.clear();
+      }
+      if (exec) commands.delete(command);
+      else {
+        checks.delete(name);
+        checks.delete(check);
+      }
+      if (
+        !receipt?.receiptId ||
+        seen.has(receipt.receiptId) ||
+        part?.outcome !== 'ok' ||
+        (part.name && part.name !== name) ||
+        !hasSuccessfulToolOutcome(part) ||
+        (exec && receipt.exitCode !== 0) ||
+        (name === 'run_tests' && (receipt.verification ?? part.verification) !== 'passed') ||
+        (options.acceptReceipt && options.acceptReceipt(receipt) !== true)
+      )
+        continue;
+      seen.add(receipt.receiptId);
+      if (exec) commands.set(command, receipt);
+      else {
+        checks.set(name, receipt);
+        checks.set(check, receipt);
+      }
+    }
+  }
+  return result(commands.size || checks.size ? undefined : 'no successful tool receipt');
+}

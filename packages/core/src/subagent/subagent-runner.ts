@@ -11,12 +11,7 @@ import type { SubAgentConfig, SubAgentResult, SubAgentRunner } from './subagent-
 import { canonicalAgentTool } from './agent-file-loader.js';
 import { resolveSpawnToolSet, buildSubagentPromptAddon } from './spawn-profile.js';
 import type { SpawnProfileRegistry } from './spawn-profile.js';
-import {
-  createWorktree,
-  collectWorktreePatch,
-  type WorktreeLease,
-  type WorktreePatch,
-} from './worktree-isolation.js';
+import { createWorktree, collectWorktreePatch, type WorktreePatch } from './worktree-isolation.js';
 import { runAgentLoop } from '../loop-hooks/run-agent-loop.js';
 import { EMPTY_MODEL_RESPONSE } from '../loop/agent-loop-response.js';
 import { listBackgroundProcessSnapshots } from '../tools/background-process-registry.js';
@@ -52,16 +47,6 @@ function subtaskSummaryNeedsContractRepair(task: string, summary: string): boole
     );
   }
   return false;
-}
-
-async function prepareWorkspaceDir(
-  parentWorkspaceDir: string,
-  config: SubAgentConfig
-): Promise<{ workspaceDir: string; isolated: boolean; lease?: WorktreeLease; parentDir: string }> {
-  const parent = path.resolve(parentWorkspaceDir);
-  if (!config.worktree) return { workspaceDir: parent, isolated: false, parentDir: parent };
-  const lease = await createWorktree({ parentWorkspace: parent, runId: config.runId });
-  return { workspaceDir: lease.worktreePath, isolated: true, lease, parentDir: parent };
 }
 
 export interface SubAgentRunnerDeps extends Pick<
@@ -241,13 +226,16 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
     ];
 
     const inMemoryMessages: Message[] = [...childMessages];
-    /** Every result carries the transcript so the tool layer can persist it. */
-    const transcript = (): { messages: Message[] } => ({ messages: [...inMemoryMessages] });
     let toolResultCount = 0;
     let turnCount = 0;
     let lastTool: string | undefined;
     let partialText = '';
-    let worktreeLease: WorktreeLease | undefined;
+    const parentWorkspaceDir = path.resolve(deps.workspaceDir ?? process.cwd());
+    const worktreeLease = config.worktree
+      ? await createWorktree({ parentWorkspace: parentWorkspaceDir, runId: childRunId })
+      : undefined;
+    const workspaceDir = worktreeLease?.worktreePath ?? parentWorkspaceDir;
+    const isolated = !!worktreeLease;
     const emitProgress = (partial: Partial<SubagentRunProgress>): void => {
       config.onProgress?.({
         runId: childRunId,
@@ -264,16 +252,6 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
       });
     };
 
-    let workspaceDir: string;
-    let isolated = false;
-    let parentWorkspaceDir: string;
-    {
-      const prepared = await prepareWorkspaceDir(deps.workspaceDir ?? process.cwd(), config);
-      workspaceDir = prepared.workspaceDir;
-      isolated = prepared.isolated;
-      worktreeLease = prepared.lease;
-      parentWorkspaceDir = prepared.parentDir;
-    }
     const protectedChanges: ProtectedPathChangeReport[] = [];
     const existingBackgroundIds = new Set(listBackgroundProcessSnapshots().map((proc) => proc.id));
     const collectBackgroundChanges = (): string[] => {
@@ -300,27 +278,28 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
         .join(', ');
       return `Protected paths modified by subagent: ${names}\n${PROTECTED_PATH_MOD_MARKER} paths=${names}${worktreePreservedMessage()}`;
     };
+    const settled = (summary: string, error?: string): SubAgentResult => ({
+      runId: childRunId,
+      messages: [...inMemoryMessages],
+      summary,
+      toolResults: toolResultCount,
+      turns: turnCount,
+      durationMs: Date.now() - startedAt,
+      success: error === undefined,
+      ...(error !== undefined ? { error } : {}),
+      ...(protectedChanges.length ? { protectedPathChanges: protectedChanges } : {}),
+      ...(worktreeLease
+        ? {
+            workspaceLeaseId: worktreeLease.leaseId,
+            workspacePath: path.resolve(worktreeLease.worktreePath),
+          }
+        : {}),
+    });
     const protectedFailure = (): SubAgentResult | undefined => {
-      if (protectedChanges.length === 0) return undefined;
+      if (!protectedChanges.length) return undefined;
       const message = protectedChangeMessage();
       emitProgress({ status: 'failed', phase: 'failed', summaryPreview: message });
-      return {
-        runId: childRunId,
-        ...transcript(),
-        summary: message,
-        toolResults: toolResultCount,
-        turns: turnCount,
-        durationMs: Date.now() - startedAt,
-        success: false,
-        error: message,
-        protectedPathChanges: protectedChanges,
-        ...(worktreeLease
-          ? {
-              workspaceLeaseId: worktreeLease.leaseId,
-              workspacePath: path.resolve(worktreeLease.worktreePath),
-            }
-          : {}),
-      };
+      return settled(message, message);
     };
     // Reserve the tail of every bounded child run for tool-free synthesis.
     // Without this, a diligent verifier can consume the entire wall-clock
@@ -627,72 +606,33 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
         );
       }
       if (signal.aborted) throw signal.reason ?? new Error('Sub-agent cancelled');
-      if (outputLimited) {
-        const message =
-          (finalSummary
+      if (outputLimited || !finalSummary) {
+        const counts = `${turnCount} turn${turnCount === 1 ? '' : 's'}, ${toolResultCount} tool result${toolResultCount === 1 ? '' : 's'}`;
+        const detail = !outputLimited
+          ? `Sub-agent completed without a final response (${counts}).`
+          : finalSummary
             ? `Sub-agent output was cut off before it finished.\n${finalSummary}`
-            : `Sub-agent output was cut off before a visible answer (${turnCount} turn${turnCount === 1 ? '' : 's'}, ${toolResultCount} tool result${toolResultCount === 1 ? '' : 's'}).`) +
-          worktreePreservedMessage();
-        log.warn('child agent hit output limit', {
-          runId: childRunId,
-          turns: turnCount,
-          toolResults: toolResultCount,
-          durationMs: Date.now() - startedAt,
-        });
+            : `Sub-agent output was cut off before a visible answer (${counts}).`;
+        const message = detail + worktreePreservedMessage();
+        const preview = outputLimited ? finalSummary : partialText.trim();
+        log.warn(
+          outputLimited
+            ? 'child agent hit output limit'
+            : 'child agent completed without final text',
+          {
+            runId: childRunId,
+            turns: turnCount,
+            toolResults: toolResultCount,
+            durationMs: Date.now() - startedAt,
+          }
+        );
         emitProgress({
           status: 'failed',
           phase: 'failed',
           error: message,
-          ...(finalSummary ? { summaryPreview: finalSummary.slice(0, 240) } : {}),
+          ...(preview ? { summaryPreview: preview.slice(0, 240) } : {}),
         });
-        return {
-          runId: childRunId,
-          ...transcript(),
-          summary: message,
-          toolResults: toolResultCount,
-          turns: turnCount,
-          durationMs: Date.now() - startedAt,
-          success: false,
-          error: message,
-          ...(worktreeLease
-            ? {
-                workspaceLeaseId: worktreeLease.leaseId,
-                workspacePath: path.resolve(worktreeLease.worktreePath),
-              }
-            : {}),
-        };
-      }
-
-      if (!finalSummary) {
-        const message = `Sub-agent completed without a final response (${turnCount} turn${turnCount === 1 ? '' : 's'}, ${toolResultCount} tool result${toolResultCount === 1 ? '' : 's'}).${worktreePreservedMessage()}`;
-        log.warn('child agent completed without final text', {
-          runId: childRunId,
-          turns: turnCount,
-          toolResults: toolResultCount,
-          durationMs: Date.now() - startedAt,
-        });
-        emitProgress({
-          status: 'failed',
-          phase: 'failed',
-          error: message,
-          ...(partialText ? { summaryPreview: partialText.trim().slice(0, 240) } : {}),
-        });
-        return {
-          runId: childRunId,
-          ...transcript(),
-          summary: message,
-          toolResults: toolResultCount,
-          turns: turnCount,
-          durationMs: Date.now() - startedAt,
-          success: false,
-          error: message,
-          ...(worktreeLease
-            ? {
-                workspaceLeaseId: worktreeLease.leaseId,
-                workspacePath: path.resolve(worktreeLease.worktreePath),
-              }
-            : {}),
-        };
+        return settled(message, message);
       }
 
       // Worktree lease: collect the child's changes as a patch artifact and
@@ -731,23 +671,13 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
       });
 
       return {
-        runId: childRunId,
-        ...transcript(),
-        summary: worktreeLease
-          ? `${finalSummary}\n[worktree lease=${worktreeLease.leaseId} patch=${
-              leasePatch?.patchId ?? 'unavailable'
-            } changed=${leasePatch?.changedPaths.length ?? 0}]${worktreePreservedMessage()}\n[The patch reflects Git's view; inspect the worktree for other changes.]`
-          : finalSummary,
-        toolResults: toolResultCount,
-        turns: turnCount,
-        durationMs: Date.now() - startedAt,
-        success: true,
-        ...(worktreeLease
-          ? {
-              workspaceLeaseId: worktreeLease.leaseId,
-              workspacePath: path.resolve(worktreeLease.worktreePath),
-            }
-          : {}),
+        ...settled(
+          worktreeLease
+            ? `${finalSummary}\n[worktree lease=${worktreeLease.leaseId} patch=${
+                leasePatch?.patchId ?? 'unavailable'
+              } changed=${leasePatch?.changedPaths.length ?? 0}]${worktreePreservedMessage()}\n[The patch reflects Git's view; inspect the worktree for other changes.]`
+            : finalSummary
+        ),
         ...(leasePatch
           ? {
               patchId: leasePatch.patchId,
@@ -777,23 +707,7 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
         // A failing progress observer must not suppress the protected-path result.
       }
 
-      return {
-        runId: childRunId,
-        ...transcript(),
-        summary,
-        toolResults: toolResultCount,
-        turns: turnCount,
-        durationMs: Date.now() - startedAt,
-        success: false,
-        error: errorMsg,
-        ...(protectedChanges.length > 0 ? { protectedPathChanges: protectedChanges } : {}),
-        ...(worktreeLease
-          ? {
-              workspaceLeaseId: worktreeLease.leaseId,
-              workspacePath: path.resolve(worktreeLease.worktreePath),
-            }
-          : {}),
-      };
+      return settled(summary, errorMsg);
     } finally {
       clearTimeout(workPhaseTimer);
       signal.removeEventListener('abort', abortWorkPhase);

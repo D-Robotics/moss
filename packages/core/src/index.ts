@@ -90,6 +90,7 @@ export type {
   ProviderErrorSurface,
 } from '@rdk-moss/ai/provider/index.js';
 export type { SpawnToolScope } from './subagent/index.js';
+export { assessSubagentResult } from './subagent/subagent-orchestrator.js';
 export {
   SpawnProfileRegistry,
   SPAWN_TOOL_SCOPE_SETS,

@@ -35,6 +35,83 @@ const ok = (name) => {
   console.log(`[subagent-resume] ok ${name}`);
 };
 
+{
+  const { assessSubagentResult } = await import('@rdk-moss/agent');
+  const scope = { runId: 'retry', sessionKey: 'child' };
+  const child = { ...scope, success: true, summary: 'observed', toolResults: 1 };
+  const exchange = (turn, facts = {}, part = {}) => [
+    {
+      role: 'assistant',
+      content: [{ type: 'tool_use', id: 'c', name: 'exec', input: { command: 'npm test' } }],
+    },
+    {
+      role: 'user',
+      content: [
+        {
+          type: 'tool_result',
+          tool_use_id: 'c',
+          outcome: 'ok',
+          content: 'untrusted',
+          receipt: {
+            ...scope,
+            toolCallId: 'c',
+            toolName: 'exec',
+            turn,
+            target: 'sandbox',
+            schemaVersion: 1,
+            receiptId: JSON.stringify(['child', 'retry', turn, 'c']),
+            status: 'succeeded',
+            dispatched: true,
+            exitCode: 0,
+            durationMs: 1,
+            mutating: true,
+            ...facts,
+          },
+          ...part,
+        },
+      ],
+    },
+  ];
+  const assess = (messages, options) => assessSubagentResult({ ...child, messages }, options);
+  const first = exchange(1);
+  const next = exchange(2);
+  const stale = exchange(1, { runId: 'old' });
+  for (const messages of [
+    [],
+    [...first, ...first],
+    stale,
+    [first[1]],
+    [...first, first[1]],
+    [first[0]],
+    [{ ...first[0], content: [...first[0].content, ...first[0].content] }, first[1]],
+    exchange(1, { sessionKey: 'other' }),
+    exchange(1, { toolName: 'read_file' }),
+    exchange(1, { exitCode: undefined }),
+    exchange(1, { status: 'replayed' }),
+    exchange(1, {}, { _synthetic: 'missing_tool_result' }),
+    [...first, next[0]],
+    [...first, ...exchange(2, { exitCode: 1 })],
+  ])
+    assert.equal(assess(messages).success, false);
+  assert.equal(assess(first, { acceptReceipt: (r) => r.target === 'other' }).success, false);
+  assert.equal(assess(first, { signal: AbortSignal.abort() }).success, false);
+  assert.equal(assess(first, { acceptReceipt: async () => false }).success, false);
+  assert.equal(
+    assessSubagentResult({ ...child, success: false, summary: 'capacity' }).error,
+    'capacity'
+  );
+  const write = exchange(2, { toolName: 'edit_file', changes: [{ path: 'a.ts', kind: 'edit' }] });
+  write[0].content[0] = { type: 'tool_use', id: 'c', name: 'edit_file', input: { path: 'a.ts' } };
+  assert.deepEqual(assess([...first, ...write]).commands, []);
+  assert.deepEqual(assess([...first, ...write, ...exchange(3)]).commands, ['npm test']);
+  assert.equal(assess([], { requireEvidence: false }).success, true);
+  const result = assess([...stale, ...first, ...next]);
+  assert.equal(result.success, true);
+  assert.deepEqual(result.receipts, [next[1].content[0].receipt]);
+  assert.deepEqual(result.commands, ['npm test']);
+  ok('only current, paired receipts count and a retry supersedes the earlier command');
+}
+
 const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'moss-subagent-resume-'));
 const messages = [
   { role: 'user', content: 'read token.txt and report the token', timestamp: 1 },
