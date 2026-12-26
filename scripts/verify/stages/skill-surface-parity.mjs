@@ -62,7 +62,7 @@ export const stage = {
 
       // Surface 2: the system prompt the context report builds.
       const { buildFreshSessionContextReport } = await import(
-        pathToFileURL(path.join(root, 'dist/cli/context-report.js')).href
+        pathToFileURL(path.join(root, 'scripts/lib/context-report.mjs')).href
       );
       const report = await buildFreshSessionContextReport({
         workspaceDir: workspace,

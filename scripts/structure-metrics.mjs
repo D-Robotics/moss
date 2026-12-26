@@ -56,11 +56,6 @@ const packageSources = sourceRoots();
 const SHIM_MAX_BODY_LINES = 6;
 /** Files larger than this are reported one by one. */
 const LARGE_FILE_LINES = 800;
-/**
- * Dev tooling that lives in src for the build but is loaded by a script, not by
- * the CLI or the SDK. Listed here so it is not reported as dead product code.
- */
-const TOOLING_MODULES = new Set(['src/cli/context-report.ts']);
 /** Public entry files the root package exposes through its exports map. */
 const ENTRY_MODULES = new Set(['src/rsi-managed-package.ts', 'src/rsi-shared.ts']);
 /** Packages the turn engine may load at runtime, besides its own files. */
@@ -374,7 +369,7 @@ while (queue.length > 0) {
 const deadModules = files
   .filter((file) => !reached.has(file))
   .map(toRel)
-  .filter((rel) => !TOOLING_MODULES.has(rel) && !ENTRY_MODULES.has(rel))
+  .filter((rel) => !ENTRY_MODULES.has(rel))
   .sort();
 
 const sizes = files.map((file) => ({ path: toRel(file), lines: countLines(file) }));

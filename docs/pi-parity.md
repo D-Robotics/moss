@@ -25,7 +25,7 @@
 
 核对后没有删的三处：
 
-- `src/cli/context-report.ts` 没有静态导入，但 `scripts/context-report.mjs` 用拼出的路径加载它。
+- 首轮上下文报告仅由开发工具使用，已移到 `scripts/lib/context-report.mjs`，不再随 CLI 发布。
 - 1198 个导出在别的文件里没有引用，在自己文件内部都在使用。
 - `MOSS_DISABLE_NUDGES` 是在用的开关。
 

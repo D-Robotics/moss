@@ -5,23 +5,11 @@
  *   node scripts/context-report.mjs
  *   node scripts/context-report.mjs --workspace <dir>
  *   node scripts/context-report.mjs --json
- *
- * `package.json` is a frozen path, so this is not wired as `npm run context:report`.
- * The one-line scripts entry for orchestrator approval is:
- *   "context:report": "npm run build && node scripts/context-report.mjs"
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-
-const dist = path.join(
-  path.dirname(new URL(import.meta.url).pathname),
-  '..',
-  'dist',
-  'cli',
-  'context-report.js'
-);
+import { buildFreshSessionContextReport, formatContextReport } from './lib/context-report.mjs';
 
 function argValue(flag) {
   const index = process.argv.indexOf(flag);
@@ -47,10 +35,6 @@ function writeSmallRepo(dir) {
     'utf8'
   );
 }
-
-const { buildFreshSessionContextReport, formatContextReport } = await import(
-  pathToFileURL(dist).href
-);
 
 const workspace = argValue('--workspace');
 const owned = workspace ? null : fs.mkdtempSync(path.join(os.tmpdir(), 'moss-context-report-'));

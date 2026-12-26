@@ -11,7 +11,7 @@ import path from 'node:path';
 import { getEncoding } from 'js-tiktoken';
 
 import { buildAgentBehaviorPromptQuick } from '../packages/contracts/dist/prompts/agent-behavior-prompt.js';
-import { buildFreshSessionContextReport } from '../dist/cli/context-report.js';
+import { buildFreshSessionContextReport } from './lib/context-report.mjs';
 
 const enc = getEncoding('cl100k_base');
 

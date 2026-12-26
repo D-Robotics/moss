@@ -29,87 +29,16 @@ import { loadSkillSnapshot } from '@rdk-moss/core/skills/skill-snapshot.js';
 import { includeBundledRdkDocsSkill } from '@rdk-moss/core/skills/rdk-docs-skill.js';
 import { createSkillTool } from '@rdk-moss/core/skills/skill-tool.js';
 import { registerBuiltinTools } from '@rdk-moss/tools/builtin.js';
-import { createModelInfoTool } from './model-info-tool.js';
-import { buildAgentsMdLayer } from './project-instructions.js';
-import { buildAnswerLanguageLayer } from './cli-locale.js';
-import { CONSERVATIVE_DEFAULT_UNPROBED } from './config-types.js';
-import { contextWindowSection } from './context-window-probe.js';
-import { resolveConfigDir } from './config-env.js';
-
+import { createModelInfoTool } from '../../dist/cli/model-info-tool.js';
+import { buildAgentsMdLayer } from '../../dist/cli/project-instructions.js';
+import { buildAnswerLanguageLayer } from '../../dist/cli/cli-locale.js';
+import { CONSERVATIVE_DEFAULT_UNPROBED } from '../../dist/cli/config-types.js';
+import { contextWindowSection } from '../../dist/cli/context-window-probe.js';
+import { resolveConfigDir } from '../../dist/cli/config-env.js';
 export const FRESH_SESSION_USER_MESSAGE =
   'Fix the off-by-one in src/parse.js. Expected behavior is in src/parse.test.js.';
-
-export interface ContextReportSection {
-  name: string;
-  tokens: number;
-  chars: number;
-}
-
-export interface ContextReportToolRow {
-  name: string;
-  tokens: number;
-  chars: number;
-}
-
-export interface FreshSessionContextReport {
-  workspaceDir: string;
-  /** Headless coding session: no task or device selected by default. */
-  taskFlow: boolean | undefined;
-  rdkDocsConnected: boolean;
-  userMessage: string;
-  sections: ContextReportSection[];
-  tools: ContextReportToolRow[];
-  declarations: ReturnType<typeof buildProviderToolDeclarations>;
-  systemTokens: number;
-  /** Persona, contracts, and project instructions. Provider caches key off this. */
-  stableTokens: number;
-  /** Environment, MCP/skills, and the context-window line. */
-  dynamicTokens: number;
-  toolTokens: number;
-  userTokens: number;
-  requestTokens: number;
-  systemPrompt: string;
-  stablePrompt: string;
-}
-
-export interface FreshSessionContextReportOptions {
-  workspaceDir: string;
-  /** When true, include the rdk-docs index, usage line, meta-tools, and skill. */
-  rdkDocsConnected?: boolean;
-  /**
-   * `undefined` matches headless `moss -p` (task ledger deferred).
-   * `false` matches interactive chat that did not ask for a task contract.
-   */
-  taskFlow?: boolean;
-  /**
-   * Question tools are offered when an asker exists. Unset follows the
-   * surface: interactive chat (`taskFlow: false`) keeps them; headless `-p`
-   * omits them.
-   */
-  userQuestions?: boolean;
-  deviceConfigured?: boolean;
-  contextTokens?: number;
-  userMessage?: string;
-  /** Locale forwarded to the answer-language layer. Default: no zh layer. */
-  locale?: string;
-  now?: Date;
-  /** Live model id. Soul prepend/footer lines name this instead of a placeholder. */
-  model?: string;
-  /** Global config dir for `<configDir>/soul.md` discovery. */
-  configDir?: string;
-  usingBundledDefault?: boolean;
-}
-
-function tokensOf(text: string): ContextReportSection['tokens'] {
-  return estimateTokensForText(text);
-}
-
-function section(name: string, text: string): ContextReportSection {
-  return { name, tokens: tokensOf(text), chars: text.length };
-}
-
-function toolRow(name: string, payload: string): ContextReportToolRow {
-  return { name, tokens: tokensOf(payload), chars: payload.length };
+function section(name, text) {
+  return { name, tokens: estimateTokensForText(text), chars: text.length };
 }
 
 /**
@@ -118,19 +47,16 @@ function toolRow(name: string, payload: string): ContextReportToolRow {
  * Matches `buildMcpStableIndex` in cli-main, which is pushed as soon as the
  * server is configured (including `moss -p`, before npx connects).
  */
-export function connectedRdkDocsMcpLayer(): string {
+export function connectedRdkDocsMcpLayer() {
   return buildMcpStableIndex([RDK_DOCS_SERVER_NAME]);
 }
-
-export async function buildFreshSessionContextReport(
-  options: FreshSessionContextReportOptions
-): Promise<FreshSessionContextReport> {
+/** Omit taskFlow for headless runs. Set it to false for interactive chat. */
+export async function buildFreshSessionContextReport(options) {
   const rdkDocsConnected = options.rdkDocsConnected === true;
   const deviceConfigured = options.deviceConfigured === true;
   const contextTokens = options.contextTokens ?? CONSERVATIVE_DEFAULT_UNPROBED;
   const userMessage = options.userMessage ?? FRESH_SESSION_USER_MESSAGE;
   const locale = options.locale ?? 'C';
-
   const model = options.model?.trim() || 'context-report';
   const identity = resolveSoulIdentity({
     workspaceDir: options.workspaceDir,
@@ -143,7 +69,7 @@ export async function buildFreshSessionContextReport(
   const behavior = buildAgentBehaviorPromptQuick();
   const toolHandling = TOOL_RESULT_HANDLING_SECTION;
   const environment = await buildEnvironmentContextLayer(options.workspaceDir, {
-    ...(options.now ? { now: () => options.now as Date } : {}),
+    ...(options.now ? { now: () => options.now } : {}),
   });
   const agents = buildAgentsMdLayer(options.workspaceDir);
   const answerLanguage = buildAnswerLanguageLayer(locale);
@@ -159,8 +85,7 @@ export async function buildFreshSessionContextReport(
     ? rdkDocsKnowledgeLayer([{ name: RDK_DOCS_SERVER_NAME, state: 'connected' }])
     : '';
   const contextWindow = contextWindowSection(contextTokens);
-
-  const reportOnly = async (): Promise<never> => {
+  const reportOnly = async () => {
     throw new Error('Context reports never run tools or send requests');
   };
   const agent = new MossAgent({
@@ -202,7 +127,6 @@ export async function buildFreshSessionContextReport(
       });
     }
   }
-
   const userQuestions = options.userQuestions ?? options.taskFlow === false;
   const offered = agent.offeredTools({
     ...(options.taskFlow === undefined ? {} : { taskFlow: options.taskFlow }),
@@ -228,8 +152,7 @@ export async function buildFreshSessionContextReport(
   });
   const stablePrompt = [composed.stable, contributions].filter(Boolean).join('\n\n');
   const systemPrompt = [stablePrompt, composed.dynamic].filter(Boolean).join('\n\n');
-
-  const labeled: ContextReportSection[] = [
+  const labeled = [
     section('identity', identity),
     section('language policy', language),
     section('software engineering', engineering),
@@ -245,17 +168,14 @@ export async function buildFreshSessionContextReport(
     section('context window', contextWindow),
     section('tool guidance', contributions),
   ];
-
   const declarations = buildProviderToolDeclarations(offered, {
     contextWindowTokens: contextTokens,
   });
-  const tools = declarations.map((tool) => toolRow(tool.name, JSON.stringify(tool)));
+  const tools = declarations.map((tool) => section(tool.name, JSON.stringify(tool)));
   const toolsPayload = JSON.stringify(declarations);
-
-  const systemTokens = tokensOf(systemPrompt);
-  const toolTokens = tokensOf(toolsPayload);
-  const userTokens = tokensOf(userMessage);
-
+  const systemTokens = estimateTokensForText(systemPrompt);
+  const toolTokens = estimateTokensForText(toolsPayload);
+  const userTokens = estimateTokensForText(userMessage);
   return {
     workspaceDir: options.workspaceDir,
     taskFlow: options.taskFlow,
@@ -265,8 +185,8 @@ export async function buildFreshSessionContextReport(
     tools,
     declarations,
     systemTokens,
-    stableTokens: tokensOf(stablePrompt),
-    dynamicTokens: tokensOf(composed.dynamic),
+    stableTokens: estimateTokensForText(stablePrompt),
+    dynamicTokens: estimateTokensForText(composed.dynamic),
     toolTokens,
     userTokens,
     requestTokens: systemTokens + toolTokens + userTokens,
@@ -274,9 +194,8 @@ export async function buildFreshSessionContextReport(
     stablePrompt,
   };
 }
-
-export function formatContextReport(report: FreshSessionContextReport): string {
-  const lines: string[] = [];
+export function formatContextReport(report) {
+  const lines = [];
   const task = report.taskFlow === undefined ? 'headless' : `taskFlow=${report.taskFlow}`;
   lines.push('Moss first-request context report');
   lines.push(`workspace: ${report.workspaceDir}`);
