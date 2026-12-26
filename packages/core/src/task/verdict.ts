@@ -18,7 +18,12 @@ import {
   inNativeAcceptanceSettlement,
   assertTaskAppendScopeOpen,
 } from './acceptance-commit-scope.js';
-import { appendTaskEvent, emitAcceptanceLifecycle, getTaskStateSnapshot } from './task-store.js';
+import {
+  appendTaskEvent,
+  emitAcceptanceLifecycle,
+  getTaskStateSnapshot,
+  readTaskState,
+} from './task-store.js';
 import {
   assertTaskExecutionCurrent,
   TaskExecutionSupersededError,
@@ -84,12 +89,9 @@ function commandVerdictProvider(
   return {
     source: 'command',
     async evaluate(taskId, signal) {
-      const revision = workspaceDir
-        ? ((await listTaskRecords(workspaceDir, Number.MAX_SAFE_INTEGER)).find(
-            (task) => task.taskId === taskId
-          )?.revision ?? 0)
-        : 0;
-      if (workspaceDir && (await getTaskStateSnapshot(workspaceDir, taskId))?.needsReplan)
+      const snapshot = workspaceDir ? await getTaskStateSnapshot(workspaceDir, taskId) : null;
+      const revision = snapshot?.revision ?? 0;
+      if (snapshot?.needsReplan)
         throw new TaskExecutionSupersededError(`task ${taskId}: a current plan is required`);
       // A resume may replace the oracle without changing the task revision.
       // A one-off verify may deliberately use a different command, so compare
@@ -257,11 +259,10 @@ export async function acceptanceAlreadySatisfied(
   workspaceDir: string,
   taskId: string
 ): Promise<boolean> {
-  if ((await getTaskStateSnapshot(workspaceDir, taskId))?.needsReplan) return false;
-  const tasks = await listTaskRecords(workspaceDir, Number.MAX_SAFE_INTEGER);
-  const task = tasks.find((candidate) => candidate.taskId === taskId);
-  if (!task || task.acceptanceCriteria.length === 0) return false;
-  return (await currentVerdict(workspaceDir, task)).verdict === 'pass';
+  const state = await readTaskState(workspaceDir, taskId);
+  if (!state || state.snapshot.needsReplan || !state.contract.acceptanceCriteria.length)
+    return false;
+  return (await currentVerdict(workspaceDir, state.contract)).verdict === 'pass';
 }
 
 export async function evaluateContractAcceptance(
@@ -281,13 +282,13 @@ async function evaluateContractWithAuthority(
   expectedRevision?: number
 ): Promise<{ verdict: AcceptanceVerdict; task: TaskContract } | null> {
   signal?.throwIfAborted();
-  const tasks = await listTaskRecords(workspaceDir, Number.MAX_SAFE_INTEGER);
+  const state = await readTaskState(workspaceDir, taskId);
   signal?.throwIfAborted();
-  const task = tasks.find((candidate) => candidate.taskId === taskId);
-  if (!task) return null;
+  if (!state) return null;
+  const task = state.contract;
   if (expectedRevision !== undefined && (task.revision ?? 0) !== expectedRevision)
     throw new TaskExecutionSupersededError(`task ${task.taskId}: acceptance revision changed`);
-  if ((await getTaskStateSnapshot(workspaceDir, task.taskId))?.needsReplan)
+  if (state.snapshot.needsReplan)
     throw new TaskExecutionSupersededError(`task ${task.taskId}: a current plan is required`);
 
   const verdict = await currentVerdict(workspaceDir, task, signal);

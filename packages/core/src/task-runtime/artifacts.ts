@@ -11,6 +11,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { DeploymentRecord } from '@rdk-moss/contracts/deployment.js';
 import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
 import type { AcceptanceVerdict, TaskContract } from '@rdk-moss/contracts/task.js';
+import type { TaskEvent } from '@rdk-moss/contracts/task-runtime.js';
 import { listDeploymentRecords } from '@rdk-moss/device/deployment.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
@@ -21,6 +22,7 @@ import {
   withTaskEventLock,
   withTaskArtifactReadLock,
   getTaskStateSnapshot,
+  listTaskEvents,
 } from '../task/task-store.js';
 
 import {
@@ -151,10 +153,6 @@ async function prepareAppend(
     if (failed) await prepare.close().catch(() => {});
     else await prepare.close();
   }
-}
-
-async function readJsonl<T>(file: string): Promise<T[]> {
-  return readJsonlFile<T>(file);
 }
 
 /**
@@ -320,18 +318,24 @@ export async function appendTaskRecord(
 }
 
 export async function listTaskRecords(workspaceDir: string, limit = 50): Promise<TaskContract[]> {
-  const parsed = await readJsonl<TaskContract>(path.join(workspaceDir, '.moss', 'tasks.jsonl'));
-  if (parsed.length === 0) return [];
+  return [...(await readTaskRecords(workspaceDir)).values()].slice(-limit);
+}
+
+/** Caller holds the workspace lock. Replay revisions and lifecycle from the same committed prefix. */
+export async function readTaskHistory(workspaceDir: string, taskId: string) {
+  const rows = await listTaskEvents(workspaceDir);
+  const contract = (await readTaskRecords(workspaceDir, rows)).get(taskId);
+  return { contract, events: rows.filter((event) => event.taskId === taskId) };
+}
+
+async function readTaskRecords(workspaceDir: string, events?: TaskEvent[]) {
+  const parsed = await readJsonlFile<TaskContract>(path.join(workspaceDir, '.moss', 'tasks.jsonl'));
   // Latest version of each taskId wins (contracts are re-defined as they evolve).
   const byId = new Map(parsed.map((task) => [task.taskId, task]));
-  const revisions = await readJsonl<{
-    taskId: string;
-    type: string;
-    data?: { contract?: TaskContract; revision?: number };
-  }>(path.join(workspaceDir, '.moss', 'task-events.jsonl'));
-  for (const event of revisions) {
+  if (!byId.size) return byId;
+  for (const event of events ?? (await listTaskEvents(workspaceDir))) {
     if (event.type !== 'task_revised') continue;
-    const contract = event.data?.contract;
+    const contract = event.data?.contract as TaskContract | undefined;
     if (
       !contract ||
       contract.taskId !== event.taskId ||
@@ -349,7 +353,7 @@ export async function listTaskRecords(workspaceDir: string, limit = 50): Promise
       byId.set(event.taskId, contract);
     }
   }
-  return [...byId.values()].slice(-limit);
+  return byId;
 }
 
 export async function appendEvidenceRecord(
@@ -388,7 +392,7 @@ export async function listEvidenceRecords(
   workspaceDir: string,
   limit = 100
 ): Promise<EvidenceRecord[]> {
-  const parsed = await readJsonl<EvidenceRecord>(
+  const parsed = await readJsonlFile<EvidenceRecord>(
     path.join(workspaceDir, '.moss', 'evidence.jsonl')
   );
   return parsed.slice(-limit).reverse();
@@ -403,7 +407,7 @@ export async function listTaskEvidenceRecords(
   const ids = new Set(typeof taskId === 'string' ? [taskId] : taskId);
   if (!ids.size) return [];
   const rows = (
-    await readJsonl<EvidenceRecord>(path.join(workspaceDir, '.moss', 'evidence.jsonl'))
+    await readJsonlFile<EvidenceRecord>(path.join(workspaceDir, '.moss', 'evidence.jsonl'))
   ).filter((row) => row?.taskId && ids.has(row.taskId));
   if (!rows.some((row) => row.deviceExecution)) return rows;
   const deployments = await listDeploymentRecords(workspaceDir, Number.MAX_SAFE_INTEGER);
@@ -453,7 +457,7 @@ export async function listAcceptanceVerdicts(
   workspaceDir: string,
   limit = 200
 ): Promise<AcceptanceVerdict[]> {
-  const parsed = await readJsonl<AcceptanceVerdict>(
+  const parsed = await readJsonlFile<AcceptanceVerdict>(
     path.join(workspaceDir, '.moss', 'acceptance.jsonl')
   );
   return parsed.slice(-limit);
