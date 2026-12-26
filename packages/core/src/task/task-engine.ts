@@ -582,7 +582,7 @@ function latestBlockedReason(
 async function readyToVerify(deps: TaskEngineDeps, state: RunLoopState): Promise<boolean> {
   return (
     Boolean(state.checks?.failure || (state.command && state.checks?.edited)) ||
-    acceptanceAlreadySatisfied(deps.workspaceDir, state.taskId)
+    acceptanceAlreadySatisfied(deps.workspaceDir, state.taskId, deps.signal)
   );
 }
 

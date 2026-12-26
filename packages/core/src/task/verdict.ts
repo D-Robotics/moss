@@ -266,6 +266,7 @@ export async function previousLocalTests(
 
 async function currentVerdict(root: string, task: TaskContract, signal?: AbortSignal) {
   const evidence = await listTaskEvidenceRecords(root, task.taskId, true);
+  signal?.throwIfAborted();
   if (checksLocalTests(task)) {
     const revision = task.revision ?? 0;
     const tests = evidence.filter(
@@ -287,12 +288,15 @@ async function currentVerdict(root: string, task: TaskContract, signal?: AbortSi
 
 export async function acceptanceAlreadySatisfied(
   workspaceDir: string,
-  taskId: string
+  taskId: string,
+  signal?: AbortSignal
 ): Promise<boolean> {
+  signal?.throwIfAborted();
   const state = await readTaskState(workspaceDir, taskId);
+  signal?.throwIfAborted();
   if (!state || state.snapshot.needsReplan || !state.contract.acceptanceCriteria.length)
     return false;
-  return (await currentVerdict(workspaceDir, state.contract)).verdict === 'pass';
+  return (await currentVerdict(workspaceDir, state.contract, signal)).verdict === 'pass';
 }
 
 export async function evaluateContractAcceptance(

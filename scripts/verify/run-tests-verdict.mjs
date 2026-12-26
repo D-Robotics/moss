@@ -71,9 +71,12 @@ if (!Object.keys(process.env).some((key) => /^GIT_(DIR|WORK_TREE|COMMON_DIR)$/i.
   fs.mkdirSync(nested);
   const version = () => workspaceInputVersion(nested);
   let children = 0;
+  let stop;
   const hook = createHook({
     init(_id, type) {
-      if (type === 'PROCESSWRAP') children++;
+      if (type !== 'PROCESSWRAP') return;
+      children++;
+      if (stop && children === 1) queueMicrotask(() => stop.abort());
     },
   });
   try {
@@ -98,6 +101,51 @@ if (!Object.keys(process.env).some((key) => /^GIT_(DIR|WORK_TREE|COMMON_DIR)$/i.
     fs.writeFileSync(path.join(nested, 'new.source'), 'new');
     assert.notEqual(await version(), tracked);
     ok('plain checks avoid Git and re-discover parent gitfiles on each scan');
+
+    // Cancel at the first Git child of the planning preflight, after a real
+    // green measurement. No ls-files, extra turn or PASS may follow that child.
+    const load = (file) => import(pathToFileURL(path.join(root, file)).href);
+    const { runTask, resumeTask } = await load('packages/core/dist/task/task-engine.js');
+    const { readTaskState } = await load('packages/core/dist/task/task-store.js');
+    const { appendTaskRecord } = await load('packages/core/dist/task-runtime/artifacts.js');
+    const { runTestsTool } = await load('packages/tools/dist/harness-tools.js');
+    children = 0;
+    stop = new AbortController();
+    fs.writeFileSync(path.join(nested, 'test.cjs'), "require('node:assert').ok(true)");
+    const result = await runTask(
+      {
+        workspaceDir: nested,
+        signal: stop.signal,
+        async runTurn(_prompt, phase, { taskId }) {
+          assert.equal(phase, 'planning');
+          const { contract } = await readTaskState(nested, taskId);
+          await appendTaskRecord(nested, {
+            ...contract,
+            status: 'active',
+            acceptanceCriteria: [{ metric: 'tests_pass', expected: '==true' }],
+          });
+          const receipt = await runTestsTool.executeStructured(
+            { command: 'node test.cjs' },
+            { workspaceDir: nested, taskId }
+          );
+          assert.equal(receipt.verification, 'passed');
+          hook.enable();
+          return 'measured';
+        },
+      },
+      'Check cancellation during acceptance preflight'
+    );
+    hook.disable();
+    assert.equal(result.outcome, 'aborted');
+    assert.equal(result.snapshot.attempt, 0);
+    assert.equal(children, 1, 'cancellation must stop Git after config discovery');
+    const resumed = await resumeTask(
+      { workspaceDir: nested, runTurn: async () => assert.fail('unexpected model request') },
+      result.snapshot.taskId
+    );
+    assert.equal(resumed.outcome, 'pass');
+    assert.equal(resumed.turns, 0);
+    ok('cancelled planning preflight stops before ls-files and resumes with fresh verification');
   } finally {
     hook.disable();
     fs.rmSync(dir, { recursive: true, force: true });
