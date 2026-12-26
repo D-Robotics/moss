@@ -831,6 +831,7 @@ async function executeOneToolCallInner(
             if (value.backgroundId) observed.backgroundId = value.backgroundId;
             if (value.target) observed.target = value.target;
             if (value.version) observed.version = value.version;
+            if (value.diagnosticChecks) observed.diagnosticChecks = value.diagnosticChecks;
             if (value.changes) observed.changes = [...(observed.changes ?? []), ...value.changes];
             if (value.evidenceIds)
               observed.evidenceIds = [...(observed.evidenceIds ?? []), ...value.evidenceIds];

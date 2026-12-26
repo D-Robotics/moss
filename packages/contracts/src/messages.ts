@@ -22,6 +22,12 @@ export interface ToolExecutionFacts {
     afterVersion?: string;
   }[];
   evidenceIds?: readonly string[];
+  /** Per-toolchain facts. A filtered view never certifies the full project. */
+  diagnosticChecks?: readonly {
+    kind: 'typecheck' | 'lint' | 'test';
+    status: 'passed' | 'failed' | 'blocked' | 'unknown';
+    exitCode: number | null;
+  }[];
 }
 
 /** A single terminal tool result, independent of rendered output or model text. */

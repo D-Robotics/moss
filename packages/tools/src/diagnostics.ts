@@ -5,6 +5,7 @@ import path from 'node:path';
 import { ErrorCode, isMossError } from '@rdk-moss/foundation/errors.js';
 import { runProcess, ProcessError } from '@rdk-moss/foundation/utils/run-process.js';
 import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
+import type { ToolExecutionFacts } from '@rdk-moss/contracts/messages.js';
 
 export interface DiagnosticsInput {
   /** Only keep findings at or under these files/directories (workspace-relative or absolute). */
@@ -618,113 +619,111 @@ export const diagnosticsTool: Tool<DiagnosticsInput> = {
       ].join('\n');
     }
 
-    if (runNode && hasTsconfig) {
-      const resolved = resolveNodeScript(process.env.MOSS_TSC_PATH, workspaceDir, TSC_SEGMENTS);
-      if (resolved.envInvalid) {
-        notes.push(
-          `TypeScript: MOSS_TSC_PATH points to ${resolved.envInvalid}, which is not a file — fix the override or unset it.`
-        );
-      } else if (!resolved.tool) {
-        notes.push(
-          'TypeScript: tsconfig.json found but no tsc toolchain resolved — install typescript in the workspace ' +
-            '(npm install -D typescript) or set MOSS_TSC_PATH to node_modules/typescript/bin/tsc.'
-        );
-      } else {
-        sources.push('tsc');
-        const run = await runToolchain(
-          resolved.tool,
-          ['--noEmit', '--pretty', 'false'],
-          ctx,
-          TSC_TIMEOUT_MS
-        );
-        if (run.spawnError) {
-          notes.push(`TypeScript: could not start tsc (${run.spawnError}).`);
-        } else {
-          runs.push(run);
-          if (run.timedOut)
-            notes.push(
-              'TypeScript: tsc timed out; raising the budget or narrowing the project is needed.'
-            );
-          const parsed = parseTscOutput(run.stdout, workspaceDir);
-          diagnostics.push(...parsed);
-          if (parsed.length === 0 && run.exitCode !== 0) {
-            const detail = firstLine(run.stderr) || firstLine(run.stdout);
-            notes.push(
-              `TypeScript: tsc exited ${run.exitCode ?? 'unknown'} without parseable diagnostics${detail ? ` — ${detail}` : ''}.`
-            );
-          }
-        }
-      }
+    type Check = NonNullable<ToolExecutionFacts['diagnosticChecks']>[number];
+    const diagnosticChecks: Check[] = [];
+    function record(
+      kind: Check['kind'],
+      run: RunOutcome | undefined,
+      notesBefore: number,
+      failed: boolean
+    ) {
+      if (run && !run.spawnError) runs.push(run);
+      const status = failed
+        ? 'failed'
+        : !run || run.timedOut || run.exitCode !== 0 || notes.length > notesBefore
+          ? 'blocked'
+          : filters.length
+            ? 'unknown'
+            : 'passed';
+      diagnosticChecks.push({ kind, status, exitCode: run?.exitCode ?? null });
     }
-
-    if (runNode && hasEslint) {
-      const resolved = resolveNodeScript(
-        process.env.MOSS_ESLINT_PATH,
-        workspaceDir,
-        ESLINT_SEGMENTS
-      );
-      if (resolved.envInvalid) {
+    const nodeChecks = [
+      {
+        enabled: hasTsconfig,
+        source: 'tsc',
+        label: 'TypeScript',
+        kind: 'typecheck',
+        env: 'MOSS_TSC_PATH',
+        tool: TSC_SEGMENTS,
+        args: ['--noEmit', '--pretty', 'false'],
+        timeout: TSC_TIMEOUT_MS,
+      },
+      {
+        enabled: hasEslint,
+        source: 'eslint',
+        label: 'ESLint',
+        kind: 'lint',
+        env: 'MOSS_ESLINT_PATH',
+        tool: ESLINT_SEGMENTS,
+        args: ['.', '--format', 'json'],
+        timeout: ESLINT_TIMEOUT_MS,
+      },
+    ] as const;
+    for (const { enabled, source, label, kind, env, tool, args, timeout } of nodeChecks) {
+      if (!runNode || !enabled) continue;
+      const before = notes.length;
+      const resolved = resolveNodeScript(process.env[env], workspaceDir, tool);
+      if (!resolved.tool) {
         notes.push(
-          `ESLint: MOSS_ESLINT_PATH points to ${resolved.envInvalid}, which is not a file — fix the override or unset it.`
+          resolved.envInvalid
+            ? `${label}: ${env} points to ${resolved.envInvalid}, which is not a file — fix the override or unset it.`
+            : `${label}: no ${source} toolchain resolved — install ${tool[1]} in the workspace or set ${env} to ${tool.join('/')}.`
         );
-      } else if (!resolved.tool) {
-        notes.push(
-          'ESLint: an ESLint config was found but no eslint toolchain resolved — install eslint in the workspace ' +
-            '(npm install -D eslint) or set MOSS_ESLINT_PATH to node_modules/eslint/bin/eslint.js.'
-        );
-      } else {
-        sources.push('eslint');
-        const run = await runToolchain(
-          resolved.tool,
-          ['.', '--format', 'json'],
-          ctx,
-          ESLINT_TIMEOUT_MS
-        );
-        if (run.spawnError) {
-          notes.push(`ESLint: could not start eslint (${run.spawnError}).`);
-        } else {
-          runs.push(run);
-          if (run.timedOut)
-            notes.push(
-              'ESLint: eslint timed out; raising the budget or narrowing paths is needed.'
-            );
-          const parsed = parseEslintOutput(run.stdout, workspaceDir);
-          diagnostics.push(...parsed.diagnostics);
-          if (parsed.parseError) {
-            const detail = firstLine(run.stderr);
-            notes.push(`ESLint: ${parsed.parseError}${detail ? ` — ${detail}` : ''}.`);
-          } else if (parsed.diagnostics.length === 0 && run.exitCode !== 0) {
-            const detail = firstLine(run.stderr) || firstLine(run.stdout);
-            notes.push(
-              `ESLint: exited ${run.exitCode ?? 'unknown'} without diagnostics${detail ? ` — ${detail}` : ''}.`
-            );
-          }
-        }
+        record(kind, undefined, before, false);
+        continue;
       }
+      sources.push(source);
+      const run = await runToolchain(resolved.tool, args, ctx, timeout);
+      if (run.spawnError) {
+        notes.push(`${label}: could not start ${source} (${run.spawnError}).`);
+        record(kind, run, before, false);
+        continue;
+      }
+      if (run.timedOut)
+        notes.push(`${label}: ${source} timed out; raise the budget or narrow paths.`);
+      const parsed =
+        source === 'tsc'
+          ? { diagnostics: parseTscOutput(run.stdout, workspaceDir), parseError: undefined }
+          : parseEslintOutput(run.stdout, workspaceDir);
+      diagnostics.push(...parsed.diagnostics);
+      if (parsed.parseError || (!parsed.diagnostics.length && run.exitCode !== 0)) {
+        const detail = firstLine(run.stderr) || (!parsed.parseError && firstLine(run.stdout));
+        const reason =
+          parsed.parseError ?? `exited ${run.exitCode ?? 'unknown'} without parseable diagnostics`;
+        notes.push(`${label}: ${reason}${detail ? ` — ${detail}` : ''}.`);
+      }
+      record(
+        kind,
+        run,
+        before,
+        parsed.diagnostics.some((d) => d.severity === 'error')
+      );
     }
 
     let pytestCounts: { failed: number; passed: number } | undefined;
     if (runPython) {
       sources.push('pytest');
+      const before = notes.length;
       const outcome = await runPytest(workspaceDir, ctx, filters);
       diagnostics.push(...outcome.diagnostics);
       notes.push(...outcome.notes);
-      if (outcome.run) {
-        runs.push(outcome.run);
-        pytestCounts = { failed: outcome.failed, passed: outcome.passed };
-      }
+      record('test', outcome.run, before, !!outcome.failed || outcome.diagnostics.length > 0);
+      if (outcome.run) pytestCounts = { failed: outcome.failed, passed: outcome.passed };
     }
 
     // A later zero exit cannot erase a failed compiler. A view filter can
     // hide findings but cannot prove that the complete project is clean.
     const failure = runs.find((run) => run.timedOut) ?? runs.find((run) => run.exitCode !== 0);
     const observed = failure ?? runs.at(-1);
-    if (observed) {
+    if (diagnosticChecks.length) {
       ctx.reportExecutionFacts?.({
-        target: ctx.executionAdapter ? (ctx.executionAdapter.target ?? 'adapter') : 'local',
+        diagnosticChecks,
+        ...(observed && {
+          target: ctx.executionAdapter ? (ctx.executionAdapter.target ?? 'adapter') : 'local',
+        }),
       });
-      ctx.reportProcessExit?.(observed.exitCode, observed.timedOut);
     }
+    if (observed) ctx.reportProcessExit?.(observed.exitCode, observed.timedOut);
     const failed = diagnostics.some((d) => d.severity === 'error') || !!pytestCounts?.failed;
     const blocked = !observed || !!notes.length || !!failure;
     report(failed ? 'failed' : blocked ? 'blocked' : filters.length ? 'unknown' : 'passed');

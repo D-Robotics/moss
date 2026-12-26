@@ -194,6 +194,21 @@ export class VerificationEvidence {
           this.sources.delete(key);
         }
     }
+    if (name === 'diagnostics') {
+      const receipt = call.receipt;
+      if (!receipt?.dispatched || receipt.status === 'replayed') return false;
+      let checked = false;
+      for (const { kind, status, exitCode } of receipt.diagnosticChecks ?? []) {
+        if (status === 'unknown') continue;
+        const ok = status === 'passed' && exitCode === 0;
+        if (ok && (!passed || receipt.status !== 'succeeded' || receipt.verification !== 'passed'))
+          continue;
+        this.checks.set(kind, ok);
+        this.sources.set(kind, ordinal);
+        checked = true;
+      }
+      return checked && passed;
+    }
     if (name !== 'run_tests' && name !== 'exec' && name !== 'shell' && name !== 'device_exec')
       return false;
     if (input.run_in_background === true) return false;

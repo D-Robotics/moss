@@ -155,7 +155,7 @@ try {
     [0, '[null]', 'blocked'],
     [0, '[{"filePath":"a.js","messages":[]}]', 'passed'],
   ]) {
-    let status, exit;
+    let status, exit, findings;
     await diagnosticsTool.execute(
       {},
       {
@@ -172,11 +172,16 @@ try {
           },
         },
         reportProcessExit: (value) => (exit = value),
+        reportExecutionFacts: (value) => (findings = value.diagnosticChecks),
         reportVerification: (_, value) => (status = value),
       }
     );
     assert.equal(exit, tsc);
     assert.equal(status, expected);
+    assert.deepEqual(findings, [
+      { kind: 'typecheck', exitCode: tsc, status: tsc ? 'failed' : 'passed' },
+      { kind: 'lint', exitCode: 0, status: expected === 'blocked' ? 'blocked' : 'passed' },
+    ]);
   }
   const deps = { ...ctx, maxRepairAttempts: 0, runTurn: async () => 'done' };
   exitCode = 9;
@@ -309,6 +314,25 @@ try {
     assert.equal(diag.receipt.target, 'sandbox');
     assert.equal(diag.isError, true);
     assert.doesNotMatch(diag.content, /project is clean/);
+    exitCode = 0;
+    await fs.unlink(path.join(root, 'eslint.config.mjs'));
+    for (const filtered of [true, false]) {
+      plan.push(
+        { name: 'tool_search', input: { group: 'diagnostics' } },
+        { name: 'diagnostics', input: filtered ? { paths: ['ok.ts'] } : {} }
+      );
+      const result = await agent.chat('diag-' + filtered, 'Check the project', { maxTurns: 4 });
+      const receipt = result.toolResults.find((r) => r.receipt.toolName === 'diagnostics').receipt;
+      assert.deepEqual(receipt.diagnosticChecks, [
+        { kind: 'typecheck', status: filtered ? 'unknown' : 'passed', exitCode: 0 },
+      ]);
+      assert.ok(Object.isFrozen(receipt.diagnosticChecks[0]));
+      assert.equal(result.conclusion.status, filtered ? 'unverified' : 'accepted');
+      if (!filtered) {
+        assert.equal(result.conclusion.criteria[0].metric, 'typecheck_ok');
+        assert.equal(result.conclusion.criteria[0].evidenceId, receipt.receiptId);
+      }
+    }
   } finally {
     await agent.close();
   }

@@ -431,6 +431,13 @@ export function createToolReceipt(
     ...(facts.backgroundId ? { backgroundId: facts.backgroundId } : {}),
     ...(facts.version ? { version: facts.version } : {}),
     ...(changes?.length ? { changes: Object.freeze(changes) } : {}),
+    ...(facts.diagnosticChecks?.length && {
+      diagnosticChecks: Object.freeze(
+        facts.diagnosticChecks.map(({ kind, status, exitCode }) =>
+          Object.freeze({ kind, status, exitCode })
+        )
+      ),
+    }),
     ...(facts.evidenceIds?.length ? { evidenceIds: Object.freeze([...facts.evidenceIds]) } : {}),
     ...(facts.verificationTarget ? { verificationTarget: facts.verificationTarget } : {}),
     ...(result.verification ? { verification: result.verification } : {}),
