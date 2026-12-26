@@ -518,6 +518,100 @@ for (const change of ['replace', 'same', 'progress']) {
 }
 ok('a replacement queued during evidence recording retires the old check before commit');
 
+// Once the PASS append starts, queued writers must see the settled lifecycle.
+// This also covers the contract audit and command row belonging to one check.
+{
+  const { appendTaskRecord, listTaskRecords } = await load(
+    'packages/core/dist/task-runtime/artifacts.js'
+  );
+  for (const change of ['command', 'replan', 'contract']) {
+    const workspaceDir = await fs.mkdtemp(path.join(tmp, 'settle-authority-'));
+    const draft = await createDraftTask(workspaceDir, 'original', { acceptanceCommand: 'saved' });
+    const { taskId } = draft;
+    const task = { ...draft, acceptanceCriteria: [{ metric: 'quality', expected: '>=30' }] };
+    await appendTaskRecord(workspaceDir, task);
+    const writer = new AsyncResource('independent-writer');
+    const append = fs.appendFile;
+    const provider = createTaskVerdictProvider({
+      workspaceDir,
+      command: 'saved',
+      location: 'board',
+      acceptanceExecutor: async () => ({
+        passed: true,
+        exitCode: 0,
+        timedOut: false,
+        tail: 'ok',
+        endedAt: Date.now(),
+      }),
+    });
+    let update;
+    try {
+      fs.appendFile = async (file, ...args) => {
+        await append(file, ...args);
+        if (
+          path.basename(String(file)) !== 'acceptance.jsonl' ||
+          JSON.parse(args[0]).verdict !== 'pass'
+        )
+          return;
+        update = writer
+          .runInAsyncScope(() => {
+            if (change === 'contract')
+              return appendTaskRecord(workspaceDir, { ...task, goal: 'new' });
+            if (change === 'replan')
+              return appendTaskEvent(workspaceDir, taskId, 'replanning_started');
+            return setPersistedAcceptanceCommand(workspaceDir, taskId, 'new');
+          })
+          .then(
+            () => 'changed',
+            (error) => error.code
+          );
+      };
+      assert.equal((await provider.evaluate(taskId)).passed, true);
+    } finally {
+      fs.appendFile = append;
+      writer.emitDestroy();
+    }
+    assert.equal(await update, 'EXECUTION_STATE_INVALID', change);
+    assert.equal(await persistedAcceptanceCommand(workspaceDir, taskId), 'saved');
+    assert.equal((await listTaskRecords(workspaceDir))[0].goal, 'original');
+    assert.equal((await getTaskStateSnapshot(workspaceDir, taskId)).phase, 'accepted');
+    assert.deepEqual(
+      (await listAcceptanceVerdicts(workspaceDir, taskId)).map((row) => row.verdict),
+      ['fail', 'pass']
+    );
+  }
+  ok('PASS publishes the contract, command and lifecycle before releasing queued writers');
+}
+
+// A bound engine check must not silently become a one-off override when
+// the saved command changes between verification_started and dispatch.
+{
+  const workspaceDir = await fs.mkdtemp(path.join(tmp, 'predispatch-'));
+  let change;
+  let calls = 0;
+  const result = await runTask(
+    {
+      workspaceDir,
+      runTurn: async () => 'ready',
+      onProgress({ phase, taskId }) {
+        if (phase === 'verifying')
+          change = setPersistedAcceptanceCommand(workspaceDir, taskId, 'new');
+      },
+      acceptanceExecutor: async () => {
+        calls++;
+        return { passed: true, exitCode: 0, timedOut: false, tail: 'old', endedAt: Date.now() };
+      },
+    },
+    'bound check',
+    { acceptanceCommand: 'old' }
+  );
+  assert.equal(await change, 'new');
+  assert.equal(calls, 0);
+  assert.equal(result.outcome, 'blocked');
+  assert.equal(result.snapshot.evidenceCount, 0);
+  ok('a bound check cannot run a replaced command as a one-off override');
+}
+
 // An accepted event alone cannot restore a lost task journal.
 {
   const workspaceDir = await fs.mkdtemp(path.join(tmp, 'lost-contract-'));
@@ -775,6 +869,15 @@ await Promise.all(
       assert.equal(after.lastVerdict, undefined);
       assert.deepEqual(await listAcceptanceVerdicts(workspace, taskId), [before.lastVerdict]);
       assert.equal(after.evidenceCount, before.evidenceCount);
+      if (exit === 126) {
+        const fixed = await resumeTask(
+          { workspaceDir: workspace, runTurn: async () => 'ready' },
+          taskId,
+          { acceptanceCommand: 'exit 0' }
+        );
+        assert.equal(fixed.outcome, 'pass');
+        assert.equal(await persistedAcceptanceCommand(workspace, taskId), 'exit 0');
+      }
       if (exit !== 127) return;
       const { TaskRuntime } = await load('packages/core/dist/task-runtime/runtime.js');
       const runtime = new TaskRuntime({ workspaceDir: workspace });
