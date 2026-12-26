@@ -12,7 +12,7 @@ export const taskDefineTool: Tool = {
     'acceptance_criteria are machine-checked metrics ({metric, expected}). Operators: numeric >= <= > < == != (for example >=30 or ==4); string == and != (for example ==hi); contains; not-contains; exists; matches. Updates may add checks. Retain existing metrics, expectations, scopes and required checks.',
   metadata: {
     leanDescription:
-      'Define or extend task checks. Keep existing checks. Only for /goal or an explicit task contract.',
+      'Define or extend a task contract while retaining existing checks. Not for ordinary chat.',
     sideEffectClass: 'runtime_state',
     planMode: 'allow',
   },
