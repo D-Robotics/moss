@@ -3,7 +3,7 @@ import type { AcceptanceVerdict, TaskContract } from '@rdk-moss/contracts/task.j
 import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
 import type { TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
 import { evaluateAcceptance, formatAcceptanceVerdict } from '@rdk-moss/contracts/task.js';
-import { acceptanceCommandFromEvents, assertCurrentCommand } from './acceptance-authority.js';
+import { acceptanceSource, assertCurrentCommand } from './acceptance-authority.js';
 import { UNSTABLE_INPUTS, workspaceInputVersion } from './acceptance-inputs.js';
 import { executeAcceptance } from './acceptance-command.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from './acceptance-command.js';
@@ -78,8 +78,8 @@ function commandAuthority(taskId: string, state: TaskControl | null) {
   if (state?.snapshot?.needsReplan)
     throw new TaskExecutionSupersededError(`task ${taskId}: a current plan is required`);
   return {
-    revision: state?.snapshot?.revision ?? 0,
-    command: acceptanceCommandFromEvents(state?.events ?? []),
+    revision: state?.snapshot?.revision,
+    ...acceptanceSource(state?.events ?? []),
   };
 }
 
@@ -94,7 +94,8 @@ export function createCommandVerdictProvider(
       // A one-off verify may differ from the saved oracle. Compare the stored
       // revision and command together, across (never locked during) execution.
       const before = workspaceDir ? await readTaskHistorySnapshot(workspaceDir, taskId) : null;
-      const { revision, command: saved } = commandAuthority(taskId, before);
+      const saved = commandAuthority(taskId, before);
+      const revision = saved.revision ?? 0;
       const result = await executeAcceptance(
         {
           command,
@@ -110,10 +111,12 @@ export function createCommandVerdictProvider(
       assertTaskExecutionCurrent();
       if (workspaceDir) {
         const after = commandAuthority(taskId, await readTaskControl(workspaceDir, taskId));
-        if (after.revision !== revision)
+        if (after.revision !== saved.revision)
           throw new TaskExecutionSupersededError(`task ${taskId}: acceptance revision changed`);
-        if (after.command !== saved)
-          throw new TaskExecutionSupersededError('Acceptance command changed during execution.');
+        if (after.command !== saved.command || after.eventId !== saved.eventId)
+          throw new TaskExecutionSupersededError(
+            'Acceptance command or plan changed during execution.'
+          );
       }
       if (result.failureKind === 'workspace_unconfirmed')
         return {
@@ -506,6 +509,15 @@ export function createTaskVerdictProvider(options: {
           const commandVerdict = await command.evaluate(taskId, signal);
           signal?.throwIfAborted();
           if (commandVerdict.blocked) return commandVerdict;
+          const record = (commitStarted = false) =>
+            recordCommandVerdictRow(
+              options.workspaceDir,
+              taskId,
+              commandVerdict.passed,
+              commandVerdict.detail,
+              commitStarted ? undefined : signal,
+              commandVerdict.taskRevision ?? 0
+            );
           if (commandVerdict.passed) {
             // Command passed — still record the contract evaluation for the trail.
             const recorded = await evaluateContractWithAuthority(
@@ -513,15 +525,7 @@ export function createTaskVerdictProvider(options: {
               taskId,
               signal,
               true,
-              (commitStarted) =>
-                recordCommandVerdictRow(
-                  options.workspaceDir,
-                  taskId,
-                  true,
-                  commandVerdict.detail,
-                  commitStarted ? undefined : signal,
-                  commandVerdict.taskRevision ?? 0
-                ),
+              record,
               commandVerdict.taskRevision ?? 0
             );
             if (recorded) {
@@ -537,25 +541,11 @@ export function createTaskVerdictProvider(options: {
               // Keep the command audit even when no contract exists. This row
               // alone cannot attest a native contract/lifecycle settlement.
               signal?.throwIfAborted();
-              await recordCommandVerdictRow(
-                options.workspaceDir,
-                taskId,
-                true,
-                commandVerdict.detail,
-                signal,
-                commandVerdict.taskRevision ?? 0
-              );
+              await record();
             }
             return commandVerdict;
           }
-          await recordCommandVerdictRow(
-            options.workspaceDir,
-            taskId,
-            false,
-            commandVerdict.detail,
-            signal,
-            commandVerdict.taskRevision ?? 0
-          );
+          await record();
           return commandVerdict;
         },
         taskId

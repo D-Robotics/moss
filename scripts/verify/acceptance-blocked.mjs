@@ -363,6 +363,59 @@ const { createCommandVerdictProvider, createTaskVerdictProvider, evaluateContrac
   ok('command checks replay once on either side and reject replanning during execution');
 }
 
+// A matching revision number and command text do not prove the same check
+// is still running. Neither a completed replan nor a restored command may
+// commit a result dispatched before the change.
+for (const change of ['missing', 'replan', 'restore', 'progress', 'standalone']) {
+  const workspaceDir = await fs.mkdtemp(path.join(tmp, 'authority-'));
+  const taskId =
+    change === 'standalone'
+      ? 'once'
+      : (await createDraftTask(workspaceDir, 'dispatch', { acceptanceCommand: 'saved' })).taskId;
+  const provider = createTaskVerdictProvider({
+    workspaceDir,
+    command: 'saved',
+    location: 'board',
+    async acceptanceExecutor() {
+      if (change === 'missing') {
+        const file = path.join(workspaceDir, '.moss', 'tasks.jsonl');
+        await fs.rename(file, file + '.saved');
+      } else if (change === 'replan') {
+        await appendTaskEvent(workspaceDir, taskId, 'replanning_started');
+        await appendTaskEvent(workspaceDir, taskId, 'plan_ready');
+        await appendTaskEvent(workspaceDir, taskId, 'execution_started');
+      } else if (change === 'restore') {
+        await setPersistedAcceptanceCommand(workspaceDir, taskId, 'other');
+        await setPersistedAcceptanceCommand(workspaceDir, taskId, 'saved');
+      } else if (change === 'progress') {
+        await appendTaskEvent(workspaceDir, taskId, 'note', { kind: 'progress' });
+      }
+      return { passed: true, exitCode: 0, timedOut: false, tail: '', endedAt: Date.now() };
+    },
+  });
+  const valid = change === 'progress' || change === 'standalone';
+  if (valid) assert.equal((await provider.evaluate(taskId)).passed, true);
+  else await assert.rejects(provider.evaluate(taskId), { name: 'TaskExecutionSupersededError' });
+  assert.equal((await listAcceptanceVerdicts(workspaceDir, taskId)).length, valid ? 1 : 0);
+  const state = await getTaskStateSnapshot(workspaceDir, taskId);
+  assert.equal(state?.phase === 'accepted', change === 'progress');
+  if (!valid) assert.equal(state?.evidenceCount ?? 0, 0);
+  if (change === 'replan' || change === 'restore') {
+    const fresh = createTaskVerdictProvider({
+      workspaceDir,
+      command: 'saved',
+      location: 'board',
+      async acceptanceExecutor() {
+        return { passed: true, exitCode: 0, timedOut: false, tail: '', endedAt: Date.now() };
+      },
+    });
+    assert.equal((await fresh.evaluate(taskId)).passed, true);
+    assert.equal((await getTaskStateSnapshot(workspaceDir, taskId)).phase, 'accepted');
+    assert.equal((await listAcceptanceVerdicts(workspaceDir, taskId)).length, 1);
+  }
+}
+ok('only the dispatching plan, command and contract may record the result');
+
 // An accepted event alone cannot restore a lost task journal.
 {
   const workspaceDir = await fs.mkdtemp(path.join(tmp, 'lost-contract-'));
