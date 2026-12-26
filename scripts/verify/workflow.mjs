@@ -207,6 +207,38 @@ await check('resume retries a failed step and unblocks its dependents', async ()
   assert.equal(runnerModule.workflowExitCode(resumed, plan), 0);
 });
 
+await check(
+  'resume requires explicit retry of exactly the unresolved steps before dispatch',
+  async () => {
+    const { plan } = planModule.parseWorkflowPlan(validPlan);
+    const state = runnerModule.createWorkflowState({
+      plan,
+      runId: 'run-interrupted',
+      workspaceDir: workspace,
+      planFile: 'demo.json',
+    });
+    state.steps[0].status = 'running';
+    state.steps[3].status = 'running';
+    runnerModule.saveWorkflowState(workspace, state);
+    const file = runnerModule.workflowStatePath(workspace, state.runId);
+    const before = fs.readFileSync(file, 'utf8');
+    const calls = [];
+    const runner = async (step) => {
+      calls.push(step.id);
+      return { passed: true, output: 'checked' };
+    };
+    const options = { plan, state, workspaceDir: workspace, runner };
+    for (const retryRunning of [undefined, ['scan'], ['docs', 'docs'], ['scan', 'docs', 'fix']]) {
+      await assert.rejects(runnerModule.runWorkflow({ ...options, retryRunning }), /scan.*docs/);
+      assert.deepEqual(calls, []);
+      assert.equal(fs.readFileSync(file, 'utf8'), before);
+    }
+    await runnerModule.runWorkflow({ ...options, retryRunning: ['docs', 'scan'] });
+    assert.deepEqual(calls, ['scan', 'docs', 'fix', 'report']);
+    assert.equal(runnerModule.workflowExitCode(state, plan), 0);
+  }
+);
+
 await check('resume rejects changed plans before dispatching or rewriting the state', async () => {
   const { plan } = planModule.parseWorkflowPlan(validPlan);
   const state = runnerModule.createWorkflowState({
@@ -370,6 +402,15 @@ await check('CLI runs one real mock step, records state, resumes and lists it', 
   assert.equal(resume.status, 0, `${resume.stdout}\n${resume.stderr}`);
   assert.match(resume.stdout, /1 passed/);
   const stateFile = runnerModule.workflowStatePath(workspace, state.runId);
+  const interrupted = JSON.stringify({ ...state, steps: [{ id: 'scan', status: 'running' }] });
+  fs.writeFileSync(stateFile, interrupted);
+  const refused = await run(['workflow', 'resume', state.runId, '--mock']);
+  assert.equal(refused.status, 1, refused.stdout);
+  assert.match(refused.stderr, /--retry-running=scan/);
+  assert.equal(fs.readFileSync(stateFile, 'utf8'), interrupted);
+  const retried = await run(['workflow', 'resume', state.runId, '--retry-running=scan', '--mock']);
+  assert.equal(retried.status, 0, retried.stdout + retried.stderr);
+  assert.match(retried.stdout, /1 passed/);
   const before = fs.readFileSync(stateFile, 'utf8');
   plan.steps.push({ id: 'extra', task: 'Must not run.' });
   fs.writeFileSync(file, JSON.stringify(plan));
