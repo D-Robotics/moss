@@ -407,6 +407,8 @@ check('blocked pipelines keep normalized check kinds on both sides of the pipe',
     'npx --no-install tsc --noEmit 2>&1 | head',
     '"/work/my tools/tsc" --noEmit | tail',
     "bash -lc 'npx --no-install tsc --noEmit | head'",
+    "env MODE=test bash --noprofile -c 'tsc --noEmit | tail'",
+    '"C:/Program Files/Git/bin/bash.exe" -c "tsc --noEmit | head"',
   ]) {
     assert.equal(assess(writeFile(), rejected(command), direct).finish().exitCode, 0, command);
     assert.equal(assess(writeFile(), rejected(command), testRun()).gate.ok, false, command);
@@ -644,6 +646,8 @@ check(
       'tsc --noEmit 2>&1 | head',
       'tsc --noEmit; echo done',
       'node test.js 2>&1 || true',
+      "sh -c 'exit 0 && node test.js'",
+      "sh -c 'node test.js | cat'",
     ]) {
       assert.equal(assess(writeFile(), exec(command)).gate.ok, false, command);
     }
