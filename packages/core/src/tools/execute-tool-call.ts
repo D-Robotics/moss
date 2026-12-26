@@ -553,6 +553,19 @@ async function executeOneToolCallInner(
     }
     call.input = finalSchemaCheck.value;
 
+    if (
+      tool.metadata?.usesCommandExecution &&
+      callToolCtx.requireExecutionAdapter &&
+      !callToolCtx.executionAdapter
+    ) {
+      const text = 'Command blocked: a host execution adapter is required.';
+      return {
+        kind: 'pre-blocked',
+        text,
+        error: new MossError({ code: ErrorCode.TOOL_NOT_ALLOWED, message: text }),
+      };
+    }
+
     let approvalTriggered = false;
     if (deps.checkToolApproval) {
       if (effectiveAbortSignal.aborted)

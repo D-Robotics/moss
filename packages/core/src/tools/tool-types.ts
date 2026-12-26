@@ -318,6 +318,8 @@ export interface ToolClassification {
 }
 
 export interface ToolMetadata {
+  /** This tool runs workspace commands. Check the host's adapter policy before approval. */
+  usesCommandExecution?: boolean;
   /** May yield without a result; such calls always execute serially. */
   canSuspend?: boolean;
   permissionBoundary?: string;

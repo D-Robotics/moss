@@ -589,6 +589,7 @@ export const diagnosticsTool: Tool<DiagnosticsInput> = {
     'Readonly: tsc runs with --noEmit, eslint without --fix, pytest without cache writes. A missing ' +
     'toolchain or an empty result is reported explicitly. Not for arbitrary shell commands (exec).',
   metadata: {
+    usesCommandExecution: true,
     leanDescription:
       'Run workspace tsc/eslint/pytest and return normalized findings; readonly. Not for exec.',
     sideEffectClass: 'readonly',

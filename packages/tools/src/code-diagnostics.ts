@@ -106,6 +106,7 @@ export const codeDiagnosticsTool: Tool = {
   description:
     'Run type/lint checks and report errors. Auto-detects JS/TS (package script, tsc, or eslint). Pass command for other toolchains (ruff, mypy, cargo check, go vet).',
   metadata: {
+    usesCommandExecution: true,
     sideEffectClass: 'local_write',
     planMode: 'requires_user_confirmation',
     timeoutMs: DEFAULT_TIMEOUT_MS,

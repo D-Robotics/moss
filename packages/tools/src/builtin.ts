@@ -162,6 +162,7 @@ export const execTool: Tool = {
     return execToolDescription();
   },
   metadata: {
+    usesCommandExecution: true,
     leanDescription:
       'Run shell commands. Prefer read_file, edit_file and run_tests for code changes. Pipes can mask failures.',
     promptGuidelines: [
