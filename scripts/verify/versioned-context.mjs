@@ -539,6 +539,55 @@ async function testProgressiveStages(workspace) {
       signal,
       policyKey: 'progressive-probe',
     };
+    // A synchronous intent lookup and projection can share one read. A host
+    // hook may commit ordinary messages without changing the context revision.
+    const key = 'intent-snapshot';
+    await add(store, key, 'user', 'original question');
+    const other = new DatabaseSync(store.databasePath);
+    const snapshot = store.snapshot;
+    let reads = 0;
+    try {
+      store.snapshot = function (session) {
+        reads++;
+        return snapshot.call(this, session);
+      };
+      const intent = () => pipeline.intentSources(key, common.policyKey, []);
+      const prepare = (sessionKey = key) => pipeline.prepare({ ...common, sessionKey });
+      const project = async (expected, count) => {
+        const before = reads;
+        const projection = await prepare();
+        assert.ok(projection.messages.some((message) => message.content === expected));
+        assert.equal(reads - before, count);
+      };
+      assert.equal(intent()[0].text, 'original question');
+      await project('original question', 0);
+      await project('original question', 1);
+      const revision = store.revision(key);
+      for (const [index, db] of [store.db, other].entries()) {
+        intent();
+        const content = 'fresh-' + index;
+        db.prepare(
+          "INSERT INTO messages(session,ordinal,id,origin,body) VALUES(?,?,?,'user',?)"
+        ).run(key, index + 2, content, JSON.stringify({ role: 'user', content }));
+        assert.equal(store.revision(key), revision);
+        await project(content, 1);
+      }
+      intent();
+      await Promise.resolve();
+      await project('fresh-1', 1);
+      await add(store, 'separate', 'user', 'other session');
+      intent();
+      assert.deepEqual(
+        (await prepare('separate')).messages.map((m) => m.content),
+        ['other session']
+      );
+      intent();
+      store.close();
+      await project('fresh-1', 1);
+    } finally {
+      store.snapshot = snapshot;
+      other.close();
+    }
     await add(store, 'output', 'user', 'Keep the requested user text.');
     const reduced = await pipeline.prepare({
       ...common,
