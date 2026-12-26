@@ -202,7 +202,7 @@ async function cliAbort(workspace, after) {
     const list = await runProcess(process.execPath, {
       args: [cliPath, 'task', 'list', '--json'],
       cwd: workspace,
-      // Read-only task list still runs provider preflight on a fresh install.
+      // Task inspection must survive restarts even without provider credentials.
       env: {
         PATH: process.env.PATH,
         SystemRoot: process.env.SystemRoot,
@@ -211,10 +211,10 @@ async function cliAbort(workspace, after) {
         MOSS_CONFIG_DIR: path.join(workspace, 'config'),
         MOSS_NO_RDK_DOCS: '1',
         MOSS_NO_TUI: '1',
-        DEEPSEEK_API_KEY: 'offline-probe',
       },
       timeout: 30000,
     });
+    assert.equal(list.exitCode, 0, list.stderr);
     assert.deepEqual(
       JSON.parse(list.stdout).map((row) => row.outcome),
       [snapshot.outcome]

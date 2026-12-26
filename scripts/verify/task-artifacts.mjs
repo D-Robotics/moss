@@ -107,7 +107,7 @@ try {
       kind: 'acceptance_command',
       acceptanceCommand: 'second',
     });
-    const status = await cli(['--mock', 'task', 'status', taskId, '--json']);
+    const status = await cli(['task', 'status', taskId, '--json']);
     assert.equal(status.status, 0, status.stderr);
     const view = JSON.parse(status.stdout);
     assert.equal(view.goal, 'after');
@@ -118,7 +118,7 @@ try {
     await appendTaskEvent(ws, taskId, 'execution_started');
     await appendTaskEvent(ws, taskId, 'blocked_on_user', { reason: 'waiting' });
     const blocked = await getTaskStateSnapshot(ws, taskId);
-    const statusBlocked = await cli(['--mock', 'task', 'status', taskId, '--json']);
+    const statusBlocked = await cli(['task', 'status', taskId, '--json']);
     assert.equal(statusBlocked.status, 0, statusBlocked.stderr);
     const cliBlocked = JSON.parse(statusBlocked.stdout);
     assert.equal(cliBlocked.phase, blocked.phase);

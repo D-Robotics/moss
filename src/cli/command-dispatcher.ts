@@ -297,6 +297,10 @@ export interface CommandContext {
   [key: string]: unknown;
 }
 
+function isTaskInspection(args: string[]): boolean {
+  return ['list', 'status', 'timeline', 'view', 'artifacts'].includes(args[0] ?? 'status');
+}
+
 /**
  * Shared `moss task …` / `moss goal …` execution: Ctrl+C must pause the verified
  * run (write `task_failed{detail:"aborted"}`, print the resume hint) and exit
@@ -307,7 +311,7 @@ async function dispatchVerifiedRun(ctx: CommandContext, args: string[]): Promise
   const { ExitCode } = await import('./exit-codes.js');
   const workspace = ctx.workspace as string | undefined;
   const agent = ctx.agent;
-  if (!workspace || !agent) {
+  if (!workspace || (!agent && !isTaskInspection(args))) {
     console.error('[moss] task could not resolve the workspace/agent.');
     process.exitCode = ExitCode.USAGE;
     return;
@@ -1210,8 +1214,10 @@ export function isUnimplementedCommand(commandName: string | undefined): boolean
  * Returns CliPhase.AgentReady if the command is not in the table
  * (means it's a chat/interactive command).
  */
-export function getPhaseForCommand(commandName: string | undefined): CliPhase {
+export function getPhaseForCommand(commandName: string | undefined, args: string[]): CliPhase {
   if (!commandName) return CliPhase.AgentReady; // bare `moss` = interactive
+  if (commandName === 'task' && isTaskInspection(args)) return CliPhase.WorkspaceReady;
+  if (commandName === 'superagent' && args[0] === 'worker') return CliPhase.AgentReady;
   const config = COMMANDS[commandName];
   return config?.phase ?? CliPhase.AgentReady;
 }
