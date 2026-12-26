@@ -407,6 +407,13 @@ await check('CLI runs one real mock step, records state, resumes and lists it', 
   const refused = await run(['workflow', 'resume', state.runId, '--mock']);
   assert.equal(refused.status, 1, refused.stdout);
   assert.match(refused.stderr, /--retry-running=scan/);
+  for (const [target, flag] of [
+    ['latest', '--retry-running=scan'],
+    [state.runId, '--retry-running=wrong'],
+  ]) {
+    const refusedRetry = await run(['workflow', 'resume', target, flag, '--mock']);
+    assert.notEqual(refusedRetry.status, 0, refusedRetry.stdout);
+  }
   assert.equal(fs.readFileSync(stateFile, 'utf8'), interrupted);
   const retried = await run(['workflow', 'resume', state.runId, '--retry-running=scan', '--mock']);
   assert.equal(retried.status, 0, retried.stdout + retried.stderr);

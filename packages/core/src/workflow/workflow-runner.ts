@@ -195,10 +195,20 @@ function tail(text: string): string {
 export interface RunWorkflowOptions {
   plan: WorkflowPlan;
   state: WorkflowState;
+  /** Caller has checked that these interrupted steps can safely run again. */
+  retryRunning?: readonly string[];
   workspaceDir: string;
   runner: WorkflowStepRunner;
   /** Progress line for the CLI (stderr so `--json` stdout stays clean). */
   onProgress?: (line: string) => void;
+}
+
+export function workflowRetryIssue(state: WorkflowState, retryRunning: readonly string[] = []) {
+  const ids = state.steps.filter((step) => step.status === 'running').map((step) => step.id);
+  const approved = new Set(retryRunning);
+  if (ids.length === retryRunning.length && ids.every((id) => approved.has(id))) return;
+  if (!ids.length) return 'No running steps. Remove --retry-running and inspect the saved run.';
+  return `Check that the original run stopped and these steps are safe to repeat: ${ids.join(', ')}. Only then run moss workflow resume ${state.runId} --retry-running=${ids.join(',')}`;
 }
 
 /**
@@ -214,6 +224,8 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<Workflow
       code: ErrorCode.EXECUTION_STATE_INVALID,
       message: 'Workflow plan does not match the saved run. Start a new workflow run.',
     });
+  const issue = workflowRetryIssue(state, options.retryRunning);
+  if (issue) throw new MossError({ code: ErrorCode.EXECUTION_STATE_INVALID, message: issue });
   const stepState = new Map(state.steps.map((entry) => [entry.id, entry]));
   const failedOrBlocked = new Set<string>();
   const waves = planWaves(plan, passedStepIds(state));

@@ -25,6 +25,7 @@ import {
   summarizeWorkflow,
   workflowExitCode,
   workflowMatchesPlan,
+  workflowRetryIssue,
   type WorkflowState,
   type WorkflowStepRunner,
   type WorkflowStepState,
@@ -53,38 +54,24 @@ export interface WorkflowCommandContext {
 export const WORKFLOW_STEP_TIMEOUT_MS = 10 * 60_000;
 
 export function renderWorkflowUsage(zh: boolean = isZhLocale()): string {
-  if (zh) {
-    return [
-      '用法：',
-      '  moss workflow run <plan.json> [--dry-run] [--json]',
-      '  moss workflow resume <runId|latest>',
-      '  moss workflow status <runId|latest>',
-      '  moss workflow list [--json]',
-      '',
-      '  计划是数据不是代码：每步有 id / task / dependsOn / writePaths / maxTurns。',
-      '  每个可运行步骤启动一次全新的 headless 会话（互不共享对话状态）；',
-      '  依赖完成才调度；失败步骤的依赖者标 blocked，无关步骤继续；',
-      '  状态写入 .moss/workflows/<runId>/state.json，resume 仅在计划未变时补跑未通过步骤。',
-      '',
-      '示例：',
-      '  moss workflow run .moss/workflows/audit.json --dry-run',
-      '  moss workflow run .moss/workflows/audit.json',
-      '  moss workflow resume wf-20261105-abc123',
-    ].join('\n');
-  }
   return [
-    'Usage:',
+    zh ? '用法' : 'Usage',
     '  moss workflow run <plan.json> [--dry-run] [--json]',
     '  moss workflow resume <runId|latest>',
+    '  moss workflow resume <runId> --retry-running=<id[,id...]>',
     '  moss workflow status <runId|latest>',
     '  moss workflow list [--json]',
     '',
-    '  A plan is data, not code: steps carry id / task / dependsOn / writePaths / maxTurns.',
-    '  Each runnable step starts one fresh headless session (no shared conversation state);',
-    '  dependents wait for their dependencies; a failed step blocks only its dependents;',
-    '  resume requires an unchanged plan and reruns unfinished steps in .moss/workflows/<runId>/state.json.',
+    '  id / task / dependsOn / writePaths / maxTurns',
+    zh
+      ? '  各步骤使用独立会话，失败只阻塞下游。原计划未变时可恢复。'
+      : '  Steps run in separate sessions. Only dependents are blocked on failure. Resume requires the original plan.',
+    zh
+      ? '  先确认原进程已停止且所有 running 步骤均可重复执行，再列出其 ID 重试。'
+      : '  Before retrying all running IDs, check that the original process stopped and each step is safe to repeat.',
+    '  .moss/workflows/<runId>/state.json',
     '',
-    'Examples:',
+    zh ? '示例' : 'Examples',
     '  moss workflow run .moss/workflows/audit.json --dry-run',
     '  moss workflow run .moss/workflows/audit.json',
     '  moss workflow resume wf-20261105-abc123',
@@ -92,6 +79,7 @@ export function renderWorkflowUsage(zh: boolean = isZhLocale()): string {
 }
 
 interface ParsedArgs {
+  retryRunning?: string[];
   subcommand: string;
   target?: string;
   dryRun: boolean;
@@ -103,15 +91,28 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
   const positional: string[] = [];
   let dryRun = false;
   let json = false;
+  let retryRunning: string[] | undefined;
   for (const arg of argv) {
     if (arg === '--dry-run') dryRun = true;
     else if (arg === '--json') json = true;
+    else if (!retryRunning && arg.startsWith('--retry-running='))
+      retryRunning = arg.slice('--retry-running='.length).split(',');
     else if (arg.startsWith('-'))
       return { subcommand: '', dryRun, json, error: `unknown flag ${arg}` };
     else positional.push(arg);
   }
   const [subcommand = '', target] = positional;
-  return { subcommand, ...(target ? { target } : {}), dryRun, json };
+  if (
+    retryRunning &&
+    (subcommand !== 'resume' || target === 'latest' || positional.length !== 2 || dryRun)
+  )
+    return {
+      subcommand,
+      dryRun,
+      json,
+      error: '--retry-running requires resume with a specific run ID',
+    };
+  return { subcommand, target, dryRun, json, retryRunning };
 }
 
 function newRunId(): string {
@@ -272,7 +273,7 @@ function renderDryRun(plan: WorkflowPlan): void {
 async function runPlan(
   file: string,
   context: WorkflowCommandContext,
-  options: { dryRun: boolean; state?: WorkflowState }
+  options: { dryRun: boolean; state?: WorkflowState; retryRunning?: string[] }
 ): Promise<number> {
   const absolute = path.resolve(context.workspaceDir, file);
   let raw: unknown;
@@ -311,6 +312,11 @@ async function runPlan(
     );
     return 1;
   }
+  const issue = workflowRetryIssue(state, options.retryRunning);
+  if (issue) {
+    console.error(`[moss] ${issue}`);
+    return 1;
+  }
   if (!options.state) saveWorkflowState(context.workspaceDir, state);
   console.log(`workflow ${state.runId} (${plan.name}): ${String(plan.steps.length)} step(s)`);
   // B180: in-flight workflow runs are visible while their steps execute.
@@ -340,6 +346,7 @@ async function runPlan(
   });
   const runStartedAt = Date.now();
   const finished = await runWorkflow({
+    retryRunning: options.retryRunning,
     plan,
     state,
     workspaceDir: context.workspaceDir,
@@ -404,7 +411,11 @@ export async function runWorkflowCommand(
       }
       const json = context.json ?? parsed.json;
       if (resume) {
-        return runPlan(state.planFile, { ...context, json }, { dryRun: false, state });
+        return runPlan(
+          state.planFile,
+          { ...context, json },
+          { dryRun: false, state, retryRunning: parsed.retryRunning }
+        );
       }
       printState(state, json);
       return 0;

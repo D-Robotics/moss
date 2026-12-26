@@ -11,18 +11,18 @@ moss capabilities
 
 ## 开始与运行
 
-| 命令                                                                                         | 用途                                                                    |
-| -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `moss` 或 `moss "prompt"`                                                                    | 打开交互界面，或执行一次自然语言请求；管道输入也可使用                  |
-| `moss setup`                                                                                 | 配置 provider、模型和 API key                                           |
-| `moss init [--dry-run] [--json]`                                                             | 无模型检测项目入口，按需写最小 `AGENTS.md`，打印下一条验证式运行        |
-| `moss goal "<intent>" [--accept "<cmd>"]`                                                    | 运行可验收任务；`--resume [<id>]` 续跑；`moss run` 是兼容别名           |
-| `moss goal "<intent>" --until "<cmd>"`                                                       | 进入每轮全新会话的 run → check → fix 闭环                               |
-| `moss goal --workflow <plan.json>`                                                           | 从同一 goal 入口运行声明式计划                                          |
-| `moss task run` / `moss task resume` / `moss task status` / `moss task timeline`             | 任务运行、恢复、快照与时间线；status/timeline 支持 `latest` 和 `--json` |
-| `moss loop --until "<cmd>" "<prompt>"`                                                       | 独立 loop 入口；支持 `list/show/follow/prune` 离线读取与清理            |
-| `moss workflow run` / `moss workflow resume` / `moss workflow status` / `moss workflow list` | 独立 workflow 入口；计划步骤支持依赖与失败隔离                          |
-| `moss superagent init` / `submit` / `work` / `status`                                        | 可选本地工单协调与隔离 worker；完整控制命令见其 `--help`                |
+| 命令                                                                                         | 用途                                                                                 |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `moss` 或 `moss "prompt"`                                                                    | 打开交互界面，或执行一次自然语言请求；管道输入也可使用                               |
+| `moss setup`                                                                                 | 配置 provider、模型和 API key                                                        |
+| `moss init [--dry-run] [--json]`                                                             | 无模型检测项目入口，按需写最小 `AGENTS.md`，打印下一条验证式运行                     |
+| `moss goal "<intent>" [--accept "<cmd>"]`                                                    | 运行可验收任务；`--resume [<id>]` 续跑；`moss run` 是兼容别名                        |
+| `moss goal "<intent>" --until "<cmd>"`                                                       | 进入每轮全新会话的 run → check → fix 闭环                                            |
+| `moss goal --workflow <plan.json>`                                                           | 从同一 goal 入口运行声明式计划                                                       |
+| `moss task run` / `moss task resume` / `moss task status` / `moss task timeline`             | 任务运行、恢复、快照与时间线；status/timeline 支持 `latest` 和 `--json`              |
+| `moss loop --until "<cmd>" "<prompt>"`                                                       | 独立 loop 入口；支持 `list/show/follow/prune` 离线读取与清理                         |
+| `moss workflow run` / `moss workflow resume` / `moss workflow status` / `moss workflow list` | 依赖与失败隔离。核实中断步骤可重试后用 `resume <runId> --retry-running=<id[,id...]>` |
+| `moss superagent init` / `submit` / `work` / `status`                                        | 可选本地工单协调与隔离 worker；完整控制命令见其 `--help`                             |
 
 ## 结果、工件与评审
 

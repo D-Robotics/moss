@@ -146,6 +146,8 @@ moss workflow run plan.json --dry-run
 moss workflow run plan.json
 moss workflow status latest
 moss workflow resume latest
+# 确认原进程已退出且下面两步均可安全重试后
+moss workflow resume wf-20261105-abc123 --retry-running=scan,report
 # 统一入口
 moss goal --workflow plan.json
 ```
@@ -184,6 +186,7 @@ moss goal --workflow plan.json
 - `maxTurns` 为 1–200 的步骤级模型轮次上限。
 - 每个可运行步骤使用全新 headless 会话，不共享对话历史。
 - 失败步骤只阻塞依赖它的下游；状态保存在 `.moss/workflows/<runId>/state.json`。
+- 中断时若某步仍为 `running`，它可能已产生外部效果。普通 `resume` 会在派发前停止。用 `workflow status <runId>` 核对步骤和实际结果，确认所有未决步骤均可重做后，再指定具体运行 ID 和全部未决步骤 ID。重试时不能用 `latest`。无法确认时保留现场。
 - `resume` 校验规范化计划与已保存步骤，跳过已通过的步骤。修改过步骤、依赖或其他计划字段，或历史运行缺少计划摘要时，需要重新 `run`。历史状态仍可查看。新运行会从头执行，请先核对已有副作用。
 - `resume latest` 遇到无法读取的运行记录会停止。可以指定已确认的完整运行 ID。`--dry-run` 只校验并展示计划。
 - Workflow 文件表达“做什么和依赖关系”，不是可导入模块或任意代码沙箱。
