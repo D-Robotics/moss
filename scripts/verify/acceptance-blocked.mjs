@@ -623,6 +623,37 @@ for (const withCommand of [true, false]) {
 }
 ok('bound checks cannot override a replaced or newly added command');
 
+// Stop events at dispatch must win even before the executor receives control.
+for (const type of ['task_abandoned', 'task_failed', 'blocked_on_user']) {
+  const workspaceDir = await fs.mkdtemp(path.join(tmp, 'stopped-'));
+  let change;
+  let calls = 0;
+  const result = await runTask(
+    {
+      workspaceDir,
+      runTurn: async () => 'ready',
+      onProgress({ phase, taskId }) {
+        if (phase === 'verifying')
+          change = appendTaskEvent(workspaceDir, taskId, type, {
+            detail: 'aborted',
+            reason: 'stop',
+          });
+      },
+      async acceptanceExecutor() {
+        calls++;
+        return { passed: true, exitCode: 0, timedOut: false, tail: 'old', endedAt: Date.now() };
+      },
+    },
+    'stopped verification',
+    { acceptanceCommand: 'check' }
+  );
+  assert.equal((await change).type, type);
+  assert.equal(calls, 0);
+  assert.notEqual(result.outcome, 'pass');
+  assert.deepEqual(await listAcceptanceVerdicts(workspaceDir, result.snapshot.taskId), []);
+}
+ok('a stopped task cannot accidentally reopen before command dispatch');
+
 // Same-revision redefinition and lifecycle changes retire an old check.
 // Starting a fresh check after a failure remains legal.
 for (const change of ['contract', 'task_failed', 'task_abandoned', 'blocked_on_user']) {
@@ -684,10 +715,13 @@ for (const sameTask of [true, false]) {
   const provider = createTaskVerdictProvider({ workspaceDir, bound: true });
   const writer = new AsyncResource('new-observation');
   const read = fs.readFile;
+  const historyReads = { 'tasks.jsonl': 0, 'task-events.jsonl': 0 };
   let update;
   try {
     fs.readFile = async (file, ...args) => {
       const content = await read(file, ...args);
+      const name = path.basename(String(file));
+      if (Object.hasOwn(historyReads, name)) historyReads[name]++;
       if (!update && path.basename(String(file)) === 'evidence.jsonl')
         update = writer.runInAsyncScope(() =>
           appendEvidenceRecord(workspaceDir, {
@@ -715,9 +749,56 @@ for (const sameTask of [true, false]) {
   if (sameTask) {
     assert.deepEqual(await listAcceptanceVerdicts(workspaceDir, taskId), []);
     assert.equal((await provider.evaluate(taskId)).passed, false);
+  } else {
+    // Preflight, concurrent writer, settlement and durable readback. Each
+    // lifecycle event within settlement should reuse the locked snapshot.
+    for (const count of Object.values(historyReads))
+      assert.ok(count <= 4, JSON.stringify(historyReads));
   }
 }
 ok('newer task evidence supersedes a pending contract verdict without blocking unrelated tasks');
+
+// Rechecking an accepted task must establish a new lifecycle even if it
+// passes again. Otherwise the previous evaluation can still publish a FAIL.
+{
+  const workspaceDir = await fs.mkdtemp(path.join(tmp, 'parallel-recheck-'));
+  const { taskId } = await createDraftTask(workspaceDir, 'quality', { acceptanceCommand: 'check' });
+  const evaluate = (acceptanceExecutor) =>
+    createTaskVerdictProvider({
+      workspaceDir,
+      command: 'check',
+      location: 'board',
+      bound: true,
+      acceptanceExecutor,
+    }).evaluate(taskId);
+  const pass = async () => ({
+    passed: true,
+    exitCode: 0,
+    timedOut: false,
+    tail: 'ok',
+    endedAt: Date.now(),
+  });
+  await evaluate(pass);
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const late = evaluate(async () => {
+    started.resolve();
+    await finish.promise;
+    return { passed: false, exitCode: 1, timedOut: false, tail: 'late', endedAt: Date.now() };
+  });
+  await started.promise;
+  try {
+    assert.equal((await evaluate(pass)).passed, true);
+  } finally {
+    finish.resolve();
+  }
+  await assert.rejects(late, { name: 'TaskExecutionSupersededError' });
+  const latest = await getTaskStateSnapshot(workspaceDir, taskId);
+  assert.equal(latest.phase, 'accepted');
+  assert.equal(latest.lastVerdict.verdict, 'pass');
+  assert.equal(latest.evidenceCount, 2);
+}
+ok('a successful recheck retires older attempts even on an already accepted task');
 
 // An accepted event alone cannot restore a lost task journal.
 {
