@@ -354,7 +354,8 @@ assert.ok(
 ok('the goal rollup carries the blocked reason into `moss task list`');
 
 const { verifyTaskOnce } = await load('dist/cli/commands/task-verify.js');
-const { taskAcceptanceTool } = await load('packages/tools/dist/task-tools.js');
+const { taskAcceptanceTool, taskDefineTool } = await load('packages/tools/dist/task-tools.js');
+const { recordEvidenceTool } = await load('packages/tools/dist/evidence-tools.js');
 const {
   appendTaskEvent,
   getTaskStateSnapshot,
@@ -585,14 +586,23 @@ ok('a replacement queued during evidence recording retires the old check before 
 
 // A bound engine check must not silently become a one-off override when
 // the saved command changes between verification_started and dispatch.
-{
+for (const withCommand of [true, false]) {
   const workspaceDir = await fs.mkdtemp(path.join(tmp, 'predispatch-'));
   let change;
   let calls = 0;
   const result = await runTask(
     {
       workspaceDir,
-      runTurn: async () => 'ready',
+      async runTurn(_prompt, phase, { taskId }) {
+        if (withCommand || phase !== 'planning') return 'ready';
+        const criterion = { metric: 'quality', expected: '>=30' };
+        const ctx = { workspaceDir, taskId };
+        await taskDefineTool.execute(
+          { goal: 'bound check', acceptance_criteria: [criterion] },
+          ctx
+        );
+        return recordEvidenceTool.execute({ ...criterion, observed: 31, source: 'probe' }, ctx);
+      },
       onProgress({ phase, taskId }) {
         if (phase === 'verifying')
           change = setPersistedAcceptanceCommand(workspaceDir, taskId, 'new');
@@ -603,14 +613,111 @@ ok('a replacement queued during evidence recording retires the old check before 
       },
     },
     'bound check',
-    { acceptanceCommand: 'old' }
+    withCommand ? { acceptanceCommand: 'old' } : {}
   );
   assert.equal(await change, 'new');
   assert.equal(calls, 0);
   assert.equal(result.outcome, 'blocked');
-  assert.equal(result.snapshot.evidenceCount, 0);
-  ok('a bound check cannot run a replaced command as a one-off override');
+  assert.equal(result.snapshot.evidenceCount, withCommand ? 0 : 1);
+  assert.deepEqual(await listAcceptanceVerdicts(workspaceDir, result.snapshot.taskId), []);
 }
+ok('bound checks cannot override a replaced or newly added command');
+
+// Same-revision redefinition and lifecycle changes retire an old check.
+// Starting a fresh check after a failure remains legal.
+for (const change of ['contract', 'task_failed', 'task_abandoned', 'blocked_on_user']) {
+  const workspaceDir = await fs.mkdtemp(path.join(tmp, 'dispatch-control-'));
+  const { taskId } = await createDraftTask(workspaceDir, 'original', {
+    acceptanceCommand: 'check',
+  });
+  await appendTaskEvent(workspaceDir, taskId, 'execution_started');
+  const provider = createTaskVerdictProvider({
+    workspaceDir,
+    command: 'check',
+    bound: true,
+    async acceptanceExecutor() {
+      if (change === 'contract') {
+        const reply = await taskDefineTool.execute(
+          { goal: 'new goal', acceptance_criteria: [{ metric: 'quality', expected: '>=99' }] },
+          { workspaceDir, taskId }
+        );
+        assert.doesNotMatch(reply, /^Error:/);
+      } else
+        await appendTaskEvent(workspaceDir, taskId, change, {
+          detail: 'aborted',
+          reason: 'paused',
+        });
+      return { passed: true, exitCode: 0, timedOut: false, tail: 'ok', endedAt: Date.now() };
+    },
+  });
+  await assert.rejects(provider.evaluate(taskId), { name: 'TaskExecutionSupersededError' });
+  assert.deepEqual(await listAcceptanceVerdicts(workspaceDir, taskId), []);
+  assert.notEqual((await getTaskStateSnapshot(workspaceDir, taskId)).phase, 'accepted');
+}
+ok('an in-flight check cannot reopen a stopped task or accept a redefined contract');
+
+// A newer observation for this task can arrive between measurement and
+// publication. A different task in the same workspace must not invalidate it.
+for (const sameTask of [true, false]) {
+  const workspaceDir = await fs.mkdtemp(path.join(tmp, 'latest-observation-'));
+  const { appendEvidenceRecord, appendTaskRecord } = await load(
+    'packages/core/dist/task-runtime/artifacts.js'
+  );
+  const draft = await createDraftTask(workspaceDir, 'quality');
+  const { taskId } = draft;
+  const other = (await createDraftTask(workspaceDir, 'other')).taskId;
+  await appendTaskRecord(workspaceDir, {
+    ...draft,
+    acceptanceCriteria: [{ metric: 'quality', expected: '>=30' }],
+  });
+  const evidence = {
+    taskId,
+    metric: 'quality',
+    expected: '>=30',
+    observed: 31,
+    source: 'probe',
+    timestamp: 1,
+    evidenceId: 'first',
+    result: 'pass',
+  };
+  await appendEvidenceRecord(workspaceDir, evidence);
+  const provider = createTaskVerdictProvider({ workspaceDir, bound: true });
+  const writer = new AsyncResource('new-observation');
+  const read = fs.readFile;
+  let update;
+  try {
+    fs.readFile = async (file, ...args) => {
+      const content = await read(file, ...args);
+      if (!update && path.basename(String(file)) === 'evidence.jsonl')
+        update = writer.runInAsyncScope(() =>
+          appendEvidenceRecord(workspaceDir, {
+            ...evidence,
+            taskId: sameTask ? taskId : other,
+            evidenceId: 'second',
+            timestamp: 2,
+            observed: 1,
+            result: 'fail',
+          })
+        );
+      return content;
+    };
+    const result = provider.evaluate(taskId);
+    if (sameTask) await assert.rejects(result, { name: 'TaskExecutionSupersededError' });
+    else assert.equal((await result).passed, true);
+  } finally {
+    fs.readFile = read;
+    await update;
+    writer.emitDestroy();
+  }
+  assert.ok(update);
+  const state = await getTaskStateSnapshot(workspaceDir, taskId);
+  assert.equal(state.phase === 'accepted', !sameTask);
+  if (sameTask) {
+    assert.deepEqual(await listAcceptanceVerdicts(workspaceDir, taskId), []);
+    assert.equal((await provider.evaluate(taskId)).passed, false);
+  }
+}
+ok('newer task evidence supersedes a pending contract verdict without blocking unrelated tasks');
 
 // An accepted event alone cannot restore a lost task journal.
 {
