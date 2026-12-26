@@ -5,6 +5,7 @@
  */
 import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { AgentLoopExtensions } from '../loop/agent-loop-types.js';
+import { pendingCommandCheck } from '../task/acceptance-authority.js';
 import { isFileReadTool } from '../tools/tool-classes.js';
 import { readLatestReviewSummary, type ReviewLedgerSummary } from './review-ledger.js';
 
@@ -140,12 +141,7 @@ export function evaluateAutoReviewRequirement(
   };
 }
 
-/**
- * The review record that belongs to this run. A record from an earlier session
- * in the same workspace must not hold this answer; a half-written line is
- * already skipped by the reader. Only when the run itself reviewed something
- * (tool call present) do we trust the ledger over the prose.
- */
+/** Only trust a review record when this run invoked the reviewer. */
 function reviewInThisRun(
   calls: readonly RecordedCall[],
   latestReview: ReviewLedgerSummary | undefined,
@@ -161,6 +157,7 @@ function reviewInThisRun(
 
 export function evaluateVerificationCompletionGate(request: {
   response: string;
+  taskId?: string;
   messages: readonly Message[];
   workspaceDir?: string;
   totalToolCalls?: number;
@@ -236,6 +233,8 @@ export function evaluateVerificationCompletionGate(request: {
     };
   }
   if (checkedAfter) return { ok: true, reason: 'the change was inspected after the last edit' };
+  if (!evidence.maskedExit && pendingCommandCheck(request.workspaceDir, request.taskId))
+    return { ok: true, reason: 'the task runtime will verify this edit' };
   if (UNVERIFIED_DISCLOSURE_RE.test(request.response)) {
     return { ok: true, reason: 'the answer states it is unverified' };
   }
@@ -267,6 +266,7 @@ export function createVerificationCompletionGate(
   options: {
     reviewMode?: 'off' | 'manual' | 'auto';
     enabled?: boolean;
+    taskId?: string;
     /** Enables the structured `.moss/review.jsonl` verdict; absent = prose only. */
     workspaceDir?: string;
   } = {}
@@ -286,6 +286,7 @@ export function createVerificationCompletionGate(
     const decision = autoReview.ok
       ? evaluateVerificationCompletionGate({
           ...request,
+          taskId: options.taskId,
           workspaceDir: options.workspaceDir,
           latestReview: options.workspaceDir
             ? readLatestReviewSummary(options.workspaceDir)

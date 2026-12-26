@@ -2533,10 +2533,8 @@ ${result.stderr ?? ''}`.trim();
       : async () => ({ ok: true as const });
     const acceptanceGate: NonNullable<AgentLoopParams['completionGate']> = (request) =>
       steeringIntent?.revisedIntent() ? Promise.resolve({ ok: true }) : taskAcceptanceGate(request);
-    // Cursor-style acceptance loop for ordinary coding runs: a run that edited
-    // files but never inspected the result is held once and asked to check or
-    // disclose. Task runs hit the acceptance gate above first.
     const verificationGate = createVerificationCompletionGate({
+      taskId: nativeTaskId,
       ...(this.config.reviewMode ? { reviewMode: this.config.reviewMode } : {}),
       ...(this.config.verificationGate === false ? { enabled: false } : {}),
       ...(this.config.workspaceDir ? { workspaceDir: this.config.workspaceDir } : {}),

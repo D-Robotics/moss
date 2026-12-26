@@ -76,6 +76,16 @@ interface TurnAuthority {
 
 const authorities = new AsyncLocalStorage<TurnAuthority & { closed: boolean }>();
 
+/** Only the task engine that observed this edit can take over verification. */
+export function pendingCommandCheck(workspaceDir?: string, taskId?: string): boolean {
+  const turn = authorities.getStore();
+  if (!turn?.command?.trim() || turn.closed || turn.taskId !== taskId || !workspaceDir)
+    return false;
+  return (
+    !!turn.checks.edited && !turn.checks.failure && !path.relative(turn.workspaceDir, workspaceDir)
+  );
+}
+
 /** Scope the live authority, never a prior verdict, to one engine turn. */
 export async function withTurnAuthority<T>(
   binding: TurnAuthority,

@@ -5,6 +5,16 @@
  * "checked" fails the fast gate instead of only showing up in a model run.
  */
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import {
+  createAgent,
+  createAgentTurnRunner,
+  InMemorySessionStore,
+  registerBuiltinTools,
+  resumeTask,
+  runTask,
+} from '@rdk-moss/agent';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import {
@@ -975,4 +985,103 @@ console.log('[verification-gate] no-change directive ok');
   console.log('[verification-gate] node test.js counts as a test run');
 }
 
+// A task id alone is not authority to hand off an unverified edit.
+{
+  const { withTurnAuthority } = await import(
+    pathToFileURL(path.join(root, 'packages/core/dist/task/acceptance-authority.js')).href
+  );
+  const binding = {
+    workspaceDir: root,
+    taskId: 'bound',
+    command: 'node check.cjs',
+    checks: { edited: true },
+  };
+  const judge = (overrides = {}, ...steps) =>
+    evaluateVerificationCompletionGate({
+      workspaceDir: root,
+      taskId: 'bound',
+      response: 'Applied.',
+      messages: messages(writeFile(), ...steps),
+      ...overrides,
+    });
+  assert.equal(judge().ok, false);
+  await withTurnAuthority(binding, async () => {
+    assert.equal(judge().ok, true);
+    assert.equal(judge({ taskId: 'other' }).ok, false);
+    assert.equal(judge({ workspaceDir: path.join(root, 'other') }).ok, false);
+    assert.equal(judge({}, testRun('error')).ok, false);
+    assert.equal(
+      judge(
+        {},
+        reviewChanges('Independent review (working tree + staged changes, quick) — verdict: FAIL')
+      ).ok,
+      false
+    );
+  });
+  for (const change of [
+    { command: undefined },
+    { checks: {} },
+    { checks: { edited: true, failure: { passed: false } } },
+  ]) {
+    await withTurnAuthority({ ...binding, ...change }, async () => assert.equal(judge().ok, false));
+  }
+  assert.equal(judge().ok, false);
+}
+
+// A repair may finish its edit before the runtime runs the bound check.
+for (const value of ['wrong', 'fixed']) {
+  const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), 'moss-gate-repair-'));
+  const command = 'node check.cjs';
+  let requests = 0;
+  const agent = createAgent({
+    workspaceDir,
+    sessionStore: new InMemorySessionStore(),
+    domainPrompt: false,
+    maxLLMRetries: 0,
+    llmProvider: {
+      id: 'gate-probe',
+      displayName: 'gate probe',
+      capabilities: { streaming: false },
+      async complete() {
+        if (++requests === 1)
+          return {
+            stopReason: 'tool_use',
+            content: [
+              {
+                type: 'tool_use',
+                id: 'repair',
+                name: 'write_file',
+                input: { path: 'value.txt', content: value },
+              },
+            ],
+          };
+        return { stopReason: 'end_turn', content: [{ type: 'text', text: 'Applied the change.' }] };
+      },
+    },
+  });
+  registerBuiltinTools(agent);
+  try {
+    await fs.writeFile(
+      path.join(workspaceDir, 'check.cjs'),
+      "const fs=require('node:fs');if(!fs.existsSync('value.txt')||fs.readFileSync('value.txt','utf8').trim()!=='fixed')process.exitCode=1;"
+    );
+    const seed = await runTask(
+      { workspaceDir, maxRepairAttempts: 0, runTurn: async () => '' },
+      'Repair value.txt',
+      { acceptanceCommand: command }
+    );
+    assert.equal(seed.outcome, 'fail');
+    const result = await resumeTask(
+      { workspaceDir, maxRepairAttempts: 1, runTurn: createAgentTurnRunner(agent, 'repair') },
+      seed.snapshot.taskId
+    );
+    assert.equal(result.outcome, value === 'fixed' ? 'pass' : 'fail');
+    assert.equal(result.snapshot.attempt, 3);
+    assert.equal(requests, 2);
+  } finally {
+    await agent.close();
+    await fs.rm(workspaceDir, { recursive: true, force: true });
+  }
+}
+console.log('[verification-gate] the bound runtime checks both correct and incorrect repairs');
 console.log(`[verification-gate] ${cases.length} assertion(s) passed`);
