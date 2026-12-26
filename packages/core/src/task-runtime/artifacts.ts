@@ -288,11 +288,10 @@ export async function appendTaskRecord(
 export async function appendTaskRecordUnlocked(
   workspaceDir: string,
   task: TaskContract,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  current?: TaskContract
 ): Promise<void> {
-  const current = (await listTaskRecords(workspaceDir, Number.MAX_SAFE_INTEGER)).find(
-    (row) => row.taskId === task.taskId
-  );
+  current ??= (await readTaskRecords(workspaceDir)).get(task.taskId);
   if (
     current?.status === 'accepted' &&
     (await getTaskStateSnapshot(workspaceDir, task.taskId))?.phase === 'accepted' &&
@@ -411,18 +410,23 @@ export async function listEvidenceRecords(
 export async function listTaskEvidenceRecords(
   workspaceDir: string,
   taskId: string | string[],
-  verifySource = false,
-  observe?: (rows: EvidenceRecord[]) => void
+  verifySource = false
 ): Promise<EvidenceRecord[]> {
+  return (await taskEvidenceSnapshot(workspaceDir, taskId, verifySource)).observations;
+}
+
+/** Preserve raw records for comparison after unlocked source verification. */
+export async function taskEvidenceSnapshot(
+  workspaceDir: string,
+  taskId: string | string[],
+  verifySource: boolean
+) {
   const ids = new Set(typeof taskId === 'string' ? [taskId] : taskId);
-  if (!ids.size) return [];
+  if (!ids.size) return { evidence: [], observations: [] };
   const rows = (
     await readJsonlFile<EvidenceRecord>(path.join(workspaceDir, '.moss', 'evidence.jsonl'))
   ).filter((row) => row?.taskId && ids.has(row.taskId));
-  if (!rows.some((row) => row.deviceExecution)) {
-    observe?.(rows);
-    return rows;
-  }
+  if (!rows.some((row) => row.deviceExecution)) return { evidence: rows, observations: rows };
   const deployments = await listDeploymentRecords(workspaceDir, Number.MAX_SAFE_INTEGER);
   const latest = new Map<string, string>();
   const measured = new Set(rows.map((r) => r.deviceExecution?.deploymentId));
@@ -440,8 +444,10 @@ export async function listTaskEvidenceRecords(
       !row.deviceExecution ||
       (row.deviceId && row.deviceExecution.deploymentId === (latest.get(row.deviceId) ?? null))
   );
-  observe?.(current);
-  return current.filter((row) => !row.deviceId || !stale.has(row.deviceId));
+  return {
+    evidence: current,
+    observations: current.filter((row) => !row.deviceId || !stale.has(row.deviceId)),
+  };
 }
 
 /** Reuse the writer's committed prefix so a correction cannot race this append. */
@@ -464,7 +470,7 @@ export async function commitAcceptance(
     check?: AcceptanceGuard;
     task?: TaskContract;
     evidence?: EvidenceRecord[];
-    publish?: () => Promise<void>;
+    publish?: (events: TaskEvent[]) => Promise<void>;
   }
 ): Promise<void> {
   const { signal, check, task, publish, evidence } = options;
@@ -482,27 +488,18 @@ export async function commitAcceptance(
       throw new TaskExecutionSupersededError(`task ${taskId}: acceptance evidence changed`);
     ensureMossRuntimeGitignore(workspaceDir);
     const file = path.join(workspaceDir, '.moss', 'acceptance.jsonl');
-    for (const row of rows)
-      await appendJsonlFile(
-        file,
-        { ...row, taskRevision: revision },
-        row === rows[0] ? signal : undefined
-      );
+    for (const [index, row] of rows.entries())
+      await appendJsonlFile(file, { ...row, taskRevision: revision }, index ? undefined : signal);
     if (!task) return;
-    if (rows.at(-1)?.verdict === 'pass') {
-      if (task.status !== 'accepted')
-        await appendTaskRecordUnlocked(workspaceDir, {
-          ...task,
-          status: 'accepted',
-          updatedAt: Date.now(),
-        });
-      await publish?.();
-    } else if (task.status === 'active')
+    const passed = rows.at(-1)?.verdict === 'pass';
+    if (passed ? task.status !== 'accepted' : task.status === 'active')
       await appendTaskRecordUnlocked(
         workspaceDir,
-        { ...task, status: 'failed', updatedAt: Date.now() },
-        signal
+        { ...task, status: passed ? 'accepted' : 'failed', updatedAt: Date.now() },
+        passed ? undefined : signal,
+        contract
       );
+    if (passed) await publish?.(events);
   });
 }
 

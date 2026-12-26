@@ -373,6 +373,16 @@ const { createCommandVerdictProvider, createTaskVerdictProvider, evaluateContrac
 // executor must see one coherent history and the second read must be fresh.
 {
   const { taskId } = await createDraftTask(ws, 'command history', { acceptanceCommand: 'saved' });
+  const { createContractVerdictProvider } = await load('packages/core/dist/task/verdict.js');
+  const superseded = { name: 'TaskExecutionSupersededError' };
+  await assert.rejects(evaluateContractAcceptance(ws, taskId), superseded);
+  await assert.rejects(createContractVerdictProvider(ws).evaluate(taskId), superseded);
+  await assert.rejects(
+    createTaskVerdictProvider({ workspaceDir: ws }).evaluate(taskId),
+    superseded
+  );
+  assert.deepEqual(await listAcceptanceVerdicts(ws, taskId), []);
+  ok('contract-only SDK checks cannot replace a saved command');
   const reads = [0, 0];
   const evidenceReads = [0, 0];
   let side = 0;

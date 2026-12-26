@@ -14,6 +14,15 @@ audit fact and carries no native completion attestation.
 
 `evaluateContractAcceptance(workspaceDir, taskId, signal?)` requires the task ID.
 Callers that previously omitted it must pass the intended task explicitly.
+
+If a task has a saved command, contract-only evaluation now rejects with
+`TaskExecutionSupersededError`. This applies to `evaluateContractAcceptance`,
+`createContractVerdictProvider` and `createTaskVerdictProvider` without a command.
+Use `resumeTask` or supply the current command and `bound: true` to
+`createTaskVerdictProvider`. An explicit one-off command can still override
+the saved command for that check. Replacing a check in `task_define` requires
+a new task revision. Hosts can use `applyTaskRevision` and collect fresh evidence.
+
 `ToolContext.taskId` carries a host binding into task, test and device tools.
 An unbound `task_acceptance` needs an explicit ID. A conflicting ID is rejected.
 A completion gate using durable state must receive both `workspaceDir` and `taskId`.
@@ -66,6 +75,13 @@ even if the deployment fails. Changing a target or an existing device threshold
 requires a task revision. Historical records remain readable.
 
 ### Commit and recovery
+
+Native verification executes the command and scans workspace inputs outside
+the writer lock. Before publishing the verdict it checks the task definition,
+command, lifecycle and relevant evidence again. A successful recheck records
+a fresh lifecycle even if the task was already accepted. A late result from
+the previous attempt cannot overwrite it. Ordinary progress notes do not
+invalidate a check.
 
 Native verdicts attest completion only after the acceptance ledger, contract
 status, and (for Task OS tasks) lifecycle acceptance have completed their real

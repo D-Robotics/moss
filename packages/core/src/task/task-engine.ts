@@ -24,6 +24,7 @@ import {
 import { injectExperienceIntoPrompt } from '../experience/experience-library.js';
 import {
   acceptanceCommandFromEvents,
+  acceptanceSource,
   setPersistedAcceptanceCommand,
   withTurnAuthority,
   type TurnChecks,
@@ -210,7 +211,6 @@ function repairPrompt(
 
 interface RunLoopState {
   resumeSession?: string;
-  provider: VerdictProvider;
   command?: string;
   taskId: string;
   userGoal?: string;
@@ -252,7 +252,7 @@ async function runAgentTurn(
     {
       workspaceDir: deps.workspaceDir,
       taskId: state.taskId,
-      provider: state.provider,
+      provider: taskProvider(deps, state.command),
       checks: state.checks,
       command: state.command,
       signal: deps.signal,
@@ -346,7 +346,8 @@ async function evaluateTaskVerification(
   if (!record) throw new TaskExecutionSupersededError('Task disappeared during verification.');
   const before = record.snapshot;
   const expectedRevision = before.revision;
-  assertSavedCommand(acceptanceCommandFromEvents(record.events), state.command);
+  const saved = acceptanceSource(record.events);
+  assertSavedCommand(saved.command, state.command);
   const failed = state.checks?.failure;
   if (
     failed &&
@@ -357,7 +358,7 @@ async function evaluateTaskVerification(
     return { kind: 'failed', verdict: failed };
   }
   // A task_acceptance tool call may already have started verification.
-  await tryAppendTaskEvent(workspaceDir, state.taskId, 'verification_started', {
+  const started = await tryAppendTaskEvent(workspaceDir, state.taskId, 'verification_started', {
     taskRevision: expectedRevision,
   });
   deps.onProgress?.({
@@ -366,7 +367,15 @@ async function evaluateTaskVerification(
     turn: state.turns,
     detail: 'evaluating acceptance',
   });
-  const verdict = await state.provider.evaluate(state.taskId, deps.signal);
+  const expected = started?.eventId ?? saved.eventId;
+  if (
+    deps.verdictProvider &&
+    deps.onProgress &&
+    acceptanceSource(await listTaskEvents(workspaceDir, state.taskId)).eventId !== expected
+  )
+    throw new TaskExecutionSupersededError('Verification was superseded before dispatch.');
+  const provider = taskProvider(deps, state.command, expected);
+  const verdict = await provider.evaluate(state.taskId, deps.signal);
   if (
     !isCommittedTaskVerdict(verdict) &&
     (await getTaskStateSnapshot(workspaceDir, state.taskId))?.revision !== expectedRevision
@@ -584,16 +593,22 @@ async function evidenceReady(deps: TaskEngineDeps, state: RunLoopState, retry?: 
   return acceptanceAlreadySatisfied(deps.workspaceDir, state.taskId, deps.signal);
 }
 
-function defaultVerdictProvider(deps: TaskEngineDeps, command?: string): VerdictProvider {
-  const acceptanceExecutor = deps.acceptanceExecutor ?? deps.runTurn.acceptanceExecutor;
-  const acceptanceLocation = deps.acceptanceLocation ?? deps.runTurn.acceptanceLocation;
-  return createTaskVerdictProvider({
-    workspaceDir: deps.workspaceDir,
-    bound: true,
-    ...(command ? { command } : {}),
-    ...(acceptanceExecutor ? { acceptanceExecutor } : {}),
-    ...(acceptanceLocation ? { location: acceptanceLocation } : {}),
-  });
+function taskProvider(
+  deps: TaskEngineDeps,
+  command?: string,
+  expectedEventId?: string
+): VerdictProvider {
+  return (
+    deps.verdictProvider ??
+    createTaskVerdictProvider({
+      workspaceDir: deps.workspaceDir,
+      bound: true,
+      command,
+      expectedEventId,
+      acceptanceExecutor: deps.acceptanceExecutor ?? deps.runTurn.acceptanceExecutor,
+      location: deps.acceptanceLocation ?? deps.runTurn.acceptanceLocation,
+    })
+  );
 }
 
 /**
@@ -612,7 +627,6 @@ export async function runTask(
     capabilityLayer?: string;
   } = {}
 ): Promise<TaskRunResult> {
-  const provider = deps.verdictProvider ?? defaultVerdictProvider(deps, options.acceptanceCommand);
   const maxRepairAttempts = deps.maxRepairAttempts ?? DEFAULT_MAX_REPAIR_ATTEMPTS;
 
   const contract = await createDraftTask(deps.workspaceDir, goal, {
@@ -623,7 +637,6 @@ export async function runTask(
   const taskId = contract.taskId;
   const state: RunLoopState = {
     taskId,
-    provider,
     command: options.acceptanceCommand,
     turns: 0,
     repairsUsed: 0,
@@ -753,12 +766,10 @@ export async function resumeTask(
   if (override) await setPersistedAcceptanceCommand(deps.workspaceDir, taskId, override);
   const events = await listTaskEvents(deps.workspaceDir, taskId);
   const command = override || acceptanceCommandFromEvents(events);
-  const provider = deps.verdictProvider ?? defaultVerdictProvider(deps, command);
   const creation = events.find((event) => event.type === 'task_created');
   const originalGoal = creation?.data?.goal;
   const state: RunLoopState = {
     taskId,
-    provider,
     command,
     resumeSession:
       !phaseIsSettled(snapshot.phase) && previous !== owner?.taskSession

@@ -72,12 +72,6 @@ function newId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-async function mossDir(workspaceDir: string): Promise<string> {
-  const dir = path.join(workspaceDir, '.moss');
-  await ensureDirectoryDurably(dir);
-  return dir;
-}
-
 async function appendJsonl(
   workspaceDir: string,
   name: string,
@@ -87,8 +81,8 @@ async function appendJsonl(
   signal?.throwIfAborted();
   const write = async (): Promise<void> => {
     ensureMossRuntimeGitignore(workspaceDir);
-    const dir = await mossDir(workspaceDir);
-    await appendJsonlFile(path.join(dir, name), record, signal);
+    // Acquiring the workspace writer lock already created the durable directory.
+    await appendJsonlFile(path.join(workspaceDir, '.moss', name), record, signal);
   };
   // Event callers already hold the non-reentrant workspace lock. Other task
   // records join it so a failed durability barrier can safely undo its append.
@@ -170,16 +164,19 @@ export async function appendTaskEvent(
   );
 }
 
-/** Internal write primitive for callers already holding the workspace writer lock. */
+type LockedHistory = Awaited<ReturnType<typeof readTaskHistory>>;
+
+/** Only reuse a history while holding the same workspace writer lock. */
 export async function appendTaskEventUnlocked(
   workspaceDir: string,
   taskId: string,
   type: TaskEventType,
   data?: Record<string, unknown>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  history?: LockedHistory
 ): Promise<TaskEvent> {
   signal?.throwIfAborted();
-  const { events, contract } = await readTaskHistory(workspaceDir, taskId);
+  const { events, contract } = history ?? (await readTaskHistory(workspaceDir, taskId));
   signal?.throwIfAborted();
   const revision = contract?.revision ?? 0;
   if (
@@ -227,6 +224,7 @@ export async function appendTaskEventUnlocked(
     data: { ...data, taskRevision: type === 'task_revised' ? data?.revision : revision },
   };
   await appendJsonl(workspaceDir, EVENTS_FILE, event, signal);
+  history?.events.push(event);
   if (experienceEnabled()) {
     await recordAcceptedExperience(workspaceDir, event).catch(() => {
       // Optional bookkeeping must not fail the task state machine.
@@ -271,13 +269,7 @@ export async function findLatestLiveTaskSnapshot(
   return live[0] ?? null;
 }
 
-/**
- * Emit the lifecycle events an acceptance verdict implies: entering
- * verification from execution/diagnosis/repair, then the verdict. Tolerant on
- * unsettled (draft/understanding/planning — no execution yet) and settled
- * (terminal) tasks — the verdict itself remains the source of truth. Shared
- * by the task tools and the headless verify path.
- */
+/** Tolerant lifecycle projection for tools and host verdicts. Native commits use a locked writer. */
 export async function emitAcceptanceLifecycle(
   workspaceDir: string,
   taskId: string,
@@ -285,34 +277,29 @@ export async function emitAcceptanceLifecycle(
   detail: string,
   source?: 'command' | 'contract',
   signal?: AbortSignal,
-  taskRevision?: number,
-  append = tryAppendTaskEvent
+  taskRevision?: number
 ): Promise<void> {
   const events = await listTaskEvents(workspaceDir, taskId);
-  if (events.length === 0) return;
+  if (!events.length) return;
   const phase = replayTaskPhase(events);
   if (isTerminalTaskPhase(phase)) return;
   signal?.throwIfAborted();
-  if (['ready', 'executing', 'diagnosing', 'repairing'].includes(phase)) {
-    await append(
-      workspaceDir,
-      taskId,
-      'verification_started',
-      taskRevision === undefined ? undefined : { taskRevision },
-      signal
-    );
-  }
-  await append(
-    workspaceDir,
-    taskId,
-    passed ? 'acceptance_pass' : 'acceptance_fail',
-    {
-      detail: detail.slice(0, 400),
-      ...(source ? { acceptanceSource: source } : {}),
-      ...(taskRevision !== undefined ? { taskRevision } : {}),
-    },
-    signal
+  return emitVerification(phase, { passed, detail, source }, (type, data) =>
+    tryAppendTaskEvent(workspaceDir, taskId, type, { ...data, taskRevision }, signal)
   );
+}
+
+export async function emitVerification(
+  phase: TaskPhase,
+  { passed, detail, source }: { passed: boolean; detail: string; source?: 'command' | 'contract' },
+  append: (type: TaskEventType, data?: Record<string, unknown>) => Promise<TaskEvent | null>
+) {
+  if (['ready', 'executing', 'diagnosing', 'repairing'].includes(phase))
+    await append('verification_started');
+  await append(passed ? 'acceptance_pass' : 'acceptance_fail', {
+    detail: detail.slice(0, 400),
+    ...(source ? { acceptanceSource: source } : {}),
+  });
 }
 
 // --- failures & repairs -------------------------------------------------------
@@ -719,14 +706,18 @@ export function isTaskSettled(snapshot: TaskStateSnapshot): boolean {
  * One queue per real directory. A symlink or (on Windows) a different case
  * must not take a second queue and then delete the holder's lock as stale.
  */
-async function taskEventQueueKey(workspaceDir: string): Promise<string> {
-  let resolved: string;
-  try {
-    resolved = await fs.realpath(workspaceDir);
-  } catch {
-    resolved = path.resolve(workspaceDir);
-  }
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+const resolving = new Map<string, Promise<string>>();
+/** Share only the in-flight lookup. Two realpath callbacks can complete in reverse order. */
+function taskEventQueueKey(workspaceDir: string): Promise<string> {
+  const pending = resolving.get(workspaceDir);
+  if (pending) return pending;
+  const lookup = fs
+    .realpath(workspaceDir)
+    .catch(() => path.resolve(workspaceDir))
+    .then((dir) => (process.platform === 'win32' ? dir.toLowerCase() : dir))
+    .finally(() => resolving.delete(workspaceDir));
+  resolving.set(workspaceDir, lookup);
+  return lookup;
 }
 
 async function enqueueTaskEventWrite<T>(key: string, fn: () => Promise<T>): Promise<T> {
@@ -753,8 +744,8 @@ async function withTaskEventLockForKey<T>(
 ): Promise<T> {
   if (ownsTaskLock(key)) throw new Error('task artifact write lock is not re-entrant');
   return enqueueTaskEventWrite(key, async () => {
-    const dir = await mossDir(workspaceDir);
-    const lockPath = path.join(dir, EVENTS_FILE);
+    const lockPath = path.join(workspaceDir, '.moss', EVENTS_FILE);
+    await ensureDirectoryDurably(path.dirname(lockPath));
     let lock;
     try {
       lock = await acquireTaskArtifactWriteLock(lockPath, EVENT_LOCK_WAIT_MS);

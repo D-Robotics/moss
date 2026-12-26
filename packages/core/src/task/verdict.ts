@@ -2,7 +2,11 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { AcceptanceVerdict, TaskContract } from '@rdk-moss/contracts/task.js';
 import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
-import type { TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
+import type {
+  TaskEvent,
+  TaskEventType,
+  TaskStateSnapshot,
+} from '@rdk-moss/contracts/task-runtime.js';
 import { evaluateAcceptance, formatAcceptanceVerdict } from '@rdk-moss/contracts/task.js';
 import {
   acceptanceSource,
@@ -18,8 +22,7 @@ import {
   commitAcceptance,
   appendTaskRecord,
   appendTaskRecordUnlocked,
-  listTaskEvidenceRecords,
-  listTaskRecords,
+  taskEvidenceSnapshot,
 } from '../task-runtime/artifacts.js';
 import {
   noteCommittedAcceptance,
@@ -30,9 +33,11 @@ import {
   appendTaskEvent,
   appendTaskEventUnlocked,
   emitAcceptanceLifecycle,
+  emitVerification,
   getTaskStateSnapshot,
   readTaskHistorySnapshot,
   readTaskControl,
+  replayTaskPhase,
 } from './task-store.js';
 import {
   assertTaskExecutionCurrent,
@@ -94,12 +99,18 @@ export function createCommandVerdictProvider(
 }
 
 type Control = Awaited<ReturnType<typeof readTaskControl>>;
-function captureAuthority(state: Control | null, bound?: boolean, command?: string) {
+interface Binding {
+  bound?: boolean;
+  expectedEventId?: string;
+}
+function captureAuthority(state: Control | null, binding: Binding = {}, command?: string) {
   const task = state?.snapshot ? state.contract : undefined;
   if (state?.snapshot?.needsReplan)
     throw new TaskExecutionSupersededError(`task ${task?.taskId}: a current plan is required`);
   const saved = acceptanceSource(state?.events ?? []);
-  if (bound) assertSavedCommand(saved.command, command);
+  if (binding.bound || !command) assertSavedCommand(saved.command, command);
+  if (binding.expectedEventId && saved.eventId !== binding.expectedEventId)
+    throw new TaskExecutionSupersededError('Verification was superseded before dispatch.');
   const check: AcceptanceGuard = (current, events) => {
     if (!isDeepStrictEqual(current, task))
       throw new TaskExecutionSupersededError('Acceptance revision changed during execution.');
@@ -113,21 +124,21 @@ function captureAuthority(state: Control | null, bound?: boolean, command?: stri
 
 async function evaluateCommand(
   command: string,
-  options: CommandVerdictProviderOptions & { bound?: boolean },
+  options: CommandVerdictProviderOptions & Binding,
   taskId: string,
   signal?: AbortSignal
 ): Promise<ReturnType<typeof captureAuthority> & { verdict: TaskVerdict }> {
-  const { workspaceDir } = options;
+  const { workspaceDir, timeoutMs, location } = options;
   // A one-off verify may differ from the saved oracle. Compare the stored
   // revision and command together, across (never locked during) execution.
   const before = workspaceDir ? await readTaskHistorySnapshot(workspaceDir, taskId) : null;
-  const authority = captureAuthority(before, options.bound, command);
+  const authority = captureAuthority(before, options, command);
   const result = await executeAcceptance(
     {
       command,
-      ...(workspaceDir !== undefined ? { workspaceDir } : {}),
-      ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
-      ...(options.location ? { location: options.location } : {}),
+      ...(workspaceDir !== undefined && { workspaceDir }),
+      ...(timeoutMs && { timeoutMs }),
+      ...(location && { location }),
     },
     signal,
     options.acceptanceExecutor,
@@ -142,16 +153,10 @@ async function evaluateCommand(
     authority.check(after.snapshot ? after.contract : undefined, after.events);
   }
   const base = { taskId, taskRevision: authority.task?.revision ?? 0, source: 'command' as const };
-  if (result.failureKind === 'workspace_unconfirmed')
-    return {
-      ...authority,
-      verdict: {
-        ...base,
-        passed: false,
-        detail: UNSTABLE_INPUTS,
-        blocked: { kind: 'workspace_unconfirmed', detail: UNSTABLE_INPUTS },
-      },
-    };
+  if (result.failureKind === 'workspace_unconfirmed') {
+    const blocked = { kind: result.failureKind, detail: UNSTABLE_INPUTS } as const;
+    return { ...authority, verdict: { ...base, passed: false, detail: UNSTABLE_INPUTS, blocked } };
+  }
   if (workspaceDir) assertTaskAppendScopeOpen(workspaceDir, true);
   if (workspaceDir && (result.passed || result.failureKind === 'exit_nonzero')) {
     await recordHarnessSuiteEvidence({
@@ -188,8 +193,7 @@ async function evaluateCommand(
   };
 }
 
-/** Settle one evaluation. Native PASS already crossed the durable acceptance barrier.
- * Only a deliberate recheck of an already accepted task needs to reopen it. */
+/** Native PASS, including rechecks, already crossed the durable acceptance barrier. */
 export async function settleTaskVerification(
   workspace: string,
   before: TaskStateSnapshot,
@@ -200,10 +204,8 @@ export async function settleTaskVerification(
   const { taskId, revision: taskRevision, phase } = before;
   if (verdict.taskId !== taskId || (verdict.taskRevision ?? taskRevision) !== taskRevision)
     throw new TaskExecutionSupersededError('Verdict belongs to a different task or revision.');
-  if (isCommittedTaskVerdict(verdict)) {
-    if (phase !== 'accepted') return;
-    signal = undefined;
-  } else await assertCurrentCommand(workspace, taskId, expectedCommand);
+  if (isCommittedTaskVerdict(verdict)) return;
+  await assertCurrentCommand(workspace, taskId, expectedCommand);
   signal?.throwIfAborted();
   const data = { taskRevision, reason: '/task verify' };
   if (phase === 'accepted')
@@ -231,7 +233,7 @@ export async function settleTaskVerification(
       taskRevision
     );
   }
-  if (verdict.passed && !verdict.blocked && !isCommittedTaskVerdict(verdict)) {
+  if (verdict.passed && !verdict.blocked) {
     const settled = await getTaskStateSnapshot(workspace, taskId);
     if (settled?.phase !== 'accepted' || settled.revision !== taskRevision)
       throw new TaskExecutionSupersededError('Acceptance was not committed.');
@@ -239,11 +241,10 @@ export async function settleTaskVerification(
     noteCommittedAcceptance(workspace, verdict);
   }
   if (phase === 'accepted' && !verdict.passed) {
-    const contract = (await listTaskRecords(workspace, Number.MAX_SAFE_INTEGER)).find(
-      (row) => row.taskId === taskId
-    );
-    if (contract?.status === 'accepted' && (contract.revision ?? 0) === taskRevision)
-      await appendTaskRecord(workspace, { ...contract, status: 'active', updatedAt: Date.now() });
+    const state = await readTaskControl(workspace, taskId);
+    const task = state.contract;
+    if (state.snapshot?.revision === taskRevision && task?.status === 'accepted')
+      await appendTaskRecord(workspace, { ...task, status: 'active', updatedAt: Date.now() });
     if (!verdict.blocked)
       await appendTaskEvent(workspace, taskId, 'note', {
         taskRevision,
@@ -286,10 +287,7 @@ export async function previousLocalTests(
 }
 
 async function currentVerdict(root: string, task: TaskContract, signal?: AbortSignal) {
-  let evidence: EvidenceRecord[] = [];
-  const observations = await listTaskEvidenceRecords(root, task.taskId, true, (rows) => {
-    evidence = rows;
-  });
+  const { evidence, observations } = await taskEvidenceSnapshot(root, task.taskId, true);
   signal?.throwIfAborted();
   const input = observations.map((row) => (row.metric === 'tests_pass' ? { ...row } : row));
   if (checksLocalTests(task)) {
@@ -352,7 +350,11 @@ async function evaluateNative(
     await commitAcceptance(workspace, [commandRow(command)], { check, signal });
     return command;
   }
-  if (!task || (!command && !task.acceptanceCriteria.length)) {
+  const measured = task?.acceptanceCriteria.length
+    ? await currentVerdict(workspace, task, signal)
+    : undefined;
+  const primary = command ? commandRow(command) : measured?.verdict;
+  if (!task || !primary) {
     return {
       taskId,
       source: 'contract',
@@ -362,28 +364,22 @@ async function evaluateNative(
         : 'no task contract found — define one with task_define first',
     };
   }
-  const measured = task.acceptanceCriteria.length
-    ? await currentVerdict(workspace, task, signal)
-    : undefined;
-  const verdict = measured?.verdict;
   const evaluated: TaskVerdict = command ?? {
     taskId,
     taskRevision: task.revision ?? 0,
     source: 'contract',
-    passed: verdict!.verdict === 'pass',
-    detail: formatAcceptanceVerdict(verdict!, task),
-    verdict,
+    passed: primary.verdict === 'pass',
+    detail: formatAcceptanceVerdict(primary, task),
+    verdict: primary,
   };
-  const rows: [AcceptanceVerdict, ...AcceptanceVerdict[]] = [
-    command ? commandRow(command) : verdict!,
-  ];
-  if (command && verdict) rows.unshift(verdict);
+  const rows: [AcceptanceVerdict, ...AcceptanceVerdict[]] = [primary];
+  if (command && measured) rows.unshift(measured.verdict);
   await commitAcceptance(workspace, rows, {
     task,
     check,
     evidence: measured?.evidence,
     signal,
-    publish: () => settleAcceptedContract(workspace, task, evaluated),
+    publish: (events) => settleAcceptedContract(workspace, task, evaluated, events),
   });
   if (evaluated.passed) {
     committedVerdicts.add(evaluated);
@@ -395,9 +391,13 @@ async function evaluateNative(
 async function settleAcceptedContract(
   workspaceDir: string,
   task: TaskContract,
-  result: TaskVerdict
+  result: TaskVerdict,
+  events: TaskEvent[]
 ): Promise<void> {
   const { taskId, revision: taskRevision = 0 } = task;
+  const history = { contract: task, events };
+  const append = (type: TaskEventType, data?: Record<string, unknown>) =>
+    appendTaskEventUnlocked(workspaceDir, taskId, type, data, undefined, history);
   const currentPhase = async () => {
     const { snapshot } = await readTaskControl(workspaceDir, taskId);
     if (snapshot?.revision !== taskRevision)
@@ -405,28 +405,18 @@ async function settleAcceptedContract(
     return snapshot.phase;
   };
   try {
-    const before = await currentPhase();
+    const before = replayTaskPhase(events);
     // A planning turn can already implement and measure the goal. Complete the
     // existing legal phase path before publishing its acceptance barrier.
     if (['draft', 'understanding', 'planning'].includes(before)) {
-      await appendTaskEventUnlocked(workspaceDir, taskId, 'plan_ready', { taskRevision });
-      await appendTaskEventUnlocked(workspaceDir, taskId, 'execution_started', { taskRevision });
+      await append('plan_ready');
+      await append('execution_started');
+    } else if (before === 'accepted') {
+      await append('verification_started', { reason: '/task verify' });
     } else if (['failed', 'abandoned', 'blocked'].includes(before)) {
-      await appendTaskEventUnlocked(workspaceDir, taskId, 'task_resumed', {
-        taskRevision,
-        reason: 'acceptance re-evaluation',
-      });
+      await append('task_resumed', { reason: 'acceptance re-evaluation' });
     }
-    await emitAcceptanceLifecycle(
-      workspaceDir,
-      taskId,
-      true,
-      result.detail,
-      result.source,
-      undefined,
-      taskRevision,
-      appendTaskEventUnlocked
-    );
+    await emitVerification(replayTaskPhase(events), result, append);
     if ((await currentPhase()) !== 'accepted')
       throw new TaskExecutionSupersededError('Acceptance was not committed.');
   } catch (error) {
@@ -472,13 +462,9 @@ function commandRow({ taskId, passed, detail, taskRevision = 0 }: TaskVerdict): 
  * covers tasks whose "done" is criteria-based. This is the single provider
  * the engine consults — command acceptance and robotics tasks share it.
  */
-export function createTaskVerdictProvider(options: {
-  workspaceDir: string;
-  command?: string;
-  bound?: boolean;
-  acceptanceExecutor?: AcceptanceExecutor;
-  location?: AcceptanceLocation;
-}): VerdictProvider {
+export function createTaskVerdictProvider(
+  options: Binding & CommandVerdictProviderOptions & { workspaceDir: string; command?: string }
+): VerdictProvider {
   const { command, workspaceDir } = options;
   return {
     source: command ? 'command' : 'contract',
@@ -489,7 +475,7 @@ export function createTaskVerdictProvider(options: {
           signal?.throwIfAborted();
           const request = command
             ? await evaluateCommand(command, options, taskId, signal)
-            : captureAuthority(await readTaskControl(workspaceDir, taskId), options.bound);
+            : captureAuthority(await readTaskControl(workspaceDir, taskId), options);
           return evaluateNative(workspaceDir, taskId, request, signal);
         },
         taskId
