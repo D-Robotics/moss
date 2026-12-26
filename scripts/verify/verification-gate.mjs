@@ -123,6 +123,56 @@ check('one real verification after the edit needs no second model answer', () =>
     assert.equal(r.finish().exitCode, 0);
   }
 });
+check('a reused tool ID cannot replace an earlier failure with a different green check', () => {
+  const failed = testRun('error', 'node a.test.js');
+  for (const [command, ok] of [
+    ['node b.test.js', false],
+    ['node a.test.js', true],
+  ]) {
+    const next = testRun('ok', command);
+    next.use.content[0].id = failed.use.content[0].id;
+    next.result.content[0].tool_use_id = failed.use.content[0].id;
+    const result = assess(writeFile(), failed, next);
+    assert.equal(result.finish().exitCode, ok ? 0 : 9);
+    assert.equal(result.gate.ok, ok);
+  }
+});
+check('old, duplicated or ambiguous receipts cannot verify a new edit', () => {
+  const first = testRun();
+  const edit = writeFile();
+  const missing = testRun();
+  missing.use.content[0].id = first.use.content[0].id;
+  const failed = structuredClone(first.result);
+  failed.content[0].outcome = 'error';
+  for (const log of [
+    [...messages(first, edit), missing.use],
+    [...messages(edit), first.result, first.use],
+    [...messages(edit), first.use, failed, first.result],
+    [...messages(edit), first.use, first.result, failed],
+    [
+      ...messages(edit),
+      { role: 'assistant', content: [...first.use.content, ...missing.use.content] },
+      first.result,
+    ],
+    [...messages(edit), first.use, { role: 'assistant', content: 'next turn' }, first.result],
+  ]) {
+    assert.equal(
+      evaluateVerificationCompletionGate({ response: 'Done.', messages: log }).ok,
+      false
+    );
+  }
+});
+check('parallel receipts can arrive out of order, in separate user messages', () => {
+  const a = testRun();
+  const b = testRun('ok', 'node b.test.js');
+  const log = [
+    ...messages(writeFile()),
+    { role: 'assistant', content: [...a.use.content, ...b.use.content] },
+    b.result,
+    a.result,
+  ];
+  assert.equal(evaluateVerificationCompletionGate({ response: 'Done.', messages: log }).ok, true);
+});
 check('missing, blocked and replayed results cannot verify an edit', () => {
   for (const status of ['blocked', 'suppressed', 'denied', 'replayed']) {
     assert.equal(assess(writeFile(), receipt('exec', 'npm test', status)).gate.ok, false);

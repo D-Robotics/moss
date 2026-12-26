@@ -40,7 +40,7 @@ function toolResultText(block: { content?: unknown }): string {
   return '';
 }
 
-/** Chronological tool calls with their results (paired by tool_use_id). */
+/** A call ID identifies one result within its assistant batch, not the whole run. */
 export function collectCalls({
   messages,
   totalToolCalls,
@@ -49,16 +49,26 @@ export function collectCalls({
   totalToolCalls?: number;
 }): RecordedCall[] {
   if (totalToolCalls === 0) return [];
-  const results = new Map<string, ContentBlock>();
-  for (const { role, content } of messages) {
-    if (role !== 'user' || !Array.isArray(content)) continue;
-    for (const block of content) {
-      if (block.type === 'tool_result' && block.tool_use_id) results.set(block.tool_use_id, block);
-    }
-  }
   const calls: RecordedCall[] = [];
-  for (const { role, content } of messages) {
+  for (const [index, { role, content }] of messages.entries()) {
     if (role !== 'assistant' || !Array.isArray(content)) continue;
+    // Parallel tools may finish out of order or in separate result messages.
+    // undefined awaits a receipt. null marks an ambiguous ID for the whole batch.
+    const results = new Map<string, ContentBlock | null | undefined>();
+    for (const block of content) {
+      if (block.type === 'tool_use' && block.id) {
+        results.set(block.id, results.has(block.id) ? null : undefined);
+      }
+    }
+    for (let i = index + 1; i < messages.length && messages[i].role === 'user'; i++) {
+      const parts = messages[i].content;
+      if (!Array.isArray(parts)) continue;
+      for (const part of parts) {
+        const id = part.tool_use_id;
+        if (part.type !== 'tool_result' || !id || !results.has(id)) continue;
+        results.set(id, results.get(id) === undefined ? part : null);
+      }
+    }
     for (const block of content) {
       if (block.type !== 'tool_use' || !block.name) continue;
       const result = block.id ? results.get(block.id) : undefined;
