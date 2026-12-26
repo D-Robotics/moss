@@ -113,14 +113,112 @@ export function taskConclusion(
   );
 }
 
-const metrics: Record<VerificationCheck, string> = {
+export const verificationMetrics: Readonly<Record<VerificationCheck, string>> = Object.freeze({
   test: 'tests_pass',
   build: 'build_ok',
   typecheck: 'typecheck_ok',
   lint: 'lint_ok',
   format: 'format_ok',
   check: 'check_ok',
+});
+
+type ToolResult = ChatResult['toolResults'][number];
+type Observation = Partial<
+  Pick<ToolResult, 'receipt' | 'verification' | 'execution' | 'denial' | 'isError'>
+> & {
+  is_error?: boolean;
+  aborted?: unknown;
+  outcome?: unknown;
+  _synthetic?: unknown;
 };
+type Scope = { runId: string; sessionKey: string };
+
+/** Preserve call order and unconfirmed writes. Ambiguous ids never supply evidence. */
+export function pairToolResults<
+  C extends { id?: unknown; name?: unknown },
+  R extends {
+    toolUseId?: unknown;
+    tool_use_id?: unknown;
+    receipt?: ToolResult['receipt'];
+  },
+>(calls: readonly C[] = [], results: readonly R[] = [], scope?: Scope) {
+  const byId = new Map<string, R | undefined>();
+  for (const result of results) {
+    const id = result.toolUseId ?? result.tool_use_id;
+    if (typeof id === 'string' && id.trim()) byId.set(id, byId.has(id) ? undefined : result);
+  }
+  const seen = new Set<unknown>();
+  for (const { id } of calls) {
+    if (typeof id === 'string' && seen.has(id)) byId.delete(id);
+    seen.add(id);
+  }
+  return calls.map((call) => {
+    const id = typeof call.id === 'string' ? call.id : '';
+    const name = String(call.name ?? '').trim();
+    const result = byId.get(id);
+    const receipt = result?.receipt;
+    const matches = receipt
+      ? receipt.toolCallId === id &&
+        receipt.toolName === name &&
+        (!scope || (receipt.runId === scope.runId && receipt.sessionKey === scope.sessionKey))
+      : !scope;
+    return { call, id, name, result: matches ? result : undefined };
+  });
+}
+
+/** Legacy results may lack receipts. A replay is never a fresh success. */
+export function hasSuccessfulToolOutcome(result: Observation): boolean {
+  const { receipt, execution, verification, outcome } = result;
+  if (
+    result.isError ||
+    result.is_error ||
+    result._synthetic ||
+    result.aborted ||
+    result.denial ||
+    (outcome !== undefined && outcome !== 'ok') ||
+    (verification && verification !== 'passed')
+  )
+    return false;
+  if (execution && (execution === 'hook-blocked' || execution.timedOut || execution.exitCode !== 0))
+    return false;
+  return (
+    !receipt ||
+    (receipt.status === 'succeeded' &&
+      receipt.dispatched &&
+      !receipt.denial &&
+      !receipt.mutationOutcome &&
+      (!receipt.verification || receipt.verification === 'passed') &&
+      (receipt.exitCode === undefined || receipt.exitCode === 0))
+  );
+}
+
+/** Resolve passing criteria against only the caller's authorized tool results. */
+export function verifiedToolEvidence(
+  conclusion: TaskConclusion,
+  rows: readonly { id: string; name: string; result?: Observation }[]
+) {
+  const sources = new Map<string, { id: string; name: string } | undefined>();
+  for (const { id, name, result } of rows) {
+    const facts = result?.receipt;
+    if (
+      !facts ||
+      facts.runId !== conclusion.taskId ||
+      facts.toolCallId !== id ||
+      facts.toolName !== name ||
+      facts.sessionKey !== conclusion.recovery.sessionKey
+    )
+      continue;
+    const key = facts.evidenceIds?.[0] ?? facts.receiptId;
+    sources.set(
+      key,
+      sources.has(key) || !hasSuccessfulToolOutcome(result) ? undefined : { id, name }
+    );
+  }
+  return conclusion.criteria.flatMap(({ metric, evidenceId, result }) => {
+    const source = evidenceId && sources.get(evidenceId);
+    return source && result === 'pass' ? [{ metric, ...source }] : [];
+  });
+}
 
 /** Use the same verification reducer as the completion gate. No transcript text or ledger IO. */
 export async function evaluateChatConclusion(
@@ -136,17 +234,14 @@ export async function evaluateChatConclusion(
   const { runId: taskId, sessionKey, workspaceDir, acceptance, signal } = options;
   const revision = acceptance?.revision ?? 0;
   const verification = new VerificationEvidence(workspaceDir);
-  const calls = new Map<string, typeof result.toolCalls>();
-  for (const call of result.toolCalls) {
-    const entries = calls.get(call.id) ?? [];
-    entries.push(call);
-    calls.set(call.id, entries);
-  }
+  const calls = new Map<ToolResult, ChatResult['toolCalls'][number]>();
+  for (const row of pairToolResults(result.toolCalls, result.toolResults, options))
+    if (row.result) calls.set(row.result, row.call);
   let changed = false;
   let stop: TaskConclusion['status'] | undefined;
   let reason = result.stopReason;
   for (const [index, row] of result.toolResults.entries()) {
-    const tool = calls.get(row.toolUseId)?.shift();
+    const tool = calls.get(row);
     if (row.outcome === 'denied' || row.receipt?.status === 'denied') stop = 'denied';
     else if (
       !stop &&
@@ -173,8 +268,7 @@ export async function evaluateChatConclusion(
       receipt: row.receipt,
       outcome: row.outcome,
       verification: row.verification,
-      isError:
-        !!row.isError || !!row.aborted || (!!row.receipt && row.receipt.status !== 'succeeded'),
+      isError: !hasSuccessfulToolOutcome(row),
     };
     changed ||= isMutation(call);
     // An arbitrary remote command cannot establish a local result or a
@@ -187,10 +281,14 @@ export async function evaluateChatConclusion(
     stop = 'cancelled';
   if (!stop && reason && reason !== 'end_turn' && reason !== 'stop')
     stop = reason === 'error' ? 'failed' : 'incomplete';
+  if (!stop && calls.size !== result.toolCalls.length) {
+    stop = 'incomplete';
+    reason = 'missing_evidence';
+  }
   const evidence: EvidenceRecord[] = [];
   const criteria = [...(acceptance?.criteria ?? [])];
   for (const [kind, { ordinal, passed }] of verification.results) {
-    const metric = metrics[kind];
+    const metric = verificationMetrics[kind];
     const row = result.toolResults[ordinal]!;
     if (!criteria.some((c) => c.metric === metric && c.scope !== 'device'))
       criteria.push({ metric, expected: '==true', scope: 'local' });
@@ -218,7 +316,7 @@ export async function evaluateChatConclusion(
     const stable = !inputs || (!signal?.aborted && (await inputs()));
     for (const row of rows) {
       if (row.taskId !== taskId || (row.taskRevision ?? 0) !== revision) continue;
-      if (Object.values(metrics).includes(row.metric) && !row.deviceExecution) continue;
+      if (Object.values(verificationMetrics).includes(row.metric) && !row.deviceExecution) continue;
       const stale =
         hostMetrics.has(row.metric) &&
         (!stable ||

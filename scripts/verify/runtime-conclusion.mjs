@@ -126,6 +126,19 @@ try {
 }
 
 const testA = { name: 'run_tests', input: { file: 'a.js' }, ok: true };
+const scope = { runId: 'check', sessionKey: 'chat' };
+const receipt = (toolName, toolCallId) => ({
+  ...scope,
+  toolName,
+  toolCallId,
+  turn: 1,
+  schemaVersion: 1,
+  receiptId: toolCallId,
+  dispatched: true,
+  status: 'succeeded',
+  mutating: false,
+  durationMs: 0,
+});
 const local = async (...rows) =>
   sdk.evaluateChatConclusion(
     {
@@ -137,7 +150,11 @@ const local = async (...rows) =>
         content: '',
         isError: !ok,
         outcome: ok ? 'ok' : 'error',
-        receipt: { status: ok ? 'succeeded' : 'failed', receiptId: String(i), changes },
+        receipt: {
+          ...receipt(rows[i].name, String(i)),
+          status: ok ? 'succeeded' : 'failed',
+          changes,
+        },
       })),
     },
     {
@@ -168,6 +185,75 @@ assert.deepEqual(
   ['0']
 );
 assert.equal((await local({ ...testA, ok: false }, testA)).status, 'accepted');
+
+const call = { id: 'check-test', name: 'exec', input: { command: 'npm test' } };
+const facts = { ...receipt(call.name, call.id), exitCode: 0, evidenceIds: ['test-result'] };
+const successful = { toolUseId: call.id, outcome: 'ok', receipt: facts, content: 'FAIL example' };
+const assess = (results, calls = [call]) =>
+  sdk.evaluateChatConclusion({ toolCalls: calls, toolResults: results }, scope);
+for (const mismatch of [
+  { sessionKey: 'another' },
+  { runId: 'another' },
+  { toolCallId: 'another' },
+  { toolName: 'read_file' },
+  { dispatched: false },
+  { exitCode: 1 },
+  { exitCode: null },
+  { verification: 'failed' },
+]) {
+  assert.notEqual(
+    (await assess([{ ...successful, receipt: { ...facts, ...mismatch } }])).status,
+    'accepted',
+    JSON.stringify(mismatch)
+  );
+}
+for (const [calls, results] of [
+  [[call, call], [successful]],
+  [[call], [successful, successful]],
+  [[call, { id: 'edit', name: 'edit_file', input: {} }], [successful]],
+]) {
+  assert.notEqual((await assess(results, calls)).status, 'accepted');
+}
+const accepted = await assess([successful]);
+assert.equal(accepted.status, 'accepted');
+assert.deepEqual(accepted.evidenceIds, ['test-result']);
+const paired = sdk.pairToolResults([call], [successful], scope);
+assert.equal(paired[0].result, successful);
+assert.equal(
+  sdk.pairToolResults([call], [successful], { ...scope, runId: 'wrong' })[0].result,
+  undefined
+);
+assert.equal(
+  sdk.pairToolResults([call], [{ tool_use_id: call.id, receipt: facts }], scope)[0].result.receipt,
+  facts
+);
+assert.equal(sdk.pairToolResults([call], [successful, successful])[0].result, undefined);
+assert.deepEqual(
+  sdk.pairToolResults([call, call], [successful]).map((r) => r.result),
+  [undefined, undefined]
+);
+assert.equal(sdk.hasSuccessfulToolOutcome(successful), true);
+for (const override of [
+  { outcome: 'replayed' },
+  { is_error: true },
+  { aborted: { by: 'timeout' } },
+  { execution: 'hook-blocked' },
+]) {
+  assert.equal(sdk.hasSuccessfulToolOutcome({ ...successful, ...override }), false);
+}
+assert.equal(sdk.verificationMetrics.test, 'tests_pass');
+assert.deepEqual(sdk.verifiedToolEvidence(accepted, paired), [
+  { metric: 'tests_pass', id: call.id, name: call.name },
+]);
+for (const mismatch of [
+  { runId: 'other' },
+  { sessionKey: 'other' },
+  { status: 'replayed' },
+  { exitCode: 1 },
+]) {
+  const rows = sdk.pairToolResults([call], [{ ...successful, receipt: { ...facts, ...mismatch } }]);
+  assert.deepEqual(sdk.verifiedToolEvidence(accepted, rows), []);
+}
 
 const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'moss-owner-')));
 const host = {
@@ -228,6 +314,39 @@ try {
   );
   assert.equal(checks, 0);
   assert.equal(refused.conclusion.status, 'denied');
+
+  // A replayed write cannot shortcut execution and go straight to verification.
+  let turns = 0;
+  const runner = sdk.createAgentTurnRunner(
+    {
+      async *streamChat(key, prompt, options) {
+        turns++;
+        assert.equal(key, 'issued');
+        assert.ok(prompt && options.userInput.id === 'goal:' + options.taskId);
+        const edit = { ...receipt('edit_file', 'write'), dispatched: false, status: 'replayed' };
+        yield { type: 'tool_end', toolName: 'edit_file', outcome: 'ok', receipt: edit };
+        yield { type: 'done', result: { response: 'draft' } };
+      },
+    },
+    'issued'
+  );
+  const repeated = await sdk.runTask(
+    {
+      workspaceDir: dir,
+      runTurn: runner,
+      acceptanceExecutor: async () => ({
+        exitCode: 0,
+        timedOut: false,
+        passed: true,
+        tail: '',
+        endedAt: Date.now(),
+      }),
+    },
+    'repeat',
+    { acceptanceCommand: 'check' }
+  );
+  assert.equal(repeated.conclusion.status, 'accepted');
+  assert.equal(turns, 2);
 } finally {
   done.resolve();
   await Promise.all([owner.close(), other.close()]);

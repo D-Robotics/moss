@@ -111,6 +111,10 @@ const reply = await runtime.chat('提高质量评分', {
 
 按租户和 `receiptId` 去重。同一个模型调用 ID 可以在后续回合重复使用。`dispatched` 表示工具实现被调用，`mutating` 表示具备改变状态的能力。`status` 取 `succeeded`、`failed`、`not_executed`、`denied`、`cancelled`、`timed_out`、`unknown` 或 `replayed`。`replayed` 不构成新证据。只有观测到的事实才有 `exitCode`、`target`、`version`、`changes`、`verification`、`backgroundId` 或 `evidenceIds`。空退出码不能当成 0。自定义工具通过 `ctx.reportProcessExit`、`ctx.reportExecutionFacts` 和 `ctx.reportUnknownMutation` 上报。
 
+用 `pairToolResults(calls, results, { runId, sessionKey })` 替换宿主的编号配对逻辑。返回值保留调用顺序和原始对象。缺少回执、调用或结果编号重复、工具名或运行身份不符时，配对行的 `result` 为 `undefined`。历史消息按回合配对，省略第三个参数时允许旧记录缺少回执。`evaluateChatConclusion` 需要完整回执，恢复时请传回原始 `toolResults`。无法确认的调用会阻止验收通过。
+
+`hasSuccessfulToolOutcome(result)` 核对执行状态、退出码和验证结果，排除重放。先按宿主权限和任务修订筛选配对行，再用 `verifiedToolEvidence(conclusion, rows)` 读取已通过条件对应的 `metric`、调用 `id` 和工具 `name`。它只返回能追溯到成功工具回执的条件。外部测量仍按 `evidenceId` 读取。`verificationMetrics.test` 等常量给出内置检查对应的指标名。
+
 1. 文件预检查会验证读取、内容和目标版本，成功后才进审批。`fileChanges` 列出路径、操作类型、前后版本及可展示的 `diff`。移动、大文本或需脱敏的内容可能返回 `diff: null`，此时宿主可以拒绝或提供受控查看。修改工具输入时先调用 `await request.prepareFileChanges?.(updatedInput)`，展示新预览后再返回 `{ approved: true, updatedInput }`。
 2. 明确拒绝返回 `{ approved: false, denialClass: 'user', reason }`。Moss 停止后续派发。已派发的并行操作仍需核对。若由策略拒绝，返回 `denialClass: 'policy'`。工厂将未指定类别的拒绝视为用户拒绝。没有审批回调时默认只放行只读和运行时记账操作。重新授权后用新请求继续。对拒绝的长任务需重新执行时传 `resumeTask(id, { replan: true })`，默认恢复先验证。
 3. 写入前重新校验目标，写后读回。用 `await runtime.readFile(change.path, change.afterVersion)` 获取完整文本和版本。读取限制为可无损解码、无需脱敏的普通文本，最多 50 MiB。默认读取状态按实例、工作区和会话隔离，直接使用 `readWorkspaceFile` 时用同一个 `fileReadScope` 对象衔接宿主读取与 Agent。跨进程写入仍需宿主的文件锁或沙箱。预览范围是内置结构化文件操作，任意 Shell 命令不能预先推导完整补丁。
