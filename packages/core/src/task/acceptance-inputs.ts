@@ -7,34 +7,29 @@ import { envForSystemPaths } from '@rdk-moss/foundation/utils/startup-env.js';
 export const UNSTABLE_INPUTS =
   'Workspace inputs changed or could not be confirmed during verification. Stabilize the workspace and resume the task.';
 
-// Skip Git's config discovery and ls-files only when there is no repository
-// marker. Git itself resolves gitfiles, bare repositories and ambiguous paths.
-async function mayUseGit(root: string, signal?: AbortSignal): Promise<boolean> {
+function inputStat(file: string) {
+  return lstat(file, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return undefined;
+  });
+}
+
+// Git itself resolves gitfiles, bare repositories and ambiguous paths.
+async function mayUseGit(root: string, signal?: AbortSignal) {
   if (Object.keys(envForSystemPaths()).some((key) => /^GIT_(DIR|WORK_TREE|COMMON_DIR)$/i.test(key)))
     return true;
-  const possible = (file: string) =>
-    lstat(file).then(
-      () => true,
-      (error: NodeJS.ErrnoException) => error.code !== 'ENOENT'
-    );
-  let dir = await realpath(root).catch(() => null);
-  if (!dir) return true;
-  for (;;) {
+  for (let dir = await realpath(root); ; dir = path.dirname(dir)) {
     signal?.throwIfAborted();
-    const markers = await Promise.all([
-      possible(path.join(dir, '.git')),
-      possible(path.join(dir, 'HEAD')),
-    ]);
-    if (markers.some(Boolean)) return true;
-    const parent = path.dirname(dir);
-    if (dir === parent) return false;
-    dir = parent;
+    const markers = ['.git', 'HEAD'].map((name) => inputStat(path.join(dir, name)));
+    if ((await Promise.all(markers)).some(Boolean)) return true;
+    if (dir === path.dirname(dir)) return false;
   }
 }
 
 async function inputPaths(root: string, signal?: AbortSignal): Promise<string[]> {
+  const useGit = await mayUseGit(root, signal).catch(() => true);
   signal?.throwIfAborted();
-  if (await mayUseGit(root, signal)) {
+  if (useGit) {
     const git = await runGit(
       ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '.'],
       { cwd: root, signal, timeout: 10000, maxBuffer: 16 * 1024 * 1024 }
@@ -65,12 +60,7 @@ async function inputPaths(root: string, signal?: AbortSignal): Promise<string[]>
 // Metadata only. ctime catches equal-size rewrites, inode catches atomic replacement.
 export async function workspaceInputVersion(root: string, signal?: AbortSignal, paths?: string[]) {
   const stamp = async (name: string) => {
-    const st = await lstat(path.join(root, name), { bigint: true }).catch(
-      (error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return undefined;
-        throw error;
-      }
-    );
+    const st = await inputStat(path.join(root, name));
     return st ? [st.dev, st.ino, st.mode, st.size, st.mtimeNs, st.ctimeNs].join('/') : '';
   };
   try {
