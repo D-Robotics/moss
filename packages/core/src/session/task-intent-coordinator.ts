@@ -300,12 +300,17 @@ export class TaskIntentCoordinator {
     this.port.mutate((inbox) => {
       this.assertBatchCurrent(inbox, batch);
       beforeJournal?.();
-      for (const correction of corrections) {
-        this.context?.correct({
-          id: `intent:${correction.messageId}:${correction.targetId}`,
-          targetId: correction.targetId,
-          text: correction.quote,
-        });
+      for (const { messageId, targetId, quote } of corrections) {
+        try {
+          this.context?.correct({ id: `intent:${messageId}:${targetId}`, targetId, text: quote });
+        } catch (error) {
+          if (!(error instanceof MossError) || error.code !== ErrorCode.USER_INPUT_INVALID)
+            throw error;
+          throw new TaskDecisionRejection(
+            'invalid_field',
+            'Check contextCorrections.targetId against active assistant messages or claims and use a bounded source quote.'
+          );
+        }
       }
       if (snapshot.planDependsOn!.length && !this.context?.claimsActive(snapshot.planDependsOn!)) {
         throw new TaskDecisionRejection(

@@ -272,6 +272,33 @@ assert.ok(!correction.retry && !correction.halt, correction.retry);
 assert.equal(corrections[0].id, 'intent:correction-second:old-conclusion');
 console.log('PASS repeated context corrections use the same exact-source binding rule');
 
+{
+  const { MossError, ErrorCode } = await load('index.js');
+  const failure = new MossError({
+    code: ErrorCode.SESSION_PERSIST_FAILED,
+    message: 'Storage failure',
+  });
+  const broken = fixture([], {
+    correct() {
+      throw failure;
+    },
+  });
+  broken.coordinator.admit({ id: 'write', text: 'wrong conclusion' });
+  const attempt = broken.turn();
+  await attempt.prepare();
+  await assert.rejects(
+    attempt.process(
+      call({
+        disposition: 'answer',
+        contextCorrections: [{ targetId: 'source', quote: 'wrong conclusion' }],
+      }),
+      false
+    ),
+    (err) => err === failure
+  );
+  console.log('PASS a correction storage failure does not consume the model repair budget');
+}
+
 const clarification = fixture();
 clarification.coordinator.admit({ id: 'question', text: request });
 turn = clarification.turn();

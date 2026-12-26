@@ -1325,6 +1325,63 @@ async function testApproval(workspace) {
   console.log('PASS positive approval arriving after a correction cannot launch an obsolete tool');
 }
 
+async function testInvalidCorrectionRecovery(workspace) {
+  let targetId;
+  let starts = 0;
+  const session = 'invalid-correction';
+  await usingAgent(
+    workspace,
+    async ({ agent, store, modelRequests }) => {
+      await add(store, session, 'assistant', oldClaim);
+      targetId = store.snapshot(session).messages[0].id;
+      agent.tools.register({
+        name: 'forbidden_edit',
+        description: 'Must not execute on a rejected decision',
+        inputSchema: { type: 'object', properties: {} },
+        metadata: { sideEffectClass: 'local_write' },
+        async execute() {
+          starts++;
+          return 'unexpected';
+        },
+      });
+      const result = await agent.chat(session, correctionText, {
+        userInput: { id: 'retry' },
+        taskFlow: false,
+        maxTurns: 5,
+      });
+      assert.equal(result.response, 'Clarification required.');
+      assert.equal(starts, 0);
+      assert.equal(modelRequests.length, 2);
+      assert.equal(store.snapshot(session).revision, 0);
+      assert.deepEqual(store.snapshot(session).corrections, []);
+    },
+    {
+      onMain(request, count) {
+        if (count === 1)
+          return response(
+            ...decide(request, 'execute', {
+              contextCorrections: [targetId, 'unavailable-assistant-id'].map((targetId) => ({
+                targetId,
+                quote: correctionText,
+                messageId: 'retry',
+              })),
+            }),
+            toolCall('forbidden_edit')
+          );
+        assert.match(
+          request.systemPrompt,
+          /turn_decision rejected \(invalid_field\)[^\n]*targetId/
+        );
+        assert.doesNotMatch(request.systemPrompt, /unavailable-assistant-id/);
+        return response(...decide(request, 'clarify', { answer: 'Clarification required.' }));
+      },
+    }
+  );
+  console.log(
+    'PASS invalid correction targets roll back the batch, suppress writes and enter bounded decision repair'
+  );
+}
+
 async function testModelDeclaredCorrection(workspace) {
   let targetId;
   let obsoleteStarts = 0;
@@ -2152,6 +2209,7 @@ try {
     ['source-validation', testSummarySourceValidation],
     ['approval', testApproval],
     ['declaration', testModelDeclaredCorrection],
+    ['invalid-correction', testInvalidCorrectionRecovery],
     ['scope-amendment-quote', testCurrentQuoteAmendsTaskScope],
     ['captured-correction', testCapturedCorrection],
     ['read-only-intent', testReadOnlyIntentPrompt],
