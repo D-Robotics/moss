@@ -441,9 +441,15 @@ export async function getTaskStateSnapshot(
 }
 
 export async function readTaskState(workspaceDir: string, taskId: string) {
-  return withTaskArtifactReadLock(workspaceDir, null, async () => {
+  const state = await readTaskHistorySnapshot(workspaceDir, taskId);
+  return state.snapshot ? state : null;
+}
+
+/** Command checks also need the saved oracle when there is no contract yet. */
+export async function readTaskHistorySnapshot(workspaceDir: string, taskId: string) {
+  return withTaskArtifactReadLock(workspaceDir, { snapshot: null, events: [] }, async () => {
     const { events, contract } = await readTaskHistory(workspaceDir, taskId);
-    if (!contract) return null;
+    if (!contract) return { snapshot: null, events };
 
     const reads = [
       listFailures(workspaceDir, taskId),

@@ -27,7 +27,7 @@ import {
   setPersistedAcceptanceCommand,
   withTurnAuthority,
   type TurnChecks,
-  assertCurrentCommand,
+  assertSavedCommand,
 } from './acceptance-authority.js';
 import type { TaskVerdict, VerdictProvider } from './verdict.js';
 import { withTaskExecutionGuard } from './task-execution-guard.js';
@@ -325,9 +325,12 @@ type VerificationResult =
 
 async function runVerification(
   deps: TaskEngineDeps,
-  state: RunLoopState
+  state: RunLoopState,
+  current: NonNullable<Awaited<ReturnType<typeof readTaskState>>>
 ): Promise<VerificationResult> {
-  const guard = deps.runTurn.captureAcceptanceGuard?.(state.taskId);
+  // Only reuse the loop read when no host callback can intervene.
+  if (!deps.runTurn.captureAcceptanceGuard) return evaluateTaskVerification(deps, state, current);
+  const guard = deps.runTurn.captureAcceptanceGuard(state.taskId);
   return guard
     ? withTaskExecutionGuard(guard, () => evaluateTaskVerification(deps, state))
     : evaluateTaskVerification(deps, state);
@@ -335,13 +338,15 @@ async function runVerification(
 
 async function evaluateTaskVerification(
   deps: TaskEngineDeps,
-  state: RunLoopState
+  state: RunLoopState,
+  current?: NonNullable<Awaited<ReturnType<typeof readTaskState>>>
 ): Promise<VerificationResult> {
   const { workspaceDir } = deps;
-  const before = await getTaskStateSnapshot(workspaceDir, state.taskId);
-  if (!before) throw new TaskExecutionSupersededError('Task disappeared during verification.');
+  const record = current ?? (await readTaskState(workspaceDir, state.taskId));
+  if (!record) throw new TaskExecutionSupersededError('Task disappeared during verification.');
+  const before = record.snapshot;
   const expectedRevision = before.revision;
-  await assertCurrentCommand(workspaceDir, state.taskId, state.command);
+  assertSavedCommand(acceptanceCommandFromEvents(record.events), state.command);
   const failed = state.checks?.failure;
   if (failed && (failed.taskRevision ?? expectedRevision) === expectedRevision) {
     state.lastVerdict = failed;
@@ -395,8 +400,9 @@ async function verifyRepairLoop(
 
   while (true) {
     // A committed verdict wins over cancellation arriving in the same turn.
-    const current = await getTaskStateSnapshot(workspaceDir, state.taskId);
-    if (!current || phaseIsSettled(current.phase)) return;
+    const record = await readTaskState(workspaceDir, state.taskId);
+    if (!record || phaseIsSettled(record.snapshot.phase)) return;
+    const current = record.snapshot;
     if (deps.signal?.aborted) {
       await appendTaskEvent(workspaceDir, state.taskId, 'task_failed', { detail: 'aborted' });
       return;
@@ -449,7 +455,7 @@ async function verifyRepairLoop(
       continue;
     }
 
-    const verified = await runVerification(deps, state);
+    const verified = await runVerification(deps, state, record);
     if (verified.kind === 'aborted') continue;
     if (verified.kind !== 'failed') return;
     const verdict = verified.verdict;

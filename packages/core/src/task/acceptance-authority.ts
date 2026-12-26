@@ -84,7 +84,11 @@ export async function withTurnAuthority<T>(
 }
 
 export async function assertCurrentCommand(workspaceDir: string, taskId: string, command?: string) {
-  if (command?.trim() !== (await persistedAcceptanceCommand(workspaceDir, taskId)))
+  assertSavedCommand(await persistedAcceptanceCommand(workspaceDir, taskId), command);
+}
+
+export function assertSavedCommand(saved: string | undefined, command?: string) {
+  if (command?.trim() !== saved)
     throw new TaskExecutionSupersededError('Acceptance command changed.');
 }
 

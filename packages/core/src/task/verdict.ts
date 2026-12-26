@@ -3,7 +3,7 @@ import type { AcceptanceVerdict, TaskContract } from '@rdk-moss/contracts/task.j
 import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
 import type { TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
 import { evaluateAcceptance, formatAcceptanceVerdict } from '@rdk-moss/contracts/task.js';
-import { assertCurrentCommand, persistedAcceptanceCommand } from './acceptance-authority.js';
+import { acceptanceCommandFromEvents, assertCurrentCommand } from './acceptance-authority.js';
 import { UNSTABLE_INPUTS, workspaceInputVersion } from './acceptance-inputs.js';
 import { runAcceptanceCommandInWorkspace } from './acceptance-command.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from './acceptance-command.js';
@@ -23,6 +23,7 @@ import {
   appendTaskEvent,
   emitAcceptanceLifecycle,
   getTaskStateSnapshot,
+  readTaskHistorySnapshot,
   readTaskState,
 } from './task-store.js';
 import {
@@ -82,6 +83,16 @@ export function createCommandVerdictProvider(
   return commandVerdictProvider(command, options, options.workspaceDir);
 }
 
+async function commandAuthority(workspaceDir: string | undefined, taskId: string) {
+  const state = workspaceDir ? await readTaskHistorySnapshot(workspaceDir, taskId) : null;
+  if (state?.snapshot?.needsReplan)
+    throw new TaskExecutionSupersededError(`task ${taskId}: a current plan is required`);
+  return {
+    revision: state?.snapshot?.revision ?? 0,
+    command: acceptanceCommandFromEvents(state?.events ?? []),
+  };
+}
+
 function commandVerdictProvider(
   command: string,
   options: CommandVerdictProviderOptions,
@@ -90,16 +101,9 @@ function commandVerdictProvider(
   return {
     source: 'command',
     async evaluate(taskId, signal) {
-      const snapshot = workspaceDir ? await getTaskStateSnapshot(workspaceDir, taskId) : null;
-      const revision = snapshot?.revision ?? 0;
-      if (snapshot?.needsReplan)
-        throw new TaskExecutionSupersededError(`task ${taskId}: a current plan is required`);
-      // A resume may replace the oracle without changing the task revision.
-      // A one-off verify may deliberately use a different command, so compare
-      // the stored authority with itself across the actual execution.
-      const authority = workspaceDir
-        ? await persistedAcceptanceCommand(workspaceDir, taskId)
-        : undefined;
+      // A one-off verify may differ from the saved oracle. Compare the stored
+      // revision and command together, across (never locked during) execution.
+      const { revision, command: saved } = await commandAuthority(workspaceDir, taskId);
       const result = await runAcceptanceCommandInWorkspace(
         {
           command,
@@ -113,8 +117,10 @@ function commandVerdictProvider(
       signal?.throwIfAborted();
       assertTaskExecutionCurrent();
       if (workspaceDir) {
-        await assertCurrentRevision(workspaceDir, taskId, revision);
-        if (authority !== (await persistedAcceptanceCommand(workspaceDir, taskId)))
+        const after = await commandAuthority(workspaceDir, taskId);
+        if (after.revision !== revision)
+          throw new TaskExecutionSupersededError(`task ${taskId}: acceptance revision changed`);
+        if (after.command !== saved)
           throw new TaskExecutionSupersededError('Acceptance command changed during execution.');
       }
       if (result.failureKind === 'workspace_unconfirmed')
@@ -561,16 +567,4 @@ export function createTaskVerdictProvider(options: {
       );
     },
   };
-}
-
-async function assertCurrentRevision(
-  workspaceDir: string,
-  taskId: string,
-  expectedRevision: number
-): Promise<void> {
-  const current = (await listTaskRecords(workspaceDir, Number.MAX_SAFE_INTEGER)).find(
-    (task) => task.taskId === taskId
-  );
-  if ((current?.revision ?? 0) !== expectedRevision)
-    throw new TaskExecutionSupersededError(`task ${taskId}: acceptance revision changed`);
 }

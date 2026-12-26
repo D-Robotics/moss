@@ -305,14 +305,56 @@ ok('the goal rollup carries the blocked reason into `moss task list`');
 
 const { verifyTaskOnce } = await load('dist/cli/commands/task-verify.js');
 const { taskAcceptanceTool } = await load('packages/tools/dist/task-tools.js');
-const { getTaskStateSnapshot, listTaskEvents, createDraftTask, listAcceptanceVerdicts } =
-  await load('packages/core/dist/task/task-store.js');
+const {
+  appendTaskEvent,
+  getTaskStateSnapshot,
+  listTaskEvents,
+  createDraftTask,
+  listAcceptanceVerdicts,
+} = await load('packages/core/dist/task/task-store.js');
 const { createAcceptanceCompletionGate, evaluateAcceptanceCompletionGate } = await load(
   'packages/core/dist/loop-hooks/acceptance-completion-gate.js'
 );
-const { createTaskVerdictProvider, evaluateContractAcceptance } = await load(
-  'packages/core/dist/task/verdict.js'
-);
+const { createCommandVerdictProvider, createTaskVerdictProvider, evaluateContractAcceptance } =
+  await load('packages/core/dist/task/verdict.js');
+
+// A one-off command may differ from the saved oracle. Each side of the
+// executor must see one coherent history and the second read must be fresh.
+{
+  const { taskId } = await createDraftTask(ws, 'command history', { acceptanceCommand: 'saved' });
+  const reads = [0, 0];
+  let side = 0;
+  const provider = createCommandVerdictProvider('once', {
+    workspaceDir: ws,
+    location: 'board',
+    async acceptanceExecutor() {
+      side = 1;
+      return { passed: false, exitCode: 127, timedOut: false, tail: '', endedAt: Date.now() };
+    },
+  });
+  const read = fs.readFile;
+  try {
+    fs.readFile = (file, ...args) => {
+      if (path.basename(String(file)) === 'task-events.jsonl') reads[side]++;
+      return read(file, ...args);
+    };
+    assert.equal((await provider.evaluate(taskId)).blocked?.kind, 'acceptance_command_unavailable');
+  } finally {
+    fs.readFile = read;
+  }
+  assert.deepEqual(reads, [1, 1]);
+  const interrupted = createCommandVerdictProvider('saved', {
+    workspaceDir: ws,
+    location: 'board',
+    async acceptanceExecutor() {
+      await appendTaskEvent(ws, taskId, 'replanning_started');
+      return { passed: true, exitCode: 0, timedOut: false, tail: '', endedAt: Date.now() };
+    },
+  });
+  await assert.rejects(interrupted.evaluate(taskId), /current plan is required/);
+  await assert.rejects(provider.evaluate(taskId), /current plan is required/);
+  ok('command checks replay once on either side and reject replanning during execution');
+}
 
 // A tool inside runTask must not reconstruct a different local authority.
 {
