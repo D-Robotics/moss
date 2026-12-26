@@ -69,11 +69,10 @@ fs.writeFileSync(
 
 let moduleCountRun = 0;
 let lastBootStderr = '';
-const bootGraph = async (extraEnv) => {
+const bootGraph = async (extraEnv, args = [], checkOutput) => {
   const out = path.join(workspace, `modcount-${(moduleCountRun += 1)}.json`);
-  const result = await captureProcess(process.execPath, ['--import', preload, cli], {
-    // Interactive boot (REPL): stdin is empty, so the readline loop hits EOF and
-    // exits — the graph loaded up to that point is the startup graph.
+  const result = await captureProcess(process.execPath, ['--import', preload, cli, ...args], {
+    // Without args the REPL hits EOF and exits after loading its startup graph.
     cwd: workspace,
     env: {
       ...process.env,
@@ -88,6 +87,10 @@ const bootGraph = async (extraEnv) => {
     timeoutMs: 60_000,
   });
   lastBootStderr = `${result.stderr ?? ''}`;
+  if (checkOutput) {
+    assert.equal(result.status, 0, lastBootStderr);
+    checkOutput(JSON.parse(result.stdout));
+  }
   if (!fs.existsSync(out)) throw new Error('module-count hook did not record the boot graph');
   return JSON.parse(fs.readFileSync(out, 'utf8'));
 };
@@ -103,7 +106,7 @@ const check = async (name, fn) => {
 };
 
 const LINE_RE =
-  /\[startup\] timing: (entry=\d+ms )?(proxy=\d+ms )?config=\d+ms (env=\d+ms )?prompt=\d+ms agent=\d+ms mcp=\d+ms (probe=\d+ms )?skills=\d+ms total=\d+ms/;
+  /\[startup\] timing: entry=\d+ms proxy=\d+ms runtime=\d+ms config=\d+ms (env=\d+ms )?prompt=\d+ms agent=\d+ms mcp=\d+ms (probe=\d+ms )?skills=\d+ms total=\d+ms/;
 
 await check('MOSS_STARTUP_TIMING=1 prints a phased, monotonic startup line', async () => {
   // One run covers both the shape and the ordering: a second spawn only
@@ -165,6 +168,18 @@ await check(
   }
 );
 
+for (const [args, checkOutput] of [
+  [['config', 'show', '--json'], (output) => assert.equal(output.schema, 'moss_cli_config.v1')],
+  [['task', 'list', '--json'], (output) => assert.deepEqual(output, [])],
+]) {
+  await check(`${args.join(' ')} stays outside the agent boot graph`, async () => {
+    const files = await bootGraph({}, args, checkOutput);
+    for (const name of ['cli/runtime', 'agent/moss-agent', 'loop/agent-loop']) {
+      assert.ok(!files.some((file) => file.endsWith(`/dist/${name}.js`)), `${name} loaded`);
+    }
+  });
+}
+
 await check('a configured provider does not load undici for the startup probe', async () => {
   const files = await bootGraph({
     HOME: configuredHome,
@@ -216,6 +231,7 @@ fs.rmSync(preload, { force: true });
 for (const line of checks) console.log(`[startup-timing] ${line}`);
 fs.rmSync(workspace, { recursive: true, force: true });
 fs.rmSync(home, { recursive: true, force: true });
+fs.rmSync(configuredHome, { recursive: true, force: true });
 const failed = checks.filter((line) => line.startsWith('FAIL'));
 if (failed.length > 0) {
   console.error(`[startup-timing] ${failed.length}/${checks.length} checks failed`);

@@ -1,45 +1,14 @@
-/**
- * Startup context-window probe ceiling.
- *
- * Headless `-p` waits for this probe before its first turn (the compaction
- * budget uses the window), so its timeout is user-visible dead time: a slow or
- * hung `/v1/models` used to stall the run for the full 4s before anything
- * happened. 1.5s keeps a healthy endpoint (tens of ms) unaffected, still gives
- * a slow-but-alive one a real chance, and bounds the stall; a timeout keeps the
- * conservative unprobed window, which is exactly what a failed probe yields
- * anyway (doctor surfaces it).
- */
+/** AgentReady runtime. The CLI entry dispatches standalone commands before loading this module. */
 
-/**
- * CLI runtime: everything one `moss` process wires up.
- *
- * `cli-main.ts` used to be both the entry point and the 1,600-line `main()`. The
- * W5 architecture rule is that the host shell is a thin entry and the runtime is
- * one module the surfaces share. This file is the runtime half of that split;
- * `cli-main.ts` is the entry (load-time guards live in `cli.ts`).
- *
- * The module still runs its own load-time setup on import (argument parsing,
- * UI language, warning filter) because the CLI contract is that a bad flag fails
- * before any work starts. That setup moves to `cli/bootstrap.ts` in W5c.
- */
-// Moss Agent CLI main — see --help for usage, config, and environment variables.
-
-import { runCommandWithoutAgent } from './command-phase.js';
 import { contextWindowSection, probeContextWindowAtStartup } from './context-window-probe.js';
 import { envBeforeDotenv } from '@rdk-moss/foundation/utils/startup-env.js';
-import {
-  ensureKeepAliveDispatcherInstalled,
-  hasProxyConfigured,
-} from '@rdk-moss/ai/provider/keep-alive-dispatcher.js';
 import { resolveHostShell } from '@rdk-moss/foundation/utils/host-shell.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { configureWindowsUtf8Console } from '@rdk-moss/foundation/utils/run-process.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import { buildResumeReplay } from './resume-replay.js';
 import { countRememberedFacts } from './remember-command.js';
-import { exitCodeForError, ExitCode } from './exit-codes.js';
-import { createStartupTiming } from './startup-timing.js';
+import { ExitCode } from './exit-codes.js';
 import { resolveCliAgentRuntimeOptions } from './agent-runtime.js';
 import { createJevIntentRuntime } from '@rdk-moss/core/agent/jev-intent.js';
 import {
@@ -53,12 +22,7 @@ import { createCliPromptSetup } from './prompt-setup.js';
 import { setOutputStyle } from './output-style.js';
 import { collectSlashNamespace, formatSlashConflict } from './slash-namespace.js';
 import { promptLayersDebugEnabled } from '@rdk-moss/core/prompt/index.js';
-import {
-  CliConfigFileError,
-  CliConfigWriteError,
-  resolveCliConfig,
-  safeProcessCwd,
-} from './config.js';
+import { resolveCliConfig } from './config.js';
 import { loadCliConfigFile } from './config-file.js';
 import { loadEnvFromAncestors, resolveConfigDir } from './config-env.js';
 import { shouldShowFullDefaultNotice, shouldShowUntrustedFolderNotice } from './config-notices.js';
@@ -169,7 +133,7 @@ import {
   isZhLocale,
   uiText,
 } from './cli-locale.js';
-import { chrome, setTuiLocale } from './ui-copy.js';
+import { chrome } from './ui-copy.js';
 import { gitignoreNoticeForWorkspace } from './gitignore-suggestion.js';
 import { getGitBranch } from '@rdk-moss/context/environment.js';
 import {
@@ -184,12 +148,6 @@ import { tinyWindowToolSurfaceEnabled } from '@rdk-moss/core/tools/provider-tool
 import { buildSoftwareEngineeringPromptQuick } from '@rdk-moss/contracts/prompts/software-engineering-prompt.js';
 import type { CliRuntimeStatus } from './onboarding.js';
 import { resolveCliDetailMode } from './output.js';
-import {
-  CliPhase,
-  getPhaseForCommand,
-  isUnimplementedCommand,
-  getCommandConfig,
-} from './command-dispatcher.js';
 
 import {
   argv,
@@ -200,34 +158,16 @@ import {
   parsedArgs,
   printWrappedNotice,
   resolveCliLogLevel,
-  WorkspacePathPermissionError,
 } from './bootstrap.js';
 
-export async function runCli(): Promise<void> {
-  const startupTiming = createStartupTiming();
-  // O83: a configured proxy must be in place before ANY request — setup probe,
-  // model list, doctor, MCP over HTTP — not only when the agent loop starts.
-  // B18: without a proxy the install can wait for the first real request
-  // (`fetchWithConnectionContext` installs it there), which keeps undici's 110
-  // modules and its dispatcher setup off the path to the composer.
-  if (hasProxyConfigured()) await ensureKeepAliveDispatcherInstalled();
-  startupTiming.mark('proxy');
-  // REPL, one-shot, and the cancel line share the TUI dictionary. The full-screen
-  // shell sets the same flag again from its own entry.
-  setTuiLocale(isZhLocale());
-  if (process.platform === 'win32') {
-    try {
-      configureWindowsUtf8Console();
-    } catch {
-      /* best-effort UTF-8 */
-    }
-  }
+import type { CommandConfig } from './command-dispatcher.js';
+import type { StartupTiming } from './startup-timing.js';
 
-  const fallbackStartDir =
-    parsedArgs.configOverrides.workspace ||
-    process.env.MOSS_WORKSPACE ||
-    safeProcessCwd(process.env);
-
+export async function runAgentCommand(
+  startupTiming: StartupTiming,
+  fallbackStartDir: string,
+  commandConfig?: CommandConfig
+): Promise<void> {
   // B12: ink/react is the single largest import in the shell (~300 ms cold).
   // Load it while config/agent/skills work runs instead of after it, so the
   // composer paints sooner. Only for interactive chat where the TUI will mount;
@@ -247,36 +187,6 @@ export async function runCli(): Promise<void> {
     (parsedArgs.command === undefined || parsedArgs.command === 'chat');
   const tuiBootPromise = tuiBootWanted ? import('./tui/app.js') : undefined;
 
-  // Determine the initialization phase needed for this command
-  const requiredPhase = getPhaseForCommand(parsedArgs.command, parsedArgs.commandArgs);
-  const commandConfig = getCommandConfig(parsedArgs.command);
-
-  // Known-but-unimplemented subcommands must hard-fail instead of silently
-  // falling through into chat.
-  if (isUnimplementedCommand(parsedArgs.command)) {
-    console.error(
-      `moss: "${parsedArgs.command}" is not implemented in this build — the subsystem was removed. Run "moss --help" for available commands.`
-    );
-    process.exit(ExitCode.USAGE);
-  }
-
-  // A command that needs no agent (phase None, ConfigOnly or WorkspaceReady) is
-  // dispatched with what its phase provides and the process is done.
-  if (commandConfig && requiredPhase !== CliPhase.AgentReady) {
-    await runCommandWithoutAgent({
-      phase: requiredPhase,
-      handler: commandConfig.handler,
-      argv,
-      commandArgs: parsedArgs.commandArgs,
-      configOverrides: parsedArgs.configOverrides,
-      trustFlag: parsedArgs.trustWorkspace,
-      fallbackStartDir,
-    });
-    return;
-  }
-
-  // CliPhase.AgentReady: config + workspace + full agent initialization
-  // Everything after this point is for interactive/chat/resume/fork commands
   if (parsedArgs.configOverrides.workspace) {
     loadEnvFromAncestors(parsedArgs.configOverrides.workspace);
   }
@@ -1400,7 +1310,7 @@ export async function runCli(): Promise<void> {
 
     // AgentReady table commands (moss task …) dispatch with the fully
     // initialized agent — the unified task runtime needs the real thing.
-    if (commandConfig && requiredPhase === CliPhase.AgentReady) {
+    if (commandConfig) {
       await commandConfig.handler({
         argv,
         commandArgs: parsedArgs.commandArgs,
@@ -1946,90 +1856,6 @@ export async function runCli(): Promise<void> {
       if (parsedArgs.print || oneShotMessage) armExitGuard();
     }
   }
-}
-
-/** Last-resort CLI error reporting: one clean line per known class, then exit. */
-export function handleFatal(err: unknown): void {
-  if (err instanceof WorkspacePathPermissionError) {
-    console.error(`[moss] ${errorMessage(err)}`);
-    process.exit(ExitCode.CONFIG);
-  }
-
-  // Config file errors already carry a clean, actionable one-liner — show it
-  // alone instead of a raw Node stack. A malformed/hand-edited config.json
-  // (parse error → CliConfigFileError) is just as likely as a write failure,
-  // so both get the same friendly treatment on every entry point.
-  if (err instanceof CliConfigWriteError || err instanceof CliConfigFileError) {
-    console.error(`[moss] ${err.message}`);
-    process.exit(ExitCode.CONFIG);
-  }
-
-  const code = exitCodeForError(err);
-  const message = errorMessage(err);
-
-  // Provider-level errors: print a clean, actionable diagnostic — never claim
-  // it's a bug. Auth failures, rate limits, network timeouts, and context
-  // overflows are external conditions, not code defects.
-  const fatal: ReadonlyArray<readonly [number, string, string]> = [
-    [
-      ExitCode.PROVIDER_AUTH,
-      '[moss] Authentication failed: {message}',
-      '[moss] Check your API key with `moss config show`, or re-run `moss setup`.',
-    ],
-    [
-      ExitCode.RATE_LIMIT,
-      '[moss] Rate limited: {message}',
-      '[moss] Wait a moment and try again. Consider setting a lower model or reducing prompt size.',
-    ],
-    [
-      ExitCode.PROVIDER_UPSTREAM,
-      '[moss] Provider error: {message}',
-      '[moss] The upstream API returned an error. Check your network, base URL, and model name.',
-    ],
-    [
-      ExitCode.CONFIG,
-      '[moss] Configuration error: {message}',
-      '[moss] Run `moss config show` to inspect settings, or `moss setup` to reconfigure.',
-    ],
-    [
-      ExitCode.SESSION,
-      '[moss] Session error: {message}',
-      '[moss] List saved sessions with `moss sessions`, or start a new one with `moss`.',
-    ],
-  ];
-  for (const [exit, head, tail] of fatal) {
-    if (code !== exit) continue;
-    console.error(mossLine(head, { message }));
-    console.error(mossLine(tail));
-    process.exit(code);
-  }
-
-  // User aborted: they hit Ctrl+C or cancelled — not a bug.
-  if (code === ExitCode.USER_ABORTED) {
-    console.error(
-      mossLine('[moss] Cancelled: {message}', {
-        message: message || mossLine('operation was interrupted'),
-      })
-    );
-    process.exit(code);
-  }
-
-  // For unexpected / internal errors, show the bug-report notice.
-  console.error(`[moss] ${message}`);
-  console.error('');
-  console.error(mossLine('This looks like a bug. Please help us fix it:'));
-  console.error(mossLine('  1. Run `moss doctor` to check your environment'));
-  console.error(
-    mossLine(
-      '  2. If the problem persists, report it to the Moss maintainers with the details below.'
-    )
-  );
-  if (err instanceof Error && err.stack) {
-    console.error('');
-    console.error(mossLine('Technical details (for bug reports):'));
-    console.error(err.stack);
-  }
-  process.exit(code);
 }
 
 /**
