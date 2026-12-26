@@ -16,18 +16,18 @@ export function acceptanceCommandFromEvents(events: readonly TaskEvent[]): strin
   return acceptanceSource(events).command;
 }
 
-/** A replan keeps the saved command but retires checks already in flight. */
+/** A new lifecycle step retires in-flight checks. Progress notes preserve them. */
 export function acceptanceSource(events: readonly TaskEvent[]) {
   let eventId: string | undefined;
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const event = events[i];
-    if (event.type === 'replanning_started') eventId ??= event.eventId;
+    if (!['note', 'plan_step_updated', 'evidence_recorded'].includes(event.type))
+      eventId ??= event.eventId;
     if (
       event.type !== 'task_created' &&
       !(event.type === 'note' && event.data?.kind === ACCEPTANCE_COMMAND_NOTE_KIND)
     )
       continue;
-    if (event.type === 'task_created') eventId ??= event.eventId;
     const command = event.data?.acceptanceCommand;
     if (typeof command === 'string' && command.trim())
       return { command: command.trim(), eventId: eventId ?? event.eventId };

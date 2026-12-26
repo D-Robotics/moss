@@ -376,14 +376,14 @@ export async function appendEvidenceRecord(
 export async function appendEvidenceRecordWithSignal(
   workspaceDir: string,
   record: EvidenceRecord,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  check?: AcceptanceGuard
 ): Promise<void> {
   await withTaskEventLock(workspaceDir, async () => {
-    const task = record.taskId
-      ? (await listTaskRecords(workspaceDir, Number.MAX_SAFE_INTEGER)).find(
-          (row) => row.taskId === record.taskId
-        )
-      : undefined;
+    const { contract: task, events } = record.taskId
+      ? await readTaskHistory(workspaceDir, record.taskId)
+      : { contract: undefined, events: [] };
+    check?.(task, events);
     const revision = task?.revision ?? 0;
     if (record.taskRevision !== undefined && record.taskRevision !== revision) {
       throw new TaskExecutionSupersededError(`task ${record.taskId}: stale evidence revision`);
@@ -411,14 +411,18 @@ export async function listEvidenceRecords(
 export async function listTaskEvidenceRecords(
   workspaceDir: string,
   taskId: string | string[],
-  verifySource = false
+  verifySource = false,
+  observe?: (rows: EvidenceRecord[]) => void
 ): Promise<EvidenceRecord[]> {
   const ids = new Set(typeof taskId === 'string' ? [taskId] : taskId);
   if (!ids.size) return [];
   const rows = (
     await readJsonlFile<EvidenceRecord>(path.join(workspaceDir, '.moss', 'evidence.jsonl'))
   ).filter((row) => row?.taskId && ids.has(row.taskId));
-  if (!rows.some((row) => row.deviceExecution)) return rows;
+  if (!rows.some((row) => row.deviceExecution)) {
+    observe?.(rows);
+    return rows;
+  }
   const deployments = await listDeploymentRecords(workspaceDir, Number.MAX_SAFE_INTEGER);
   const latest = new Map<string, string>();
   const measured = new Set(rows.map((r) => r.deviceExecution?.deploymentId));
@@ -431,13 +435,13 @@ export async function listTaskEvidenceRecords(
       if (!(await sourceMatchesDeployment(workspaceDir, d))) stale.add(d.deviceId);
     }
   }
-  return rows.filter(
+  const current = rows.filter(
     (row) =>
       !row.deviceExecution ||
-      (row.deviceId &&
-        !stale.has(row.deviceId) &&
-        row.deviceExecution.deploymentId === (latest.get(row.deviceId) ?? null))
+      (row.deviceId && row.deviceExecution.deploymentId === (latest.get(row.deviceId) ?? null))
   );
+  observe?.(current);
+  return current.filter((row) => !row.deviceId || !stale.has(row.deviceId));
 }
 
 /** Reuse the writer's committed prefix so a correction cannot race this append. */
@@ -459,20 +463,23 @@ export async function commitAcceptance(
     signal?: AbortSignal;
     check?: AcceptanceGuard;
     task?: TaskContract;
+    evidence?: EvidenceRecord[];
     publish?: () => Promise<void>;
   }
 ): Promise<void> {
-  const { signal, check, task, publish } = options;
+  const { signal, check, task, publish, evidence } = options;
   const { taskId } = rows[0];
   await withTaskEventLock(workspaceDir, async () => {
     const { contract, events } = await readTaskHistory(workspaceDir, taskId);
     check?.(contract, events);
     const revision = contract?.revision ?? 0;
-    if (
-      (task && !isDeepStrictEqual(task, contract)) ||
-      rows.some((row) => row.taskId !== taskId || (row.taskRevision ?? 0) !== revision)
-    )
+    if (rows.some((row) => row.taskId !== taskId || (row.taskRevision ?? 0) !== revision))
       throw new TaskExecutionSupersededError(`task ${taskId}: stale acceptance revision`);
+    if (
+      evidence &&
+      !isDeepStrictEqual(evidence, await listTaskEvidenceRecords(workspaceDir, taskId))
+    )
+      throw new TaskExecutionSupersededError(`task ${taskId}: acceptance evidence changed`);
     ensureMossRuntimeGitignore(workspaceDir);
     const file = path.join(workspaceDir, '.moss', 'acceptance.jsonl');
     for (const row of rows)

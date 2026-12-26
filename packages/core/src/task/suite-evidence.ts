@@ -1,5 +1,5 @@
 import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
-import { appendEvidenceRecordWithSignal } from '../task-runtime/artifacts.js';
+import { appendEvidenceRecordWithSignal, type AcceptanceGuard } from '../task-runtime/artifacts.js';
 import { isTaskExecutionSupersededError } from './task-execution-guard.js';
 
 function evidenceId(metric: string): string {
@@ -19,6 +19,7 @@ export async function recordHarnessSuiteEvidence(input: {
   typecheckPassed?: boolean;
   output?: string;
   signal?: AbortSignal;
+  check?: AcceptanceGuard;
 }): Promise<number> {
   try {
     input.signal?.throwIfAborted();
@@ -49,7 +50,7 @@ export async function recordHarnessSuiteEvidence(input: {
         timestamp: base + count++,
         ...(output ? { details: output } : {}),
       };
-      await appendEvidenceRecordWithSignal(input.workspaceDir, record, input.signal);
+      await appendEvidenceRecordWithSignal(input.workspaceDir, record, input.signal, input.check);
     }
     return count;
   } catch (error) {
