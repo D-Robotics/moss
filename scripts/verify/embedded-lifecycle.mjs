@@ -121,6 +121,8 @@ try {
   await runtime.close();
   runtime = createMossRuntime(deferred);
   assert.equal((await runtime.pendingQuestion()).questions[0].question, question);
+  await assert.rejects(runtime.resumeTask(held.snapshot.taskId), /pending tool or question/);
+  assert.equal(checks, 1);
   const resumed = [],
     observed = [];
   runtime.subscribe((event) => resumed.push(event));

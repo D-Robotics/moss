@@ -9,7 +9,7 @@ import type { PendingToolAbortStore } from './pending-tool-aborts.js';
 import type { AgentLoopMutableState } from './agent-loop-state.js';
 import type { AgentLoopToolInput, LoopPorts } from './agent-loop-types.js';
 import type { Message, ContentBlock } from '@rdk-moss/contracts/messages.js';
-import type { Tool, ToolContext, ToolResultOutcome } from '../tools/tool-types.js';
+import type { Tool, ToolContext } from '../tools/tool-types.js';
 import type { ToolHookRegistry } from '../tools/tool-hooks.js';
 import {
   findReplayableToolResultContent,
@@ -30,20 +30,14 @@ import {
 } from '../tools/tool-loop-guard.js';
 import { deliverBackgroundCompletions } from './background-completion.js';
 import {
-  createToolReceipt,
-  MAX_STRUCTURED_SIZE,
   modelToolResultText,
   outcomeToResult,
-  structuredContentTruncationNotice,
   type ExecuteToolCallOutcome,
 } from '../tools/message-convert.js';
 import {
   FILE_UNCHANGED_STUB,
   FILE_UNCHANGED_TRUNCATED_STUB,
 } from '@rdk-moss/contracts/file-read-observation.js';
-
-/** Ceiling for attached image payload (base64 chars) in one tool result. */
-const MAX_STRUCTURED_IMAGE_CHARS = 16_000_000;
 
 const log = getRootLogger().child('agent:loop');
 
@@ -262,21 +256,21 @@ function recordToolOutcome(
     });
   }
 
+  const tool = ctx.toolsForRun.find((entry) => entry.name === call.name);
+  const result = outcome.text;
   const {
-    text: result,
+    receipt,
+    structuredContent,
+    structuredContentTruncated,
+    toolOutcome,
+    execution,
+    durationMs,
+    verification,
     isError,
-    structuredContent: rawStructuredContent,
     error,
     protectedPathChanges,
-  } = outcomeToResult(outcome);
-  const toolOutcome: ToolResultOutcome =
-    outcome.kind === 'completed'
-      ? (outcome.outcome ?? (isError ? 'error' : 'ok'))
-      : outcome.kind === 'denied'
-        ? 'denied'
-        : 'blocked';
+  } = outcomeToResult(outcome, call, ctx, tool?.metadata?.sideEffectClass);
   if (ctx.runtimeJudge) {
-    const tool = ctx.toolsForRun.find((entry) => entry.name === call.name);
     ctx.judgeResults.push(
       ctx.runtimeJudge.recordToolResult({
         id: call.id,
@@ -289,76 +283,6 @@ function recordToolOutcome(
       })
     );
   }
-  const verification = outcome.kind === 'completed' ? outcome.verification : undefined;
-  const execution =
-    outcome.kind === 'completed'
-      ? outcome.processExit
-      : outcome.kind === 'hook-blocked'
-        ? outcome.kind
-        : undefined;
-  const durationMs = outcome.kind === 'completed' ? outcome.durationMs : 0;
-  const effect = ctx.toolsForRun.find((tool) => tool.name === call.name)?.metadata?.sideEffectClass;
-  const receipt = createToolReceipt(
-    {
-      runId: ctx.runId,
-      sessionKey: ctx.sessionKey,
-      turn: ctx.turn,
-      ...(ctx.taskId ? { taskId: ctx.taskId } : {}),
-      toolName: call.name,
-      toolCallId: call.id,
-      dispatched: outcome.kind === 'completed' && outcome.dispatched === true,
-      mutating: effect !== 'readonly' && effect !== 'runtime_state',
-    },
-    {
-      outcome: toolOutcome,
-      execution,
-      durationMs,
-      isError,
-      verification,
-      error,
-      denial: outcome.kind === 'denied' ? outcome.denial : undefined,
-      aborted:
-        outcome.kind === 'completed'
-          ? (outcome.aborted ?? (outcome.waitTimeout ? { by: 'timeout' } : undefined))
-          : undefined,
-    },
-    outcome.kind === 'completed' ? outcome.facts : undefined
-  );
-  let structuredContent = rawStructuredContent;
-  let structuredContentTruncated: number | undefined;
-  if (structuredContent && structuredContent.length > 0) {
-    // Images are exempt from the text metadata budget: base64 grows ~1.37× the
-    // file, so a normal screenshot would always exceed MAX_STRUCTURED_SIZE and
-    // be replaced by a notice — silently dropping the picture the tool just read.
-    // The tool that produced the image owns its size limit (read_image: 3 MB);
-    // this bound is only a last-resort ceiling against a pathological result.
-    const imageBlocks = structuredContent.filter((block) => block.type === 'image');
-    const textBlocks = structuredContent.filter((block) => block.type !== 'image');
-    const imageChars = imageBlocks.reduce((sum, block) => sum + (block.data?.length ?? 0), 0);
-    const keptImages = imageChars > MAX_STRUCTURED_IMAGE_CHARS ? [] : imageBlocks;
-    let keptText = textBlocks;
-    if (textBlocks.length > 0) {
-      const serialized = JSON.stringify(textBlocks);
-      if (serialized.length > MAX_STRUCTURED_SIZE) {
-        structuredContentTruncated = serialized.length;
-        keptText = textBlocks.every((block) => block.type === 'text')
-          ? []
-          : [{ type: 'text', text: structuredContentTruncationNotice(serialized.length) }];
-      }
-    }
-    if (imageBlocks.length > 0 && keptImages.length === 0) {
-      keptText = [
-        ...keptText,
-        {
-          type: 'text',
-          text: `[image attachment dropped: ${imageChars} base64 chars exceeded ${MAX_STRUCTURED_IMAGE_CHARS}]`,
-        },
-      ];
-    }
-    const combined = [...keptText, ...keptImages];
-    structuredContent = combined.length > 0 ? combined : undefined;
-  }
-
   const truncatedResult = truncateWithRecoveryPath({
     toolName: call.name,
     input: call.input,
@@ -369,10 +293,7 @@ function recordToolOutcome(
       : { contextWindowTokens: ctx.contextWindowTokens }),
   });
   const originalInput = ctx.originalInputs.get(call);
-  if (
-    isFreshObservation(ctx.toolsForRun.find((tool) => tool.name === call.name)) &&
-    originalInput !== undefined
-  ) {
+  if (isFreshObservation(tool) && originalInput !== undefined) {
     if (
       outcome.kind === 'completed' &&
       !isError &&
@@ -388,7 +309,7 @@ function recordToolOutcome(
         {
           unchanged:
             call.name === 'read_file' &&
-            !rawStructuredContent &&
+            !outcome.structuredContent &&
             (result === FILE_UNCHANGED_STUB || result === FILE_UNCHANGED_TRUNCATED_STUB),
         }
       );

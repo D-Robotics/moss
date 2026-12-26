@@ -15,3 +15,7 @@ export function taskStorageRoot(workspaceDir: string): string {
   const scope = storage.getStore();
   return scope && path.resolve(workspaceDir) === scope.workspace ? scope.root : workspaceDir;
 }
+
+export function taskStoragePath(workspaceDir: string, ...parts: string[]): string {
+  return path.join(taskStorageRoot(workspaceDir), '.moss', ...parts);
+}

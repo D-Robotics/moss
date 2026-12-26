@@ -101,8 +101,9 @@ A connection test establishes reachability. To verify performance, run the curre
 npm install @rdk-moss/agent
 ```
 
-Import `MossAgent` from `@rdk-moss/agent`. Your host can supply the model, session store, custom tools, approval policy, command executor and device connection.
+New integrations can import `createMossRuntime` from `@rdk-moss/agent`. Existing hosts can keep using `MossAgent`. Use a locally packed build to try APIs on main before the next npm release.
 
+- [Embedded runtime, public APIs and migration](docs/embedded-runtime.md) · [Minimal runnable example](examples/embedded-runtime.mjs)
 - [Run a headless session](examples/headless-run.mjs) · [Register a tool and control approvals](examples/custom-tool-approval.mjs)
 - [Suspend and resume a tool](examples/tool-continuation.mjs) · [Combine local and device checks](examples/joint-acceptance.mjs)
 - [SDK integration guide](docs/sdk-host-integration.md) · [Acceptance protocol](docs/studio-sdk-task-acceptance.md)

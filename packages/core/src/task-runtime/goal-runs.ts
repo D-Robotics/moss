@@ -1,4 +1,4 @@
-import { taskStorageRoot } from '@rdk-moss/foundation/utils/task-storage.js';
+import { taskStorageRoot, taskStoragePath } from '@rdk-moss/foundation/utils/task-storage.js';
 /**
  * Goal-run rollup (`.moss/goals.jsonl`).
  *
@@ -15,7 +15,6 @@ import { taskStorageRoot } from '@rdk-moss/foundation/utils/task-storage.js';
  * a rollup.
  */
 import fs from 'node:fs/promises';
-import path from 'node:path';
 import { ensureMossRuntimeGitignore } from '@rdk-moss/foundation/utils/workspace-paths.js';
 import type { ReviewLedgerSummary } from '../loop-hooks/review-ledger.js';
 import { readJsonlFile } from './artifacts.js';
@@ -63,7 +62,7 @@ export interface GoalRunInput {
 }
 
 function goalRunsPath(workspaceDir: string): string {
-  return path.join(taskStorageRoot(workspaceDir), '.moss', GOAL_RUNS_FILE);
+  return taskStoragePath(workspaceDir, GOAL_RUNS_FILE);
 }
 
 function newRunId(now: number): string {
@@ -93,7 +92,7 @@ export async function recordGoalRun(
     ...(input.blockedReason ? { blockedReason: input.blockedReason } : {}),
     ...(input.sessionKey ? { sessionKey: input.sessionKey } : {}),
   };
-  const dir = path.join(taskStorageRoot(workspaceDir), '.moss');
+  const dir = taskStoragePath(workspaceDir);
   await fs.mkdir(dir, { recursive: true });
   ensureMossRuntimeGitignore(taskStorageRoot(workspaceDir));
   await fs.appendFile(goalRunsPath(workspaceDir), `${JSON.stringify(record)}\n`, 'utf8');

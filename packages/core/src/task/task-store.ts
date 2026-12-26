@@ -1,4 +1,4 @@
-import { taskStorageRoot } from '@rdk-moss/foundation/utils/task-storage.js';
+import { taskStorageRoot, taskStoragePath } from '@rdk-moss/foundation/utils/task-storage.js';
 /**
  * Task store (Task OS M2) — the single write path for task lifecycle state.
  * Contracts/evidence/verdicts keep flowing through the shared artifact IO
@@ -83,7 +83,7 @@ async function appendJsonl(
   const write = async (): Promise<void> => {
     ensureMossRuntimeGitignore(taskStorageRoot(workspaceDir));
     // Acquiring the workspace writer lock already created the durable directory.
-    await appendJsonlFile(path.join(taskStorageRoot(workspaceDir), '.moss', name), record, signal);
+    await appendJsonlFile(taskStoragePath(workspaceDir, name), record, signal);
   };
   // Event callers already hold the non-reentrant workspace lock. Other task
   // records join it so a failed durability barrier can safely undo its append.
@@ -94,9 +94,7 @@ async function appendJsonl(
 // --- events -----------------------------------------------------------------
 
 export async function listTaskEvents(workspaceDir: string, taskId?: string): Promise<TaskEvent[]> {
-  const parsed = await readJsonl<TaskEvent>(
-    path.join(taskStorageRoot(workspaceDir), '.moss', EVENTS_FILE)
-  );
+  const parsed = await readJsonl<TaskEvent>(taskStoragePath(workspaceDir, EVENTS_FILE));
   return taskId ? parsed.filter((event) => event.taskId === taskId) : parsed;
 }
 
@@ -328,9 +326,7 @@ export async function listFailures(
   workspaceDir: string,
   taskId?: string
 ): Promise<FailureRecord[]> {
-  const parsed = await readJsonl<FailureRecord>(
-    path.join(taskStorageRoot(workspaceDir), '.moss', FAILURES_FILE)
-  );
+  const parsed = await readJsonl<FailureRecord>(taskStoragePath(workspaceDir, FAILURES_FILE));
   const byId = new Map<string, FailureRecord>();
   for (const failure of parsed) {
     if (taskId && failure.taskId !== taskId) continue;
@@ -349,19 +345,13 @@ export async function recordRepair(
 }
 
 export async function listRepairs(workspaceDir: string, taskId?: string): Promise<RepairRecord[]> {
-  const parsed = await readJsonl<RepairRecord>(
-    path.join(taskStorageRoot(workspaceDir), '.moss', REPAIRS_FILE)
-  );
+  const parsed = await readJsonl<RepairRecord>(taskStoragePath(workspaceDir, REPAIRS_FILE));
   return taskId ? parsed.filter((repair) => repair.taskId === taskId) : parsed;
 }
 
 // --- task creation ------------------------------------------------------------
 
-/**
- * Create a task in draft: a contract with empty criteria (the agent fills
- * them via task_define during planning) plus a task_created event. This is
- * the only way a task enters the unified runtime.
- */
+/** Persist host criteria before planning. Without them task_define supplies the contract. */
 export async function createDraftTask(
   workspaceDir: string,
   goal: string,
@@ -423,7 +413,7 @@ export async function listAcceptanceVerdicts(
   taskId?: string
 ): Promise<AcceptanceVerdict[]> {
   const parsed = await readJsonl<AcceptanceVerdict>(
-    path.join(taskStorageRoot(workspaceDir), '.moss', 'acceptance.jsonl')
+    taskStoragePath(workspaceDir, 'acceptance.jsonl')
   );
   return taskId ? parsed.filter((verdict) => verdict.taskId === taskId) : parsed;
 }
@@ -444,7 +434,7 @@ export async function readTaskState(workspaceDir: string, taskId: string) {
 export async function readTaskControl(workspaceDir: string, taskId: string) {
   return withTaskArtifactReadLock(workspaceDir, { snapshot: null, events: [] }, async () => {
     // An interrupted append needs the full committed-prefix checks, even for a phase read.
-    const files = await fs.readdir(path.join(taskStorageRoot(workspaceDir), '.moss'));
+    const files = await fs.readdir(taskStoragePath(workspaceDir));
     if (files.some((file) => file.toLowerCase().endsWith('.jsonl.pending')))
       return readTaskHistorySnapshot(workspaceDir, taskId);
     const { events, contract } = await readTaskHistory(workspaceDir, taskId);
@@ -760,7 +750,7 @@ async function withTaskEventLockForKey<T>(
 ): Promise<T> {
   if (ownsTaskLock(key)) throw new Error('task artifact write lock is not re-entrant');
   return enqueueTaskEventWrite(key, async () => {
-    const lockPath = path.join(taskStorageRoot(workspaceDir), '.moss', EVENTS_FILE);
+    const lockPath = taskStoragePath(workspaceDir, EVENTS_FILE);
     await ensureDirectoryDurably(path.dirname(lockPath));
     let lock;
     try {
@@ -798,7 +788,7 @@ export async function withTaskArtifactReadLock<T>(
   if (ownsTaskLock(key)) return fn();
   // A missing .moss is an empty snapshot. Reading existing data still requires the lock.
   try {
-    await fs.stat(path.join(taskStorageRoot(workspaceDir), '.moss'));
+    await fs.stat(taskStoragePath(workspaceDir));
   } catch (cause) {
     if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return empty;
     throw cause;

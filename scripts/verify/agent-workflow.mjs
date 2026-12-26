@@ -122,6 +122,46 @@ try {
     })
   );
   await assert.rejects(sdk.runAgentWorkflow(agent, { resumeRunId: '../invalid' }));
+  const runtime = sdk.createMossRuntime({
+    workspaceDir,
+    sessionKey: 'embedding',
+    storageDir: path.join(workspaceDir, 'state'),
+    allowedTools: ['read_file'],
+    llmProvider: {
+      id: 'offline',
+      displayName: 'offline',
+      capabilities: { streaming: false },
+      async complete({ messages }) {
+        return JSON.stringify(messages).includes('tool_result')
+          ? { stopReason: 'end_turn', content: [{ type: 'text', text: 'read' }] }
+          : {
+              stopReason: 'tool_use',
+              content: [
+                { type: 'tool_use', id: 'read', name: 'read_file', input: { path: 'sample.txt' } },
+              ],
+            };
+      },
+    },
+  });
+  try {
+    await fs.writeFile(path.join(workspaceDir, 'sample.txt'), 'sample');
+    const streamed = [];
+    runtime.subscribe((e) => {
+      if (e.type === 'workflow_event' && e.event.type === 'tool_end')
+        streamed.push(e.event.receipt);
+    });
+    assert.ok(runtime.discoverCapabilities('read').offeredTools.includes('read_file'));
+    const state = await runtime.runWorkflow({ plan: one('inspect') });
+    assert.equal(state.steps[0].status, 'passed');
+    assert.equal(streamed.length, 1);
+    assert.deepEqual(
+      runtime.workflows().map((w) => w.runId),
+      [state.runId]
+    );
+    assert.deepEqual(runtime.workflows()[0].steps[0].attempts[0].receipts, streamed);
+  } finally {
+    await runtime.close();
+  }
   console.log(
     '[agent-workflow] model plan, fan-out, dependency, durable evidence, bounded retry, no progress, cancellation, resume passed'
   );

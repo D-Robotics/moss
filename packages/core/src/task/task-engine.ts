@@ -802,23 +802,40 @@ async function continueTask(
     needsReplan: snapshot.needsReplan || !!options.replan,
   };
   const owner = recovery && { taskSession: recovery.taskSession };
+  // A caller without the original session must never modify the live owner's
+  // ledger. Only this attempt is blocked, the persisted snapshot is unchanged.
+  if (previous !== undefined && !recovery) {
+    const reason = 'The original session cannot be checked for unfinished writes.';
+    return {
+      snapshot,
+      outcome: 'blocked',
+      blockedReason: reason,
+      conclusion: { ...taskConclusion(snapshot), status: 'blocked', reason },
+      turns: 0,
+      timeline: formatTaskTimeline(buildTaskTimeline(initial.events)),
+      resume: { ...resume, blocked: 'session_unavailable' },
+    };
+  }
+  if (await deps.runTurn.pendingTool?.())
+    throw new MossError({
+      code: ErrorCode.EXECUTION_STATE_INVALID,
+      message: 'Resolve the pending tool or question before resuming the task.',
+    });
   if (phaseIsSettled(snapshot.phase)) {
     await appendTaskEvent(deps.workspaceDir, taskId, 'task_resumed', {
       detail: 'resumed by user',
       ...owner,
     });
   }
-  if (pending || (previous !== undefined && !recovery)) {
+  if (pending) {
     await appendTaskEvent(deps.workspaceDir, taskId, 'blocked_on_user', {
       ...(owner ? { kind: 'resume_session', ...owner } : {}),
-      reason: pending
-        ? 'Previous writes must be reconciled in the original session before resuming.'
-        : 'The original session cannot be checked for unfinished writes.',
+      reason: 'Previous writes must be reconciled in the original session before resuming.',
       taskRevision: snapshot.revision,
     });
     return {
       ...(await buildRunResult(deps.workspaceDir, taskId, { turns: 0 })),
-      resume: { ...resume, blocked: pending ? 'pending_write' : 'session_unavailable' },
+      resume: { ...resume, blocked: 'pending_write' },
     };
   }
   if (options.replan && !snapshot.needsReplan) {

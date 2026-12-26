@@ -30,6 +30,8 @@
 
 ## SDK 集成
 
+新产品从[统一运行时、公开接口和迁移步骤](embedded-runtime.md)开始，按指南安装本地打包产物并运行[最小示例](../examples/embedded-runtime.mjs)。
+
 从 [SDK 接入指南](sdk-host-integration.md)选择宿主接口。公开导入路径为 `@rdk-moss/agent`，可在[离线示例](../examples/)中查看完整调用。
 
 | 接入场景                     | 接口与示例                                                                                      |

@@ -36,7 +36,12 @@ type ChatFn = (
   sessionKey: string,
   prompt: string,
   options?: TaskChatOptions
-) => Promise<{ response: string; stopReason?: string }>;
+) => Promise<{
+  response: string;
+  stopReason?: string;
+  suspendedTool?: unknown;
+  conclusion?: { status: string };
+}>;
 
 export interface AgentTurnRunnerOptions {
   /** Only workspace owners such as the local CLI can inspect a different session. */
@@ -86,6 +91,7 @@ export interface AgentTurnRunner<
   stopReason?: string;
   captureAcceptanceGuard?(taskId: string): (() => void) | undefined;
   pendingUserInput?(): boolean;
+  pendingTool?(): Promise<unknown>;
   recovery?(
     taskId: string,
     previous?: string
@@ -113,6 +119,7 @@ export function createAgentTurnRunner(
   const duck = agent as {
     streamChat?: StreamChatFn;
     chat?: ChatFn;
+    getPendingTool?(key: string): Promise<unknown>;
     captureTaskExecutionGuard?(sessionKey: string, taskId: string): (() => void) | undefined;
     getTaskIntent?(sessionKey: string): { pending: boolean } | undefined;
     config?: CommandExecutionPolicy & {
@@ -125,6 +132,7 @@ export function createAgentTurnRunner(
     runner.captureAcceptanceGuard = (taskId) =>
       duck.captureTaskExecutionGuard?.(sessionKey, taskId);
     runner.pendingUserInput = () => duck.getTaskIntent?.(sessionKey)?.pending === true;
+    if (duck.getPendingTool) runner.pendingTool = () => duck.getPendingTool!(sessionKey);
     const store = duck.config?.sessionStore;
     if (store?.taskRecovery)
       runner.recovery = (taskId, previous) =>
@@ -149,7 +157,6 @@ export function createAgentTurnRunner(
       let result: Awaited<ReturnType<ChatFn>> | undefined;
       if (typeof duck.streamChat === 'function') {
         let accText = '';
-        let hold: string | undefined;
         let failure: MossError | undefined;
         for await (const event of duck.streamChat(sessionKey, prompt, chatOptions)) {
           if (
@@ -170,11 +177,7 @@ export function createAgentTurnRunner(
                 message: event.error,
               }
             );
-          if (event.type === 'done') {
-            result = event.result;
-            if (event.result.conclusion?.status === 'denied') hold = 'denied';
-            if (event.result.suspendedTool) hold = 'suspended';
-          }
+          if (event.type === 'done') result = event.result;
         }
         // Drain the stream so the host sees terminal events even after an error.
         if (failure) throw failure;
@@ -186,7 +189,6 @@ export function createAgentTurnRunner(
         result = {
           ...result,
           response: result.response?.trim() || accText,
-          ...(hold ? { stopReason: hold } : {}),
         };
       } else result = await duck.chat!(sessionKey, prompt, chatOptions);
       if (result.stopReason === 'error')
@@ -194,7 +196,12 @@ export function createAgentTurnRunner(
           code: ErrorCode.INTERNAL_INVARIANT_VIOLATED,
           message: 'agent turn failed without error details',
         });
-      return { text: result.response, stopReason: result.stopReason };
+      const stopReason = result.suspendedTool
+        ? 'suspended'
+        : result.conclusion?.status === 'denied'
+          ? 'denied'
+          : result.stopReason;
+      return { text: result.response, stopReason };
     })
   );
 }

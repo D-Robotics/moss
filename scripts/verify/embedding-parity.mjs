@@ -7,28 +7,31 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import {
-  MossAgent,
-  PiAiLLMProvider,
-  VersionedSessionStore,
-  createHttpStreamFunction,
-  registerBuiltinTools,
-} from '@rdk-moss/agent';
+import { createMossRuntime, PiAiLLMProvider, createHttpStreamFunction } from '@rdk-moss/agent';
 import { runProcess } from '../../packages/foundation/dist/utils/run-process.js';
 
 const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'moss-embedding-parity-')));
 const session = 'repair-check';
 const model = 'offline-coder';
-const original = 'export const subtotal = (price, count) => price + count;\n';
-const patched = original.replace('price + count', 'price * count');
-const source = 'cart.mjs';
-const check = { name: 'run_tests', input: { file: 'cart.test.mjs' } };
+// Reproduce an inclusive-boundary bug on an isolated copy of the actual
+// comparator used by Moss. Leave the checkout and its own oracle untouched.
+const patched = await fs.readFile(
+  path.resolve(import.meta.dirname, '../../packages/contracts/dist/evidence.js'),
+  'utf8'
+);
+const correct = '? lhs >= rhs';
+const broken = '? (lhs > rhs)';
+assert.equal(patched.split(correct).length, 2);
+const original = patched.replace(correct, broken);
+const source = 'evidence.mjs';
+const testFile = 'evidence.test.mjs';
+const check = { name: 'run_tests', input: { file: testFile } };
 const read = { name: 'read_file', input: { path: source } };
 const edit = {
   name: 'edit_file',
-  input: { path: source, old_string: 'price + count', new_string: 'price * count' },
+  input: { path: source, old_string: broken, new_string: correct },
 };
-const deniedPrompt = 'Read cart.mjs and fix the subtotal calculation.';
+const deniedPrompt = 'Read evidence.mjs and fix the inclusive lower bound.';
 const allowedPrompt =
   'The edit is approved now. Reproduce the failing test, read the source, fix it and rerun the test.';
 
@@ -37,11 +40,12 @@ async function makeProject(name) {
   await fs.mkdir(dir);
   await fs.writeFile(path.join(dir, source), original);
   await fs.writeFile(
-    path.join(dir, 'cart.test.mjs'),
+    path.join(dir, testFile),
     `import assert from 'node:assert/strict';
-import {subtotal} from './cart.mjs';
-assert.equal(subtotal(3,4),12);
-assert.equal(subtotal(5,0),0);
+import {evaluateExpectation} from './evidence.mjs';
+assert.equal(evaluateExpectation('>=30',30).result,'pass');
+assert.equal(evaluateExpectation('>=30',29).result,'fail');
+assert.equal(evaluateExpectation('>30',30).result,'fail');
 `
   );
   return dir;
@@ -137,7 +141,6 @@ async function cli(workspaceDir, prompt, approve, format = 'stream-json') {
 }
 
 async function sdk(workspaceDir, prompt, approve) {
-  const store = new VersionedSessionStore(path.join(temp, 'session.sqlite'));
   const proposals = [];
   const llmProvider = new PiAiLLMProvider({
     apiKey: 'offline',
@@ -149,11 +152,12 @@ async function sdk(workspaceDir, prompt, approve) {
       providerLabel: 'loopback',
     }),
   });
-  const agent = new MossAgent({
+  const runtime = createMossRuntime({
     llmProvider,
     model,
     workspaceDir,
-    sessionStore: store,
+    sessionKey: session,
+    storageDir: path.join(temp, 'host-state'),
     hooks: {
       async onBeforeToolExec({ tool, fileChanges }) {
         if (tool.name !== 'edit_file') return { approved: true };
@@ -164,18 +168,21 @@ async function sdk(workspaceDir, prompt, approve) {
       },
     },
   });
-  registerBuiltinTools(agent);
   try {
-    const result = await agent.chat(session, prompt);
+    const result = await runtime.chat(prompt);
     assert.equal(proposals.length, 1);
-    assert.match(proposals[0].diff, /price \+ count/);
-    assert.match(proposals[0].diff, /price \* count/);
+    assert.ok(proposals[0].diff.includes(broken));
+    assert.ok(proposals[0].diff.includes(correct));
     const receipts = result.toolResults.map((r) => r.receipt);
-    if (approve) assert.equal(receipts[2].changes[0].afterVersion, proposals[0].afterVersion);
-    const history = await store.loadMessages(session);
+    if (approve) {
+      const version = receipts[2].changes[0].afterVersion;
+      assert.equal(version, proposals[0].afterVersion);
+      assert.equal((await runtime.readFile(source, version)).content, patched);
+    }
+    const history = await runtime.history();
     assert.deepEqual(
       history
-        .flatMap((m) => m.content)
+        .flatMap((m) => m.message.content)
         .filter((b) => b.type === 'tool_result')
         .map((b) => b.receipt)
         .slice(-receipts.length),
@@ -183,8 +190,8 @@ async function sdk(workspaceDir, prompt, approve) {
     );
     return { receipts, conclusion: result.conclusion };
   } finally {
-    await agent.close();
-    store.close();
+    assert.deepEqual(await runtime.listTasks(), []);
+    await runtime.close();
   }
 }
 
@@ -224,7 +231,7 @@ async function exercise(run) {
   assert.ok(fixed.conclusion.evidenceIds.includes(fixed.conclusion.criteria[0].evidenceId));
   assert.equal(fixed.conclusion.criteria[0].evidenceId, fixed.receipts.at(-1).receiptId);
   await runProcess(process.execPath, {
-    args: ['--test', 'cart.test.mjs'],
+    args: ['--test', testFile],
     cwd: dir,
     timeout: 15000,
   });
@@ -264,7 +271,12 @@ try {
   const hosted = await exercise(sdk);
   assert.deepEqual(await exercise(cli), hosted);
   script = { calls: [check], id: 'final', requests: [] };
-  const { conclusion } = await cli(path.join(temp, 'cli'), 'Rerun the cart test.', true, 'json');
+  const { conclusion } = await cli(
+    path.join(temp, 'cli'),
+    'Rerun the comparator test.',
+    true,
+    'json'
+  );
   assert.equal(conclusion.status, 'accepted');
   assert.equal(conclusion.criteria[0].metric, 'tests_pass');
   console.log(

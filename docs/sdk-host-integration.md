@@ -1,5 +1,7 @@
 # SDK host integration
 
+New integrations can start with [createMossRuntime and the migration guide](embedded-runtime.md) and the [offline example](../examples/embedded-runtime.mjs). The lower-level ports below remain available. When an acceptance command and `hostOnly` criteria coexist, command success alone cannot settle the task.
+
 Use the package-root API to configure deferred tools, run shell commands and acceptance through host connections, resolve the device target per call, hand MCP server configs to the host MCP API, and fork sessions at stable message boundaries.
 
 The public import path is `@rdk-moss/agent`. The internal workspace packages are bundled implementation details, not separate packages a host needs to install.

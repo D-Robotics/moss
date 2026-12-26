@@ -4,8 +4,10 @@ The workspace task creation event retains its acceptance command. `resumeTask`
 and `task_acceptance` use that same command, and execute it in the requested
 workspace without changing the host process working directory. A nonzero,
 timed-out, or cancelled command cannot be replaced by passing contract evidence.
-A successful command remains authoritative even if contract criteria do not pass;
-the contract verdict remains in the audit history with its actual result.
+A successful command takes precedence over ordinary contract criteria, including
+host-supplied criteria without `hostOnly`. The contract verdict remains in the audit
+history. Criteria marked `hostOnly: true` are evaluated alongside the command.
+Use [the SDK evidence channel](embedded-runtime.md) to submit those measurements.
 The latest command row records the actual external result; an empty contract
 does not add a duplicate trivial PASS. A command row without a contract is an
 audit fact and carries no native completion attestation.

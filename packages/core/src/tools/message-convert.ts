@@ -255,34 +255,98 @@ export type ExecuteToolCallOutcome =
       error?: ToolResult['error'];
     };
 
-export function outcomeToResult(outcome: ExecuteToolCallOutcome): {
-  text: string;
-  isError: boolean;
-  structuredContent?: ToolContentBlock[];
-  error?: ToolResult['error'];
-  protectedPathChanges?: ProtectedPathChangeReport[];
-} {
-  switch (outcome.kind) {
-    case 'completed':
-      return {
-        text: outcome.text,
-        isError: outcome.isError,
-        ...(outcome.structuredContent ? { structuredContent: outcome.structuredContent } : {}),
-        ...(outcome.error ? { error: outcome.error } : {}),
-        ...(outcome.protectedPathChanges
-          ? { protectedPathChanges: outcome.protectedPathChanges }
-          : {}),
-      };
-    case 'unknown-tool':
-    case 'pre-blocked':
-    case 'hook-blocked':
-    case 'denied':
-      return {
-        text: outcome.text,
-        isError: true,
-        ...(outcome.error ? { error: outcome.error } : {}),
-      };
+/** Ceiling for attached image payload (base64 chars) in one tool result. */
+const MAX_STRUCTURED_IMAGE_CHARS = 16_000_000;
+
+/** Derive the one receipt and bounded content shared by events and stored messages. */
+export function outcomeToResult(
+  outcome: ExecuteToolCallOutcome,
+  call: { id: string; name: string },
+  ctx: Pick<Invocation, 'runId' | 'sessionKey' | 'turn' | 'taskId'>,
+  effect?: string
+) {
+  const completed = outcome.kind === 'completed' ? outcome : undefined;
+  const isError = completed?.isError ?? true;
+  const toolOutcome: ToolResultOutcome = completed
+    ? (completed.outcome ?? (isError ? 'error' : 'ok'))
+    : outcome.kind === 'denied'
+      ? 'denied'
+      : 'blocked';
+  const verification = completed?.verification;
+  const execution: ToolResult['execution'] =
+    outcome.kind === 'hook-blocked' ? outcome.kind : completed?.processExit;
+  const durationMs = completed?.durationMs ?? 0;
+  const receipt = createToolReceipt(
+    {
+      runId: ctx.runId,
+      sessionKey: ctx.sessionKey,
+      turn: ctx.turn,
+      ...(ctx.taskId ? { taskId: ctx.taskId } : {}),
+      toolName: call.name,
+      toolCallId: call.id,
+      dispatched: completed?.dispatched === true,
+      mutating: effect !== 'readonly' && effect !== 'runtime_state',
+    },
+    {
+      outcome: toolOutcome,
+      execution,
+      durationMs,
+      isError,
+      verification,
+      error: outcome.error,
+      denial: outcome.kind === 'denied' ? outcome.denial : undefined,
+      aborted: completed?.aborted ?? (completed?.waitTimeout ? { by: 'timeout' } : undefined),
+    },
+    completed?.facts
+  );
+  const rawStructuredContent = completed?.structuredContent;
+  let structuredContent = rawStructuredContent;
+  let structuredContentTruncated: number | undefined;
+  if (structuredContent && structuredContent.length > 0) {
+    // Images are exempt from the text metadata budget: base64 grows ~1.37× the
+    // file, so a normal screenshot would always exceed MAX_STRUCTURED_SIZE and
+    // be replaced by a notice — silently dropping the picture the tool just read.
+    // The tool that produced the image owns its size limit (read_image: 3 MB);
+    // this bound is only a last-resort ceiling against a pathological result.
+    const imageBlocks = structuredContent.filter((block) => block.type === 'image');
+    const textBlocks = structuredContent.filter((block) => block.type !== 'image');
+    const imageChars = imageBlocks.reduce((sum, block) => sum + (block.data?.length ?? 0), 0);
+    const keptImages = imageChars > MAX_STRUCTURED_IMAGE_CHARS ? [] : imageBlocks;
+    let keptText = textBlocks;
+    if (textBlocks.length > 0) {
+      const serialized = JSON.stringify(textBlocks);
+      if (serialized.length > MAX_STRUCTURED_SIZE) {
+        structuredContentTruncated = serialized.length;
+        keptText = textBlocks.every((block) => block.type === 'text')
+          ? []
+          : [{ type: 'text', text: structuredContentTruncationNotice(serialized.length) }];
+      }
+    }
+    if (imageBlocks.length > 0 && keptImages.length === 0) {
+      keptText = [
+        ...keptText,
+        {
+          type: 'text',
+          text: `[image attachment dropped: ${imageChars} base64 chars exceeded ${MAX_STRUCTURED_IMAGE_CHARS}]`,
+        },
+      ];
+    }
+    const combined = [...keptText, ...keptImages];
+    structuredContent = combined.length > 0 ? combined : undefined;
   }
+
+  return {
+    receipt,
+    structuredContent,
+    structuredContentTruncated,
+    toolOutcome,
+    execution,
+    durationMs,
+    verification,
+    isError,
+    error: outcome.error,
+    protectedPathChanges: completed?.protectedPathChanges,
+  };
 }
 
 export interface ObservedToolFacts extends ToolExecutionFacts {

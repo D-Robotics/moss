@@ -126,6 +126,40 @@ try {
       'incomplete'
     );
     await assert.rejects(fs.stat(path.join(workspaceDir, '.moss')), { code: 'ENOENT' });
+    // A passing shell command must not authorize a missing host-only observation.
+    const deps = {
+      workspaceDir,
+      runTurn: async () => 'draft',
+      maxRepairAttempts: 0,
+      acceptanceExecutor: async () => ({
+        passed: true,
+        exitCode: 0,
+        timedOut: false,
+        tail: 'ok',
+        endedAt: Date.now(),
+      }),
+    };
+    const mixed = await sdk.runTask(deps, 'Check the suite and score', {
+      ...options,
+      acceptanceCommand: 'check',
+    });
+    assert.notEqual(mixed.conclusion.status, 'accepted');
+    assert.deepEqual(
+      mixed.conclusion.unmet.map((c) => c.metric),
+      ['score']
+    );
+    await sdk.recordHostEvidence(workspaceDir, {
+      ...record,
+      taskId: mixed.snapshot.taskId,
+      evidenceId: 'host-score',
+    });
+    const resolved = await sdk.resumeTask(deps, mixed.snapshot.taskId);
+    assert.equal(resolved.conclusion.status, 'accepted');
+    assert.deepEqual(
+      resolved.conclusion.criteria.map((c) => c.metric),
+      ['acceptance_command', 'score']
+    );
+    assert.equal(resolved.conclusion.evidenceIds.length, 2);
   });
 } finally {
   await fs.rm(root, { recursive: true, force: true });

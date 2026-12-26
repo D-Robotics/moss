@@ -108,7 +108,11 @@ for (const [denialClass, expected] of [
   const receipt = denied.result.toolResults[0];
   assert.equal(receipt.outcome, 'denied');
   assert.deepEqual(receipt.denial, expected);
-  assert.ok(!JSON.stringify(denied.requests[1].messages).includes('private/path'));
+  assert.equal(denied.requests.length, denialClass === 'user' ? 1 : 2);
+  assert.equal(denied.result.conclusion.status, 'denied');
+  assert.deepEqual(receipt.receipt.denial, expected);
+  assert.ok(!JSON.stringify(denied.requests).includes('private/path'));
+  assert.ok(!JSON.stringify(receipt.receipt).includes('private/path'));
 }
 
 await assert.rejects(

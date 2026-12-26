@@ -1,5 +1,10 @@
 # SDK tool suspension and continuation
 
+推荐在[嵌入式运行时](embedded-runtime.md)中使用 `runtime.resumeTool({ ...pending, result })`，
+保留挂起记录的 `runId`，以区分模型在不同轮次复用的调用 ID。提问使用 `runtime.answer(answers)`。
+两种恢复都通过 `runtime.subscribe` 发送事件。低层流式入口为 `agent.streamResumePendingTool` 和
+`agent.streamAnswerUserQuestion`。若挂起发生在长任务中，工具完成后再用 `resumeTask` 进入任务验收。
+
 宿主工具声明 `metadata.canSuspend: true` 后，可调用
 `suspendToolCall({ continuationId, payload })` 释放执行回合。`chat()` 返回
 `stopReason: 'suspended'` 和 `suspendedTool`，工具调用保留在原会话中，尚不生成结果。
@@ -25,6 +30,10 @@
 请求/响应宿主不需要伪造新用户消息。契约与文本格式化在 `packages/contracts/src/user-question.ts`。
 
 ## English
+
+Pass the original `runId` when available. The streaming counterparts are
+`agent.streamResumePendingTool` and `agent.streamAnswerUserQuestion`. For a suspended
+long task, call `resumeTask` after resolving the pending call to obtain the durable verdict.
 
 A host tool declaring `metadata.canSuspend: true` may call
 `suspendToolCall({ continuationId, payload })` to yield the execution turn. `chat()` returns

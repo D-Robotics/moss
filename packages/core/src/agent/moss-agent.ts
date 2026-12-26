@@ -3064,13 +3064,15 @@ ${result.stderr ?? ''}`.trim();
     }
 
     await Promise.all(pendingObservations);
-    done!.result.conclusion = await evaluateChatConclusion(done!.result, {
-      runId: run!.params.runId,
-      sessionKey,
-      workspaceDir: this.config.workspaceDir,
-      acceptance: options?.acceptance,
-      signal: run!.abortSignal,
-    });
+    done!.result.conclusion = await withCommandPolicy(this.config, () =>
+      evaluateChatConclusion(done!.result, {
+        runId: run!.params.runId,
+        sessionKey,
+        workspaceDir: this.config.workspaceDir,
+        acceptance: options?.acceptance,
+        signal: run!.abortSignal,
+      })
+    );
     options?.onEvent?.(done!);
     yield done!;
   }

@@ -275,8 +275,10 @@ export async function evaluateChatConclusion(
       ? reason
       : verification.failed
         ? 'verification_failed'
-        : status === 'incomplete'
-          ? 'missing_evidence'
-          : undefined
+        : status === 'failed'
+          ? 'criterion_failed'
+          : status === 'incomplete' || status === 'partial'
+            ? 'missing_evidence'
+            : undefined
   );
 }

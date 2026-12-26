@@ -1,4 +1,4 @@
-import { taskStorageRoot } from '@rdk-moss/foundation/utils/task-storage.js';
+import { taskStoragePath } from '@rdk-moss/foundation/utils/task-storage.js';
 /**
  * Deterministic workflow executor. The runner is injected: the CLI supplies one
  * that starts a fresh headless session per step, while probes supply a fake.
@@ -85,7 +85,7 @@ const OUTPUT_TAIL_CHARS = 4_000;
 const unsavedRuns = new WeakSet<WorkflowState>();
 
 export function workflowStateDir(workspaceDir: string): string {
-  return path.join(taskStorageRoot(workspaceDir), '.moss', 'workflows');
+  return taskStoragePath(workspaceDir, 'workflows');
 }
 
 const RUN_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;

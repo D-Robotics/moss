@@ -1,4 +1,4 @@
-import { taskStorageRoot } from '@rdk-moss/foundation/utils/task-storage.js';
+import { taskStoragePath } from '@rdk-moss/foundation/utils/task-storage.js';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -31,7 +31,7 @@ export function experienceEnabled(env: NodeJS.ProcessEnv = process.env): boolean
 }
 
 export function projectExperienceFile(workspaceDir: string): string {
-  return path.join(taskStorageRoot(workspaceDir), '.moss', 'experience', 'index.jsonl');
+  return taskStoragePath(workspaceDir, 'experience', 'index.jsonl');
 }
 
 function clip(value: string, max: number): string {

@@ -141,6 +141,7 @@ import { stage as doctorBehaviorStage } from './stages/doctor-behavior.mjs';
 import { stage as diagnosticsStage } from './stages/diagnostics.mjs';
 import { stage as taskReviewStage } from './stages/task-review.mjs';
 import { stage as taskFailReasonsStage } from './stages/task-fail-reasons.mjs';
+import { embeddedRuntimeStage, embeddingParityStage } from './stages/embedded-runtime.mjs';
 import { stage as taskStatusStage } from './stages/task-status.mjs';
 import { stage as taskStatusJsonStage } from './stages/task-status-json.mjs';
 import { stage as repairBudgetStage } from './stages/repair-budget.mjs';
@@ -310,6 +311,8 @@ const STAGES = new Map(
     runModesStage,
     superagentLedgerStage,
     taskFailReasonsStage,
+    embeddedRuntimeStage,
+    embeddingParityStage,
   ].map((stage) => [stage.name, stage])
 );
 
@@ -445,6 +448,8 @@ const FAST_GATE = [
   'run-modes',
   'superagent-ledger',
   'task-fail-reasons',
+  'embedded-runtime',
+  'embedding-parity',
 ];
 const DEFAULT_BUDGET_SECONDS = 60;
 

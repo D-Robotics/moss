@@ -168,3 +168,68 @@ assert.deepEqual(
   ['0']
 );
 assert.equal((await local({ ...testA, ok: false }, testA)).status, 'accepted');
+
+const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'moss-owner-')));
+const host = {
+  workspaceDir: dir,
+  requireExecutionAdapter: true,
+  llmProvider: {
+    id: 'offline',
+    displayName: 'offline',
+    capabilities: { streaming: false },
+    async complete() {
+      return { stopReason: 'end_turn', content: [{ type: 'text', text: 'draft' }] };
+    },
+  },
+};
+const ready = Promise.withResolvers();
+const done = Promise.withResolvers();
+const owner = sdk.createMossRuntime({
+  ...host,
+  sessionKey: 'owner',
+  executionAdapter: {
+    async execute(spec) {
+      ready.resolve(spec.purpose);
+      await done.promise;
+      return { exitCode: 0, timedOut: false, stdout: 'ok', stderr: '' };
+    },
+  },
+});
+const other = sdk.createMossRuntime({ ...host, sessionKey: 'visitor' });
+try {
+  const run = owner.runTask('verify project', { acceptanceCommand: 'check' });
+  assert.equal(await Promise.race([ready.promise, run]), 'acceptance');
+  const [task] = await owner.listTasks();
+  const before = await owner.events(task.taskId);
+  const blocked = await other.resumeTask(task.taskId);
+  assert.equal(blocked.resume.blocked, 'session_unavailable');
+  assert.deepEqual(await owner.events(task.taskId), before);
+  done.resolve();
+  assert.equal((await run).conclusion.status, 'accepted');
+  let checks = 0;
+  const refused = await sdk.runTask(
+    {
+      workspaceDir: dir,
+      runTurn: sdk.createAgentTurnRunner(
+        {
+          async chat() {
+            return { response: 'draft', conclusion: { status: 'denied' } };
+          },
+        },
+        'chat'
+      ),
+      acceptanceExecutor: async () => {
+        checks++;
+        return { exitCode: 0, timedOut: false, passed: true, tail: '', endedAt: Date.now() };
+      },
+    },
+    'decline',
+    { acceptanceCommand: 'check' }
+  );
+  assert.equal(checks, 0);
+  assert.equal(refused.conclusion.status, 'denied');
+} finally {
+  done.resolve();
+  await Promise.all([owner.close(), other.close()]);
+  await fs.rm(dir, { recursive: true, force: true });
+}

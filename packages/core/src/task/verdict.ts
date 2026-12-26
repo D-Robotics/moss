@@ -8,7 +8,11 @@ import type {
   TaskEventType,
   TaskStateSnapshot,
 } from '@rdk-moss/contracts/task-runtime.js';
-import { evaluateAcceptance, formatAcceptanceVerdict } from '@rdk-moss/contracts/task.js';
+import {
+  evaluateAcceptance,
+  formatAcceptanceVerdict,
+  summarizeCriteria,
+} from '@rdk-moss/contracts/task.js';
 import {
   acceptanceSource,
   assertCurrentCommand,
@@ -362,14 +366,24 @@ async function evaluateNative(
   signal?.throwIfAborted();
   const { task, check, verdict: command } = request;
   if (command?.blocked) return command;
-  if (command && (!command.passed || !task)) {
+  const joint = command && task?.acceptanceCriteria.some((criterion) => criterion.hostOnly);
+  if (command && !joint && (!command.passed || !task)) {
     await commitAcceptance(workspace, [commandRow(command)], { check, signal });
     return command;
   }
   const measured = task?.acceptanceCriteria.length
     ? await currentVerdict(workspace, task, signal)
     : undefined;
-  const primary = command ? commandRow(command) : measured?.verdict;
+  let primary = command ? commandRow(command) : measured?.verdict;
+  if (joint && task && primary && measured) {
+    // An explicit command supersedes model-defined checks, never an independent
+    // host requirement. The measured evidence already includes the command row.
+    primary = summarizeCriteria(
+      task,
+      [...primary.criteriaResults, ...measured.verdict.criteriaResults.filter((c) => c.hostOnly)],
+      measured.verdict.evidenceConsidered
+    );
+  }
   if (!task || !primary) {
     return {
       taskId,
@@ -380,14 +394,18 @@ async function evaluateNative(
         : 'no task contract found — define one with task_define first',
     };
   }
-  const evaluated: TaskVerdict = command ?? {
-    taskId,
-    taskRevision: task.revision ?? 0,
-    source: 'contract',
-    passed: primary.verdict === 'pass',
-    detail: formatAcceptanceVerdict(primary, task),
-    verdict: primary,
-  };
+  const evaluated: TaskVerdict =
+    command && !joint
+      ? command
+      : {
+          ...command,
+          taskId,
+          taskRevision: task.revision ?? 0,
+          source: command?.source ?? 'contract',
+          passed: primary.verdict === 'pass',
+          detail: formatAcceptanceVerdict(primary, task),
+          verdict: primary,
+        };
   const rows: [AcceptanceVerdict, ...AcceptanceVerdict[]] = [primary];
   if (command && measured) rows.unshift(measured.verdict);
   await commitAcceptance(workspace, rows, {

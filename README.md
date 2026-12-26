@@ -101,8 +101,9 @@ moss device test rdk-01
 npm install @rdk-moss/agent
 ```
 
-从 `@rdk-moss/agent` 导入 `MossAgent`。宿主可以提供模型、会话存储、自定义工具、审批策略、命令执行器和设备连接。
+新产品可从 `@rdk-moss/agent` 导入 `createMossRuntime`，已有宿主可以继续使用 `MossAgent`。主线新增的接口请先用本地打包产物验证。
 
+- [嵌入式运行时、接口清单与迁移指南](docs/embedded-runtime.md) · [最小可运行示例](examples/embedded-runtime.mjs)
 - [运行一次无界面的会话](examples/headless-run.mjs) · [注册工具并控制审批](examples/custom-tool-approval.mjs)
 - [挂起和恢复工具调用](examples/tool-continuation.mjs) · [组合本地和设备验收](examples/joint-acceptance.mjs)
 - [SDK 接入指南](docs/sdk-host-integration.md) · [验收协议](docs/studio-sdk-task-acceptance.md)

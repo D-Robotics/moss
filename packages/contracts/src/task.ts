@@ -50,6 +50,7 @@ export interface CriterionVerdict {
   metric: string;
   expected: string;
   required: boolean;
+  scope?: AcceptanceCriterion['scope'];
   hostOnly?: true;
   description?: string;
   evidenceId?: string;
@@ -100,6 +101,7 @@ export function evaluateAcceptance(
       metric: criterion.metric,
       expected: criterion.expected,
       required,
+      ...(criterion.scope ? { scope: criterion.scope } : {}),
       ...(criterion.hostOnly && { hostOnly: true as const }),
       ...(criterion.description ? { description: criterion.description } : {}),
     };
@@ -190,6 +192,14 @@ export function evaluateAcceptance(
     };
   });
 
+  return summarizeCriteria(task, criteriaResults, taskEvidence.length);
+}
+
+export function summarizeCriteria(
+  task: TaskContract,
+  criteriaResults: CriterionVerdict[],
+  evidenceConsidered: number
+): AcceptanceVerdict {
   const unmetRequired = criteriaResults.filter((r) => r.required && r.result !== 'pass').length;
   const unmetOptional = criteriaResults.filter((r) => !r.required && r.result !== 'pass').length;
 
@@ -207,7 +217,7 @@ export function evaluateAcceptance(
     acceptedAt: Date.now(),
     criteriaResults,
     unmetRequired,
-    evidenceConsidered: taskEvidence.length,
+    evidenceConsidered,
   };
 }
 

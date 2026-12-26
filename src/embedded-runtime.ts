@@ -11,6 +11,13 @@ import {
   listTaskEvents,
   taskConclusion,
   applyTaskRevision,
+  buildCapabilityPromptLayer,
+  recordHostEvidence,
+  hostEvidenceInputVersion,
+  runAgentWorkflow,
+  listWorkflowStates,
+  type AgentWorkflowOptions,
+  type WorkflowState,
   type MossAgentConfig,
   type MossAgentEvent,
   type ChatOptions,
@@ -29,12 +36,13 @@ import {
 import { readTaskState } from '@rdk-moss/core/task/task-store.js';
 import { TASK_PAUSE, TASK_CANCEL } from '@rdk-moss/core/task/task-engine.js';
 import { latestTaskFailureDetail } from '@rdk-moss/contracts/task-runtime.js';
-import { appendEvidenceRecord } from '@rdk-moss/core/task-runtime/artifacts.js';
+import { withCommandPolicy } from '@rdk-moss/foundation/utils/run-process.js';
 import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
 import type { TaskContract } from '@rdk-moss/contracts/task.js';
 import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 import { withTaskStorage } from '@rdk-moss/foundation/utils/task-storage.js';
 import { registerBuiltinTools } from '@rdk-moss/tools/builtin.js';
+import { readWorkspaceFile } from '@rdk-moss/tools/file-tools.js';
 
 export const mossRuntimeCapabilities = Object.freeze({
   version: 1,
@@ -43,6 +51,9 @@ export const mossRuntimeCapabilities = Object.freeze({
   filePreflight: 1,
   commandPolicy: 1,
   streamContinuation: 1,
+  capabilityDiscovery: 1,
+  agentWorkflow: 1,
+  hostEvidence: 1,
 });
 
 export interface MossRuntimeOptions extends Omit<MossAgentConfig, 'sessionStore'> {
@@ -60,19 +71,22 @@ export interface MossRuntimeOptions extends Omit<MossAgentConfig, 'sessionStore'
 
 export type MossRuntimeEvent =
   | MossAgentEvent
+  | { type: 'workflow_event'; stepId: string; sessionKey: string; event: MossAgentEvent }
   | { type: 'task_progress'; progress: TaskEngineProgress }
   | { type: 'task_end'; result: TaskRunResult };
 export interface MossRuntime {
   readonly agent: MossAgent;
+  readFile(path: string, expectedVersion?: string): ReturnType<typeof readWorkspaceFile>;
+  discoverCapabilities: MossAgent['discoverCapabilities'];
   subscribe(listener: (event: MossRuntimeEvent) => void): () => void;
   chat(message: string, options?: ChatOptions): Promise<ChatResult>;
   runTask(goal: string, options?: Parameters<typeof runTask>[2]): Promise<TaskRunResult>;
   resumeTask(taskId: string, options?: Parameters<typeof resumeTask>[2]): Promise<TaskRunResult>;
+  runWorkflow(options: AgentWorkflowOptions): Promise<WorkflowState>;
+  workflows(): WorkflowState[];
   pause(): boolean;
   cancel(): boolean;
-  status(
-    taskId: string
-  ): Promise<{
+  status(taskId: string): Promise<{
     snapshot: TaskStateSnapshot;
     conclusion: TaskConclusion;
     contract: TaskContract;
@@ -84,6 +98,7 @@ export interface MossRuntime {
   history(): Promise<SessionMessage[]>;
   revise(taskId: string, input: ApplyTaskRevisionInput): Promise<TaskStateSnapshot>;
   recordEvidence(record: EvidenceRecord & { taskId: string; taskRevision: number }): Promise<void>;
+  inputVersion(signal?: AbortSignal): Promise<string | undefined>;
   pendingTool(): ReturnType<MossAgent['getPendingTool']>;
   pendingQuestion(): ReturnType<MossAgent['getPendingUserQuestion']>;
   resumeTool(continuation: ToolContinuation, options?: ChatOptions): Promise<ChatResult>;
@@ -99,6 +114,7 @@ export function createMossRuntime(options: MossRuntimeOptions): MossRuntime {
   const {
     storageDir = options.workspaceDir,
     sessionKey,
+    fileReadScope = {},
     tools,
     allowedTools,
     maxRepairAttempts,
@@ -111,12 +127,14 @@ export function createMossRuntime(options: MossRuntimeOptions): MossRuntime {
     ? undefined
     : new VersionedSessionStore(path.join(root, '.moss', 'runtime', 'sessions.sqlite'));
   const sessionStore = options.sessionStore ?? store!;
-  const scoped = <T>(fn: () => T) => withTaskStorage(workspaceDir, root, fn);
+  const scoped = <T>(fn: () => T) =>
+    withTaskStorage(workspaceDir, root, () => withCommandPolicy(config, fn));
   const agent = scoped(
     () =>
       new MossAgent({
         ...config,
         workspaceDir,
+        fileReadScope,
         sessionStore,
         hooks: {
           ...config.hooks,
@@ -210,6 +228,15 @@ export function createMossRuntime(options: MossRuntimeOptions): MossRuntime {
   }
   return {
     agent,
+    readFile: (file, version) =>
+      scoped(() =>
+        readWorkspaceFile(
+          file,
+          { workspaceDir, sessionKey, fileReadScope, fileWriteRoots: config.fileWriteRoots },
+          version
+        )
+      ),
+    discoverCapabilities: (goal, opts) => scoped(() => agent.discoverCapabilities(goal, opts)),
     subscribe(listener: (event: MossRuntimeEvent) => void) {
       listeners.add(listener);
       return () => {
@@ -222,9 +249,35 @@ export function createMossRuntime(options: MossRuntimeOptions): MossRuntime {
         opts?.abortSignal
       ),
     runTask: (goal: string, opts?: Parameters<typeof runTask>[2]) =>
-      execute((signal) => settle(runTask(taskDeps(signal), goal, opts))),
+      execute((signal) =>
+        settle(
+          runTask(taskDeps(signal), goal, {
+            ...opts,
+            capabilityLayer:
+              opts?.capabilityLayer ??
+              buildCapabilityPromptLayer(
+                agent.discoverCapabilities(goal, { taskFlow: true }).match
+              ),
+          })
+        )
+      ),
     resumeTask: (taskId: string, opts?: Parameters<typeof resumeTask>[2]) =>
       execute((signal) => settle(resumeTask(taskDeps(signal), taskId, opts))),
+    runWorkflow: (opts) =>
+      execute(
+        (signal) =>
+          runAgentWorkflow(agent, {
+            ...opts,
+            signal,
+            onEvent(stepId, childSession, event) {
+              emit({ type: 'workflow_event', stepId, sessionKey: childSession, event });
+              opts.onEvent?.(stepId, childSession, event);
+            },
+          }),
+        opts.signal
+      ),
+    workflows: () =>
+      scoped(() => listWorkflowStates(workspaceDir).filter((state) => state.agentPlan)),
     pause: () => interrupt(TASK_PAUSE),
     cancel: () => interrupt(TASK_CANCEL),
     status: (taskId: string) =>
@@ -246,7 +299,8 @@ export function createMossRuntime(options: MossRuntimeOptions): MossRuntime {
     revise: (taskId: string, input: ApplyTaskRevisionInput) =>
       scoped(() => applyTaskRevision(workspaceDir, taskId, input)),
     recordEvidence: (record: EvidenceRecord & { taskId: string; taskRevision: number }) =>
-      scoped(() => appendEvidenceRecord(workspaceDir, record)),
+      scoped(() => recordHostEvidence(workspaceDir, record)),
+    inputVersion: (signal) => scoped(() => hostEvidenceInputVersion(workspaceDir, signal)),
     pendingTool: () => scoped(() => agent.getPendingTool(sessionKey)),
     pendingQuestion: () => scoped(() => agent.getPendingUserQuestion(sessionKey)),
     resumeTool: (continuation: ToolContinuation, opts?: ChatOptions) =>

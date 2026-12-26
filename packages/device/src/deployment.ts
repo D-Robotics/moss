@@ -1,4 +1,4 @@
-import { taskStorageRoot } from '@rdk-moss/foundation/utils/task-storage.js';
+import { taskStorageRoot, taskStoragePath } from '@rdk-moss/foundation/utils/task-storage.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {
@@ -230,7 +230,7 @@ export async function appendDeploymentRecord(
   record: DeploymentRecord
 ): Promise<void> {
   ensureMossRuntimeGitignore(taskStorageRoot(workspaceDir));
-  const dir = path.join(taskStorageRoot(workspaceDir), '.moss');
+  const dir = taskStoragePath(workspaceDir);
   await fs.mkdir(dir, { recursive: true });
   await fs.appendFile(path.join(dir, 'deployments.jsonl'), `${JSON.stringify(record)}\n`, {
     flush: true,
@@ -242,10 +242,7 @@ export async function listDeploymentRecords(
   limit = 20
 ): Promise<DeploymentRecord[]> {
   try {
-    const raw = await fs.readFile(
-      path.join(taskStorageRoot(workspaceDir), '.moss', 'deployments.jsonl'),
-      'utf8'
-    );
+    const raw = await fs.readFile(taskStoragePath(workspaceDir, 'deployments.jsonl'), 'utf8');
     const lines = raw.split('\n').filter((line) => line.trim() !== '');
     const records = new Map<string, DeploymentRecord>();
     for (const line of lines) {

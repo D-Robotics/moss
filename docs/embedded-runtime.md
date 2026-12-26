@@ -1,0 +1,135 @@
+# 把 Moss 嵌入一个新产品
+
+适用于包含 `mossRuntimeCapabilities.version === 1` 的源码与安装包。使用 Node.js 22.19+ 和 ESM，在 IDE 扩展宿主、桌面应用的 Node 进程、Web 后端或 CLI 中运行。浏览器通过自己的服务传递事件、审批决定和用户答案。所有示例只从 `@rdk-moss/agent` 导入。
+
+## 第一次运行
+
+[最小示例](../examples/embedded-runtime.mjs) 会创建独立临时工程、读文件、显示差异、批准修改、运行真实测试并检查结论，最后关闭运行时并清理工程。示例模型给出预先写好的工具调用，无需联网或密钥。只在一次性工程里使用示例的审批回调。
+
+在要交付的 Moss 提交上，从仓库根目录执行以下命令。它们用本地打包产物创建一个独立的消费方。已发布的 npm 版本可能尚未包含这些接口。
+
+```bash
+npm ci --ignore-scripts
+npm run build
+consumer="$(mktemp -d)"
+MOSS_SKIP_PREPARE=1 npm pack --ignore-scripts --pack-destination "$consumer"
+cp examples/embedded-runtime.mjs "$consumer/"
+cd "$consumer"
+npm init -y
+npm install --ignore-scripts ./rdk-moss-agent-*.tgz
+node embedded-runtime.mjs
+```
+
+把示例换成自己的产品时，接入点如下。`host` 代表产品已有的服务，完整离线实现见上面的示例。
+
+```ts
+import { createMossRuntime, mossRuntimeCapabilities } from '@rdk-moss/agent';
+
+if (mossRuntimeCapabilities.toolReceipt !== 1) throw new Error('Unsupported receipt version');
+const runtime = createMossRuntime({
+  llmProvider: host.model,
+  workspaceDir: host.mountedProject,
+  storageDir: host.privateStateForAccountAndProject,
+  sessionKey: host.conversationId,
+  executionAdapter: host.commands,
+  requireExecutionAdapter: true,
+  tools: host.tools,
+  allowedTools: host.allowedToolNames,
+  hooks: { onBeforeToolExec: (request) => host.authorize(request) },
+  userQuestionMode: 'deferred',
+});
+const unsubscribe = runtime.subscribe((event) => host.render(event));
+try {
+  const { conclusion } = await runtime.chat('修复边界条件并复测', {
+    taskFlow: false,
+    acceptance: { criteria: [{ metric: 'tests_pass', expected: '==true', scope: 'local' }] },
+  });
+  host.showDecision(conclusion);
+} finally {
+  unsubscribe();
+  await runtime.close();
+}
+```
+
+普通对话用 `chat`。需要跨请求修复、暂停或审计时用 `runTask`。需要模型决定如何拆分时用 `runWorkflow({ goal })`。三者共用模型、工具、执行限制和审批。一个实例对应一个会话，同一时间只运行一个请求。长期在线的进程可保留实例，在会话结束时再关闭。
+
+## 产品边界与接口清单
+
+| 领域         | 主线已有能力                                                   | 这次开放、合并或新增的接口                                                                                                                           | 宿主保留的责任                                     |
+| ------------ | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| 任务与验收   | 契约比较器、完成检查、任务状态机                               | `ChatResult.conclusion`、`TaskRunResult.conclusion`、`evaluateChatConclusion`、`taskConclusion`、`recordHostEvidence`、`hostEvidenceInputVersion`    | 提供要求、可信观测和项目验收命令                   |
+| 执行事实     | 工具事件、执行钩子、消息历史                                   | `ToolExecutionReceipt`、`ToolExecutionFacts`、`ToolContext.reportExecutionFacts`，统一生成回执                                                       | 自有工具报告实际结果，按回执 ID 去重               |
+| 文件         | 路径检查、读写工具、补丁与 CLI 差异显示                        | `runtime.readFile`、`readWorkspaceFile`、`fileReadScope`、`ToolApprovalRequest.fileChanges`、`prepareFileChanges`                                    | 授权目录，展示预览，处理并发编辑和最终写权限       |
+| 执行环境     | `CommandExecutionAdapter`、`AcceptanceExecutor`、设备连接端口  | `target`、`purpose`、`discoverTests`、`requireExecutionAdapter`，复用到普通命令、测试、复测、后台和子任务                                            | 沙箱、文件挂载、身份、超时、终止进程与真实设备     |
+| 生命周期     | `runTask`、`resumeTask`、`VersionedSessionStore`、工具挂起协议 | `pause`、`cancel`、`status`、`events`、`listTasks`、`revise`、`history`、`pendingTool`、`pendingQuestion`、`resumeTool`、`answer`、`withTaskStorage` | 分配存储域、保护数据、转发用户决定                 |
+| 能力和上下文 | 提示层、上下文裁剪与压缩、工具延迟展开、技能目录               | `discoverCapabilities`、`loadSkillCatalog`、`selectActiveSkills`、`renderModelCatalog`、`createSkillTool`、`skillFilter`、`onCapabilityExpansion`    | 注册工具与技能，提供权限范围、项目事实、产品上下文 |
+| 多 Agent     | 声明式工作流与子 Agent                                         | `runWorkflow`、`workflows`、`runAgentWorkflow`、`parseWorkflowPlan`、`planWaves`、`loadWorkflowState`、`listWorkflowStates`、`summarizeWorkflow`     | 资源上限、可选专家、未知写入的人工核对             |
+| 统一入口     | `MossAgent`、原生 CLI、SDK 根导出                              | `createMossRuntime`、`MossRuntimeOptions`、`MossRuntimeEvent`、`subscribe`、`close`、`mossRuntimeCapabilities`                                       | 版本选择、账号权限、交互和产品数据管理             |
+
+## 如何判定完成
+
+`TaskConclusion` 按 `taskId` 和 `revision` 标识。普通对话的 `taskId` 是本次运行 ID。`criteria` 给出各项 `metric/expected/observed/required/result/evidenceId`，`unmet` 也包含可选项，`evidenceIds` 指向回执或账本记录。`reason` 给出停止或失败原因，`recovery` 给出能否继续、是否要重新规划以及可用的会话或挂起标识。
+
+- 只有 `accepted` 表示当前判定通过。`partial` 表示必选项通过，仍缺少可选项。`failed` 表示验证失败。`incomplete` 和 `unverified` 分别涵盖条件不足和没有可验证检查的普通回答。纯代码解释可以有用且保持 `unverified`。
+- `denied`、`blocked`、`cancelled`、`unknown` 分别表示拒绝、阻塞、取消和结果未确认。工具成功仅说明该调用成功。财务结算、外部部署等产品动作需要独立授权。长任务只按最终返回值或 `task_end` 结算，期间的 `done` 只结束一个模型回合。
+- 普通对话用 `taskFlow: false` 关闭任务工具。未显式指定条件时，Moss 汇总本轮可识别的测试与构建等检查。测试 A 失败后，测试 B 成功不能消除 A 的失败。已知文件变更使之前的通过记录失效。宿主工具必须报告 `changes`。任意外部编辑和未报告副作用无法从对话推断。需要耐久验收时用任务和带版本的观测。
+- 长任务支持 `runTask(goal, { acceptanceCriteria })`，也可用 `acceptanceCommand`。命令退出 0 是命令验收的通过条件。命令优先于所有未标记 `hostOnly` 的契约项，包括宿主传入的普通条件。新增的 `hostOnly: true` 条件即使与命令并用也必须独立满足。命令不可用或超时会阻塞，普通非零退出进入有限修复。设备条件需匹配 `targetDeviceId` 和执行证据，设备测试不能满足本地条件。
+
+### 宿主测量
+
+`expected` 支持数值比较、相等、包含、存在等表达式。模型不能通过把 `source` 写成 `host` 来满足 `hostOnly`。普通对话保留六个本地指标 `tests_pass`、`build_ok`、`typecheck_ok`、`lint_ok`、`format_ok`、`check_ok`，由对应检查产生。外部测试系统请使用独立指标名。下面是普通对话的例子。
+
+```ts
+const criterion = { metric: 'score', expected: '>=90', hostOnly: true } as const;
+const reply = await runtime.chat('提高质量评分', {
+  acceptance: {
+    criteria: [criterion],
+    async collectEvidence({ taskId, revision, signal }) {
+      const measurement = await host.measure(signal);
+      return [
+        {
+          taskId,
+          taskRevision: revision,
+          evidenceId: measurement.id,
+          timestamp: Date.now(),
+          source: 'quality-service',
+          metric: criterion.metric,
+          observed: measurement.score,
+          result: measurement.score >= 90 ? 'pass' : 'fail',
+        },
+      ];
+    },
+  },
+});
+```
+
+长任务可以在知道任务 ID 和修订号后调用 `await runtime.recordEvidence(record)`。异步测量前先取 `const hostInputVersion = await runtime.inputVersion()`，无法取得版本时不要提交。将这个值与测量结果一同传入，旧版本或旧修订会被拒绝。省略版本时仅能绑定提交时的输入。宿主应保证远端测量对象与挂载工作区一致。成功登记后调用 `resumeTask(id)` 对已停住且可恢复的任务重新验收。`status(id)` 只读已提交的快照、契约、证据、事件和结论，查询本身不会触发复测。
+
+## 工具回执、文件和执行端
+
+`hooks.onToolResult(call, result)`、`tool_end.receipt`、`ChatResult.toolResults[].receipt` 和 `history()` 中的 `tool_result.receipt` 共享同一回执身份。CLI 的 `-p --output-format stream-json` 在 `user.message.content[]` 返回回执，在 `result.conclusion` 返回结论。`-p --output-format json` 和 `moss task status <id> --json` 也提供结论。
+
+按租户和 `receiptId` 去重。同一个模型调用 ID 可以在后续回合重复使用。`dispatched` 表示工具实现被调用，`mutating` 表示具备改变状态的能力。`status` 取 `succeeded`、`failed`、`not_executed`、`denied`、`cancelled`、`timed_out`、`unknown` 或 `replayed`。`replayed` 不构成新证据。只有观测到的事实才有 `exitCode`、`target`、`version`、`changes`、`verification`、`backgroundId` 或 `evidenceIds`。空退出码不能当成 0。自定义工具通过 `ctx.reportProcessExit`、`ctx.reportExecutionFacts` 和 `ctx.reportUnknownMutation` 上报。
+
+1. 文件预检查会验证读取、内容和目标版本，成功后才进审批。`fileChanges` 列出路径、操作类型、前后版本及可展示的 `diff`。移动、大文本或需脱敏的内容可能返回 `diff: null`，此时宿主可以拒绝或提供受控查看。修改工具输入时先调用 `await request.prepareFileChanges?.(updatedInput)`，展示新预览后再返回 `{ approved: true, updatedInput }`。
+2. 明确拒绝返回 `{ approved: false, denialClass: 'user', reason }`。Moss 停止后续派发。已派发的并行操作仍需核对。若由策略拒绝，返回 `denialClass: 'policy'`。工厂将未指定类别的拒绝视为用户拒绝。没有审批回调时默认只放行只读和运行时记账操作。重新授权后用新请求继续。对拒绝的长任务需重新执行时传 `resumeTask(id, { replan: true })`，默认恢复先验证。
+3. 写入前重新校验目标，写后读回。用 `await runtime.readFile(change.path, change.afterVersion)` 获取完整文本和版本。读取限制为可无损解码、无需脱敏的普通文本，最多 50 MiB。默认读取状态按实例、工作区和会话隔离，直接使用 `readWorkspaceFile` 时用同一个 `fileReadScope` 对象衔接宿主读取与 Agent。跨进程写入仍需宿主的文件锁或沙箱。预览范围是内置结构化文件操作，任意 Shell 命令不能预先推导完整补丁。
+4. `executionAdapter.execute(spec)` 接收 `purpose`、工作区、命令、超时、取消信号和可选输出回调，返回 `{ exitCode, stdout, stderr, timedOut }`。远端发现用 `discoverTests` 返回 `{ run, skipped }`。`requireExecutionAdapter: true` 禁止 Moss 本地进程回退。自有命令工具声明 `metadata.usesCommandExecution: true` 并实际调用执行端。宿主必须逐次授权真实命令，包括自动复测，并响应 `AbortSignal` 终止实际作业。后台适配器不提供本机 PID 或标准输入。
+5. 专用 `acceptanceExecutor` 优先于通用适配器。`acceptanceLocation: 'board'` 要求专用执行器。设备连接、MCP 服务与宿主自行执行的代码由各自端口保护。普通文件工具仍需本地或挂载目录。执行适配器无法代替操作系统隔离。
+
+## 恢复、能力装配与编排
+
+- 每个账号和项目分配独立的 `storageDir`，放在模型无写权限的位置。默认路径是工作区。任务工件位于该目录的 `.moss`，默认会话使用 `.moss/runtime/sessions.sqlite`。同目录内会话共享项目任务视图。`sessionKey` 用于会话恢复，不能充当租户权限。工作区文件、宿主自定义存储和工具自有数据仍按各自配置管理。
+- `pause()` 和 `cancel()` 对活动运行发出信号，返回值仅表示信号是否发出。持久任务分别进入暂停阻塞或放弃状态，以实际结束事件为准。普通聊天不提供任意指令的断点续跑。恢复时使用同一存储、工作区和会话键重新创建实例。先查询 `pendingQuestion()` 与 `pendingTool()`。有提问时用 `answer([{ question, answer }])`，其他工具用 `resumeTool({ ...pending, result })`，保留 `runId`。订阅者仍收到流式事件。挂起属于长任务时，随后对原任务调用一次 `resumeTask(taskId)`。未知写入先核对实际效果，避免重复执行。
+- `revise(id, { expectedRevision, revisionId, sourceMessageIds, changes })` 显式更新要求。沿用相同修订标识以处理重试。旧证据保留在历史中。多个订阅者按运行和回执身份去重，订阅只提供实时事件，重新连接时从 `events(id)` 与 `history()` 补读。
+- `discoverCapabilities(goal)` 返回可见工具、延迟组、可用技能和匹配结果。`skills: { manifests: () => catalog }` 接入目录，`skillFilter` 限制可见性，审批回调控制实际加载。`onCapabilityExpansion` 和 `ChatResult.capabilityExpansions` 给出本轮展开记录。模型窗口、裁剪和压缩沿用 `MossAgentConfig`。产品事实用 `extraContext` 等已有选项提供。
+- `runWorkflow({ goal })` 让模型选择一步或多步，也能传 `plan` 或 `resumeRunId`。默认只读并行，`scope: 'full'` 串行写。可给 `maxSteps/maxConcurrency/maxTurns/maxRetries`、`experts`、`toolFilter` 与逐步 `acceptance`。只读步骤允许有限重试，重复相同失败会停止，下游依赖阻塞。`workflows()` 返回编排状态，`steps[].attempts[]` 含会话、回执和结论。未知写入保留为运行中，核实后才可用 `retryRunning` 明确允许重试。普通对话不会自动切换到持久工作流。
+
+## 从现有宿主迁移
+
+1. 固定同一个源码 SHA 构建 CLI 和 SDK。检查 `mossRuntimeCapabilities` 的具体字段与回执的 `schemaVersion`，对旧包用模块命名空间检测新增导出。旧历史缺失回执时显示“历史未记录”，不要推断成功。
+2. 已经使用 `MossAgent` 的产品可以保留原入口，逐步采用 `streamResumePendingTool`、`streamAnswerUserQuestion`、`discoverCapabilities` 和新增结果字段。低层接口指定状态根时用 `withTaskStorage(workspaceDir, storageDir, async () => …)`，在回调内消费完流。直接调用 `runtime.agent` 的低层方法不会自动获得工厂的执行锁和存储范围。
+3. 先接管审批、执行适配器和真实工作区保护，再替换宿主的文件预览、输出解析、状态拼接与重复验收逻辑。禁止本地回退的产品应显式开启强制模式。按权限配置工具目录，逐步移除通用关键词路由、提示词补丁、技能搜索和重试调度。
+4. 验收迁移结果时运行 `npm run verify -- --stage embedded-runtime,embedding-parity`。双端使用本地脚本模型，对隔离的 Moss 比较器副本注入边界错误，验证拒绝未写入、重新打开会话、测试退出 1、授权修复、复测退出 0 和逐项结论。另有持久提问、重复回复、跨会话恢复、外部证据失效与编排探针。模型决策质量、网络服务可用性和硬件表现需要在目标环境单独评估。
+
+参阅 [详细宿主端口](sdk-host-integration.md)、[运行时](runtime.md) 和 [挂起工具示例](../examples/tool-continuation.mjs)。
