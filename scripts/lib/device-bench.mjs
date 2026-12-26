@@ -322,7 +322,11 @@ export async function resolveBenchProvider(options = {}) {
   for (const key of ['PATH', 'TMPDIR', 'TEMP', 'TMP', 'SystemRoot', 'COMSPEC']) {
     if (process.env[key]) env[key] = process.env[key];
   }
-  Object.assign(env, options.env ?? {});
+  const source = options.env ?? process.env;
+  const benchKey = source.MOSS_BENCH_API_KEY?.trim();
+  for (const key of ['MOSS_CONFIG_DIR', 'MOSS_CONFIG_FILE', 'MOSS_NO_BUNDLED_DEFAULT']) {
+    if (source[key]) env[key] = source[key];
+  }
   if (options.isolateConfig) {
     env.MOSS_NO_BUNDLED_DEFAULT = '1';
     env.MOSS_CONFIG_DIR =
@@ -330,13 +334,15 @@ export async function resolveBenchProvider(options = {}) {
     delete env.MOSS_CONFIG_FILE;
     delete env.MOSS_CONFIG_PATH;
   }
-  const resolved = resolveCliConfig(env, undefined, {
-    ...(options.model ? { model: options.model } : {}),
-    ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
-  });
-  const apiKey = env.MOSS_BENCH_API_KEY?.trim() || resolved.apiKey?.trim() || '';
-  const model = resolved.model?.trim() ?? '';
-  const baseUrl = resolved.baseUrl?.trim() ?? '';
+  // Resolve the configured endpoint before applying CLI overrides. A change of
+  // endpoint (including scheme or tenant path) must not carry the user's key.
+  const resolved = resolveCliConfig(env);
+  const configured = resolved.baseUrl?.trim() ?? '';
+  const model = options.model?.trim() || resolved.model?.trim() || '';
+  const baseUrl = options.baseUrl?.trim() || configured;
+  if (!benchKey && baseUrl.replace(/\/+$/, '') !== configured.replace(/\/+$/, ''))
+    return { ok: false, missing: ['MOSS_BENCH_API_KEY for the requested --base-url'] };
+  const apiKey = benchKey || resolved.apiKey?.trim() || '';
   if (!apiKey || !model || !baseUrl) {
     const configPath = resolved.configPath || 'the moss config file';
     return {
@@ -357,7 +363,7 @@ export async function resolveBenchProvider(options = {}) {
     model,
     baseUrl,
     configPath: resolved.configPath,
-    apiKeySource: env.MOSS_BENCH_API_KEY?.trim() ? 'MOSS_BENCH_API_KEY' : resolved.apiKeySource,
+    apiKeySource: benchKey ? 'MOSS_BENCH_API_KEY' : resolved.apiKeySource,
   };
 }
 

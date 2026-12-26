@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { evaluateTaskAcceptance } from '../lib/device-bench-accept.mjs';
+import { resolveBenchProvider } from '../lib/device-bench.mjs';
 import { bpuCommand, bpuFingerprint } from '../lib/device-bench-bpu.mjs';
 import { createDraftTask } from '../../packages/core/dist/task/task-store.js';
 import { taskDefineTool } from '../../packages/tools/dist/task-tools.js';
@@ -22,6 +23,32 @@ const write = (name, records) =>
     records.map((r) => JSON.stringify(r)).join('\n') + '\n'
   );
 try {
+  const configDir = path.join(workspace, 'config');
+  fs.mkdirSync(configDir);
+  const configured = {
+    provider: 'openai-compatible',
+    model: 'test',
+    baseUrl: 'https://configured.invalid/v1',
+    apiKey: 'fixture-config',
+  };
+  fs.writeFileSync(path.join(configDir, 'config.json'), JSON.stringify(configured));
+  const previous = process.env.MOSS_BENCH_API_KEY;
+  try {
+    process.env.MOSS_BENCH_API_KEY = 'fixture-bench';
+    const endpoint = 'https://benchmark.invalid/v1';
+    const live = await resolveBenchProvider({ isolateConfig: true, configDir, baseUrl: endpoint });
+    assert.ok(live.ok && live.apiKey === 'fixture-bench', 'honor the dedicated process key');
+    const resolve = (baseUrl) =>
+      resolveBenchProvider({ isolateConfig: true, configDir, baseUrl, env: {} });
+    assert.equal((await resolve(endpoint)).ok, false, 'a custom endpoint needs its own key');
+    assert.equal((await resolve('http://configured.invalid/v1')).ok, false);
+    assert.equal((await resolve('https://configured.invalid/other')).ok, false);
+    assert.ok((await resolve(configured.baseUrl + '/')).apiKey === configured.apiKey);
+    assert.ok((await resolve()).apiKey === configured.apiKey);
+  } finally {
+    if (previous === undefined) delete process.env.MOSS_BENCH_API_KEY;
+    else process.env.MOSS_BENCH_API_KEY = previous;
+  }
   fs.mkdirSync(root);
   write(
     'evidence',
