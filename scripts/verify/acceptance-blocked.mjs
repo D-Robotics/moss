@@ -17,7 +17,7 @@ import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const load = (relative) => import(pathToFileURL(path.join(root, relative)).href);
-const { runAcceptanceCommandInWorkspace } = await load(
+const { acceptanceShell, runAcceptanceCommandInWorkspace } = await load(
   'packages/core/dist/task/acceptance-command.js'
 );
 const { runTask, resumeTask, summarizeTaskRun } = await load(
@@ -148,6 +148,52 @@ assert.equal(nonzero.passed, false);
 assert.equal(nonzero.exitCode, 3);
 assert.equal(nonzero.failureKind, 'exit_nonzero');
 ok('a plain non-zero exit stays an ordinary failure (repair can help)');
+
+// Log filters must not turn an upstream failure into an acceptance receipt.
+if (process.platform !== 'win32') {
+  const project = await fs.mkdtemp(path.join(tmp, 'pipeline-'));
+  const check = (command) => runAcceptanceCommandInWorkspace({ command }, undefined, project);
+  const filtered = await check('(printf x; exit 23) | tee report.log');
+  assert.equal(filtered.passed, false);
+  assert.equal(filtered.exitCode, 23);
+  assert.equal(filtered.failureKind, 'exit_nonzero');
+  assert.equal(await fs.readFile(path.join(project, 'report.log'), 'utf8'), 'x');
+  assert.equal((await check('true | (exit 7) | cat')).exitCode, 7);
+  assert.equal((await check('(exit 23) | (exit 42) | cat')).exitCode, 42);
+  assert.equal((await check("printf '%s' 'left|right' | cat")).tail, 'left|right');
+  assert.equal((await check('(exit 23) | cat || true')).passed, true);
+  const phases = [];
+  const unavailable = await runTask(
+    {
+      workspaceDir: project,
+      maxRepairAttempts: 1,
+      runTurn: async (_, phase) => {
+        phases.push(phase);
+        return '';
+      },
+    },
+    'check the pipeline',
+    { acceptanceCommand: 'definitely-no-such-test-bin | cat' }
+  );
+  assert.equal(unavailable.outcome, 'blocked');
+  assert.equal(phases.includes('repairing'), false);
+  ok('local pipelines keep failures and unavailable checks without retrying the command');
+}
+{
+  const command = 'check "file name" | filter';
+  assert.deepEqual(acceptanceShell(command, 'win32').args, ['/d', '/s', '/c', `"${command}"`]);
+  const host = await runAcceptanceCommandInWorkspace(
+    { command, location: 'board' },
+    undefined,
+    ws,
+    async (spec) => {
+      assert.equal(spec.command, command);
+      return { passed: true, exitCode: 0, tail: 'host', timedOut: false, endedAt: Date.now() };
+    }
+  );
+  assert.equal(host.tail, 'host');
+  ok('Windows quoting and host-owned pipeline execution are preserved');
+}
 
 const missing = await runAcceptanceCommandInWorkspace(
   { command: 'definitely-not-a-real-binary-xyz --version' },
