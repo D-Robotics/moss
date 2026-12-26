@@ -862,6 +862,63 @@ try {
     );
   };
   const ready = ({ workspaceDir, task_id }) => acceptanceAlreadySatisfied(workspaceDir, task_id);
+  if (process.platform !== 'win32') {
+    const { runProcess } = await load('packages/foundation/dist/utils/run-process.js');
+    const { frameShellCommand, parseShellFrame } = await load(
+      'packages/device/dist/shell-protocol.js'
+    );
+    const job = await define('pipeline', [metric]);
+    const { conn } = fakeConnection(ACCT_A, 'pipeline');
+    const context = ctx(
+      () => ACCT_A,
+      () => conn,
+      job.workspaceDir
+    );
+    const sent = [];
+    conn.execPersistent = async (command) => {
+      sent.push(command);
+      const script = [
+        'set +o pipefail',
+        'fps=31',
+        'sample_fps() { printf "%s" "$fps"; return 23; }',
+        frameShellCommand(command, 'FRAME_'),
+        '[[ ! -o pipefail ]]',
+      ].join('\n');
+      const { stdout } = await runProcess('bash', {
+        args: ['--noprofile', '--norc', '-c', script],
+        timeout: 5000,
+      });
+      return { ...parseShellFrame(stdout, 'FRAME_'), stderr: '', timedOut: false };
+    };
+    const measure = async (command) => {
+      await deviceExecTool.execute(
+        { command, task_id: job.task_id, metric: metric.metric },
+        context
+      );
+      const [row] = await listEvidenceRecords(job.workspaceDir);
+      assert.equal(row.details, command);
+      assert.equal(row.observed, '31');
+      return row.deviceExecution.exitCode;
+    };
+    const plain = "unused='a|b' || exit 1; printf 31";
+    assert.equal(await measure(plain), 0);
+    assert.equal(sent.at(-1), plain);
+    assert.equal(await ready(job), true);
+    const failing = 'sample_fps | cat';
+    assert.deepEqual(
+      { exitCode: await measure(failing), ready: await ready(job) },
+      { exitCode: 23, ready: false },
+      'a failed measurement must supersede an older PASS even if the last filter succeeded'
+    );
+    assert.equal(await deviceExecTool.execute({ command: failing }, context), '31');
+    assert.equal(sent.at(-1), failing, 'ordinary shell pipelines retain their original behavior');
+    assert.equal(await ready(job), false);
+    assert.equal(await measure("printf '%s' '31' | cat"), 0);
+    assert.equal(await ready(job), true);
+    ok(
+      'device measurements preserve upstream failures, shell functions and the parent shell options'
+    );
+  }
   const manual = ({ workspaceDir, task_id }, device) =>
     recordEvidenceTool.execute(
       {
