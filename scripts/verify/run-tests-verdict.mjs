@@ -16,6 +16,7 @@
  *   - no runner / not started    -> tests_pass=false (unchanged)
  */
 import assert from 'node:assert/strict';
+import { createHook } from 'node:async_hooks';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -56,6 +57,52 @@ const ok = (name) => {
   checks += 1;
   console.log(`[run-tests-verdict] ok ${name}`);
 };
+
+// A durable check rescans both times, but a plain directory needs no Git children.
+if (!Object.keys(process.env).some((key) => /^GIT_(DIR|WORK_TREE|COMMON_DIR)$/i.test(key))) {
+  const { workspaceInputVersion } = await import(
+    pathToFileURL(path.join(root, 'packages/core/dist/task/acceptance-inputs.js')).href
+  );
+  const { runGit } = await import(
+    pathToFileURL(path.join(root, 'packages/foundation/dist/utils/git-spawn.js')).href
+  );
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'moss-input-scope-')));
+  const nested = path.join(dir, 'project');
+  fs.mkdirSync(nested);
+  const version = () => workspaceInputVersion(nested);
+  let children = 0;
+  const hook = createHook({
+    init(_id, type) {
+      if (type === 'PROCESSWRAP') children++;
+    },
+  });
+  try {
+    const plain = await runGit(['rev-parse', '--git-dir'], { cwd: dir }).catch(() => null);
+    hook.enable();
+    const before = await version();
+    hook.disable();
+    assert.ok(before);
+    if (!plain) assert.equal(children, 0, 'a plain input scan must not spawn a process');
+    fs.writeFileSync(path.join(nested, 'value'), 'a');
+    assert.notEqual(await version(), before);
+    const init = await runGit(['init', '-q', '--separate-git-dir=metadata'], {
+      cwd: dir,
+      readOnly: false,
+    });
+    assert.equal(init.exitCode, 0, init.stderr);
+    fs.writeFileSync(path.join(dir, '.gitignore'), '*.report\n');
+    const tracked = await version();
+    assert.ok(tracked);
+    fs.writeFileSync(path.join(nested, 'new.report'), 'generated');
+    assert.equal(await version(), tracked, 'honor a gitfile above the workspace');
+    fs.writeFileSync(path.join(nested, 'new.source'), 'new');
+    assert.notEqual(await version(), tracked);
+    ok('plain checks avoid Git and re-discover parent gitfiles on each scan');
+  } finally {
+    hook.disable();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 // 1. Green custom runner: exit code is the verdict, counts are a caveat.
 const green = await run({ command: 'node custom-green.mjs' }, 'passed');
