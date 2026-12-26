@@ -509,6 +509,7 @@ console.log(
     const result = await running;
     assert.equal(result.response, '收到，只看日志。');
     assert.equal(result.stopReason, 'task_intent_hold');
+    assert.equal(result.conclusion.status, 'incomplete');
     assert.equal(requests, 2);
     assert.deepEqual(result.toolCalls, []);
     assert.equal(agent.getTaskIntentReceipt(session, 'restart').status, 'pending');

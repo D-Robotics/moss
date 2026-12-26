@@ -120,6 +120,7 @@ for (const needsLookup of [true, false]) {
       maxTurns: 5,
     });
     assert.equal(result.stopReason, needsLookup ? 'end_turn' : 'task_intent_hold');
+    if (!needsLookup) assert.equal(result.conclusion.status, 'unverified');
     assert.equal(calls, needsLookup ? 4 : 1);
     assert.equal(reads, needsLookup ? 1 : 0);
     assert.equal(result.response, needsLookup ? 'The documentation says fixture-doc-value.' : '2');

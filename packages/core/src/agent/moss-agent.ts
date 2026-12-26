@@ -2998,9 +2998,7 @@ ${result.stderr ?? ''}`.trim();
   ): AsyncGenerator<MossAgentEvent> {
     // A new run starts with no gate history: the ledger row is per run.
     this.gateBlocksBySession.delete(sessionKey);
-    let run: AgentLoopRun | undefined;
-    let miniStream: ReturnType<typeof runAgentLoop> | undefined;
-    let done: Extract<MossAgentEvent, { type: 'done' }> | undefined;
+    let done: Extract<MossAgentEvent, { type: 'done' }>;
     const observer = this.config.observeUserIntent;
     const pendingObservations = new Set<Promise<void>>();
     const observeIntent: ScheduleIntentObservation | undefined = observer
@@ -3027,54 +3025,59 @@ ${result.stderr ?? ''}`.trim();
           pendingObservations.add(pending);
         }
       : undefined;
+    const run = await withCommandPolicy(this.config, () =>
+      this.createAgentLoopRun(sessionKey, userMessage, options, !!continuation, observeIntent)
+    );
+    const { params, adapter, abortSignal, steeringIntent, capabilityExpansions } = run;
+    const { runId, taskIntentTurn } = params;
     try {
-      run = await withCommandPolicy(this.config, () =>
-        this.createAgentLoopRun(sessionKey, userMessage, options, !!continuation, observeIntent)
-      );
-      this.noteRunStarted(sessionKey, run.params.runId);
-      if (run.params.taskIntentTurn) {
-        this.activeIntentTurns.set(run.params.runId, run.params.taskIntentTurn);
-      }
-      miniStream = runAgentLoop(run.params);
+      this.noteRunStarted(sessionKey, runId);
+      if (taskIntentTurn) this.activeIntentTurns.set(runId, taskIntentTurn);
+      const miniStream = runAgentLoop(params);
       for await (const ev of this.adaptMiniStreamEvents(miniStream, run)) {
         options?.onEvent?.(ev);
         yield ev;
       }
-      const miniResult = await miniStream.result();
-      done = run.adapter.getDoneEvent(miniResult);
+      done = adapter.getDoneEvent(await miniStream.result());
       if (continuation) {
         done.result.toolCalls.unshift(continuation.call);
         done.result.toolResults.unshift(continuation.result);
       }
-      if (run.capabilityExpansions.length)
-        done.result.capabilityExpansions = run.capabilityExpansions;
-      if (
-        options?.goalExecWait &&
-        !run.abortSignal.aborted &&
-        run.steeringIntent?.revisedIntent()
-      ) {
+      if (capabilityExpansions.length) done.result.capabilityExpansions = capabilityExpansions;
+      if (options?.goalExecWait && !abortSignal.aborted && steeringIntent?.revisedIntent()) {
         done.result.stopReason = 'intent_revised';
       }
     } finally {
-      if (run) {
-        this.activeIntentTurns.delete(run.params.runId);
-        this.noteRunFinished(sessionKey, run.params.runId);
-        this.deferUnconsumedSteers(sessionKey, run.params.runId);
-      }
+      this.activeIntentTurns.delete(runId);
+      this.noteRunFinished(sessionKey, runId);
+      this.deferUnconsumedSteers(sessionKey, runId);
     }
 
     await Promise.all(pendingObservations);
-    done!.result.conclusion = await withCommandPolicy(this.config, () =>
-      evaluateChatConclusion(done!.result, {
-        runId: run!.params.runId,
+    const { result } = done;
+    // A hold ends both pending decisions and committed answers. Preserve the wire reason.
+    const binding = result.stopReason === 'task_intent_hold' && taskIntentTurn?.bindingSnapshot();
+    const answered =
+      binding &&
+      binding.disposition === 'answer' &&
+      !binding.pending &&
+      binding.inputSeq > 0 &&
+      binding.inputSeq === binding.processedSeq &&
+      !options?.acceptance &&
+      !result.toolCalls.length &&
+      !result.toolResults.length &&
+      result.response.trim();
+    result.conclusion = await withCommandPolicy(this.config, () =>
+      evaluateChatConclusion(answered ? { ...result, stopReason: 'end_turn' } : result, {
+        runId,
         sessionKey,
         workspaceDir: this.config.workspaceDir,
         acceptance: options?.acceptance,
-        signal: run!.abortSignal,
+        signal: abortSignal,
       })
     );
-    options?.onEvent?.(done!);
-    yield done!;
+    options?.onEvent?.(done);
+    yield done;
   }
 
   async *streamChat(
