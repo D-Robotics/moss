@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createChildSessionRunner } from '../../dist/cli/workflow-command.js';
 import { runProcess, ProcessError } from '../../packages/foundation/dist/utils/run-process.js';
 import {
   createWorkflowState,
@@ -138,8 +139,42 @@ async function verifyRetry() {
   }
 }
 
+async function verifyUnknownResult(runId) {
+  const workspaceDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'moss-unsettled-')));
+  try {
+    const state = createWorkflowState({ workspaceDir, runId, plan, planFile: 'plan.json' });
+    const options = { workspaceDir, state, plan };
+    const cliPath = path.join(workspaceDir, 'wait.cjs');
+    fs.writeFileSync(cliPath, 'setInterval(() => {}, 1000)');
+    const runner =
+      runId === 'timeout'
+        ? createChildSessionRunner({ ...options, cliPath, usageDir: workspaceDir, timeoutMs: 100 })
+        : async () => {
+            fs.appendFileSync(path.join(workspaceDir, 'effects'), 'x');
+            throw new Error('child result lost');
+          };
+    await runWorkflow({ ...options, runner });
+    const saved = loadWorkflowState(workspaceDir, runId, true);
+    assert.match(saved.steps[0].error, runId === 'timeout' ? /timed out/ : /result lost/);
+    assert.equal(saved.steps[0].status, 'running');
+    assert.equal(saved.steps[0].finishedAt, undefined);
+    assert.equal(workflowExitCode(saved, plan), 1);
+    await assert.rejects(
+      runWorkflow({ ...options, state: saved, runner }),
+      /--retry-running=apply/
+    );
+    if (runId !== 'timeout')
+      assert.equal(fs.readFileSync(path.join(workspaceDir, 'effects'), 'utf8'), 'x');
+    console.log('[workflow-recovery] ok', runId);
+  } finally {
+    fs.rmSync(workspaceDir, { recursive: true, force: true });
+  }
+}
+
 if (process.argv[2] === '--worker') await interrupt(process.cwd(), process.argv[3]);
 else {
   for (const runId of ['pending', 'running', 'unknown', 'passed']) await verify(runId);
   await verifyRetry();
+  await verifyUnknownResult('timeout');
+  await verifyUnknownResult('thrown');
 }
