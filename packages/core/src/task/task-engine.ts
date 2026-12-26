@@ -18,11 +18,12 @@ import {
   getTaskStateSnapshot,
   localizeTaskDetail,
   listTaskEvents,
+  readTaskState,
   tryAppendTaskEvent,
 } from './task-store.js';
 import { injectExperienceIntoPrompt } from '../experience/experience-library.js';
 import {
-  persistedAcceptanceCommand,
+  acceptanceCommandFromEvents,
   setPersistedAcceptanceCommand,
   withTurnAuthority,
   type TurnChecks,
@@ -553,9 +554,9 @@ async function buildRunResult(
   taskId: string,
   state: Pick<RunLoopState, 'turns' | 'lastVerdict'>
 ): Promise<TaskRunResult> {
-  const snapshot = await getTaskStateSnapshot(workspaceDir, taskId);
-  if (!snapshot) throw new Error(`task ${taskId} disappeared from the store`);
-  const events = await listTaskEvents(workspaceDir, taskId);
+  const record = await readTaskState(workspaceDir, taskId);
+  if (!record) throw new Error(`task ${taskId} disappeared from the store`);
+  const { snapshot, events } = record;
   const outcome = outcomeFromSnapshot(snapshot, events);
   const failureDetail = latestTaskFailureDetail(events);
   const blockedReason = latestBlockedReason(events);
@@ -737,11 +738,10 @@ export async function resumeTask(
   // terminal phase), keeping the original command auditable.
   const override = options.acceptanceCommand?.trim();
   if (override) await setPersistedAcceptanceCommand(deps.workspaceDir, taskId, override);
-  const command = override || (await persistedAcceptanceCommand(deps.workspaceDir, taskId));
+  const events = await listTaskEvents(deps.workspaceDir, taskId);
+  const command = override || acceptanceCommandFromEvents(events);
   const provider = deps.verdictProvider ?? defaultVerdictProvider(deps, command);
-  const creation = (await listTaskEvents(deps.workspaceDir, taskId)).find(
-    (event) => event.type === 'task_created'
-  );
+  const creation = events.find((event) => event.type === 'task_created');
   const originalGoal = creation?.data?.goal;
   const state: RunLoopState = {
     taskId,

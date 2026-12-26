@@ -44,6 +44,99 @@ const cli = (args) =>
   });
 
 try {
+  {
+    const { getTaskStateSnapshot, appendTaskEvent } = await import(
+      pathToFileURL(path.join(root, 'packages/core/dist/task/task-store.js')).href
+    );
+    const dir = path.join(ws, '.moss');
+    await fs.mkdir(dir, { recursive: true });
+    const file = path.join(dir, 'task-events.jsonl');
+    const taskId = 'task_probe';
+    const contract = {
+      taskId,
+      goal: 'before',
+      acceptanceCriteria: [],
+      status: 'active',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const row = (data) => JSON.stringify(data) + '\n';
+    await fs.writeFile(path.join(dir, 'tasks.jsonl'), row(contract));
+    const initial = row({
+      taskId,
+      eventId: 'e1',
+      timestamp: 1,
+      type: 'task_created',
+      data: { acceptanceCommand: 'first' },
+    });
+    await fs.writeFile(
+      file,
+      initial +
+        row({
+          taskId,
+          eventId: 'e2',
+          timestamp: 2,
+          type: 'task_revised',
+          data: { revision: 1, contract: { ...contract, revision: 1, goal: 'after' } },
+        }) +
+        '{"torn":'
+    );
+    await fs.writeFile(
+      file + '.pending',
+      JSON.stringify({ originalSize: Buffer.byteLength(initial) })
+    );
+    const read = fs.readFile;
+    let reads = 0;
+    fs.readFile = async (name, ...args) => {
+      if (name === file) reads++;
+      return read(name, ...args);
+    };
+    try {
+      const before = await getTaskStateSnapshot(ws, taskId);
+      assert.equal(before.goal, 'before');
+      assert.equal(before.revision, 0);
+      assert.equal(reads, 1, 'contract and phase must use one event read');
+    } finally {
+      fs.readFile = read;
+    }
+    await fs.unlink(file + '.pending');
+    const after = await getTaskStateSnapshot(ws, taskId);
+    assert.equal(after.goal, 'after');
+    assert.equal(after.needsReplan, true);
+    await appendTaskEvent(ws, taskId, 'note', {
+      kind: 'acceptance_command',
+      acceptanceCommand: 'second',
+    });
+    const status = await cli(['--mock', 'task', 'status', taskId, '--json']);
+    assert.equal(status.status, 0, status.stderr);
+    const view = JSON.parse(status.stdout);
+    assert.equal(view.goal, 'after');
+    assert.equal(view.phase, 'planning');
+    assert.equal(view.acceptanceCommand, 'second');
+    ok('one event replay respects pending prefix, revision, torn tail and fresh CLI command');
+    await appendTaskEvent(ws, taskId, 'plan_ready', { taskRevision: 1 });
+    await appendTaskEvent(ws, taskId, 'execution_started');
+    await appendTaskEvent(ws, taskId, 'blocked_on_user', { reason: 'waiting' });
+    const blocked = await getTaskStateSnapshot(ws, taskId);
+    const statusBlocked = await cli(['--mock', 'task', 'status', taskId, '--json']);
+    assert.equal(statusBlocked.status, 0, statusBlocked.stderr);
+    const cliBlocked = JSON.parse(statusBlocked.stdout);
+    assert.equal(cliBlocked.phase, blocked.phase);
+    assert.equal(cliBlocked.blockedReason, blocked.blockedReason);
+    const resume = await cli([
+      '--mock',
+      'task',
+      'resume',
+      taskId,
+      '--accept',
+      'node -e "process.exit(0)"',
+    ]);
+    assert.equal(resume.status, 0, resume.stderr + resume.stdout);
+    const accepted = await getTaskStateSnapshot(ws, taskId);
+    assert.equal(accepted.phase, 'accepted');
+    assert.equal(accepted.attempt, 1);
+    ok('CLI and SDK agree on blocked reason and corrected acceptance after restart');
+  }
   // 1. Every kind answers with NO model configuration and exits 0.
   const kinds = ['', 'evidence', 'acceptance', 'device', 'tasks', 'failures'];
   for (const kind of kinds) {

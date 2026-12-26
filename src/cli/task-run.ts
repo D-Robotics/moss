@@ -22,8 +22,7 @@ import {
 import { createAgentTurnRunner } from '@rdk-moss/core/task/agent-turn.js';
 import { runUsageFromSlices } from './run-usage.js';
 import {
-  getTaskStateSnapshot,
-  listTaskEvents,
+  readTaskState,
   listTaskStateSnapshots,
   buildTaskTimeline,
   formatTaskTimeline,
@@ -45,7 +44,7 @@ import {
   readFailureRecords,
 } from './task-list.js';
 import type { GoalRunFailure } from './task-list.js';
-import { persistedAcceptanceCommand } from '@rdk-moss/core/task/acceptance-authority.js';
+import { acceptanceCommandFromEvents } from '@rdk-moss/core/task/acceptance-authority.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import { isResumableTaskPhase, latestTaskFailureDetail } from '@rdk-moss/contracts/task-runtime.js';
 import type {
@@ -449,11 +448,11 @@ export function taskStatusLabel(statusView: TaskStatusView): 'completed' | 'live
 }
 
 export async function buildTaskStatusJson(
-  workspaceDir: string,
+  _workspaceDir: string,
   snapshot: TaskStateSnapshot,
   events: readonly TaskEvent[]
 ): Promise<TaskStatusJson> {
-  const acceptanceCommand = await persistedAcceptanceCommand(workspaceDir, snapshot.taskId);
+  const acceptanceCommand = acceptanceCommandFromEvents(events);
   const lastFailure = projectFailureReasons(snapshot.failures).get(snapshot.taskId) ?? null;
   const timeline = formatTaskTimeline(buildTaskTimeline([...events]));
   return {
@@ -483,6 +482,11 @@ async function latestSnapshot(workspace: string): Promise<TaskStateSnapshot | nu
   const all = await listTaskStateSnapshots(workspace);
   if (all.length === 0) return null;
   return all.reduce((a, b) => (b.updatedAt >= a.updatedAt ? b : a));
+}
+
+async function statusState(workspace: string, target?: string) {
+  const id = target && target !== 'latest' ? target : (await latestSnapshot(workspace))?.taskId;
+  return id ? readTaskState(workspace, id) : null;
 }
 
 /**
@@ -1023,11 +1027,8 @@ export async function runTaskCommand(
     // B253: `latest` is the word every other read path accepts (`runs show
     // latest`, `loop show latest`, `workflow status latest`); with no id the
     // command already means the newest task.
-    const taskId = rawTaskId === 'latest' ? undefined : rawTaskId;
-    const snapshot = taskId
-      ? await getTaskStateSnapshot(ctx.workspace, taskId)
-      : await latestSnapshot(ctx.workspace);
-    if (!snapshot) {
+    const state = await statusState(ctx.workspace, rawTaskId);
+    if (!state) {
       if (json) {
         output('stdout', `${JSON.stringify(null, null, 2)}\n`);
         return 0;
@@ -1040,7 +1041,7 @@ export async function runTaskCommand(
       );
       return 0;
     }
-    const events = await listTaskEvents(ctx.workspace, snapshot.taskId);
+    const { snapshot, events } = state;
     if (json) {
       const status = await buildTaskStatusJson(ctx.workspace, snapshot, events);
       output('stdout', `${JSON.stringify(status, null, 2)}\n`);
@@ -1055,12 +1056,8 @@ export async function runTaskCommand(
 
   if (sub === 'timeline') {
     const json = ctx.outputJson === true || commandArgs.includes('--json');
-    const rawTarget = commandArgs[1];
-    const snapshot =
-      rawTarget && rawTarget !== 'latest'
-        ? await getTaskStateSnapshot(ctx.workspace, rawTarget)
-        : await latestSnapshot(ctx.workspace);
-    if (!snapshot) {
+    const state = await statusState(ctx.workspace, commandArgs[1]);
+    if (!state) {
       if (json) {
         // B333: --json must stay JSON even when there is nothing to show.
         output(
@@ -1072,7 +1069,7 @@ export async function runTaskCommand(
       }
       return 0;
     }
-    const events = await listTaskEvents(ctx.workspace, snapshot.taskId);
+    const { snapshot, events } = state;
     if (json) {
       output(
         'stdout',

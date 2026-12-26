@@ -39,7 +39,8 @@ import {
   appendTaskRecord,
   listTaskEvidenceRecords,
   listTaskRecords,
-  readJsonlFile,
+  readJsonlFile as readJsonl,
+  readTaskHistory,
 } from '../task-runtime/artifacts.js';
 import { ensureMossRuntimeGitignore } from '@rdk-moss/foundation/utils/workspace-paths.js';
 import { ensureDirectoryDurably } from '../session/jsonl-session-store.js';
@@ -75,10 +76,6 @@ async function mossDir(workspaceDir: string): Promise<string> {
   const dir = path.join(workspaceDir, '.moss');
   await ensureDirectoryDurably(dir);
   return dir;
-}
-
-async function readJsonl<T>(file: string): Promise<T[]> {
-  return readJsonlFile<T>(file);
 }
 
 async function appendJsonl(
@@ -190,11 +187,8 @@ export async function appendTaskEventUnlocked(
   signal?: AbortSignal
 ): Promise<TaskEvent> {
   signal?.throwIfAborted();
-  const events = await listTaskEvents(workspaceDir, taskId);
+  const { events, contract } = await readTaskHistory(workspaceDir, taskId);
   signal?.throwIfAborted();
-  const contract = (await listTaskRecords(workspaceDir, Number.MAX_SAFE_INTEGER)).find(
-    (task) => task.taskId === taskId
-  );
   const revision = contract?.revision ?? 0;
   if (
     type === 'task_revised' &&
@@ -443,19 +437,21 @@ export async function getTaskStateSnapshot(
   workspaceDir: string,
   taskId: string
 ): Promise<TaskStateSnapshot | null> {
+  return (await readTaskState(workspaceDir, taskId))?.snapshot ?? null;
+}
+
+export async function readTaskState(workspaceDir: string, taskId: string) {
   return withTaskArtifactReadLock(workspaceDir, async () => {
-    const tasks = await listTaskRecords(workspaceDir, Number.MAX_SAFE_INTEGER);
-    const contract = tasks.find((task) => task.taskId === taskId);
+    const { events, contract } = await readTaskHistory(workspaceDir, taskId);
     if (!contract) return null;
 
     const reads = [
-      listTaskEvents(workspaceDir, taskId),
       listFailures(workspaceDir, taskId),
       listRepairs(workspaceDir, taskId),
       listTaskEvidenceRecords(workspaceDir, taskId),
       listAcceptanceVerdicts(workspaceDir, taskId),
     ] as const;
-    const [events, failures, repairs, evidence, verdicts] = await Promise.all(reads).catch(
+    const [failures, repairs, evidence, verdicts] = await Promise.all(reads).catch(
       async (error) => {
         // Keep ownership until every sibling read has stopped using this snapshot.
         await Promise.allSettled(reads);
@@ -463,31 +459,27 @@ export async function getTaskStateSnapshot(
       }
     );
 
-    const folded = foldTaskEvents(events);
-    const phase = folded.phase;
-    const applied = folded.applied;
-    const attempt = applied.filter((event) => event.type === 'verification_started').length;
+    const { phase, applied } = foldTaskEvents(events);
     const aborted = phase === 'failed' && latestTaskFailureDetail(applied) === 'aborted';
     const outcome = aborted ? 'aborted' : deriveTaskOutcome(phase);
     const revision = contract.revision ?? 0;
     const lastVerdict = latestAcceptanceVerdict(
       verdicts.filter((verdict) => (verdict.taskRevision ?? 0) === revision)
     );
-    const revisedAt = applied.reduce(
-      (last, event, index) =>
-        event.type === 'task_revised' || event.type === 'replanning_started' ? index : last,
-      -1
-    );
-    const plannedAt = applied.reduce(
-      (last, event, index) =>
-        event.type === 'plan_ready' && (event.data?.taskRevision ?? 0) === revision ? index : last,
-      -1
-    );
+    let attempt = 0;
+    let updatedAt = Math.max(contract.updatedAt, 0);
+    let needsReplan = false;
+    for (const { type, timestamp, data } of applied) {
+      updatedAt = Math.max(updatedAt, timestamp);
+      if (type === 'verification_started') attempt++;
+      if (type === 'task_revised' || type === 'replanning_started') needsReplan = true;
+      if (type === 'plan_ready' && (data?.taskRevision ?? 0) === revision) needsReplan = false;
+    }
 
-    return {
+    const snapshot: TaskStateSnapshot = {
       taskId,
       revision,
-      needsReplan: revisedAt > plannedAt,
+      needsReplan,
       goal: contract.goal,
       phase,
       statusView: taskStatusView(phase),
@@ -505,8 +497,9 @@ export async function getTaskStateSnapshot(
       ...(phase !== 'blocked' && lastVerdict ? { lastVerdict } : {}),
       ...(phase === 'blocked' ? { blockedReason: blockedReasonFromEvents(applied) } : {}),
       createdAt: contract.createdAt,
-      updatedAt: Math.max(contract.updatedAt, ...applied.map((event) => event.timestamp), 0),
+      updatedAt,
     };
+    return { snapshot, contract, events };
   });
 }
 
