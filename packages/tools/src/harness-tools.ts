@@ -76,6 +76,7 @@ async function runTests(input: Record<string, unknown>, ctx: ToolContext) {
       taskRevision: task.revision ?? 0,
       signal: ctx.abortSignal,
       source: 'run_tests',
+      onRecorded: (id) => ctx.reportExecutionFacts?.({ evidenceIds: [id] }),
       testInputVersion: outcome.testInputVersion,
       testsPassed:
         outcome.status === 'blocked' || outcome.unmeasured ? null : outcome.status === 'passed',

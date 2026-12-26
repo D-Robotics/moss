@@ -1,4 +1,4 @@
-import type { ToolContentBlock } from './messages.js';
+import type { ToolContentBlock, ToolExecutionReceipt } from './messages.js';
 
 export interface LLMMessage {
   role: 'user' | 'assistant' | 'system';
@@ -17,5 +17,7 @@ export type LLMContentBlock =
       name?: string;
       content: string;
       is_error?: boolean;
+      /** Session metadata. Not sent to model providers. */
+      receipt?: ToolExecutionReceipt;
       structuredContent?: ToolContentBlock[];
     };

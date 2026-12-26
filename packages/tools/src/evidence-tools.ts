@@ -48,14 +48,16 @@ export async function recordDeviceMeasurement(
     expected
       ? evaluateExpectation(expected, observed).result
       : 'fail';
+  const evidenceId = newEvidenceId();
   await appendEvidenceRecord(ctx.workspaceDir, {
     ...input,
-    evidenceId: newEvidenceId(),
+    evidenceId,
     source: 'device_exec',
     result,
     automaticResult: result,
     timestamp: Date.now(),
   });
+  ctx.reportExecutionFacts?.({ evidenceIds: [evidenceId] });
 }
 
 export function summarizeEvidence(records: EvidenceRecord[]): EvidenceStoreSummary {
@@ -228,6 +230,7 @@ export const recordEvidenceTool: Tool = {
     } catch (err) {
       return `Error: record_evidence: cannot persist to .moss/evidence.jsonl: ${err instanceof Error ? err.message : String(err)}`;
     }
+    ctx.reportExecutionFacts?.({ evidenceIds: [record.evidenceId] });
     if (record.taskId) {
       // Task OS M4: keep the unified runtime's timeline in sync (info event;
       // no-op when the task is settled or unknown to the runtime).

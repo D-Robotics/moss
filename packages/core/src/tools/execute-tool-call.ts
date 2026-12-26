@@ -1,6 +1,6 @@
 // The outcome protocol is pure and lives with the other message converters, so
 // the turn engine can use it without loading this executor.
-import type { ExecuteToolCallOutcome } from './message-convert.js';
+import type { ExecuteToolCallOutcome, ObservedToolFacts } from './message-convert.js';
 import type { RuntimeJudgeRun } from '../agent/runtime-judge.js';
 import type {
   ProcessExit,
@@ -623,6 +623,7 @@ async function executeOneToolCallInner(
     let errFlag = false;
     let reachedExecute = false;
     let processExit: ProcessExit | undefined;
+    let facts: ObservedToolFacts | undefined;
     let aborted: { by: 'user' | 'timeout' } | undefined;
     let structuredBlocks: ToolContentBlock[] | undefined;
     let verification: import('./tool-types.js').ToolResult['verification'];
@@ -662,6 +663,7 @@ async function executeOneToolCallInner(
       let attemptErrFlag = false;
       verification = undefined;
       processExit = undefined;
+      facts = undefined;
       let attemptText = '';
       let attemptTimeout = false;
       let attemptError: MossError | undefined;
@@ -819,16 +821,28 @@ async function executeOneToolCallInner(
               if (toolName !== tool.name || finalInput !== validation.value) return;
               return judge.assessApproval(call.id, toolName, finalInput, where, rpcSignal);
             };
-            rpcCtx.reportVerification = (target, status) =>
-              deps.runtimeJudge?.noteVerification(call.id, target, status);
           }
           structuralError = false;
           let exit: ProcessExit | undefined;
-          if (tool.name === 'exec') {
-            rpcCtx.reportProcessExit = (exitCode, timedOut) => {
-              exit = { exitCode, timedOut };
-            };
-          }
+          const observed: ObservedToolFacts = {};
+          facts = observed;
+          rpcCtx.reportExecutionFacts = (value) => {
+            if (value.backgroundId) observed.backgroundId = value.backgroundId;
+            if (value.target) observed.target = value.target;
+            if (value.version) observed.version = value.version;
+            if (value.changes) observed.changes = [...(observed.changes ?? []), ...value.changes];
+            if (value.evidenceIds)
+              observed.evidenceIds = [...(observed.evidenceIds ?? []), ...value.evidenceIds];
+          };
+          let reportedVerification: typeof verification;
+          rpcCtx.reportVerification = (target, status) => {
+            if (target) observed.verificationTarget = target;
+            reportedVerification = status === 'unknown' ? undefined : status;
+            judge?.noteVerification(call.id, target, status);
+          };
+          rpcCtx.reportProcessExit = (exitCode, timedOut) => {
+            exit = { exitCode, timedOut };
+          };
           rpcSignal.throwIfAborted();
           const effect = tool.metadata?.sideEffectClass;
           let unknownMutation = false;
@@ -848,14 +862,20 @@ async function executeOneToolCallInner(
               );
               if (structured.mutationOutcome === 'unknown') unknownMutation = true;
               structuredBlocks = structured.content;
-              verification = unknownMutation ? undefined : structured.verification;
+              verification = unknownMutation
+                ? undefined
+                : (structured.verification ?? reportedVerification);
               return {
                 text: textFromStructuredContent(structured.content),
-                isError: unknownMutation || structured.isError || structuralError,
+                isError:
+                  unknownMutation ||
+                  structured.isError ||
+                  structuralError ||
+                  !!(exit && (exit.exitCode !== 0 || exit.timedOut)),
               };
             }
             const text = await abortable(tool.execute(validation.value, rpcCtx), rpcSignal);
-            processExit = exit;
+            verification = unknownMutation ? undefined : reportedVerification;
             return {
               text,
               isError:
@@ -880,6 +900,12 @@ async function executeOneToolCallInner(
             }
             throw error;
           } finally {
+            processExit = exit;
+            if (
+              unknownMutation ||
+              (rpcSignal.aborted && effect !== 'readonly' && effect !== 'runtime_state')
+            )
+              observed.mutationOutcome = 'unknown';
             if (!rpcSignal.aborted && !unknownMutation) settle?.();
           }
         };
@@ -1114,8 +1140,10 @@ async function executeOneToolCallInner(
       text,
       isError: errFlag,
       durationMs: Date.now() - startMs,
-      ...(processExit && !aborted ? { processExit } : {}),
-      ...(!processExit && errFlag && text.startsWith('Operation blocked by workspace policy.')
+      dispatched: reachedExecute,
+      ...(facts ? { facts } : {}),
+      ...(processExit ? { processExit } : {}),
+      ...(!processExit && toolError?.code === ErrorCode.TOOL_NOT_ALLOWED
         ? { outcome: 'blocked' as const }
         : {}),
       ...(aborted ? { aborted } : {}),

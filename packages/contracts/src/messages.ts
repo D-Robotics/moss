@@ -4,7 +4,56 @@
  * 内容逐字保留（含 JSDoc），仅调整 import。
  */
 
+import type { ToolDenial } from './tool-denial.js';
+
 export type ToolResultOutcome = 'ok' | 'error' | 'denied' | 'blocked' | 'replayed' | 'suppressed';
+
+/** Metadata observed by a tool. Only supply durable, non-secret identifiers. */
+export interface ToolExecutionFacts {
+  /** Successful dispatch of a background job is not proof of its eventual exit. */
+  backgroundId?: string;
+  target?: string;
+  version?: string;
+  changes?: readonly {
+    path: string;
+    kind: string;
+    source?: string;
+    beforeVersion?: string;
+    afterVersion?: string;
+  }[];
+  evidenceIds?: readonly string[];
+}
+
+/** A single terminal tool result, independent of rendered output or model text. */
+export interface ToolExecutionReceipt extends ToolExecutionFacts {
+  schemaVersion: 1;
+  runId: string;
+  sessionKey: string;
+  turn: number;
+  taskId?: string;
+  toolCallId: string;
+  toolName: string;
+  /** The tool implementation was entered. This does not imply a write or process start. */
+  dispatched: boolean;
+  /** Tool capability, even if this particular call was refused. */
+  mutating: boolean;
+  status:
+    | 'succeeded'
+    | 'failed'
+    | 'not_executed'
+    | 'denied'
+    | 'cancelled'
+    | 'timed_out'
+    | 'unknown'
+    | 'replayed';
+  durationMs: number;
+  exitCode?: number | null;
+  mutationOutcome?: 'unknown';
+  verification?: 'passed' | 'failed' | 'blocked';
+  verificationTarget?: string;
+  denial?: ToolDenial;
+  errorCode?: string;
+}
 
 export type ToolContentBlock =
   | { type: 'text'; text: string }
@@ -32,7 +81,14 @@ export interface Message {
 
 export interface ContentBlock {
   /** Durable host continuation metadata; never included in provider tool inputs. */
-  continuation?: { continuationId: string; payload?: Record<string, unknown> };
+  continuation?: {
+    continuationId: string;
+    payload?: Record<string, unknown>;
+    runId?: string;
+    turn?: number;
+    taskId?: string;
+    mutating?: boolean;
+  };
   type: 'text' | 'image' | 'tool_use' | 'tool_result';
 
   text?: string;
@@ -56,6 +112,7 @@ export interface ContentBlock {
   is_error?: boolean;
 
   outcome?: ToolResultOutcome;
+  receipt?: ToolExecutionReceipt;
 
   /** A runner's result, independent of log text or presentation. */
   verification?: 'passed' | 'failed' | 'blocked';

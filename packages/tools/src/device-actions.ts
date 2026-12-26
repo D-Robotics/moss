@@ -123,7 +123,9 @@ interface ResolvedDevice {
 async function connectDefaultDevice(
   toolName: string,
   ctx: Pick<ToolContext, 'workspaceDir'> &
-    Partial<Pick<ToolContext, 'deviceTargetResolver' | 'deviceConnectionFactory'>>
+    Partial<
+      Pick<ToolContext, 'deviceTargetResolver' | 'deviceConnectionFactory' | 'reportExecutionFacts'>
+    >
 ): Promise<ResolvedDevice | string> {
   const resolver = ctx.deviceTargetResolver;
   const factory = ctx.deviceConnectionFactory;
@@ -140,6 +142,7 @@ async function connectDefaultDevice(
       deviceTargetKey(conn.target) !== deviceTargetKey(target)
     )
       return 'Error: connection does not match the requested device.';
+    ctx.reportExecutionFacts?.({ target: target.deviceId });
     return { conn, target, endpoint: formatDeviceTarget(target) };
   } catch (err) {
     return `Error: ${toolName}: ${errorMessage(err)}`;
@@ -224,11 +227,14 @@ export const deviceExec: Tool['execute'] = async (input, ctx) => {
       timeoutMs,
       ...(ctx.abortSignal ? { signal: ctx.abortSignal } : {}),
     });
+    ctx.reportProcessExit?.(measured.exitCode, measured.timedOut);
     if (deployment?.sync) await verifySyncedVersion(conn, deployment, ctx);
     ctx.abortSignal?.throwIfAborted();
     if (conn.target.deviceId !== deviceId || deviceTargetKey(conn.target) !== targetKey) {
+      ctx.markResultError?.();
       return 'Error: device_exec: device changed during measurement.';
     }
+    if (deployment) ctx.reportExecutionFacts?.({ version: deployment.deploymentId });
     result = measured;
     return formatCommandResult(result, {
       command,
@@ -237,6 +243,7 @@ export const deviceExec: Tool['execute'] = async (input, ctx) => {
       timeoutMs,
     });
   } catch (err) {
+    ctx.markResultError?.();
     return `Command failed (device ${resolved.endpoint}): ${errorMessage(err)}`;
   } finally {
     if (metric && task && criterion) {

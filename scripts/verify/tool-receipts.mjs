@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { MossAgent, VersionedSessionStore, execTool } from '../../dist/index.js';
+
+const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'moss-receipts-')));
+const db = path.join(dir, 'history.sqlite');
+const store = new VersionedSessionStore(db);
+const session = 'receipts';
+const calls = [
+  ['exec', { command: 'node -v' }, 'succeeded'],
+  ['exec', { command: 'node -v' }, 'failed'],
+  ['exec', { command: 'node -v' }, 'timed_out'],
+  ['refused', {}, 'denied'],
+  ['invalid', {}, 'not_executed'],
+  ['uncertain', {}, 'unknown'],
+  ['observation', {}, 'succeeded'],
+  ['observation', {}, 'replayed'],
+  ['cancelled', {}, 'cancelled'],
+];
+let index = 0;
+let observations = 0;
+const hooks = [];
+const events = [];
+let done;
+const agent = new MossAgent({
+  workspaceDir: dir,
+  sessionStore: store,
+  model: 'offline',
+  domainPrompt: false,
+  taskIntent: false,
+  verificationGate: false,
+  llmProvider: {
+    id: 'offline',
+    displayName: 'offline',
+    capabilities: { streaming: false },
+    async complete({ messages }) {
+      assert.ok(!JSON.stringify(messages).includes('receipt-target'));
+      const entry = calls[index++];
+      if (!entry) return { stopReason: 'end_turn', content: [{ type: 'text', text: 'done' }] };
+      return {
+        stopReason: 'tool_use',
+        content: [{ type: 'tool_use', name: entry[0], input: entry[1], id: 'call-' + index }],
+      };
+    },
+  },
+  executionAdapter: {
+    target: 'receipt-target',
+    async execute() {
+      return {
+        exitCode: [0, 17, null][index - 1],
+        timedOut: index === 3,
+        stdout: 'exit_code: 0',
+        stderr: '',
+      };
+    },
+  },
+  hooks: {
+    async onBeforeToolExec({ tool }) {
+      return tool.name === 'refused'
+        ? { approved: false, denialClass: 'user' }
+        : { approved: true };
+    },
+    onToolResult(call, result) {
+      hooks.push(result);
+    },
+  },
+});
+agent.tools.register(execTool);
+for (const name of ['refused', 'invalid', 'uncertain', 'observation', 'cancelled']) {
+  agent.tools.register({
+    name,
+    description: name,
+    metadata: { sideEffectClass: name === 'observation' ? 'readonly' : 'local_write' },
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      ...(name === 'invalid' ? { required: ['path'] } : {}),
+    },
+    async execute(_, ctx) {
+      if (name === 'uncertain') {
+        ctx.reportUnknownMutation();
+        return 'done';
+      }
+      if (name === 'observation') {
+        observations++;
+        ctx.reportExecutionFacts({ version: 'v2', target: 'sample', evidenceIds: ['ev-1'] });
+        ctx.reportVerification('sample', 'passed');
+        return 'fetched';
+      }
+      throw new Error('unexpected dispatch');
+    },
+  });
+}
+try {
+  for await (const event of agent.streamChat(session, 'Run probes', {
+    maxTurns: 14,
+    toolAbortSignalFor: (id) => (id === 'call-9' ? AbortSignal.abort() : undefined),
+  })) {
+    if (event.type === 'tool_end') events.push(event);
+    if (event.type === 'done') done = event.result;
+    if (event.type === 'error') throw new Error(event.error);
+  }
+  const receipts = events.map((e) => e.receipt);
+  assert.deepEqual(
+    receipts.map((r) => r?.status),
+    calls.map((c) => c[2])
+  );
+  assert.deepEqual(
+    hooks.map((e) => e.receipt),
+    receipts
+  );
+  assert.deepEqual(
+    done.toolResults.map((e) => e.receipt),
+    receipts
+  );
+  assert.deepEqual(hooks[1].execution, { exitCode: 17, timedOut: false });
+  assert.deepEqual(hooks[3].denial, { denialClass: 'user' });
+  assert.equal(receipts[1].exitCode, 17);
+  assert.equal(receipts[1].target, 'receipt-target');
+  assert.equal(receipts[2].exitCode, null);
+  assert.equal(receipts[3].dispatched, false);
+  assert.equal(receipts[5].mutationOutcome, 'unknown');
+  assert.equal(receipts[6].verification, 'passed');
+  assert.equal(receipts[6].version, 'v2');
+  assert.deepEqual(receipts[6].evidenceIds, ['ev-1']);
+  assert.equal(observations, 1);
+  assert.equal(receipts[7].dispatched, false);
+  assert.equal(receipts[7].verification, undefined);
+  const reader = new VersionedSessionStore(db);
+  try {
+    const saved = (await reader.loadMessages(session))
+      .flatMap((m) => m.content)
+      .filter((b) => b.type === 'tool_result');
+    assert.deepEqual(
+      saved.map((b) => b.receipt),
+      receipts
+    );
+  } finally {
+    reader.close();
+  }
+  console.log('Tool receipts match callback, stream, result and reopened history');
+} finally {
+  await agent.close();
+  store.close();
+  await fs.rm(dir, { force: true, recursive: true });
+}

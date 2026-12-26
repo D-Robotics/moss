@@ -123,6 +123,7 @@ import {
 } from '../subagent/spawn-budget.js';
 import {
   createMossAgentLoopEventAdapter,
+  toolResultFromEvent,
   createModelDefFromMossConfig,
 } from './moss-agent-loop-adapter.js';
 import { createStreamFunctionFromLlmProvider } from '@rdk-moss/ai/llm/llm-provider-stream-adapter.js';
@@ -2883,7 +2884,6 @@ ${result.stderr ?? ''}`.trim();
         });
       } else if (miniEvent.type === 'tool_execution_end') {
         state.completedToolCalls += 1;
-        const resultContent = miniEvent.content ?? miniEvent.result;
         const fallbackInput =
           miniEvent.args && typeof miniEvent.args === 'object' && !Array.isArray(miniEvent.args)
             ? (miniEvent.args as Record<string, unknown>)
@@ -2893,18 +2893,7 @@ ${result.stderr ?? ''}`.trim();
           name: miniEvent.toolName,
           input: fallbackInput,
         };
-        const result: ToolResult = {
-          toolUseId: miniEvent.toolCallId,
-          content: resultContent,
-          isError: miniEvent.isError,
-          ...(miniEvent.outcome ? { outcome: miniEvent.outcome } : {}),
-          ...(miniEvent.verification ? { verification: miniEvent.verification } : {}),
-          ...(miniEvent.durationMs !== undefined ? { durationMs: miniEvent.durationMs } : {}),
-          ...(miniEvent.aborted ? { aborted: miniEvent.aborted } : {}),
-          ...(miniEvent.structuredContent && { structuredContent: miniEvent.structuredContent }),
-          ...(miniEvent.error ? { error: miniEvent.error } : {}),
-        };
-        hooks?.onToolResult?.(call, result);
+        hooks?.onToolResult?.(call, toolResultFromEvent(miniEvent));
       } else if (miniEvent.type === 'agent_error') {
         if (!abortSignal.aborted) {
           state.lastAgentFatalError = miniEvent.error;

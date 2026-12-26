@@ -74,6 +74,26 @@ export interface MossAgentLoopEventAdapterOptions {
   normalizeLeadingWhitespace?: boolean;
 }
 
+/** One projection for SDK callbacks, streamed tool_end and final results. */
+export function toolResultFromEvent(
+  event: Extract<MiniAgentEvent, { type: 'tool_execution_end' }>
+): ToolResult {
+  return {
+    toolUseId: event.toolCallId,
+    content: event.content ?? event.result,
+    isError: event.isError,
+    ...(event.receipt ? { receipt: event.receipt } : {}),
+    ...(event.outcome ? { outcome: event.outcome } : {}),
+    ...(event.execution ? { execution: event.execution } : {}),
+    ...(event.denial ? { denial: event.denial } : {}),
+    ...(event.verification ? { verification: event.verification } : {}),
+    ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+    ...(event.aborted ? { aborted: event.aborted } : {}),
+    ...(event.structuredContent ? { structuredContent: event.structuredContent } : {}),
+    ...(event.error ? { error: event.error } : {}),
+  };
+}
+
 export function createMossAgentLoopEventAdapter(
   options?: MossAgentLoopEventAdapterOptions
 ): MossAgentLoopEventAdapter {
@@ -208,36 +228,18 @@ export function createMossAgentLoopEventAdapter(
             },
           ];
         case 'tool_execution_end': {
-          const content = event.content ?? event.result;
-          toolResults.push({
-            toolUseId: event.toolCallId,
-            content,
-            isError: event.isError,
-            ...(event.outcome ? { outcome: event.outcome } : {}),
-            ...(event.execution ? { execution: event.execution } : {}),
-            ...(event.denial ? { denial: event.denial } : {}),
-            ...(event.verification ? { verification: event.verification } : {}),
-            ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
-            ...(event.aborted ? { aborted: event.aborted } : {}),
-            ...(event.structuredContent ? { structuredContent: event.structuredContent } : {}),
-            ...(event.error ? { error: event.error } : {}),
-          });
+          const result = toolResultFromEvent(event);
+          toolResults.push(result);
+          const { toolUseId, content, ...facts } = result;
           return [
             {
               type: 'tool_end',
-              toolCallId: event.toolCallId,
+              ...facts,
+              toolCallId: toolUseId,
               toolName: event.toolName,
               result: event.result,
-              ...(event.content !== undefined ? { content: redactEgress(event.content) } : {}),
+              ...(event.content !== undefined ? { content: redactEgress(content) } : {}),
               isError: event.isError,
-              ...(event.outcome ? { outcome: event.outcome } : {}),
-              ...(event.execution ? { execution: event.execution } : {}),
-              ...(event.denial ? { denial: event.denial } : {}),
-              ...(event.verification ? { verification: event.verification } : {}),
-              ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
-              ...(event.aborted ? { aborted: event.aborted } : {}),
-              ...(event.structuredContent ? { structuredContent: event.structuredContent } : {}),
-              ...(event.error ? { error: event.error } : {}),
               ...(event.protectedPathChanges
                 ? { protectedPathChanges: event.protectedPathChanges }
                 : {}),

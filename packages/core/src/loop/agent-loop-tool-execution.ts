@@ -30,6 +30,7 @@ import {
 } from '../tools/tool-loop-guard.js';
 import { deliverBackgroundCompletions } from './background-completion.js';
 import {
+  createToolReceipt,
   MAX_STRUCTURED_SIZE,
   modelToolResultText,
   outcomeToResult,
@@ -100,6 +101,10 @@ interface PreflightContext {
 }
 
 interface OutcomeRecordingContext {
+  runId: string;
+  sessionKey: string;
+  turn: number;
+  taskId?: string;
   runtimeJudge?: RuntimeJudgeRun;
   judgeResults: JudgeToolResult[];
   assistantContent: ContentBlock[];
@@ -248,7 +253,7 @@ function recordToolOutcome(
     ctx.state.taskWaitTimeout = outcome.waitTimeout;
   }
   syncAssistantToolUseInput(ctx.assistantContent, call);
-  if (outcome.kind !== 'completed') {
+  if (outcome.kind !== 'completed' || outcome.dispatched === undefined) {
     ctx.push({
       type: 'tool_execution_start',
       toolCallId: call.id,
@@ -292,6 +297,33 @@ function recordToolOutcome(
         ? outcome.kind
         : undefined;
   const durationMs = outcome.kind === 'completed' ? outcome.durationMs : 0;
+  const effect = ctx.toolsForRun.find((tool) => tool.name === call.name)?.metadata?.sideEffectClass;
+  const receipt = createToolReceipt(
+    {
+      runId: ctx.runId,
+      sessionKey: ctx.sessionKey,
+      turn: ctx.turn,
+      ...(ctx.taskId ? { taskId: ctx.taskId } : {}),
+      toolName: call.name,
+      toolCallId: call.id,
+      dispatched: outcome.kind === 'completed' && outcome.dispatched === true,
+      mutating: effect !== 'readonly' && effect !== 'runtime_state',
+    },
+    {
+      outcome: toolOutcome,
+      execution,
+      durationMs,
+      isError,
+      verification,
+      error,
+      denial: outcome.kind === 'denied' ? outcome.denial : undefined,
+      aborted:
+        outcome.kind === 'completed'
+          ? (outcome.aborted ?? (outcome.waitTimeout ? { by: 'timeout' } : undefined))
+          : undefined,
+    },
+    outcome.kind === 'completed' ? outcome.facts : undefined
+  );
   let structuredContent = rawStructuredContent;
   let structuredContentTruncated: number | undefined;
   if (structuredContent && structuredContent.length > 0) {
@@ -405,6 +437,7 @@ function recordToolOutcome(
     isError,
     args: call.input,
     outcome: toolOutcome,
+    receipt,
     ...(execution ? { execution } : {}),
     ...(outcome.kind === 'denied' && outcome.denial ? { denial: outcome.denial } : {}),
     ...(verification ? { verification } : {}),
@@ -422,6 +455,7 @@ function recordToolOutcome(
     content: truncatedResult,
     is_error: isError,
     outcome: toolOutcome,
+    receipt,
     ...(verification ? { verification } : {}),
     durationMs,
     ...(outcome.kind === 'completed' && outcome.aborted ? { aborted: outcome.aborted } : {}),
@@ -501,6 +535,10 @@ export async function executeAgentLoopToolCalls(
   for (const call of toolCalls) originalInputs.set(call, stableSerializeToolInput(call.input));
   const judgeResults: JudgeToolResult[] = [];
   const recordCtx: OutcomeRecordingContext = {
+    runId,
+    sessionKey,
+    turn: turnIndex,
+    taskId: toolCtx.taskId,
     runtimeJudge: params.runtimeJudge,
     judgeResults,
     assistantContent,
@@ -563,7 +601,13 @@ export async function executeAgentLoopToolCalls(
     deps: ExecuteToolCallDeps
   ): Promise<ExecuteToolCallOutcome> => {
     if (abortSignal.aborted)
-      return { kind: 'pre-blocked', text: 'Execution cancelled before dispatch.' };
+      return {
+        kind: 'completed',
+        text: 'Execution cancelled before dispatch.',
+        isError: true,
+        aborted: { by: 'user' },
+        durationMs: 0,
+      };
     const executed = await state.ports.taskGuard.inAcceptanceScope(toolCtx.workspaceDir, () =>
       state.ports.executeToolCall(call, deps)
     );
@@ -578,17 +622,19 @@ export async function executeAgentLoopToolCalls(
   const skipRemainingToolCalls = (calls: ToolCallRef[]): void => {
     for (const skipped of calls) {
       push({ type: 'tool_skipped', toolCallId: skipped.id, toolName: skipped.name });
-      toolResults.push({
-        type: 'tool_result',
-        tool_use_id: skipped.id,
-        name: skipped.name,
-        content: state.userDenied
-          ? 'Not executed: user declined a tool call.'
-          : state.taskWaitTimeout
-            ? 'Task observation window elapsed; skipped remaining tool call. The external task was not cancelled.'
-            : 'Task acceptance committed; skipped remaining tool call.',
-        is_error: true,
-      });
+      recordToolOutcome(
+        skipped,
+        {
+          kind: 'pre-blocked',
+          text: state.userDenied
+            ? 'Not executed: user declined a tool call.'
+            : state.taskWaitTimeout
+              ? 'Task observation window elapsed; skipped remaining tool call. The external task was not cancelled.'
+              : 'Task acceptance committed; skipped remaining tool call.',
+        },
+        recordCtx,
+        toolResults
+      );
     }
   };
 
@@ -670,7 +716,13 @@ export async function executeAgentLoopToolCalls(
           state.suspendedTool = outcome.suspendedTool;
           const block = assistantContent.find((b) => b.type === 'tool_use' && b.id === call.id);
           if (!block) throw new Error('Suspended tool has no persisted assistant call');
+          const effect = toolsForRun.find((tool) => tool.name === call.name)?.metadata
+            ?.sideEffectClass;
           block.continuation = {
+            runId,
+            turn: turnIndex,
+            ...(toolCtx.taskId ? { taskId: toolCtx.taskId } : {}),
+            mutating: effect !== 'readonly' && effect !== 'runtime_state',
             continuationId: outcome.suspendedTool.continuationId,
             ...(outcome.suspendedTool.payload ? { payload: outcome.suspendedTool.payload } : {}),
           };

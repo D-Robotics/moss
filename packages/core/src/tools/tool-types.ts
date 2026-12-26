@@ -107,7 +107,11 @@ export interface ToolContext {
   acceptanceLocation?: AcceptanceLocation;
   /** Host-selected local command execution. Device tools keep their own adapter. */
   executionAdapter?: CommandExecutionAdapter;
-  /** Foreground exec only. Never infer an exit or refusal from command output. */
+  /** Record observed execution facts, never raw output or credentials. */
+  reportExecutionFacts?: (
+    facts: import('@rdk-moss/contracts/messages.js').ToolExecutionFacts
+  ) => void;
+  /** Never infer an exit or refusal from command output. */
   reportProcessExit?: (exitCode: number | null, timedOut: boolean) => void;
   /** Host-answered device target; when set, the device tools use only it (null is final). */
   deviceTargetResolver?: DeviceTargetResolver;
@@ -424,6 +428,7 @@ export interface ToolResult {
   isError?: boolean;
 
   outcome?: ToolResultOutcome;
+  receipt?: ContentBlock['receipt'];
   /** Provenance when a process ran or a pre-tool hook refused it. */
   execution?: ProcessExit | 'hook-blocked';
   /** Host-only classification of an approval refusal. */

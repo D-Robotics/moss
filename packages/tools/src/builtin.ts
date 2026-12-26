@@ -399,6 +399,11 @@ export const execTool: Tool = {
           }),
           env: hostShellChildEnv(opened.env, shell),
         });
+      const target =
+        'target' in adapter && typeof adapter.target === 'string' ? adapter.target : undefined;
+      ctx.reportExecutionFacts?.({
+        target: target ?? (ctx.executionAdapter ? 'adapter' : 'local'),
+      });
       const result = await adapter.execute({
         command: commandText,
         workspaceDir: ctx.workspaceDir,

@@ -7,7 +7,11 @@ import type {
   ToolCall as PiToolCall,
 } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import { shouldRoundTripAssistantThinking } from '@rdk-moss/ai/provider/reasoning-policy.js';
-import type { ToolContentBlock } from '@rdk-moss/contracts/messages.js';
+import type {
+  ToolContentBlock,
+  ToolExecutionFacts,
+  ToolExecutionReceipt,
+} from '@rdk-moss/contracts/messages.js';
 import { pruneHistoricalImages } from '@rdk-moss/context/image-budget.js';
 import type {
   ProcessExit,
@@ -220,6 +224,8 @@ export type ExecuteToolCallOutcome =
       durationMs: number;
       outcome?: ToolResultOutcome;
       processExit?: ProcessExit;
+      dispatched?: boolean;
+      facts?: ObservedToolFacts;
       verification?: ToolResult['verification'];
       aborted?: { by: 'user' | 'timeout' };
       structuredContent?: ToolContentBlock[];
@@ -277,4 +283,84 @@ export function outcomeToResult(outcome: ExecuteToolCallOutcome): {
         ...(outcome.error ? { error: outcome.error } : {}),
       };
   }
+}
+
+export interface ObservedToolFacts extends ToolExecutionFacts {
+  mutationOutcome?: 'unknown';
+  verificationTarget?: string;
+}
+
+type Invocation = Pick<
+  ToolExecutionReceipt,
+  'runId' | 'sessionKey' | 'turn' | 'taskId' | 'toolName' | 'toolCallId' | 'mutating' | 'dispatched'
+>;
+type Settlement = Pick<
+  ToolResult,
+  | 'outcome'
+  | 'isError'
+  | 'durationMs'
+  | 'execution'
+  | 'denial'
+  | 'aborted'
+  | 'error'
+  | 'verification'
+>;
+
+function receiptStatus(
+  invocation: Invocation,
+  result: Settlement,
+  facts: ObservedToolFacts
+): ToolExecutionReceipt['status'] {
+  if (result.outcome === 'replayed') return 'replayed';
+  if (result.outcome === 'denied' || result.execution === 'hook-blocked') return 'denied';
+  if (result.aborted?.by === 'user') return 'cancelled';
+  if (result.aborted?.by === 'timeout' || result.execution?.timedOut) return 'timed_out';
+  if (facts.mutationOutcome === 'unknown') return 'unknown';
+  if (!invocation.dispatched || result.outcome === 'blocked' || result.outcome === 'suppressed')
+    return 'not_executed';
+  if (result.execution?.exitCode === null) return 'unknown';
+  if (
+    result.isError ||
+    result.outcome === 'error' ||
+    result.execution?.exitCode ||
+    result.verification === 'failed' ||
+    result.verification === 'blocked'
+  )
+    return 'failed';
+  return 'succeeded';
+}
+
+export function createToolReceipt(
+  invocation: Invocation,
+  result: Settlement,
+  facts: ObservedToolFacts = {}
+): ToolExecutionReceipt {
+  const status = receiptStatus(invocation, result, facts);
+  const execution = result.execution;
+  const changes = facts.changes?.map(({ path, kind, source, beforeVersion, afterVersion }) =>
+    Object.freeze({
+      path,
+      kind,
+      ...(source ? { source } : {}),
+      ...(beforeVersion ? { beforeVersion } : {}),
+      ...(afterVersion ? { afterVersion } : {}),
+    })
+  );
+  return Object.freeze({
+    schemaVersion: 1,
+    ...invocation,
+    status,
+    durationMs: result.durationMs ?? 0,
+    ...(execution && execution !== 'hook-blocked' ? { exitCode: execution.exitCode } : {}),
+    ...(result.denial ? { denial: Object.freeze({ ...result.denial }) } : {}),
+    ...(result.error ? { errorCode: result.error.code } : {}),
+    ...(facts.mutationOutcome ? { mutationOutcome: facts.mutationOutcome } : {}),
+    ...(facts.target ? { target: facts.target } : {}),
+    ...(facts.backgroundId ? { backgroundId: facts.backgroundId } : {}),
+    ...(facts.version ? { version: facts.version } : {}),
+    ...(changes?.length ? { changes: Object.freeze(changes) } : {}),
+    ...(facts.evidenceIds?.length ? { evidenceIds: Object.freeze([...facts.evidenceIds]) } : {}),
+    ...(facts.verificationTarget ? { verificationTarget: facts.verificationTarget } : {}),
+    ...(result.verification ? { verification: result.verification } : {}),
+  });
 }

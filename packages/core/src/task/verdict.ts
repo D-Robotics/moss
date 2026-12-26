@@ -167,7 +167,7 @@ async function evaluateCommand(
       ...base,
       source: 'acceptance_command',
       onRecorded: (row) => {
-        evidenceId = row.evidenceId;
+        evidenceId = row;
       },
       testsPassed: result.passed,
       output: result.tail,
