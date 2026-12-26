@@ -10,6 +10,7 @@ import {
   execLogsTool,
   execStopTool,
   diagnosticsTool,
+  codeDiagnosticsTool,
   runTask,
   resumeTask,
   createAgent,
@@ -167,7 +168,7 @@ try {
   await untouched();
   const plan = [];
   const approvals = [];
-  const agent = createAgent({
+  const agentOptions = {
     ...ctx,
     revealOnStart: ['subagent'],
     bestOfN: 2,
@@ -196,7 +197,8 @@ try {
     sessionStore: new InMemorySessionStore(),
     domainPrompt: false,
     maxLLMRetries: 0,
-  });
+  };
+  const agent = createAgent(agentOptions);
   registerBuiltinTools(agent);
   try {
     const before = calls.length;
@@ -234,6 +236,55 @@ try {
     assert.equal(calls.length, afterRetries);
   } finally {
     await agent.close();
+  }
+  const unavailableAgent = createAgent({
+    ...agentOptions,
+    ...noAdapter,
+    sessionStore: new InMemorySessionStore(),
+    resolveMissingTool: async (name) =>
+      name === codeDiagnosticsTool.name ? codeDiagnosticsTool : undefined,
+  });
+  registerBuiltinTools(unavailableAgent);
+  // Hosts may opt in to the legacy background tool directly.
+  unavailableAgent.tools.register({
+    ...execBackgroundTool,
+    metadata: { ...execBackgroundTool.metadata, hiddenFromModel: false },
+  });
+  try {
+    const before = approvals.length;
+    plan.push(
+      { name: 'exec', input: { command } },
+      { name: 'run_tests', input: { command } },
+      { name: 'exec_background', input: { command } },
+      { name: 'tool_search', input: { group: 'diagnostics' } },
+      { name: 'diagnostics', input: { kind: 'python' } },
+      { name: 'code_diagnostics', input: { command } },
+      { name: 'read_file', input: { path: 'local.cjs' } }
+    );
+    const result = await unavailableAgent.chat('unavailable', 'Check the project', {
+      maxTurns: 10,
+    });
+    const receipts = result.toolResults.map((result) => result.receipt);
+    assert.deepEqual(
+      receipts.map((r) => [r.toolName, r.status, r.dispatched]),
+      [
+        ['exec', 'not_executed', false],
+        ['run_tests', 'not_executed', false],
+        ['exec_background', 'not_executed', false],
+        ['tool_search', 'succeeded', true],
+        ['diagnostics', 'not_executed', false],
+        ['code_diagnostics', 'not_executed', false],
+        ['read_file', 'succeeded', true],
+      ]
+    );
+    for (const receipt of receipts.filter((r) => !r.dispatched))
+      assert.equal(receipt.errorCode, 'TOOL_NOT_ALLOWED');
+    assert.deepEqual(
+      approvals.slice(before).map(([name]) => name),
+      ['tool_search', 'read_file']
+    );
+  } finally {
+    await unavailableAgent.close();
   }
   await untouched();
   console.log(
