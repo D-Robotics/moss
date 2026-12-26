@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { DeviceConnection, DeviceTarget } from '@rdk-moss/contracts/device.js';
-import { errorMessage } from '@rdk-moss/foundation/errors.js';
+import { errorMessage, MossError } from '@rdk-moss/foundation/errors.js';
 import { classifyDeviceOperation } from '@rdk-moss/foundation/safety/device-risk.js';
 import { permitDeviceOperation } from '@rdk-moss/foundation/safety/device-trust.js';
 import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
@@ -62,6 +62,48 @@ import { EXEC_DEFAULT_TIMEOUT_MS, looksBinary, safePath } from './tool-helpers.j
 import { createDeviceExecutionAdapter, formatCommandResult } from './execution-adapter.js';
 import { tryAppendTaskEvent } from '@rdk-moss/core/task/task-store.js';
 import { evidenceTask, recordDeviceMeasurement } from './evidence-tools.js';
+
+// Track the transport call itself: deployment and sync may catch and format
+// connection errors before the executor sees them. Do not wrap observations.
+function mutationConnection(conn: DeviceConnection, ctx: ToolContext): DeviceConnection {
+  const unknown = ctx.reportUnknownMutation;
+  if (!unknown) return conn;
+  const failed = (error: unknown): never => {
+    if (!(error instanceof MossError && error.context?.deviceDispatch === 'not_started')) unknown();
+    throw error;
+  };
+  const command =
+    (exec: DeviceConnection['exec']): DeviceConnection['exec'] =>
+    async (...args) => {
+      try {
+        const result = await exec.apply(conn, args);
+        if (result.timedOut || result.exitCode === null) unknown();
+        return result;
+      } catch (error) {
+        return failed(error);
+      }
+    };
+  return {
+    get target() {
+      return conn.target;
+    },
+    get status() {
+      return conn.status;
+    },
+    exec: command(conn.exec),
+    ...(conn.execPersistent ? { execPersistent: command(conn.execPersistent) } : {}),
+    async writeFile(...args) {
+      try {
+        await conn.writeFile(...args);
+      } catch (error) {
+        return failed(error);
+      }
+    },
+    readFile: (...args) => conn.readFile(...args),
+    listDir: (...args) => conn.listDir(...args),
+    disconnect: (...args) => conn.disconnect(...args),
+  };
+}
 
 interface ResolvedDevice {
   conn: DeviceConnection;
@@ -171,7 +213,7 @@ export const deviceExec: Tool['execute'] = async (input, ctx) => {
     )
       return 'Error: device_exec: deployment target or task revision mismatch.';
     if (deployment?.sync) await verifySyncedVersion(conn, deployment, ctx);
-    const measured = await createDeviceExecutionAdapter(conn, {
+    const measured = await createDeviceExecutionAdapter(mutationConnection(conn, ctx), {
       persistent: !deployment?.sync && input.persistent !== false,
     }).execute({
       command: deployment?.sync
@@ -327,7 +369,7 @@ export const deviceFileWrite: Tool['execute'] = async (input, ctx) => {
         error: 'Direct write to synced workspace. Sync again before measuring.',
       });
     }
-    await resolved.conn.writeFile(remotePath, {
+    await mutationConnection(resolved.conn, ctx).writeFile(remotePath, {
       ...(input.content !== undefined ? { content: String(input.content) } : {}),
       ...(localAbs ? { localPath: localAbs } : {}),
       ...(mode !== undefined ? { mode } : {}),
@@ -379,7 +421,7 @@ export const deviceDeploy: Tool['execute'] = async (input, ctx) => {
   const task = await evidenceTask(ctx, input.task_id, resolved.conn.target.deviceId);
   if (typeof task === 'string') return task;
   const record = await runDeployment(
-    resolved.conn,
+    mutationConnection(resolved.conn, ctx),
     {
       artifactPath: artifactAbs,
       remotePath: String(input.remote_path ?? ''),
@@ -521,7 +563,7 @@ export const deviceSync: Tool['execute'] = async (input, ctx) => {
     let transferred = 0;
     if (plan.uploads.length) {
       transferred = await transferFiles(
-        conn,
+        mutationConnection(conn, ctx),
         record,
         plan.uploads.map((f) => f.rel),
         signal
@@ -531,7 +573,11 @@ export const deviceSync: Tool['execute'] = async (input, ctx) => {
     if (plan.deletes.length) {
       // The NUL-framed listing rejects absolute paths and traversal segments.
       const targets = plan.deletes.map((rel) => syncShellQuote(remoteDir + '/' + rel));
-      await checkedSyncCommand(conn, `rm -f -- ${targets.join(' ')}`, signal);
+      await checkedSyncCommand(
+        mutationConnection(conn, ctx),
+        `rm -f -- ${targets.join(' ')}`,
+        signal
+      );
       await verifySyncedVersion(conn, record, ctx, true);
     }
     if (

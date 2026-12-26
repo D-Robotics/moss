@@ -89,6 +89,8 @@ export interface ToolContext {
   reportProtectedPathChanges?: (changes: readonly ProtectedPathChangeReport[]) => void;
   /** Preserve a child workspace location in the tool result if this call is aborted. */
   reportWorkspaceRecoveryPath?: (workspacePath: string) => void;
+  /** A dispatched write lacks a definitive receipt. Keep it pending for reconciliation. */
+  reportUnknownMutation?: () => void;
   bootstrapDir?: string;
   runId?: string;
   /** Native task explicitly bound by the host for this turn. */
@@ -432,6 +434,8 @@ export interface ToolResult {
 }
 
 export interface StructuredToolResult {
+  /** The write may have taken effect even though the transport failed. */
+  mutationOutcome?: 'unknown';
   verification?: ToolResult['verification'];
   content: ToolContentBlock[];
   isError?: boolean;

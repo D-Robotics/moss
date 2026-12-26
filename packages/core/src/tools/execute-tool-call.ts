@@ -815,6 +815,10 @@ async function executeOneToolCallInner(
           structuralError = false;
           rpcSignal.throwIfAborted();
           const effect = tool.metadata?.sideEffectClass;
+          let unknownMutation = false;
+          rpcCtx.reportUnknownMutation = () => {
+            unknownMutation = true;
+          };
           const settle = deps.registerToolInvocation?.(
             JSON.stringify([deps.runId, deps.turnIndex, call.id, attempt, invocationIndex++]),
             call.name,
@@ -826,16 +830,27 @@ async function executeOneToolCallInner(
                 tool.executeStructured(validation.value, rpcCtx),
                 rpcSignal
               );
+              if (structured.mutationOutcome === 'unknown') unknownMutation = true;
               structuredBlocks = structured.content;
-              verification = structured.verification;
+              verification = unknownMutation ? undefined : structured.verification;
               return {
                 text: textFromStructuredContent(structured.content),
-                isError: structured.isError || structuralError,
+                isError: unknownMutation || structured.isError || structuralError,
               };
             }
             const text = await abortable(tool.execute(validation.value, rpcCtx), rpcSignal);
-            return { text, isError: structuralError || isStringToolFailureResult(text) };
+            return {
+              text,
+              isError: unknownMutation || structuralError || isStringToolFailureResult(text),
+            };
           } catch (error) {
+            // A host-provided device tool may throw after dispatch. Normal nonzero
+            // exits and preflight refusals are returned as completed results.
+            if (
+              effect === 'device_mutation' &&
+              !(error instanceof MossError && error.context?.deviceDispatch === 'not_started')
+            )
+              unknownMutation = true;
             if (rpcDeadline.aborted && !signal.aborted) {
               throw new MossError({
                 code: ErrorCode.TOOL_EXECUTION_TIMEOUT,
@@ -845,7 +860,7 @@ async function executeOneToolCallInner(
             }
             throw error;
           } finally {
-            if (!rpcSignal.aborted) settle?.();
+            if (!rpcSignal.aborted && !unknownMutation) settle?.();
           }
         };
         const invocation = async () => {

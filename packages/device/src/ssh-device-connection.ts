@@ -373,7 +373,16 @@ export class PersistentDeviceShell {
     command: string,
     options: DeviceExecOptions
   ): Promise<DeviceCommandResult> {
-    await this.open();
+    try {
+      await this.open();
+    } catch (cause) {
+      throw new MossError({
+        code: ErrorCode.TOOL_EXECUTION_FAILED,
+        message: cause instanceof Error ? cause.message : String(cause),
+        context: { deviceDispatch: 'not_started' },
+        cause,
+      });
+    }
     return await this.exchange(
       command,
       options.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS,
@@ -437,6 +446,7 @@ export class SshDeviceConnection implements DeviceConnection {
         });
         throw new MossError({
           code: ErrorCode.CONFIG_IO_FAILED,
+          context: { deviceDispatch: 'not_started' },
           message: copy.message,
           hint: copy.hint,
           recoverable: true,
@@ -484,6 +494,7 @@ export class SshDeviceConnection implements DeviceConnection {
                 hint: copy.hint,
                 recoverable: true,
                 context: {
+                  deviceDispatch: 'not_started',
                   deviceId: this.target.deviceId,
                   host: this.target.host,
                   port: this.target.port ?? 22,
@@ -583,7 +594,14 @@ export class SshDeviceConnection implements DeviceConnection {
         ),
         hint: uiText(DEVICE_RUNTIME_FAILURE_HINT.en, DEVICE_RUNTIME_FAILURE_HINT.zh),
         recoverable: true,
-        context: { deviceId: this.target.deviceId, command },
+        cause: err,
+        context: {
+          deviceId: this.target.deviceId,
+          command,
+          ...(err instanceof MossError && err.context?.deviceDispatch === 'not_started'
+            ? { deviceDispatch: 'not_started' }
+            : {}),
+        },
       });
     }
   }
@@ -690,7 +708,7 @@ export class SshDeviceConnection implements DeviceConnection {
                   ),
                   hint: uiText(DEVICE_RUNTIME_FAILURE_HINT.en, DEVICE_RUNTIME_FAILURE_HINT.zh),
                   recoverable: true,
-                  context: { deviceId: this.target.deviceId },
+                  context: { deviceId: this.target.deviceId, deviceDispatch: 'not_started' },
                 })
               );
               return;

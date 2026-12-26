@@ -4,6 +4,8 @@ import { MossError, ErrorCode } from '../errors.js';
 export function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
   if (signal.aborted) {
+    // The caller may have started the operation before observing cancellation.
+    void promise.catch(() => {});
     return Promise.reject(
       new MossError({ code: ErrorCode.USER_ABORTED, message: 'Operation aborted' })
     );

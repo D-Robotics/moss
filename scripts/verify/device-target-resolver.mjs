@@ -124,6 +124,136 @@ const fakeConnection = (target, marker) => {
 };
 
 try {
+  // A transport can lose the acknowledgement after the target has changed.
+  const { VersionedSessionStore } = await load(
+    'packages/core/dist/session/versioned-session-store.js'
+  );
+  const { executeOneToolCall } = await load('packages/core/dist/tools/execute-tool-call.js');
+  const { abortable } = await load('packages/foundation/dist/utils/abort-signals.js');
+  await assert.rejects(
+    abortable(Promise.reject(new Error('late failure')), AbortSignal.abort()),
+    /aborted/
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const db = path.join(workspace, 'receipts.sqlite');
+  let store = new VersionedSessionStore(db);
+  try {
+    let attempts = 0;
+    const { conn } = fakeConnection(ACCT_A, 'receipt');
+    const send = async (sessionKey, tool, input, factory = () => conn) => {
+      const id = String(++attempts);
+      const { signal } = new AbortController();
+      return executeOneToolCall(
+        { id, name: tool.name, input },
+        {
+          sessionKey,
+          runId: 'test',
+          turnIndex: 1,
+          toolsForRun: [tool],
+          toolCtx: { ...ctx(() => ACCT_A, factory), sessionKey, abortSignal: signal },
+          abortSignal: signal,
+          toolTimeoutMs: 10000,
+          enableHeartbeat: false,
+          heartbeatIntervalMs: 5000,
+          skipHeartbeatToolNames: new Set(),
+          push: () => {},
+          registerToolInvocation: (key, name, mutates) =>
+            store.registerInvocation(
+              sessionKey,
+              key,
+              store.revision(sessionKey),
+              name,
+              mutates,
+              () => {}
+            ),
+        }
+      );
+    };
+    const command = { command: 'echo ok' };
+    store.recordRequest('known', 0, {});
+    await send('known', deviceExecTool, command, () => {
+      throw new Error('before dispatch');
+    });
+    assert.deepEqual(store.unsettledInvocations('known'), []);
+    const exec = conn.exec;
+    const { MossError, ErrorCode } = await load('packages/foundation/dist/errors.js');
+    conn.exec = async () => {
+      throw new MossError({
+        code: ErrorCode.TOOL_EXECUTION_FAILED,
+        message: 'shell open failed',
+        context: { deviceDispatch: 'not_started' },
+      });
+    };
+    await send('known', deviceExecTool, command);
+    assert.deepEqual(store.unsettledInvocations('known'), []);
+    conn.exec = async (...args) => ({ ...(await exec(...args)), exitCode: 1 });
+    await send('known', deviceExecTool, command);
+    assert.deepEqual(store.unsettledInvocations('known'), []);
+
+    let writes = 0;
+    conn.writeFile = async () => {
+      writes++;
+      throw new Error('lost ack');
+    };
+    store.recordRequest('lost', 0, {});
+    const input = { path: '/tmp/test.txt', content: 'ok' };
+    await send('lost', deviceFileWriteTool, input);
+    assert.equal(writes, 1);
+    store.close();
+    store = new VersionedSessionStore(db);
+    const pending = store.unsettledInvocations('lost');
+    assert.equal(pending.length, 1);
+    await send('lost', deviceFileWriteTool, input);
+    assert.equal(writes, 1);
+    const read = await send('lost', deviceFileReadTool, { path: '/tmp/test.txt' });
+    assert.equal(read.isError, false);
+    assert.equal(store.reconcileInvocation('lost', pending[0].id, 'read back target'), true);
+    conn.writeFile = async () => {
+      writes++;
+    };
+    await send('lost', deviceFileWriteTool, input);
+    assert.equal(writes, 2);
+
+    for (const mode of ['drop', 'timeout', 'no-status']) {
+      store.recordRequest(mode, 0, {});
+      conn.exec = async (...args) => {
+        if (mode === 'drop') throw new Error('lost ack');
+        return { ...(await exec(...args)), exitCode: null, timedOut: mode === 'timeout' };
+      };
+      await send(mode, deviceExecTool, command);
+      assert.equal(store.unsettledInvocations(mode).length, 1, mode);
+    }
+    for (const mode of ['throw', 'structured', 'local']) {
+      store.recordRequest(mode, 0, {});
+      const hostTool = {
+        name: 'host_publish',
+        description: 'test host write',
+        inputSchema: { type: 'object', properties: {} },
+        metadata: { sideEffectClass: mode === 'local' ? 'local_write' : 'device_mutation' },
+        async execute() {
+          throw new Error('lost acknowledgement');
+        },
+        ...(mode === 'structured'
+          ? {
+              async executeStructured() {
+                return {
+                  content: [{ type: 'text', text: 'no receipt' }],
+                  mutationOutcome: 'unknown',
+                };
+              },
+            }
+          : {}),
+      };
+      const result = await send(mode, hostTool, {});
+      assert.equal(result.isError, true, mode);
+      assert.equal(store.unsettledInvocations(mode).length, Number(mode !== 'local'), mode);
+    }
+    ok('lost device acknowledgements survive reopening, block writes and permit reconciliation');
+  } finally {
+    store.close();
+  }
+
   // 1. Offer: a resolver counts as "a device may exist" even with no global
   //    target; the per-call answer is only known when the tool runs.
   assert.ok(DEVICE_TOOL_NAMES.includes('device_probe'), 'device_probe is a device tool');
