@@ -27,6 +27,8 @@ npm run bench:device -- --target sim --model <id> --base-url <url>
 
 ## 真机 / Real board
 
+Both live modes prefer `MOSS_BENCH_API_KEY`. If you override `--base-url` with a different scheme, host, port or path, set the dedicated benchmark key for that endpoint. The configured key can only be reused at its configured URL. Trailing slashes are ignored.
+
 The password is read at run time from `RDK_S600_PASSWORD` (or `MOSS_DEVICE_PASSWORD`, or `MOSS_DEVICE_KEY`). It is never printed, logged, or written into the summary.
 
 ```bash

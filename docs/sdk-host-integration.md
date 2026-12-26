@@ -83,6 +83,8 @@ The executor receives the command, timeout, workspace, location, and caller canc
 
 The same executor serves `task_acceptance`, `runTask`, and `resumeTask`. `createAgentTurnRunner` carries the agent configuration into a standard task run. Explicit `TaskEngineDeps.acceptanceExecutor` and `acceptanceLocation` override the runner values.
 
+Hosts implementing `streamChat` must emit a final `done` event with a result on success. The runner drains the stream for observers and rejects the turn on the first reported error, a missing terminal result, or an error stop reason. A later `done` does not clear a prior error. Catch the rejected promise and use the structured error code to diagnose the failure before resuming the task.
+
 Moss includes a non-empty result `tail` in the verdict and the model-visible `task_acceptance` result. `location: 'board'` without an executor throws `USER_INPUT_INVALID` instead of running the command in the local workspace.
 
 After the host evaluates acceptance outside Moss tools, record the result for the live run:
