@@ -22,6 +22,32 @@ BODY-${name}`
   const skills = sdk.loadSkillCatalog([{ dir: root, scope: 'workspace' }]);
   assert.equal(skills.length, 3);
   assert.doesNotMatch(sdk.renderModelCatalog(skills).text, /release/);
+  const index = Array.from({ length: 12 }, (_, i) => ({
+    name: `task-${String(i).padStart(2, '0')}`,
+    description: 'D'.repeat(180),
+    scope: 'user',
+  }));
+  index.push({ name: 'priority', scope: 'workspace', description: '' });
+  index.push({ name: 'invisible', scope: 'bundled', description: 'SECRET', modelInvocable: false });
+  const host = { loaderToolName: 'open_procedure', searchToolName: 'find_procedures' };
+  const compact = sdk.renderModelCatalog(index, { ...host, budgetChars: 1200, detail: 'auto' });
+  assert.ok(compact.text.includes('`open_procedure`'));
+  assert.match(compact.text, /\n- priority\n- task-00: D{59}…/);
+  assert.doesNotMatch(compact.text, /invisible|SECRET|D{60}/);
+  assert.equal(compact.stats.skills, 13);
+  assert.equal(compact.stats.omitted, 0);
+  assert.equal(compact.text, sdk.renderModelCatalog(index, { ...host, detail: 'short' }).text);
+  const names = sdk.renderModelCatalog(index, { ...host, detail: 'names' });
+  assert.equal(names.stats.strategy, 'name-only');
+  assert.doesNotMatch(names.text, /D{2}/);
+  const tiny = sdk.renderModelCatalog(index, { ...host, budgetChars: 200, detail: 'names' });
+  assert.ok(tiny.stats.renderedChars <= 200);
+  assert.ok(tiny.stats.omitted > 0);
+  assert.ok(tiny.text.includes('`find_procedures`'));
+  assert.equal(
+    tiny.stats.omitted + tiny.text.split('\n').filter((s) => s.startsWith('- ')).length,
+    13
+  );
   const requests = [];
   const calls = [];
   const provider = {

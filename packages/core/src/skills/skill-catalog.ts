@@ -1,47 +1,12 @@
 /**
- * Skill catalog rendering: the L1 tier of progressive disclosure.
- *
- * The catalog is re-sent on every turn (it lives in a dynamic prompt layer), so
- * its size is rent. With one line per skill and no cap, an installed library
- * silently grows the per-turn prompt — the reason Cursor's renderer reports
- * rendered/uncapped tokens, omitted count and a strategy. This module does the
- * same thing deterministically:
- *
- *   full       — description (up to 200 chars) + when
- *   compact    — description (up to 120 chars) + when
- *   name-only  — `- name` lines only
- *   mixed      — name-only entries in ranked order until the budget is used,
- *                the rest are omitted and counted
- *
- * Uncertainty is surfaced, not hidden: `stats` carries `uncappedChars`,
- * `omitted`, `truncatedDescriptions` and the chosen `strategy`.
- *
- * Format deviation (deliberate): agentskills.io renders the listing as
- * `<available_skills>` XML with `<name>`, `<description>` and `<location>`. This
- * module renders a Markdown list with a `when` hint instead. The reasons are
- * that Moss re-renders the catalog every turn under a character budget and
- * reports its cost, the Markdown line is cheaper per entry, and `when` carries
- * a trigger hint the spec has no slot for. Skills are authored for other
- * clients (`~/.claude/skills`, `.agents/skills`) and load unchanged, since only
- * the listing format differs and the body is plain Markdown in both cases.
- * Changing this format changes prompt bytes for every run, so it needs its own
- * change and a prompt-cache/bench check.
+ * Every turn pays for the skill index. Keep its Markdown deterministic and
+ * budget descriptions before dropping names. Bodies stay behind the loader.
  */
 import type { SkillManifest, SkillScope } from '@rdk-moss/contracts/skill.js';
 import type { SkillUsage } from './skill-usage.js';
 
-/** Total characters the catalog may take in one prompt. Env-overridable by the host. */
+/** Reserve about 1% of the context window and bound the result in characters. */
 export const SKILL_CATALOG_DEFAULT_BUDGET_CHARS = 8_000;
-/**
- * Claude parity: the L1 listing may take ~1% of the model's context window,
- * expressed as characters (≈4 chars/token), with the 8,000-char fallback as the
- * ceiling and a readable floor for tiny windows.
- *
- * The 8,000-char fallback is therefore exactly 1% of a 200k-token window: on a
- * small window a fixed 8,000-char catalog would cost several times the share the
- * reference products budget for it (a 32k window would spend ~25% of the
- * prompt on skill names) and crowd out history.
- */
 export const SKILL_CATALOG_WINDOW_SHARE = 0.01;
 export const SKILL_CATALOG_CHARS_PER_TOKEN = 4;
 export const SKILL_CATALOG_BUDGET_FLOOR_CHARS = 800;
@@ -61,13 +26,7 @@ export function skillCatalogBudgetForWindow(contextTokens?: number): number {
 }
 export const SKILL_CATALOG_DESCRIPTION_MAX_CHARS = 200;
 export const SKILL_CATALOG_DESCRIPTION_COMPACT_CHARS = 120;
-/**
- * Ceilings for the rest of one entry. Claude Code's disclosure budget caps a
- * skill entry at ~1,536 chars; without an equivalent, one skill whose `when`
- * text is a paragraph could take a fifth of Moss's 8,000-char catalog and push
- * other skills into name-only mode. Descriptions were already clipped; `when`
- * and the composed line were not.
- */
+/** Bound long activation hints and pathological entries separately. */
 export const SKILL_CATALOG_WHEN_MAX_CHARS = 240;
 export const SKILL_CATALOG_ENTRY_MAX_CHARS = 1_536;
 
@@ -93,6 +52,11 @@ export interface SkillCatalogResult {
 
 export interface SkillCatalogOptions {
   budgetChars?: number;
+  /** Names of already registered host tools. Rendering does not grant access. */
+  loaderToolName?: string;
+  searchToolName?: string;
+  /** Host preference. Auto adds a 60-character tier before mixing names and descriptions. */
+  detail?: 'auto' | 'short' | 'names';
   /**
    * Local use counters (`.moss/skills-usage.json`). When present, entries a
    * session actually loaded rank before unused ones inside their scope, most
@@ -109,10 +73,29 @@ const SCOPE_RANK: Record<SkillScope, number> = {
   user: 3,
 };
 
-const HEADER = [
-  '## Available skills',
-  'Load a skill body on demand with the `skill` tool (input: {"name": "..."}).',
-];
+// Listing available capabilities does not require access to their files or bodies.
+type CatalogEntry = Pick<SkillManifest, 'name' | 'description' | 'scope' | 'when'> &
+  Partial<Pick<SkillManifest, 'modelInvocable'>>;
+
+const DESCRIPTION_WIDTH = {
+  full: SKILL_CATALOG_DESCRIPTION_MAX_CHARS,
+  compact: SKILL_CATALOG_DESCRIPTION_COMPACT_CHARS,
+  short: 60,
+};
+type DescriptionMode = keyof typeof DESCRIPTION_WIDTH;
+
+function descriptionModes(detail: SkillCatalogOptions['detail']): DescriptionMode[] {
+  switch (detail) {
+    case 'names':
+      return [];
+    case 'short':
+      return ['short'];
+    case 'auto':
+      return ['full', 'compact', 'short'];
+    default:
+      return ['full', 'compact'];
+  }
+}
 
 function collapse(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
@@ -130,10 +113,10 @@ function clip(text: string, max: number): string {
  * first, then by count), unused ones follow alphabetically. Without usage this
  * is exactly the old scope-then-name order.
  */
-function catalogsInRankOrder(
-  skills: readonly SkillManifest[],
-  usage: SkillUsage | undefined
-): SkillManifest[] {
+export function rankSkillsForCatalog<T extends CatalogEntry>(
+  skills: readonly T[],
+  usage?: SkillUsage
+): T[] {
   return [...skills].sort((a, b) => {
     const byScope = SCOPE_RANK[a.scope] - SCOPE_RANK[b.scope];
     if (byScope !== 0) return byScope;
@@ -151,27 +134,16 @@ function catalogsInRankOrder(
   });
 }
 
-/** Catalog rank order (scope precedence, then usage, then name). */
-export function rankSkillsForCatalog(
-  skills: readonly SkillManifest[],
-  usage?: SkillUsage
-): SkillManifest[] {
-  return catalogsInRankOrder(skills, usage);
-}
-
-function hasUsage(usage: SkillUsage | undefined, skills: readonly SkillManifest[]): boolean {
+function hasUsage(usage: SkillUsage | undefined, skills: readonly CatalogEntry[]): boolean {
   if (!usage) return false;
   return skills.some((skill) => usage[skill.name] !== undefined);
 }
 
-function renderEntry(skill: SkillManifest, mode: 'full' | 'compact' | 'name-only'): string {
+function renderEntry(skill: CatalogEntry, mode: DescriptionMode | 'name-only'): string {
   if (mode === 'name-only') return `- ${skill.name}`;
-  const max =
-    mode === 'compact'
-      ? SKILL_CATALOG_DESCRIPTION_COMPACT_CHARS
-      : SKILL_CATALOG_DESCRIPTION_MAX_CHARS;
-  const description = clip(skill.description, max);
+  const description = clip(skill.description, DESCRIPTION_WIDTH[mode]);
   const whenText = skill.when ? clip(skill.when, SKILL_CATALOG_WHEN_MAX_CHARS) : '';
+  if (!description && !whenText) return `- ${skill.name}`;
   const when = whenText ? ` (when: ${whenText})` : '';
   const line = `- ${skill.name}: ${description}${when}`;
   if (line.length <= SKILL_CATALOG_ENTRY_MAX_CHARS) return line;
@@ -180,28 +152,12 @@ function renderEntry(skill: SkillManifest, mode: 'full' | 'compact' | 'name-only
   return `${line.slice(0, SKILL_CATALOG_ENTRY_MAX_CHARS - 1).trimEnd()}…`;
 }
 
-function renderText(lines: readonly string[]): string {
-  return [...HEADER, ...lines].join('\n');
-}
-
-function countTruncated(
-  skills: readonly SkillManifest[],
-  mode: 'full' | 'compact' | 'name-only'
-): number {
-  if (mode === 'name-only') return 0;
-  const max =
-    mode === 'compact'
-      ? SKILL_CATALOG_DESCRIPTION_COMPACT_CHARS
-      : SKILL_CATALOG_DESCRIPTION_MAX_CHARS;
-  return skills.filter((skill) => collapse(skill.description).length > max).length;
-}
-
 /**
  * Render the L1 catalog under a character budget. Deterministic for a given
  * skill list: ranking is scope then name, and the degradation ladder is fixed.
  */
 export function renderSkillCatalog(
-  skills: readonly SkillManifest[],
+  skills: readonly CatalogEntry[],
   options: SkillCatalogOptions = {}
 ): SkillCatalogResult {
   const budget = options.budgetChars ?? SKILL_CATALOG_DEFAULT_BUDGET_CHARS;
@@ -219,21 +175,30 @@ export function renderSkillCatalog(
       },
     };
   }
+  const header = [
+    '## Available skills',
+    `Load a skill body on demand with the \`${options.loaderToolName ?? 'skill'}\` tool (input: {"name": "..."}).`,
+  ];
+  const renderText = (lines: readonly string[]) => [...header, ...lines].join('\n');
   const ranked = rankSkillsForCatalog(skills, options.usage);
-  const uncapped = renderText(skills.map((skill) => renderEntry(skill, 'full'))).length;
+  const full = renderText(ranked.map((skill) => renderEntry(skill, 'full')));
 
-  for (const mode of ['full', 'compact'] as const) {
-    const text = renderText(ranked.map((skill) => renderEntry(skill, mode)));
+  const modes = descriptionModes(options.detail);
+  for (const mode of modes) {
+    const text =
+      mode === 'full' ? full : renderText(ranked.map((skill) => renderEntry(skill, mode)));
     if (text.length <= budget) {
       return {
         text,
         stats: {
           skills: skills.length,
           renderedChars: text.length,
-          uncappedChars: uncapped,
+          uncappedChars: full.length,
           omitted: 0,
-          truncatedDescriptions: countTruncated(ranked, mode),
-          strategy: mode,
+          truncatedDescriptions: ranked.filter(
+            (skill) => collapse(skill.description).length > DESCRIPTION_WIDTH[mode]
+          ).length,
+          strategy: mode === 'short' ? 'compact' : mode,
           usageAware,
         },
       };
@@ -247,10 +212,10 @@ export function renderSkillCatalog(
   const nameOnlyLines = ranked.map((skill) => renderEntry(skill, 'name-only'));
   const baseline = nameOnlyLines.reduce((sum, line) => sum + line.length + 1, headerCost);
   const kept: string[] = [];
-  let used = headerCost;
   let omitted = 0;
   let truncatedDescriptions = 0;
   if (baseline > budget) {
+    let used = headerCost;
     for (const line of nameOnlyLines) {
       if (used + line.length + 1 > budget) {
         omitted += 1;
@@ -260,32 +225,29 @@ export function renderSkillCatalog(
       used += line.length + 1;
     }
   } else {
-    const upgradeBudget = budget - baseline;
-    let remaining = upgradeBudget;
+    let remaining = budget - baseline;
     for (let i = 0; i < ranked.length; i += 1) {
-      const skill = ranked[i] as SkillManifest;
+      const skill = ranked[i] as CatalogEntry;
       const nameOnly = nameOnlyLines[i] as string;
       let chosen = nameOnly;
-      for (const mode of ['full', 'compact'] as const) {
+      for (const mode of modes) {
         const line = renderEntry(skill, mode);
         const delta = line.length - nameOnly.length;
         if (delta <= remaining) {
           chosen = line;
           remaining -= delta;
-          const width =
-            mode === 'full'
-              ? SKILL_CATALOG_DESCRIPTION_MAX_CHARS
-              : SKILL_CATALOG_DESCRIPTION_COMPACT_CHARS;
-          if (collapse(skill.description).length > width) truncatedDescriptions += 1;
+          if (collapse(skill.description).length > DESCRIPTION_WIDTH[mode])
+            truncatedDescriptions += 1;
           break;
         }
       }
       kept.push(chosen);
-      used += chosen.length + 1;
     }
   }
   const buildNotice = (count: number) =>
-    count > 0 ? `…${count} more skill(s) hidden by the catalog budget` : '';
+    options.searchToolName
+      ? `…${count} more skill(s) are not listed; call \`${options.searchToolName}\` to search them.`
+      : `…${count} more skill(s) hidden by the catalog budget`;
   let text = renderText(omitted > 0 ? [...kept, buildNotice(omitted)] : kept);
   // The hidden-skills notice is part of the budget; drop lines until it fits.
   while (text.length > budget && kept.length > 0) {
@@ -302,7 +264,7 @@ export function renderSkillCatalog(
     stats: {
       skills: skills.length,
       renderedChars: text.length,
-      uncappedChars: uncapped,
+      uncappedChars: full.length,
       omitted,
       truncatedDescriptions,
       strategy: keptAnyDescription ? 'mixed' : 'name-only',
@@ -311,30 +273,18 @@ export function renderSkillCatalog(
   };
 }
 
-export interface ModelCatalogOptions {
+export interface ModelCatalogOptions extends SkillCatalogOptions {
   contextTokens?: number;
-  /** Explicit budget (host override); wins over the window share. */
-  budgetChars?: number;
-  usage?: SkillUsage;
 }
 
-/**
- * The model-facing catalog: drop `disable-model-invocation` entries, then apply
- * the budget, in one place.
- *
- * Three surfaces used to repeat this policy: the agent's own layer, the CLI's
- * prompt-layer refresh, and `/context`. A surface that forgot the filter spent
- * tokens on skills the model may not call; one that forgot the budget ignored
- * the window. `/context` also passed no skills at all. The policy lives here.
- */
-export function renderModelCatalog(
-  skills: readonly SkillManifest[],
+/** Filter non-invocable skills before budgeting the model-facing index. */
+export function renderModelCatalog<T extends CatalogEntry>(
+  skills: readonly T[],
   options: ModelCatalogOptions = {}
 ): SkillCatalogResult {
   const modelSkills = skills.filter((skill) => skill.modelInvocable !== false);
-  if (modelSkills.length === 0) return renderSkillCatalog([]);
   return renderSkillCatalog(modelSkills, {
+    ...options,
     budgetChars: options.budgetChars ?? skillCatalogBudgetForWindow(options.contextTokens),
-    ...(options.usage ? { usage: options.usage } : {}),
   });
 }

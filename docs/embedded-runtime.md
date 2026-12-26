@@ -123,6 +123,7 @@ const reply = await runtime.chat('提高质量评分', {
 - `pause()` 和 `cancel()` 对活动运行发出信号，返回值仅表示信号是否发出。持久任务分别进入暂停阻塞或放弃状态，以实际结束事件为准。普通聊天不提供任意指令的断点续跑。恢复时使用同一存储、工作区和会话键重新创建实例。先查询 `pendingQuestion()` 与 `pendingTool()`。有提问时用 `answer([{ question, answer }])`，其他工具用 `resumeTool({ ...pending, result })`，保留 `runId`。订阅者仍收到流式事件。挂起属于长任务时，随后对原任务调用一次 `resumeTask(taskId)`。未知写入先核对实际效果，避免重复执行。
 - `revise(id, { expectedRevision, revisionId, sourceMessageIds, changes })` 显式更新要求。沿用相同修订标识以处理重试。旧证据保留在历史中。多个订阅者按运行和回执身份去重，订阅只提供实时事件，重新连接时从 `events(id)` 与 `history()` 补读。
 - `discoverCapabilities(goal)` 返回可见工具、延迟组、可用技能和匹配结果。`skills: { manifests: () => catalog }` 接入目录，`skillFilter` 限制可见性，审批回调控制实际加载。`onCapabilityExpansion` 和 `ChatResult.capabilityExpansions` 给出本轮展开记录。模型窗口、裁剪和压缩沿用 `MossAgentConfig`。产品事实用 `extraContext` 等已有选项提供。
+- 宿主自管技能来源时，可将已授权的 `{ name, description, scope }` 数组传给 `renderModelCatalog(entries, { contextTokens, loaderToolName, searchToolName, detail: 'auto' })`。返回的 `text` 可直接用于提示层，`stats.omitted` 给出省略数量。`modelInvocable: false` 的条目会被过滤。`detail` 支持 `auto`（优先保留更多简短说明）、`short`（说明最多 60 字符）和 `names`（仅名称），省略时沿用原生目录策略。工具名仅用于提示，宿主仍需注册工具并在加载时复核权限。
 - `runWorkflow({ goal })` 让模型选择一步或多步，也能传 `plan` 或 `resumeRunId`。默认只读并行，`scope: 'full'` 串行写。可给 `maxSteps/maxConcurrency/maxTurns/maxRetries`、`experts`、`toolFilter` 与逐步 `acceptance`。只读步骤允许有限重试，重复相同失败会停止，下游依赖阻塞。`workflows()` 返回编排状态，`steps[].attempts[]` 含会话、回执和结论。未知写入保留为运行中，核实后才可用 `retryRunning` 明确允许重试。普通对话不会自动切换到持久工作流。
 
 ## 从现有宿主迁移
