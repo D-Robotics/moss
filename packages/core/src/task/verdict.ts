@@ -9,6 +9,7 @@ import { executeAcceptance } from './acceptance-command.js';
 import type { AcceptanceExecutor, AcceptanceLocation } from './acceptance-command.js';
 import { recordHarnessSuiteEvidence } from './suite-evidence.js';
 import {
+  type AcceptanceGuard,
   appendAcceptanceVerdict,
   appendTaskRecord,
   listTaskEvidenceRecords,
@@ -73,101 +74,103 @@ export interface CommandVerdictProviderOptions {
   location?: AcceptanceLocation;
 }
 
-type TaskControl = Awaited<ReturnType<typeof readTaskControl>>;
-function commandAuthority(taskId: string, state: TaskControl | null) {
-  if (state?.snapshot?.needsReplan)
-    throw new TaskExecutionSupersededError(`task ${taskId}: a current plan is required`);
-  return {
-    revision: state?.snapshot?.revision,
-    ...acceptanceSource(state?.events ?? []),
-  };
-}
-
 export function createCommandVerdictProvider(
   command: string,
   options: CommandVerdictProviderOptions = {}
 ): VerdictProvider {
-  const { workspaceDir } = options;
   return {
     source: 'command',
     async evaluate(taskId, signal) {
-      // A one-off verify may differ from the saved oracle. Compare the stored
-      // revision and command together, across (never locked during) execution.
-      const before = workspaceDir ? await readTaskHistorySnapshot(workspaceDir, taskId) : null;
-      const saved = commandAuthority(taskId, before);
-      const revision = saved.revision ?? 0;
-      const result = await executeAcceptance(
-        {
-          command,
-          ...(workspaceDir !== undefined ? { workspaceDir } : {}),
-          ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
-          ...(options.location ? { location: options.location } : {}),
-        },
-        signal,
-        options.acceptanceExecutor,
-        'repair'
-      );
-      signal?.throwIfAborted();
-      assertTaskExecutionCurrent();
-      if (workspaceDir) {
-        const after = commandAuthority(taskId, await readTaskControl(workspaceDir, taskId));
-        if (after.revision !== saved.revision)
-          throw new TaskExecutionSupersededError(`task ${taskId}: acceptance revision changed`);
-        if (after.command !== saved.command || after.eventId !== saved.eventId)
-          throw new TaskExecutionSupersededError(
-            'Acceptance command or plan changed during execution.'
-          );
-      }
-      if (result.failureKind === 'workspace_unconfirmed')
-        return {
-          taskId,
-          taskRevision: revision,
-          passed: false,
-          source: 'command',
-          detail: UNSTABLE_INPUTS,
-          blocked: { kind: 'workspace_unconfirmed', detail: UNSTABLE_INPUTS },
-        };
-      if (workspaceDir) assertTaskAppendScopeOpen(workspaceDir, true);
-      if (workspaceDir && (result.passed || result.failureKind === 'exit_nonzero')) {
-        await recordHarnessSuiteEvidence({
-          workspaceDir,
-          taskId,
-          taskRevision: revision,
-          source: 'acceptance_command',
-          testsPassed: result.passed,
-          output: result.tail,
-          signal,
-        });
-      }
-      signal?.throwIfAborted();
-      if (workspaceDir) assertTaskAppendScopeOpen(workspaceDir, true);
-      const output = options.acceptanceExecutor
-        ? result.tail
-        : (result.repairDetail ?? result.tail);
-      const detail = result.passed
-        ? `acceptance command exited 0${result.tail ? `\n${result.tail}` : ''}`
-        : `acceptance command failed (exit ${result.exitCode}${result.timedOut ? ', timed out' : ''})\n${output}`;
-      const blocked =
-        result.failureKind === 'timeout'
-          ? {
-              kind: 'acceptance_timeout' as const,
-              detail: `acceptance command timed out — the harness cannot decide; fix the command or raise its budget, then resume with \`moss task resume ${taskId} --accept "<command>"\`\n${detail}`,
-            }
-          : result.failureKind === 'command_unavailable'
-            ? {
-                kind: 'acceptance_command_unavailable' as const,
-                detail: `acceptance command is unavailable (exit ${result.exitCode}) — nothing the agent writes can fix a missing command; install it, or correct the oracle with \`moss task resume ${taskId} --accept "<command>"\`\n${detail}`,
-              }
-            : undefined;
-      return {
-        taskId,
-        taskRevision: revision,
-        passed: result.passed,
-        source: 'command',
-        detail,
-        ...(blocked ? { blocked } : {}),
-      };
+      return (await evaluateCommand(command, options, taskId, signal)).verdict;
     },
+  };
+}
+
+async function evaluateCommand(
+  command: string,
+  options: CommandVerdictProviderOptions,
+  taskId: string,
+  signal?: AbortSignal
+): Promise<{ verdict: TaskVerdict; check: AcceptanceGuard }> {
+  const { workspaceDir } = options;
+  // A one-off verify may differ from the saved oracle. Compare the stored
+  // revision and command together, across (never locked during) execution.
+  const before = workspaceDir ? await readTaskHistorySnapshot(workspaceDir, taskId) : null;
+  if (before?.snapshot?.needsReplan)
+    throw new TaskExecutionSupersededError(`task ${taskId}: a current plan is required`);
+  const saved = acceptanceSource(before?.events ?? []);
+  const revision = before?.snapshot?.revision;
+  const check: AcceptanceGuard = (task, events) => {
+    if ((task ? (task.revision ?? 0) : undefined) !== revision)
+      throw new TaskExecutionSupersededError(`task ${taskId}: acceptance revision changed`);
+    const after = acceptanceSource(events);
+    if (after.command !== saved.command || after.eventId !== saved.eventId)
+      throw new TaskExecutionSupersededError(
+        'Acceptance command or plan changed during execution.'
+      );
+  };
+  const result = await executeAcceptance(
+    {
+      command,
+      ...(workspaceDir !== undefined ? { workspaceDir } : {}),
+      ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
+      ...(options.location ? { location: options.location } : {}),
+    },
+    signal,
+    options.acceptanceExecutor,
+    'repair'
+  );
+  signal?.throwIfAborted();
+  assertTaskExecutionCurrent();
+  if (workspaceDir) {
+    const after = await readTaskControl(workspaceDir, taskId);
+    if (after.snapshot?.needsReplan)
+      throw new TaskExecutionSupersededError(`task ${taskId}: a current plan is required`);
+    check(after.snapshot ? after.contract : undefined, after.events);
+  }
+  const base = { taskId, taskRevision: revision ?? 0, source: 'command' as const };
+  if (result.failureKind === 'workspace_unconfirmed')
+    return {
+      check,
+      verdict: {
+        ...base,
+        passed: false,
+        detail: UNSTABLE_INPUTS,
+        blocked: { kind: 'workspace_unconfirmed', detail: UNSTABLE_INPUTS },
+      },
+    };
+  if (workspaceDir) assertTaskAppendScopeOpen(workspaceDir, true);
+  if (workspaceDir && (result.passed || result.failureKind === 'exit_nonzero')) {
+    await recordHarnessSuiteEvidence({
+      workspaceDir,
+      ...base,
+      source: 'acceptance_command',
+      testsPassed: result.passed,
+      output: result.tail,
+      signal,
+    });
+  }
+  signal?.throwIfAborted();
+  if (workspaceDir) assertTaskAppendScopeOpen(workspaceDir, true);
+  const output = options.acceptanceExecutor ? result.tail : (result.repairDetail ?? result.tail);
+  const detail = result.passed
+    ? `acceptance command exited 0${result.tail ? `\n${result.tail}` : ''}`
+    : `acceptance command failed (exit ${result.exitCode}${result.timedOut ? ', timed out' : ''})\n${output}`;
+  const blocked =
+    result.failureKind === 'timeout'
+      ? {
+          kind: 'acceptance_timeout' as const,
+          detail: `acceptance command timed out — the harness cannot decide; fix the command or raise its budget, then resume with \`moss task resume ${taskId} --accept "<command>"\`\n${detail}`,
+        }
+      : result.failureKind === 'command_unavailable'
+        ? {
+            kind: 'acceptance_command_unavailable' as const,
+            detail: `acceptance command is unavailable (exit ${result.exitCode}) — nothing the agent writes can fix a missing command; install it, or correct the oracle with \`moss task resume ${taskId} --accept "<command>"\`\n${detail}`,
+          }
+        : undefined;
+  return {
+    check,
+    verdict: { ...base, passed: result.passed, detail, ...(blocked ? { blocked } : {}) },
   };
 }
 
@@ -317,15 +320,14 @@ async function evaluateContractWithAuthority(
   signal: AbortSignal | undefined,
   commandPassed: boolean,
   recordAuthority?: (commitStarted: boolean) => Promise<void>,
-  expectedRevision?: number
+  check?: AcceptanceGuard
 ): Promise<{ verdict: AcceptanceVerdict; task: TaskContract } | null> {
   signal?.throwIfAborted();
   const state = await readTaskControl(workspaceDir, taskId);
   signal?.throwIfAborted();
+  check?.(state.snapshot ? state.contract : undefined, state.events);
   if (!state.snapshot) return null;
   const task = state.contract;
-  if (expectedRevision !== undefined && (task.revision ?? 0) !== expectedRevision)
-    throw new TaskExecutionSupersededError(`task ${task.taskId}: acceptance revision changed`);
   if (state.snapshot.needsReplan)
     throw new TaskExecutionSupersededError(`task ${task.taskId}: a current plan is required`);
 
@@ -334,7 +336,7 @@ async function evaluateContractWithAuthority(
   // The last abort check is at append dispatch. Once the PASS commit starts,
   // finish its ledger despite later cancellation. Failed IO never attests PASS.
   const contractAudit = !commandPassed || task.acceptanceCriteria.length > 0;
-  if (contractAudit) await appendAcceptanceVerdict(workspaceDir, verdict, signal);
+  if (contractAudit) await appendAcceptanceVerdict(workspaceDir, verdict, signal, check);
   await recordAuthority?.(contractAudit);
 
   if ((verdict.verdict === 'pass' || commandPassed) && task.status !== 'accepted') {
@@ -454,11 +456,9 @@ export function createContractVerdictProvider(workspaceDir: string): VerdictProv
 
 async function recordCommandVerdictRow(
   workspaceDir: string,
-  taskId: string,
-  passed: boolean,
-  detail: string,
-  signal?: AbortSignal,
-  taskRevision = 0
+  { taskId, passed, detail, taskRevision = 0 }: TaskVerdict,
+  check: AcceptanceGuard,
+  signal?: AbortSignal
 ): Promise<void> {
   await appendAcceptanceVerdict(
     workspaceDir,
@@ -479,7 +479,8 @@ async function recordCommandVerdictRow(
       unmetRequired: passed ? 0 : 1,
       evidenceConsidered: 0,
     },
-    signal
+    signal,
+    check
   );
 }
 
@@ -494,29 +495,28 @@ export function createTaskVerdictProvider(options: {
   acceptanceExecutor?: AcceptanceExecutor;
   location?: AcceptanceLocation;
 }): VerdictProvider {
-  if (!options.command) return createContractVerdictProvider(options.workspaceDir);
-  const command = createCommandVerdictProvider(options.command, {
-    workspaceDir: options.workspaceDir,
-    ...(options.acceptanceExecutor ? { acceptanceExecutor: options.acceptanceExecutor } : {}),
-    ...(options.location ? { location: options.location } : {}),
-  });
+  const { command, workspaceDir } = options;
+  if (!command) return createContractVerdictProvider(workspaceDir);
   return {
     source: 'command',
     async evaluate(taskId, signal) {
       return inNativeAcceptanceSettlement(
         options.workspaceDir,
         async () => {
-          const commandVerdict = await command.evaluate(taskId, signal);
+          const { verdict: commandVerdict, check } = await evaluateCommand(
+            command,
+            options,
+            taskId,
+            signal
+          );
           signal?.throwIfAborted();
           if (commandVerdict.blocked) return commandVerdict;
           const record = (commitStarted = false) =>
             recordCommandVerdictRow(
-              options.workspaceDir,
-              taskId,
-              commandVerdict.passed,
-              commandVerdict.detail,
-              commitStarted ? undefined : signal,
-              commandVerdict.taskRevision ?? 0
+              workspaceDir,
+              commandVerdict,
+              check,
+              commitStarted ? undefined : signal
             );
           if (commandVerdict.passed) {
             // Command passed — still record the contract evaluation for the trail.
@@ -526,7 +526,7 @@ export function createTaskVerdictProvider(options: {
               signal,
               true,
               record,
-              commandVerdict.taskRevision ?? 0
+              check
             );
             if (recorded) {
               await settleAcceptedContract(

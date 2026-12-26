@@ -431,16 +431,19 @@ export async function listTaskEvidenceRecords(
   );
 }
 
+/** Reuse the writer's committed prefix so a correction cannot race this append. */
+export type AcceptanceGuard = (task: TaskContract | undefined, events: TaskEvent[]) => void;
+
 export async function appendAcceptanceVerdict(
   workspaceDir: string,
   verdict: AcceptanceVerdict,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  check?: AcceptanceGuard
 ): Promise<void> {
   await withTaskEventLock(workspaceDir, async () => {
-    const task = (await listTaskRecords(workspaceDir, Number.MAX_SAFE_INTEGER)).find(
-      (row) => row.taskId === verdict.taskId
-    );
-    const revision = task?.revision ?? 0;
+    const { contract, events } = await readTaskHistory(workspaceDir, verdict.taskId);
+    check?.(contract, events);
+    const revision = contract?.revision ?? 0;
     if ((verdict.taskRevision ?? 0) !== revision) {
       throw new TaskExecutionSupersededError(`task ${verdict.taskId}: stale acceptance revision`);
     }
