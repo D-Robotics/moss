@@ -8,6 +8,7 @@ import {
   createAcceptanceCompletionGate,
   createAgent,
   createAgentTurnRunner,
+  createCommandVerdictProvider,
   createDraftTask,
   createTaskVerdictProvider,
   InMemorySessionStore,
@@ -231,22 +232,36 @@ try {
     'check.cjs',
     `const assert = require('node:assert/strict');
      const { total } = require('./cart.cjs');
-     console.log('setup complete\\n'.repeat(240));
+     const stream = process.argv[2];
+     const write = stream === 'stdout' ? console.log : console.error;
+     console.log('setup complete\\n'.repeat(stream === 'stderr' ? 12500 : 240));
      try { total(15, value => assert.equal(value, 1500, 'conversion in cart')); }
      catch (error) {
-       console.log(error.stack);
-       console.log('api_key=fixture-needle-5591916');
-       console.log('断言失败'.repeat(180));
-       console.log('passing sibling\\n'.repeat(250));
-       console.log('suite ended');
+       write(stream === 'color' ? '\\x1b[31m' + error.stack + '\\x1b[0m' : error.stack);
+       write('api_key=fixture-needle-5591916');
+       write('断言失败'.repeat(180));
+       write('passing sibling\\n'.repeat(250));
+       write('suite ended');
        process.exitCode = 1;
      }`
   );
-  const command = 'node check.cjs';
+  const command = 'node check.cjs stderr';
   const raw = await runAcceptanceCommandInWorkspace({ command }, undefined, project);
   assert.equal(raw.failureKind, 'exit_nonzero');
-  assert.equal(raw.tail.length, 2000);
-  assert.doesNotMatch(raw.tail, /conversion in cart/);
+  assert.equal(raw.tail, ('passing sibling\n'.repeat(250) + '\nsuite ended').slice(-2000));
+  for (const stream of ['stdout', 'stderr', 'color']) {
+    const provider = createCommandVerdictProvider('node check.cjs ' + stream, {
+      workspaceDir: project,
+    });
+    const result = await provider.evaluate(stream);
+    assert.equal(result.passed, false);
+    assert.match(result.detail, /conversion in cart/, 'missing assertion for ' + stream);
+    assert.match(result.detail, /cart\.cjs:\d+:\d+/);
+    assert.match(result.detail, /suite ended$/);
+    assert.doesNotMatch(result.detail, /fixture-needle/);
+    assert.ok(!result.detail.includes('\x1b'));
+  }
+  ok('stderr diagnostics survive verbose stdout and terminal colors');
   let repairs = 0;
   const fixed = await runTask(
     {
@@ -275,7 +290,9 @@ try {
   assert.equal(repairs, 1);
   assert.equal(fixed.outcome, 'pass');
   assert.equal(fixed.snapshot.attempt, 2);
-  const failedSuite = (await listEvidenceRecords(project)).find((row) => row.result === 'fail');
+  const failedSuite = (await listEvidenceRecords(project)).find(
+    (row) => row.taskId === fixed.snapshot.taskId && row.result === 'fail'
+  );
   assert.equal(failedSuite.details, raw.tail.slice(0, 500));
   ok('repair gets the original assertion and output tail within the existing budget');
 
