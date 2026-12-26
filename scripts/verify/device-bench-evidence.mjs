@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -111,6 +112,18 @@ try {
     check('other device', (d) => {
       d.evidence[0].deviceId = 'board-b';
     });
+    check('other task', (d) => {
+      d.evidence[0].taskId = 'task_other';
+    });
+    check('other deployment', (d) => {
+      d.evidence[0].deviceExecution.deploymentId = 'deploy-old';
+    });
+    check('old measurement accepted by an earlier verdict', (d) => {
+      d.acceptance[0].acceptedAt = 1;
+    });
+    check('overridden failure', (d) => {
+      d.evidence[1].automaticResult = 'fail';
+    });
     check('old task revision', (d) => {
       d.evidence[1].taskRevision--;
     });
@@ -147,6 +160,18 @@ try {
     check('failed deployment', (d) => {
       d.deployments[0].status = 'failed';
     });
+    check(
+      'unchanged synced version',
+      (d) => {
+        d.deployments[0].artifactPath = cwd;
+        d.deployments[0].sync = {
+          version: createHash('sha256').update('[]').digest('hex'),
+          excludes: ['.moss'],
+          maxFileBytes: 1000,
+        };
+      },
+      0
+    );
     check('stale synced version', (d) => {
       d.deployments[0].artifactPath = cwd;
       d.deployments[0].sync = { version: 'old', excludes: ['.moss'], maxFileBytes: 1000 };
