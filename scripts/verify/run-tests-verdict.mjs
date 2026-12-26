@@ -173,6 +173,68 @@ ok('no-runner and not-started guards are unchanged');
   assert.equal(rows[0].observed, true);
   ok('only a host-bound test run records evidence for the selected task');
 
+  // A task revision can span many edits. Its last measurement must still
+  // describe the workspace at acceptance, including after reopening the task.
+  const { appendTaskRecord, appendEvidenceRecord } = await load(
+    'packages/core/dist/task-runtime/artifacts.js'
+  );
+  const { acceptanceAlreadySatisfied, createTaskVerdictProvider } = await load(
+    'packages/core/dist/task/verdict.js'
+  );
+  const { recordEvidenceTool } = await load('packages/tools/dist/evidence-tools.js');
+  const contractTask = await createDraftTask(workspace, 'Deliver the measured workspace');
+  await appendTaskRecord(workspace, {
+    ...contractTask,
+    status: 'active',
+    acceptanceCriteria: [{ metric: 'tests_pass', expected: '==true' }],
+  });
+  const bound = { ...ctx, taskId: contractTask.taskId };
+  const ready = () => acceptanceAlreadySatisfied(workspace, bound.taskId);
+  const accept = () =>
+    createTaskVerdictProvider({ workspaceDir: workspace }).evaluate(bound.taskId);
+  write('case.cjs', "if (require('./value.cjs') !== 1) process.exit(1)");
+  const version = (n) => write('value.cjs', 'module.exports = ' + n);
+  const measure = () => runTestsTool.executeStructured({ command: 'node case.cjs' }, bound);
+  version(1);
+  assert.equal((await measure()).verification, 'passed');
+  assert.equal(await ready(), true);
+  version(2);
+  assert.equal(await ready(), false, 'an equal-size edit must expire a green receipt');
+  assert.equal((await accept()).passed, false);
+  assert.equal((await measure()).verification, 'failed');
+  assert.equal(await ready(), false);
+  version(1);
+  assert.equal(await ready(), false, 'previous green cannot resurface');
+  assert.equal((await measure()).verification, 'passed');
+  write('new-source.cjs', 'module.exports = 3');
+  assert.equal(await ready(), false, 'new inputs count too');
+  assert.equal((await measure()).verification, 'passed');
+  fs.renameSync(path.join(workspace, 'new-source.cjs'), path.join(workspace, 'renamed.cjs'));
+  assert.equal(await ready(), false);
+  assert.equal((await measure()).verification, 'passed');
+  fs.unlinkSync(path.join(workspace, 'renamed.cjs'));
+  assert.equal(await ready(), false);
+  const manual = {
+    metric: 'tests_pass',
+    observed: 'true',
+    source: 'run_tests',
+    expected: '==true',
+  };
+  assert.match(await recordEvidenceTool.execute(manual, bound), /^Error:.*run_tests/);
+  await appendEvidenceRecord(workspace, {
+    ...manual,
+    evidenceId: 'legacy',
+    taskId: bound.taskId,
+    result: 'pass',
+    timestamp: Date.now(),
+  });
+  assert.equal(await ready(), false, 'a source label is not a receipt');
+  const fresh = await measure();
+  assert.equal(fresh.verification, 'passed');
+  assert.equal(await ready(), true);
+  assert.equal((await accept()).passed, true);
+  ok('task acceptance requires a current measured test result and recovers on a fresh run');
+
   const checkReceipt = async (input, expected) => {
     let errors = 0;
     const before = (await listEvidenceRecords(workspace)).length;
