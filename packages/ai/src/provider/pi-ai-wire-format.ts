@@ -1,4 +1,4 @@
-import type { LLMMessage, LLMContentBlock } from '../llm/llm-provider.js';
+import type { LLMMessage } from '../llm/llm-provider.js';
 import { shouldRoundTripAssistantThinking } from './reasoning-policy.js';
 
 export interface PiAiModelInfo {
@@ -30,30 +30,15 @@ export interface PiAiStreamEvent {
   thinking?: string;
 
   message?: {
-    content?: Array<{
-      type: string;
-      text?: string;
-      thinking?: string;
-      id?: string;
-      name?: string;
-      arguments?: Record<string, unknown>;
-    }>;
+    stopReason?: string;
+    content?: Array<PiErrAssistantBlock & { type: string }>;
     usage?: { input: number; output: number };
   };
 
   error?: {
     errorMessage?: string;
 
-    content?: Array<{
-      type: string;
-      text?: string;
-      thinking?: string;
-      id?: string;
-      name?: string;
-      arguments?: Record<string, unknown>;
-      partial?: boolean;
-      partialArgs?: string;
-    }>;
+    content?: Array<PiErrAssistantBlock & { type: string }>;
     usage?: { input: number; output: number };
     stopReason?: string;
     [key: string]: unknown;
@@ -120,24 +105,6 @@ export function rejectAnthropicOAuthToken(apiKey: string, api: string | undefine
         'See SECURITY.md for the rationale ("Provider credentials & identity").'
     );
   }
-}
-
-export function appendToolUseBlock(
-  content: LLMContentBlock[],
-  tc: {
-    id: string;
-    name: string;
-    arguments?: Record<string, unknown>;
-    input?: Record<string, unknown>;
-  }
-): void {
-  if (content.some((b) => b.type === 'tool_use' && b.id === tc.id)) return;
-  content.push({
-    type: 'tool_use',
-    id: tc.id,
-    name: tc.name,
-    input: tc.arguments ?? tc.input ?? {},
-  });
 }
 
 export function isPiAssistantToolCallBlockType(type: string | undefined): boolean {

@@ -142,6 +142,7 @@ function applyAnthropicSystemPromptPartsToPayload(
 export { PiAiFirstEventTimeoutError } from './pi-ai-watchdog.js';
 export type { PiAiModelInfo, PiAiStreamEvent } from './pi-ai-wire-format.js';
 
+/** End with done/result or an error. A terminal message carries the final content. */
 export type PiAiStreamFunction = ((
   model: PiAiModelInfo,
   context: unknown,
@@ -465,6 +466,8 @@ export class PiAiLLMProvider implements LLMProvider {
     const piOptions = this.buildPiOptions(options, watchdog.signal, omitToolChoice);
     let dispatched = false;
     let sawTerminal = false;
+    const openCalls = new Map<string, string>();
+    let anonymousCalls = 0;
     const dispatch = () => {
       watchdog.signal?.throwIfAborted();
       options.decisionRepair?.dispatch(omitToolChoice);
@@ -490,6 +493,16 @@ export class PiAiLLMProvider implements LLMProvider {
       }
       for await (const event of this.streamFn(piModel, piContext, piOptions)) {
         watchdog.onActivity();
+        const { type, toolCall } = event;
+        if (type === 'toolcall_start' || type === 'toolcall_delta') {
+          if (toolCall?.id) openCalls.set(toolCall.id, openCalls.get(toolCall.id) || toolCall.name);
+          else if (type === 'toolcall_start' || (!openCalls.size && !anonymousCalls))
+            anonymousCalls++;
+        } else if ((type === 'toolcall_end' || type === 'toolCall') && toolCall) {
+          const name = openCalls.get(toolCall.id);
+          if (name && name !== toolCall.name) state.invalidToolCall = true;
+          if (!openCalls.delete(toolCall.id) && anonymousCalls) anonymousCalls--;
+        }
         if (trace) {
           const eventType = String((event as PiAiStreamEvent).type ?? 'unknown');
           state.eventTypeCounts[eventType] = (state.eventTypeCounts[eventType] ?? 0) + 1;
@@ -515,14 +528,18 @@ export class PiAiLLMProvider implements LLMProvider {
           state.reportedUsage = true;
         }
         if (parsed.model) state.responseModel = parsed.model;
+        if (sawTerminal) break;
       }
-      const hasCalls = state.content.some((block) => block.type === 'tool_use');
-      if (hasCalls && !sawTerminal)
+      if (!sawTerminal) {
+        watchdog.signal?.throwIfAborted();
         throw new MossError({
           code: ErrorCode.PROVIDER_UPSTREAM_ERROR,
-          message: 'Tool stream ended without a terminal event',
+          message: 'Provider stream ended without a terminal event',
         });
-      if (hasCalls && state.stopReason === 'max_tokens') state.invalidToolCall = true;
+      }
+      const hasCalls = state.content.some((block) => block.type === 'tool_use');
+      if (openCalls.size || anonymousCalls || (hasCalls && state.stopReason === 'max_tokens'))
+        state.invalidToolCall = true;
       if (state.invalidToolCall) {
         state.content = [];
       }

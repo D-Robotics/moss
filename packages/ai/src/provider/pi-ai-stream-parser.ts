@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { ErrorCode, MossError, safeProviderErrorIdentity } from '@rdk-moss/foundation/errors.js';
 import type { LLMResponse, LLMStreamEvent, LLMContentBlock } from '../llm/llm-provider.js';
 import { providerLogger } from './redacted-log.js';
@@ -6,7 +7,6 @@ import { noteProviderRejectsImageInput } from './image-capability.js';
 import { isContextOverflowError } from './errors.js';
 import { isOutputLimitStopReason, providerStopSignal } from './output-limit.js';
 import {
-  appendToolUseBlock,
   buildProviderRuntimeErrorMessage,
   extractAssistantBlockThinking,
   hasProviderRuntimeErrorSignal,
@@ -19,14 +19,16 @@ import {
 
 const log = providerLogger('provider:pi-ai');
 
-function mapPiUsage(evtUsage: { input?: number; output?: number } | undefined):
-  | {
-      inputTokens: number;
-      outputTokens: number;
-      cacheReadTokens?: number;
-      cacheCreationTokens?: number;
-    }
-  | undefined {
+function terminalStopReason(event: PiAiStreamEvent): LLMResponse['stopReason'] {
+  // A success marker cannot override an interruption or cutoff in the message.
+  const signals = [event.stopReason, event.reason, event.message?.stopReason].map(
+    providerStopSignal
+  );
+  if (signals.includes('length')) return 'max_tokens';
+  return signals.includes('tool_use') ? 'tool_use' : 'end_turn';
+}
+
+function mapPiUsage(evtUsage: PiAiStreamEvent['usage']): LLMResponse['usage'] {
   if (!evtUsage) return undefined;
   const raw = evtUsage as Record<string, unknown>;
   const num = (...keys: string[]): number | undefined => {
@@ -81,9 +83,14 @@ export function processEvent(
   model?: string;
 } {
   function appendCompleteCall(block: PiErrAssistantBlock): boolean {
-    const args = normalizeToolCallArgumentsFromAssistantBlock(block, repairToolCallUrl);
-    if (!block.id || !block.name || !args) return false;
-    appendToolUseBlock(content, { id: block.id, name: block.name, arguments: args });
+    const { id, name } = block;
+    const input = normalizeToolCallArgumentsFromAssistantBlock(block, repairToolCallUrl);
+    if (!id || !name || !input) return false;
+    const call: LLMContentBlock = { type: 'tool_use', id, name, input };
+    const prior = content.find((b) => b.type === 'tool_use' && b.id === id);
+    if (prior) return isDeepStrictEqual(prior, call);
+    // A driver may reuse and mutate nested arguments before the terminal event.
+    content.push(structuredClone(call));
     return true;
   }
   const t = event.type;
@@ -97,33 +104,33 @@ export function processEvent(
     } else {
       content.push({ type: 'text', text: delta });
     }
-  } else if (t === 'text_end') {
-    // no-op: text already captured via text / text_delta
   } else if (t === 'thinking' || t === 'thinking_delta') {
     const delta = event.delta ?? event.thinking ?? '';
     if (delta && thinkingChunks) {
       thinkingChunks.push(delta);
     }
-  } else if (t === 'thinking_end') {
-    // no-op: thinking already captured via thinking_delta
-  } else if ((t === 'toolCall' || t === 'toolcall_end') && event.toolCall) {
-    if (!appendCompleteCall(event.toolCall)) return { invalidToolCall: true };
+  } else if (t === 'toolCall' || t === 'toolcall_end') {
+    if (!event.toolCall || !appendCompleteCall(event.toolCall)) return { invalidToolCall: true };
   } else if (t === 'result' || t === 'done') {
-    const signal = providerStopSignal(event.stopReason ?? event.reason);
-    const mapped: LLMResponse['stopReason'] =
-      signal === 'length' ? 'max_tokens' : signal === 'tool_use' ? 'tool_use' : 'end_turn';
+    const mapped = terminalStopReason(event);
     const msg = event.message;
-    const evtUsage = event.usage !== undefined && event.usage !== null ? event.usage : msg?.usage;
 
     let invalidToolCall = false;
-    if (msg?.content && Array.isArray(msg.content)) {
-      const hasText = content.some((b) => b.type === 'text' && b.text.trim());
+    if (Array.isArray(msg?.content)) {
+      // A final array replaces the preview and must confirm every streamed call.
+      const streamed = content.splice(0);
+      const finalThinking: string[] = [];
       for (const block of msg.content) {
         const thinking = extractAssistantBlockThinking(block);
-        if (thinking) thinkingChunks?.push(thinking);
-        if (!hasText && block.type === 'text' && block.text?.trim())
+        if (thinking) finalThinking.push(thinking);
+        if (block.type === 'text' && typeof block.text === 'string')
           content.push({ type: 'text', text: block.text });
         if (isPiAssistantToolCallBlockType(block.type) && !appendCompleteCall(block))
+          invalidToolCall = true;
+      }
+      if (finalThinking.length) thinkingChunks?.splice(0, thinkingChunks.length, ...finalThinking);
+      for (const block of streamed) {
+        if (block.type === 'tool_use' && !content.some((final) => isDeepStrictEqual(final, block)))
           invalidToolCall = true;
       }
     }
@@ -136,17 +143,9 @@ export function processEvent(
     return {
       stopReason: stopReasonOut,
       invalidToolCall,
-      usage: mapPiUsage(evtUsage),
+      usage: mapPiUsage(event.usage ?? msg?.usage),
       ...(reported ? { model: reported } : {}),
     };
-  } else if (
-    t === 'start' ||
-    t === 'text_start' ||
-    t === 'thinking_start' ||
-    t === 'toolcall_start' ||
-    t === 'toolcall_delta'
-  ) {
-    // no-op: start / delta markers carry no content to accumulate
   } else if (t === 'error') {
     const errPayload = resolvePiStreamErrorPayload(event);
     const reason = event.reason ?? 'unknown';
@@ -216,15 +215,7 @@ export function convertStreamEvent(event: PiAiStreamEvent): LLMStreamEvent | nul
     const delta = event.delta ?? event.thinking;
     return delta ? { type: 'content_block_delta', text: delta, deltaRole: 'thinking' } : null;
   }
-  if (t === 'toolcall_start') {
-    return event.toolCall
-      ? {
-          type: 'content_block_start',
-          toolUse: { id: event.toolCall.id, name: event.toolCall.name },
-        }
-      : null;
-  }
-  if (t === 'toolCall' || t === 'toolcall_end') {
+  if (t === 'toolcall_start' || t === 'toolCall' || t === 'toolcall_end') {
     return event.toolCall
       ? {
           type: 'content_block_start',
@@ -233,16 +224,7 @@ export function convertStreamEvent(event: PiAiStreamEvent): LLMStreamEvent | nul
       : null;
   }
   if (t === 'result' || t === 'done') {
-    const sr = event.stopReason ?? event.reason;
-    return {
-      type: 'message_delta',
-      stopReason:
-        sr === 'toolCall' || sr === 'toolUse'
-          ? 'tool_use'
-          : isOutputLimitStopReason(sr)
-            ? 'max_tokens'
-            : 'end_turn',
-    };
+    return { type: 'message_delta', stopReason: terminalStopReason(event) };
   }
   return null;
 }

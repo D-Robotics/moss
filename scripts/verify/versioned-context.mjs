@@ -128,6 +128,7 @@ function createAgent(workspace, store, options = {}) {
     sessionStore: store,
     workspaceDir: workspace,
     taskIntent: options.taskIntent ?? true,
+    completionGate: options.completionGate,
     model: 'scripted-versioned',
     contextTokens: 32_000,
     maxTokens: 1024,
@@ -2104,11 +2105,194 @@ if (process.argv[2] === '--commit-and-exit') {
   process.exit(0);
 }
 
-async function testVersionedDrafts(workspace) {
-  for (const steer of [false, true]) {
-    const store = new VersionedSessionStore(
-      path.join(workspace, steer ? 'steer.sqlite' : 'accept.sqlite')
+async function testInterruptedCompletion(workspace) {
+  const unpublished = 'UNPUBLISHED_GATE_ANSWER';
+  const receipt = 'COMPLETED_READ_RECEIPT';
+  for (const mode of [
+    'cancel',
+    'error',
+    'steer',
+    'steer-structured',
+    'cancel-after-tool',
+    'error-after-tool',
+    'steer-after-tool',
+  ]) {
+    const controller = new AbortController();
+    const afterTool = mode.endsWith('after-tool');
+    const steering = mode.startsWith('steer');
+    let steer;
+    let reads = 0;
+    await usingAgent(
+      workspace,
+      async ({ agent, store, modelRequests }) => {
+        steer = () => assert(agent.steer(mode, 'Answer a new request.', { id: 'next' }));
+        agent.tools.register({
+          name: 'read_fixture',
+          description: 'Read a fixture',
+          metadata: { sideEffectClass: 'readonly' },
+          inputSchema: { type: 'object', properties: {} },
+          async execute() {
+            reads++;
+            return receipt;
+          },
+        });
+        const events = [];
+        for await (const event of agent.streamChat(mode, 'Answer this request.', {
+          userInput: { id: 'first' },
+          abortSignal: controller.signal,
+          streamVersionedDrafts: true,
+        }))
+          events.push(event);
+        assert.equal(
+          events.some((event) => event.type === 'error'),
+          !steering,
+          mode
+        );
+        assert(
+          !events.some((event) => event.type === 'text_delta' && event.delta.includes(unpublished)),
+          `${mode}: unpublished text reached the host`
+        );
+        const history = JSON.stringify(await store.sourceMessages(mode));
+        assert(!history.includes(unpublished), `${mode}: unpublished text persisted to SQLite`);
+        if (mode === 'steer-structured') assert(!history.includes('decision-1'));
+        const next = steering
+          ? events.findLast((event) => event.type === 'done')?.result
+          : await agent.chat(mode, 'Answer a new request.', { userInput: { id: 'next' } });
+        assert.equal(next?.response, 'The next response.', mode);
+        const request = JSON.stringify(modelRequests.at(-1).messages);
+        assert(!request.includes(unpublished), `${mode}: unpublished text reached next request`);
+        assert.equal(reads, afterTool ? 1 : 0);
+        for (const messages of [history, request]) {
+          assert.equal(messages.includes(receipt), afterTool);
+          assert.equal(messages.includes('read-fixture-id'), afterTool);
+        }
+      },
+      {
+        onMain(request, count) {
+          if (afterTool && count === 1) {
+            return response(
+              ...decide(request, 'execute'),
+              toolCall('read_fixture', 'read-fixture-id')
+            );
+          }
+          if (count === (afterTool ? 2 : 1))
+            return mode === 'steer-structured'
+              ? response(...decide(request, 'answer', { answer: unpublished }))
+              : response(text(unpublished));
+          return response(...decide(request, 'answer', { answer: 'The next response.' }));
+        },
+        async completionGate({ response }) {
+          if (response === unpublished) {
+            if (mode.startsWith('error')) throw new Error('fixture gate failed');
+            if (steering) steer();
+            else controller.abort(new DOMException('Cancelled in completion gate', 'AbortError'));
+          }
+          return { ok: true };
+        },
+      }
     );
+  }
+  console.log(
+    'PASS cancellation, errors and steering at completion preserve tool receipts and exclude unpublished answers'
+  );
+}
+
+async function testDraftBoundaries(workspace) {
+  const store = new VersionedSessionStore(path.join(workspace, 'draft-limits.sqlite'));
+  const original = '这是模型返回的完整正文。';
+  const replacement = '已由宿主替换。';
+  try {
+    const envelopes = new Map([
+      ['envelope', ['  ', '{', '"turn_decision":{}}']],
+      ['fenced', ['`', '``j', 'son\n', '{"context_claims":{}}\n```']],
+      ['upper-fence', ['```J', 'SON\n', '{"turn_decision":{}}\n```']],
+      ['padded-fence', ['``` ', 'json\n', '{"turn_decision":{}}\n```']],
+      ['post-execute', ['{', '"turn_decision"', ' : ', '{"disposition":"answer"}}']],
+    ]);
+    for (const mode of [
+      'opt-out',
+      'buffered',
+      'guarded',
+      'final-only',
+      'json',
+      ...envelopes.keys(),
+    ]) {
+      let calls = 0;
+      const declaration = envelopes.get(mode);
+      const afterDecision = mode === 'post-execute';
+      const answer = mode === 'json' ? '``` JSON\n{"weather":"sunny"}\n```' : original;
+      const agent = new MossAgent({
+        sessionStore: store,
+        workspaceDir: workspace,
+        taskIntent: true,
+        bufferAssistantUntilComplete: mode === 'buffered',
+        hooks:
+          mode === 'guarded'
+            ? {
+                onOutputGuardrail: async () => ({
+                  approved: false,
+                  reason: 'blocked',
+                  response: replacement,
+                }),
+              }
+            : undefined,
+        llmProvider: {
+          id: 'draft-limits',
+          displayName: 'Draft limits',
+          async complete(request) {
+            return summarize(summaryInput(request));
+          },
+          async stream(request, emit) {
+            calls++;
+            if (afterDecision && calls === 1) return response(...decide(request, 'execute'));
+            if (declaration && calls === (afterDecision ? 2 : 1)) {
+              for (const part of declaration) emit({ type: 'content_block_delta', text: part });
+              return response(text(declaration.join('')));
+            }
+            if (mode !== 'final-only' && !afterDecision)
+              emit({ type: 'content_block_delta', text: answer });
+            return response(text(answer));
+          },
+        },
+      });
+      const events = [];
+      for await (const event of agent.streamChat(mode, 'Answer directly.', {
+        userInput: { id: mode },
+        streamVersionedDrafts: mode !== 'opt-out',
+      }))
+        events.push(event);
+      assert.equal(calls, afterDecision ? 3 : declaration ? 2 : 1, mode);
+      if (mode === 'json')
+        assert.equal(events.find((event) => event.type === 'text_draft_delta')?.delta, answer);
+      else assert(!events.some((event) => event.type.startsWith('text_draft')), mode);
+      if (declaration)
+        assert(
+          !JSON.stringify(await store.sourceMessages(mode)).includes(
+            JSON.stringify(declaration.join('')).slice(1, -1)
+          ),
+          mode
+        );
+      const canonical = events
+        .filter((event) => event.type === 'text_delta')
+        .map((event) => event.delta)
+        .join('');
+      assert.equal(canonical, mode === 'guarded' ? replacement : answer, mode);
+      await agent.close();
+    }
+  } finally {
+    store.close();
+  }
+  console.log(
+    'PASS opt-out, buffered, guarded, final-only and decision repair outputs skip drafts'
+  );
+}
+
+async function testVersionedDrafts(workspace, direct = false) {
+  const prompt = 'Check the workspace before answering.';
+  for (const mode of direct ? ['accept', 'steer', 'bind'] : ['accept', 'steer', 'empty', 'tool']) {
+    const store = new VersionedSessionStore(path.join(workspace, `${mode}.sqlite`));
+    const superseded = mode === 'steer' || mode === 'bind';
+    const task = mode === 'bind' ? await tasks.createDraftTask(workspace, prompt) : undefined;
     const session = 'draft-test';
     const seen = latch();
     const withdrawn = latch();
@@ -2132,20 +2316,33 @@ async function testVersionedDrafts(workspace) {
         },
         async stream(request, emit) {
           const step = ++requests;
-          if (step === 1) return response(...decide(request, 'execute'));
-          if (step === 2) {
+          if (!direct && step === 1) return response(...decide(request, 'execute'));
+          if (step === (direct ? 1 : 2)) {
             emit({ type: 'content_block_delta', text: first });
             await release.promise;
             emit({ type: 'content_block_delta', text: tail });
+            if (mode === 'empty') return response();
+            if (mode === 'tool') return response(toolCall('read_draft_fixture'));
             return response(text(first + tail));
           }
-          assert.equal(step, 3);
+          assert.equal(step, direct ? 2 : 3);
+          if (!superseded) return response(text(corrected));
           return response(...decide(request, 'answer', { answer: corrected }));
         },
       },
     });
+    if (mode === 'tool')
+      agent.tools.register({
+        name: 'read_draft_fixture',
+        description: 'Read a fixture',
+        metadata: { sideEffectClass: 'readonly' },
+        inputSchema: { type: 'object', properties: {} },
+        async execute() {
+          return 'Fixture data';
+        },
+      });
     const run = (async () => {
-      for await (const event of agent.streamChat(session, 'Check the workspace before answering.', {
+      for await (const event of agent.streamChat(session, prompt, {
         userInput: { id: 'initial' },
         streamVersionedDrafts: true,
       })) {
@@ -2161,10 +2358,17 @@ async function testVersionedDrafts(workspace) {
         false
       );
       assert(!JSON.stringify(await store.sourceMessages(session)).includes(first));
-      if (steer) {
-        assert(agent.steer(session, '更正，先停止旧任务，只回答本次更正。', { id: 'correction' }));
-        await observeRace(run, withdrawn, 'draft withdrawal while the provider is blocked');
+      if (direct) {
+        assert.equal(agent.getTaskIntentReceipt(session, 'initial')?.status, 'pending');
+        assert.throws(() => agent.assertTaskIntentCurrent(session, agent.getTaskIntent(session)));
       }
+      if (task) {
+        agent.admitTaskInput(session, { id: 'initial', text: prompt, taskId: task.taskId });
+      } else if (mode === 'steer') {
+        assert(agent.steer(session, '更正，先停止旧任务，只回答本次更正。', { id: 'correction' }));
+      }
+      if (superseded)
+        await observeRace(run, withdrawn, `draft withdrawal before provider resumes (${mode})`);
       release.resolve();
       await waitFor(run, 'canonical output');
       const draft = events
@@ -2175,11 +2379,19 @@ async function testVersionedDrafts(workspace) {
         .filter((event) => event.type === 'text_delta')
         .map((event) => event.delta)
         .join('');
-      assert.equal(draft, steer ? first : first + tail);
-      assert.equal(canonical, steer ? corrected : first + tail);
+      assert.equal(draft, superseded ? first : first + tail);
+      assert.equal(canonical, mode === 'accept' ? first + tail : corrected);
+      if (mode !== 'accept')
+        assert(!JSON.stringify(await store.sourceMessages(session)).includes(first));
+      if (task) assert.equal(agent.getTaskIntent(session).taskId, task.taskId);
+      if (direct && !superseded) {
+        assert.equal(agent.getTaskIntentReceipt(session, 'initial')?.status, 'replied');
+        assert.throws(() => agent.assertTaskIntentCurrent(session, agent.getTaskIntent(session)));
+      }
       assert.deepEqual(
         events.filter((event) => event.type === 'text_draft_end').map((event) => event.accepted),
-        [!steer]
+        [mode === 'accept'],
+        mode
       );
     } finally {
       release.resolve();
@@ -2188,7 +2400,7 @@ async function testVersionedDrafts(workspace) {
     }
   }
   console.log(
-    'PASS versioned drafts stream before provider completion and disappear when a new input supersedes them'
+    `PASS ${direct ? 'direct' : 'post-decision'} drafts stream before provider completion and disappear when a new input supersedes them`
   );
 }
 
@@ -2216,7 +2428,10 @@ try {
     ['claims', testClaimDependencies],
     ['acceptance', testLateAcceptance],
     ['restart', testProcessRestart],
+    ['interrupted-completion', testInterruptedCompletion],
+    ['draft-limits', testDraftBoundaries],
     ['streaming-drafts', testVersionedDrafts],
+    ['first-turn-drafts', (directory) => testVersionedDrafts(directory, true)],
     ['unsettled-mutation', testUnknownMutationRecovery],
     ['cli', testCliCorrections],
   ]) {

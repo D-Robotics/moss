@@ -3,6 +3,7 @@ import type { StopReason } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { MiniAgentEvent } from './agent-events.js';
 import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import { MAX_CLAIM_RECOVERY_TURNS } from './agent-loop-state.js';
+import { isIntentEnvelope } from './versioned-text-draft.js';
 
 import type { AgentLoopExtensions, AgentLoopToolInput } from './agent-loop-types.js';
 import {
@@ -147,28 +148,34 @@ export async function processLlmResponse(
     });
     state.lastTurnEndMs = Date.now();
   };
-  const retrySuperseded = (instruction: string): TurnDisposition => {
+  const retrySuperseded = (): TurnDisposition => {
     state.claimRecovery = undefined;
     state.finalText = '';
-
-    state.pendingMessages = [buildCorrectionMessage(instruction)];
+    state.pendingMessages = [
+      buildCorrectionMessage(
+        '[Runtime] A newer user input superseded the response. Process the latest pending input before continuing.'
+      ),
+    ];
     pushTurnEnd();
     return 'request';
   };
 
-  const replyText =
-    params.taskIntentTurn?.needsDecision && streamStopReason === 'stop'
-      ? buildVisibleAssistantText({
-          textParts: [stripThinkingTagsKeepVisible(turnTextParts.join(''))],
-        })
-      : '';
+  let replyText = params.taskIntentTurn
+    ? buildVisibleAssistantText({
+        textParts: [stripThinkingTagsKeepVisible(turnTextParts.join(''))],
+      })
+    : '';
+  if (isIntentEnvelope(replyText)) {
+    turnTextParts.length = 0;
+    replaceAssistantVisibleText(assistantContent, '');
+    replyText = '';
+  }
   const intentResponse = await params.taskIntentTurn?.process(
     toolCalls,
     outputLimited,
     abortSignal,
     runId,
-    !!replyText &&
-      !/^(?:```(?:json)?\s*)?\{\s*"(?:turn_decision|context_claims)"\s*:/.test(replyText),
+    !!replyText && streamStopReason === 'stop',
     streamStopReason === 'toolUse' && !params.invalidToolCall ? params.offeredTools : undefined
   );
   if (intentResponse?.retry || intentResponse?.superseded) {
@@ -273,12 +280,6 @@ export async function processLlmResponse(
     ...(outputLimited ? { outputLimit: 'truncated' as const } : {}),
   };
 
-  // A discarded batch has no matching receipts. Replaying even an empty
-  // assistant here breaks thinking-mode history on the next tool follow-up.
-  if (!truncatedToolCall && !hasThinkingOnly && (!recoveringClaim || assistantContent.length)) {
-    assistantBuffer.push(assistantMsg);
-  }
-
   let visibleAssistantText = buildVisibleAssistantText({
     textParts: [turnText],
     // A cutoff fragment, and the piece that continues one, must keep the
@@ -334,15 +335,14 @@ export async function processLlmResponse(
     !outputLimited &&
     !continueAfterIntentResults &&
     !recoveringClaim;
-  if (!toolCalls.length && stitchedAssistantText.trim()) {
-    state.finalText = stitchedAssistantText;
-  }
+  let candidate =
+    !toolCalls.length && stitchedAssistantText.trim() ? stitchedAssistantText : state.finalText;
 
   if (
     completionGate &&
     canComplete &&
     !params.toolStartGuard?.superseded() &&
-    state.finalText.trim().length > 0 &&
+    candidate.trim().length > 0 &&
     !abortSignal.aborted
   ) {
     const decision = await completionGate({
@@ -352,7 +352,7 @@ export async function processLlmResponse(
       sessionKey,
       runId,
       turn: state.turns,
-      response: state.finalText,
+      response: candidate,
       ...(streamStopReason ? { stopReason: streamStopReason } : {}),
       messages: currentMessages,
       totalToolCalls: state.toolExecutionMetrics.totalToolCalls,
@@ -364,7 +364,6 @@ export async function processLlmResponse(
     if (!decision.ok && state.completionGateAttempts < retryLimit) {
       state.completionGateAttempts += 1;
       state.finalText = '';
-      if (assistantBuffer.at(-1) === assistantMsg) assistantBuffer.pop();
       state.pendingMessages = [
         buildCorrectionMessage(
           decision.correction ??
@@ -377,7 +376,6 @@ export async function processLlmResponse(
     state.completionGateAttempts = 0;
     if (!decision.ok) {
       state.finalText = '';
-      if (assistantBuffer.at(-1) === assistantMsg) assistantBuffer.pop();
       pushTurnEnd();
       throw new MossError({
         code: ErrorCode.EXECUTION_INCOMPLETE,
@@ -387,34 +385,39 @@ export async function processLlmResponse(
     }
   }
 
+  if (canComplete || plainReply) abortSignal.throwIfAborted();
   if (canComplete && delayedVisibleDeltas && params.runtimeJudge?.needsSteeringBeforeCompletion()) {
-    if (assistantBuffer.at(-1) === assistantMsg) assistantBuffer.pop();
     state.finalText = '';
     pushTurnEnd();
     return 'answered';
   }
 
-  if (canComplete && params.runtimeJudge && state.finalText.trim()) {
-    const verified = params.runtimeJudge.verifiedAnswer(state.finalText);
-    if (verified !== state.finalText) {
-      state.finalText = verified;
+  if (canComplete && params.runtimeJudge && candidate.trim()) {
+    const verified = params.runtimeJudge.verifiedAnswer(candidate);
+    if (verified !== candidate) {
+      candidate = verified;
       visibleAssistantText = verified;
       stitchedAssistantText = verified;
       replaceAssistantVisibleText(assistantContent, verified);
     }
   }
 
+  // The engine flushes this buffer even on failure. Tool batches must precede
+  // their receipts, but a final answer only belongs in history after validation.
+  const retain =
+    !truncatedToolCall && !hasThinkingOnly && (!recoveringClaim || assistantContent.length);
+  const awaitValidation = canComplete || !!plainReply;
+  if (retain && !awaitValidation) assistantBuffer.push(assistantMsg);
   try {
     params.assertContextCurrent?.();
     if (plainReply) {
-      abortSignal.throwIfAborted();
       if (stitchedAssistantText.trim()) params.taskIntentTurn!.settlePlainReply(plainReply);
     } else {
       params.taskIntentTurn?.assertCurrent(toolCalls.length === 0);
     }
   } catch (error) {
     if (!state.ports.taskGuard.isSuperseded(error)) throw error;
-    if (plainReply && assistantBuffer.at(-1) === assistantMsg) assistantBuffer.pop();
+    if (awaitValidation) return retrySuperseded();
     await flushBuffered();
     const supersededResults: Message = {
       role: 'user',
@@ -435,23 +438,26 @@ export async function processLlmResponse(
     };
     if (Array.isArray(supersededResults.content) && supersededResults.content.length)
       await persistMessage(supersededResults);
-    return retrySuperseded(
-      '[Runtime] A newer user input superseded the response. Process the latest pending input before continuing.'
-    );
+    return retrySuperseded();
   }
-  if (toolCalls.length === 0 && results.length) {
+  state.finalText = candidate;
+  if (awaitValidation) {
+    if (retain) assistantBuffer.push(assistantMsg);
+    if (results.length)
+      assistantBuffer.push({ role: 'user', content: results, timestamp: Date.now() });
+  } else if (toolCalls.length === 0 && results.length) {
     await flushBuffered();
     await persistMessage({ role: 'user', content: results, timestamp: Date.now() });
     try {
       params.taskIntentTurn?.assertCurrent(true);
     } catch (error) {
       if (!state.ports.taskGuard.isSuperseded(error)) throw error;
-      return retrySuperseded(
-        '[Runtime] A newer user input arrived before publication. Process it before answering.'
-      );
+      return retrySuperseded();
     }
   }
-  params.settleTextDraft?.(!outputLimited && !hasThinkingOnly && !recoveringClaim);
+  params.settleTextDraft?.(
+    !outputLimited && !hasThinkingOnly && !recoveringClaim && !!visibleAssistantText.trim()
+  );
   if (delayedVisibleDeltas && !hasThinkingOnly) {
     pushGuardedMessageDeltas(push, visibleAssistantText);
   }

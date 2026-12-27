@@ -227,6 +227,15 @@ function emitFinalResponseEvents(
   state: ForwardState
 ): void {
   let contentIndex = 0;
+  // Close a withdrawn preview before the loop can retain it as unanswered text.
+  if (state.sawVisibleDelta && !response.content.some((block) => block.type === 'text')) {
+    stream.push({
+      type: 'text_end',
+      contentIndex: 0,
+      content: '',
+      partial: {} as AssistantMessage,
+    });
+  }
   if (!state.sawThinkingDelta) {
     for (const thinking of response.thinking ?? []) {
       if (!thinking) continue;

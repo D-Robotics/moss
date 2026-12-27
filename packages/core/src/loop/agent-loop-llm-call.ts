@@ -1,65 +1,44 @@
-import type {
-  Context as PiContext,
-  Model,
-  StopReason,
-  StreamFunction,
-  ThinkingLevel,
-} from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { MiniAgentEvent } from './agent-events.js';
-import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
-import type { Tool } from '../tools/tool-types.js';
+import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { AgentLoopMutableState } from './agent-loop-state.js';
 import { resolveRoutedModel, type ModelTiers } from './agent-loop-types.js';
 import type { SkillEffort } from '../skills/skill-run-policy.js';
 import type { CompactHookRegistry } from './compact-hooks.js';
 import { isContextOverflowError, describeError } from '@rdk-moss/ai/provider/errors.js';
 import { totalPromptTokens } from '@rdk-moss/ai/llm/usage.js';
-import { runAgentLoopLlmTurn } from './agent-loop-stream-helpers.js';
+import {
+  runAgentLoopLlmTurn,
+  type AgentLoopLlmTurnParams,
+  type AgentLoopLlmTurnResult,
+} from './agent-loop-stream-helpers.js';
 import { runOverflowRecovery } from './overflow-recovery.js';
 import type { LoopControlSignal } from './agent-loop-context-prep.js';
 import type { AgentLoopDeps } from './agent-loop-types.js';
 
-export interface ExecuteLlmTurnParams {
+export interface ExecuteLlmTurnParams extends Omit<
+  AgentLoopLlmTurnParams,
+  'requestModel' | 'stream' | 'firstTokenMs'
+> {
   state: AgentLoopMutableState;
-  modelDef: Model<any>;
-  piContext: PiContext;
-  streamFn: StreamFunction;
-  apiKey?: string;
-  temperature?: number;
-  reasoning?: ThinkingLevel;
   reasoningBudget?: 'off' | 'adaptive' | 'high' | 'max';
   modelTiers?: ModelTiers;
-  maxLLMRetries?: number;
-  topP?: number;
-  abortSignal: AbortSignal;
   messagesForModel: Message[];
-  toolsForRun: Tool[];
-  sessionKey: string;
   runId: string;
-  runStartMs: number;
   push: (event: MiniAgentEvent) => void;
   currentMessages: Message[];
   prepareCompaction: AgentLoopDeps['prepareCompaction'];
   replaceMessages?: (sessionKey: string, messages: Message[]) => Promise<void>;
   compactHooks?: CompactHookRegistry;
   lastMessageNeedsToolFollowUpLlm: (messages: Message[]) => boolean;
-  suppressVisibleDeltas?: boolean;
   preserveSourceHistory?: boolean;
   decisionRepair?: boolean;
-  /** Per-call output cap. Overrides modelDef.maxTokens when recovery escalates. */
-  maxTokens?: number;
 }
 
-export interface ExecuteLlmTurnResult {
-  invalidToolCall?: boolean;
+export interface ExecuteLlmTurnResult extends Omit<
+  AgentLoopLlmTurnResult,
+  'firstTokenMs' | 'ttftMs' | 'generationMs' | 'usage'
+> {
   control: LoopControlSignal;
-  assistantContent: ContentBlock[];
-  messageThinkingChunks: string[];
-  toolCalls: { id: string; name: string; input: Record<string, unknown> }[];
-  turnTextParts: string[];
-  streamStopReason: StopReason | undefined;
-  /** Model id the gateway put on the response, when it sent one. */
-  responseModel?: string;
 }
 
 function emptyResult(control: LoopControlSignal): ExecuteLlmTurnResult {
@@ -96,7 +75,7 @@ export async function executeLlmTurn(params: ExecuteLlmTurnParams): Promise<Exec
     replaceMessages,
     compactHooks,
     lastMessageNeedsToolFollowUpLlm,
-    suppressVisibleDeltas,
+    visibleDeltas,
   } = params;
 
   const turnGapMs =
@@ -150,15 +129,12 @@ export async function executeLlmTurn(params: ExecuteLlmTurnParams): Promise<Exec
       maxLLMRetries: params.decisionRepair ? 0 : maxLLMRetries,
       topP,
       abortSignal,
-      messagesForModel,
       toolsForRun,
       sessionKey,
-      turn: state.turns,
       runStartMs,
       firstTokenMs: state.firstTokenMs,
-      suppressVisibleDeltas,
+      visibleDeltas,
       ...(params.maxTokens !== undefined ? { maxTokens: params.maxTokens } : {}),
-      logDebug: () => {},
     });
 
     state.firstTokenMs = llmTurn.firstTokenMs;

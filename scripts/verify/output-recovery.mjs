@@ -13,6 +13,9 @@ const { InMemorySessionStore } = await load('core/session/session.js');
 const { registerBuiltinTools } = await load('tools/builtin.js');
 const { PiAiLLMProvider } = await load('provider/pi-ai-adapter.js');
 const { createHttpStreamFunction } = await load('provider/pi-ai-http-transport.js');
+const { createStreamFunctionFromLlmProvider } = await load(
+  'core/llm/llm-provider-stream-adapter.js'
+);
 const { resolveModelOutputBudget } = await load('core/loop/output-limit.js');
 const model = { api: 'openai-completions', provider: 'deepseek', id: 'deepseek-v4-flash' };
 const config = {
@@ -385,14 +388,18 @@ try {
   }
 }
 
-async function checkRejectedStream(events) {
-  const provider = new PiAiLLMProvider({
+function scriptedProvider(events) {
+  return new PiAiLLMProvider({
     model,
     apiKey: config.apiKey,
     streamFn: async function* () {
       yield* events;
     },
   });
+}
+
+async function checkRejectedStream(events) {
+  const provider = scriptedProvider(events);
   let response;
   try {
     response = await provider.stream(piRequest, () => {});
@@ -405,6 +412,192 @@ async function checkRejectedStream(events) {
     !response.content.some((b) => b.type === 'tool_use'),
     'no usable tool calls after interruption'
   );
+}
+const preview = { type: 'text_delta', delta: 'Draft' };
+await checkRejectedStream([preview]);
+await assert.rejects(scriptedProvider([preview]).complete(piRequest), {
+  code: 'PROVIDER_UPSTREAM_ERROR',
+});
+await checkRejectedStream([{ type: 'thinking_delta', delta: 'private' }]);
+await checkRejectedStream([]);
+await checkRejectedStream([
+  completeTool,
+  { type: 'toolcall_start', toolCall: { id: 'two', name: 'read_file' } },
+  { type: 'toolcall_delta', delta: '{"path":' },
+  { type: 'done', reason: 'toolUse' },
+]);
+
+const finalCall = {
+  ...completeTool.toolCall,
+  type: 'toolCall',
+  arguments: { content: 'wrong', path: 'note.txt' },
+};
+const finalUsage = { input: 19, output: 8, cacheRead: 3, cacheWrite: 2 };
+const secondCall = { ...finalCall, id: 'two' };
+const secondEnd = { type: 'toolcall_end', toolCall: secondCall };
+const firstStart = { type: 'toolcall_start', toolCall: { id: 'one', name: 'write_file' } };
+const secondStart = { type: 'toolcall_start', toolCall: { id: 'two', name: 'write_file' } };
+for (const [events, content, reason] of [
+  [[completeTool], [{ type: 'text', text: 'Withdrawn' }], 'stop'],
+  [[completeTool], [], 'toolUse'],
+  [[completeTool], [secondCall], 'toolUse'],
+  [[completeTool, secondEnd], [secondCall], 'toolUse'],
+  [[firstStart, secondEnd], [secondCall], 'toolUse'],
+  [[firstStart, secondStart, secondEnd, secondEnd], [secondCall], 'toolUse'],
+]) {
+  const provider = scriptedProvider([...events, { type: 'done', reason, message: { content } }]);
+  for (const response of [
+    await provider.stream(piRequest, () => {}),
+    await provider.complete(piRequest),
+  ]) {
+    assert.equal(response.incomplete?.reason, 'invalid_tool_arguments', JSON.stringify(events));
+    assert.deepEqual(response.content, []);
+  }
+}
+for (const message of [undefined, { content: [secondCall, finalCall, finalCall] }]) {
+  const response = await scriptedProvider([
+    firstStart,
+    secondStart,
+    secondEnd,
+    completeTool,
+    completeTool,
+    { type: 'done', reason: 'toolUse', message },
+  ]).complete(piRequest);
+  assert.ok(!response.incomplete);
+  assert.deepEqual(
+    response.content.map((block) => block.id),
+    ['two', 'one']
+  );
+}
+for (const content of [
+  [],
+  [{ type: 'text', text: '' }],
+  [{ type: 'thinking', thinking: 'private' }],
+  [{ type: 'text', text: '<think>private</think>' }],
+  [finalCall],
+]) {
+  const tool = content.includes(finalCall);
+  const provider = scriptedProvider([
+    preview,
+    { type: 'done', reason: tool ? 'toolUse' : 'stop', message: { content, usage: finalUsage } },
+  ]);
+  const stream = createStreamFunctionFromLlmProvider({ provider })(model, piRequest);
+  const events = [];
+  for await (const event of stream) events.push(event);
+  const result = await stream.result();
+  assert.deepEqual(
+    events.filter((e) => e.type === 'text_end').map((e) => e.content),
+    ['']
+  );
+  assert.ok(!result.content.some((block) => block.type === 'text'));
+  assert.equal(result.stopReason, tool ? 'toolUse' : 'stop');
+  assert.equal(result.usage.output, finalUsage.output);
+  assert.deepEqual(
+    events.filter((e) => e.type === 'toolcall_end').map((e) => e.toolCall),
+    tool ? [finalCall] : []
+  );
+}
+const late = await scriptedProvider([
+  preview,
+  { type: 'done', reason: 'stop', usage: finalUsage },
+  { type: 'text_delta', delta: 'late' },
+  completeTool,
+]).complete(piRequest);
+assert.deepEqual(late.content, [{ type: 'text', text: 'Draft' }]);
+for (const [type, text] of [
+  ['done', 'Draft completed.'],
+  ['result', 'Revised.'],
+]) {
+  const provider = scriptedProvider([
+    { type: 'thinking_delta', delta: 'private' },
+    preview,
+    completeTool,
+    {
+      type,
+      reason: 'toolUse',
+      responseModel: 'fixture',
+      message: {
+        usage: finalUsage,
+        content: [
+          { type: 'thinking', thinking: 'private' },
+          { type: 'text', text },
+          finalCall,
+          { type: 'text', text: ' Tail.' },
+        ],
+      },
+    },
+  ]);
+  const deltas = [];
+  const response = await provider.stream(piRequest, (event) => {
+    if (event.deltaRole === 'visible') deltas.push(event.text);
+  });
+  assert.deepEqual(deltas, ['Draft'], 'the final message must not replay the preview');
+  assert.deepEqual(response, await provider.complete(piRequest));
+  assert.deepEqual(response.content, [
+    { type: 'text', text },
+    { type: 'tool_use', id: finalCall.id, name: finalCall.name, input: finalCall.arguments },
+    { type: 'text', text: ' Tail.' },
+  ]);
+  assert.deepEqual(response.thinking, ['private']);
+  assert.equal(response.stopReason, 'tool_use');
+  assert.equal(response.model, 'fixture');
+  assert.deepEqual(response.usage, {
+    inputTokens: 19,
+    outputTokens: 8,
+    cacheReadTokens: 3,
+    cacheCreationTokens: 2,
+  });
+}
+for (const invalid of [
+  { ...finalCall, partial: true },
+  { ...finalCall, partialArgs: '{"path":' },
+  { ...finalCall, name: 'read_file' },
+  { ...finalCall, arguments: { path: 'another.txt', content: 'wrong' } },
+]) {
+  await checkRejectedStream([
+    preview,
+    completeTool,
+    {
+      type: 'result',
+      reason: 'toolUse',
+      message: { content: [{ type: 'text', text: 'Final' }, invalid] },
+    },
+  ]);
+}
+function* changedBatch() {
+  const other = { ...finalCall, id: 'two', arguments: { options: { value: 'first' } } };
+  yield completeTool;
+  yield { type: 'toolcall_end', toolCall: other };
+  other.arguments.options.value = 'changed';
+  yield { type: 'done', reason: 'toolUse', message: { content: [finalCall, other] } };
+}
+await checkRejectedStream(changedBatch());
+const capped = await scriptedProvider([
+  preview,
+  { type: 'done', reason: 'length', message: { content: [{ type: 'text', text: 'Draft tail' }] } },
+]).complete(piRequest);
+assert.equal(capped.stopReason, 'max_tokens');
+assert.deepEqual(capped.content, [{ type: 'text', text: 'Draft tail' }]);
+for (const reason of [undefined, 'stop']) {
+  const deltas = [];
+  const limited = await scriptedProvider([
+    {
+      type: 'done',
+      reason,
+      message: { stopReason: 'length', content: [finalCall], usage: finalUsage },
+    },
+  ]).stream(piRequest, (event) => deltas.push(event.stopReason));
+  assert.deepEqual(deltas, ['max_tokens']);
+  assert.equal(limited.stopReason, 'max_tokens');
+  assert.equal(limited.usage.outputTokens, finalUsage.output);
+  assert.equal(limited.incomplete.reason, 'invalid_tool_arguments');
+  assert.deepEqual(limited.content, []);
+}
+for (const stopReason of ['error', 'aborted']) {
+  await checkRejectedStream([
+    completeTool,
+    { type: 'done', reason: 'stop', message: { stopReason, content: [finalCall] } },
+  ]);
 }
 await checkRejectedStream([completeTool, { type: 'error', error: { stopReason: 'error' } }]);
 await checkRejectedStream([

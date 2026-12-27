@@ -7,7 +7,7 @@ import type {
   ThinkingLevel,
 } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import type { MiniAgentEvent } from './agent-events.js';
-import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
+import type { ContentBlock } from '@rdk-moss/contracts/messages.js';
 import type { Tool } from '../tools/tool-types.js';
 import { retryAsync } from '@rdk-moss/ai/provider/errors.js';
 import { abortable, combineAbortSignals } from '@rdk-moss/foundation/utils/abort-signals.js';
@@ -70,39 +70,16 @@ export class LlmFirstChunkTimeoutError extends Error {
   }
 }
 
-const MESSAGE_DELTA_CATCHUP_CHUNK = 96;
-
-export async function pushMessageDeltaCatchup(
-  stream: { push: (e: MiniAgentEvent) => void },
+async function pushDeltaCatchup(
+  stream: AgentLoopLlmTurnParams['stream'],
+  type: 'message_delta' | 'thinking_delta',
   text: string,
   signal: AbortSignal
 ): Promise<void> {
-  if (!text) return;
-  const step = MESSAGE_DELTA_CATCHUP_CHUNK;
-  for (let i = 0; i < text.length; i += step) {
-    if (signal.aborted) break;
-    const delta = text.slice(i, i + step);
-    if (delta) stream.push({ type: 'message_delta', delta });
-    if (i + step < text.length) {
-      await new Promise<void>((r) => setImmediate(r));
-    }
-  }
-}
-
-export async function pushThinkingDeltaCatchup(
-  stream: { push: (e: MiniAgentEvent) => void },
-  body: string,
-  signal: AbortSignal
-): Promise<void> {
-  if (!body || signal.aborted) return;
-  const step = 72;
-  for (let i = 0; i < body.length; i += step) {
-    if (signal.aborted) break;
-    const delta = body.slice(i, i + step);
-    if (delta) stream.push({ type: 'thinking_delta', delta });
-    if (i + step < body.length) {
-      await new Promise<void>((r) => setImmediate(r));
-    }
+  const step = type === 'message_delta' ? 96 : 72;
+  for (let i = 0; i < text.length && !signal.aborted; i += step) {
+    stream.push({ type, delta: text.slice(i, i + step) });
+    if (i + step < text.length) await new Promise<void>((resolve) => setImmediate(resolve));
   }
 }
 
@@ -131,16 +108,14 @@ export interface AgentLoopLlmTurnParams {
   maxLLMRetries?: number;
   topP?: number;
   abortSignal: AbortSignal;
-  messagesForModel: Message[];
   toolsForRun: Tool[];
   sessionKey: string;
-  turn: number;
   runStartMs: number;
   firstTokenMs: number | null;
-  suppressVisibleDeltas?: boolean;
+  /** Live drafts use provider deltas only. Final text is published after validation. */
+  visibleDeltas: 'all' | 'live' | 'none';
   /** Per-call output cap. Overrides modelDef.maxTokens when recovery escalates. */
   maxTokens?: number;
-  logDebug: (message: string, meta?: Record<string, unknown>) => void;
 }
 
 export interface AgentLoopLlmTurnResult {
@@ -179,20 +154,13 @@ export async function runAgentLoopLlmTurn(
     toolsForRun,
     sessionKey,
     runStartMs,
-    suppressVisibleDeltas,
+    visibleDeltas,
   } = params;
   let firstTokenMs = params.firstTokenMs;
   const callStartMs = Date.now();
   let ttftMs: number | undefined;
   const generationStartMs = Date.now();
-  let usage:
-    | {
-        inputTokens: number;
-        outputTokens: number;
-        cacheReadTokens: number;
-        cacheCreationTokens: number;
-      }
-    | undefined;
+  let usage: AgentLoopLlmTurnResult['usage'];
   const assistantContent: ContentBlock[] = [];
 
   const messageThinkingChunks: string[] = [];
@@ -300,7 +268,7 @@ export async function runAgentLoopLlmTurn(
                   currentThinkingParts.push(th);
                 }
                 for (const msg of routed.message) {
-                  if (!suppressVisibleDeltas) {
+                  if (visibleDeltas !== 'none') {
                     stream.push({ type: 'message_delta', delta: msg });
                   }
                   streamedVisibleAccum += msg;
@@ -343,7 +311,7 @@ export async function runAgentLoopLlmTurn(
                 ) {
                   for (const body of thinkingBodies) {
                     if (!body || abortSignal.aborted) continue;
-                    await pushThinkingDeltaCatchup(stream, body, abortSignal);
+                    await pushDeltaCatchup(stream, 'thinking_delta', body, abortSignal);
                     thinkingStreamedToClient = true;
                   }
                 }
@@ -363,10 +331,10 @@ export async function runAgentLoopLlmTurn(
                   }
                 }
 
-                if (catchUp && !abortSignal.aborted && !suppressVisibleDeltas) {
+                if (catchUp && !abortSignal.aborted && visibleDeltas === 'all') {
                   if (firstTokenMs == null) firstTokenMs = Date.now() - runStartMs;
                   if (ttftMs === undefined) ttftMs = Date.now() - callStartMs;
-                  await pushMessageDeltaCatchup(stream, catchUp, abortSignal);
+                  await pushDeltaCatchup(stream, 'message_delta', catchUp, abortSignal);
                 }
 
                 streamedVisibleAccum = '';
@@ -449,7 +417,7 @@ export async function runAgentLoopLlmTurn(
           for (const msg of orphan.message) {
             if (firstTokenMs == null) firstTokenMs = Date.now() - runStartMs;
             if (ttftMs === undefined) ttftMs = Date.now() - callStartMs;
-            if (!suppressVisibleDeltas) {
+            if (visibleDeltas !== 'none') {
               stream.push({ type: 'message_delta', delta: msg });
             }
             streamedVisibleAccum += msg;
@@ -497,13 +465,13 @@ export async function runAgentLoopLlmTurn(
                 if (!body.trim()) continue;
 
                 messageThinkingChunks.push(body.trim());
-                await pushThinkingDeltaCatchup(stream, body, abortSignal);
+                await pushDeltaCatchup(stream, 'thinking_delta', body, abortSignal);
               }
               if (visible.trim()) {
                 assistantContent.push({ type: 'text', text: visible });
                 turnTextParts.push(visible);
-                if (!suppressVisibleDeltas) {
-                  await pushMessageDeltaCatchup(stream, visible, abortSignal);
+                if (visibleDeltas === 'all') {
+                  await pushDeltaCatchup(stream, 'message_delta', visible, abortSignal);
                 }
               }
             }

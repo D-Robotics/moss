@@ -565,6 +565,7 @@ export function runTurnEngine(
           );
           const intent = params.taskIntentTurn;
           const delayedVisibleDeltas = projection !== undefined || bufferOutput || Boolean(intent);
+          const assertIntent = params.streamVersionedDrafts ? intent?.draftGuard() : undefined;
           if (
             params.streamVersionedDrafts &&
             projectionRevision !== undefined &&
@@ -572,17 +573,16 @@ export function runTurnEngine(
             !bufferOutput &&
             !state.claimRecovery &&
             !state.carriedAssistantText &&
-            (!intent ||
-              (!intent.needsDecision && intent.bindingSnapshot()?.disposition === 'execute'))
+            (!intent || assertIntent)
           ) {
-            const assertIntent = intent?.executionGuard();
             textDraft = createVersionedTextDraft(
               (event) => stream.push(event),
               () => {
                 params.assertContextRevision!(projectionRevision);
                 assertIntent?.();
               },
-              abortSignal
+              abortSignal,
+              Boolean(intent)
             );
           }
           if (state.claimRecovery) state.claimRecoveryTurns++;
@@ -614,7 +614,7 @@ export function runTurnEngine(
             compactHooks,
             lastMessageNeedsToolFollowUpLlm,
             // An installed completion gate alone must not suppress streaming.
-            suppressVisibleDeltas: delayedVisibleDeltas && !textDraft,
+            visibleDeltas: textDraft ? 'live' : delayedVisibleDeltas ? 'none' : 'all',
           });
 
           if (llmResult.control === 'retry') {

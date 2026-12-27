@@ -433,6 +433,34 @@ export class TaskIntentTurn {
     return () => this.coordinator.assertCurrent(binding);
   }
 
+  draftGuard(): (() => void) | undefined {
+    if (!this.needsDecision) {
+      return this.binding?.disposition === 'execute' ? this.executionGuard() : undefined;
+    }
+    const batch = this.batch!;
+    const [input] = batch.inputs;
+    if (
+      this.isRepairingDecision ||
+      this.hasBoundTask ||
+      batch.snapshot.disposition !== 'answer' ||
+      batch.inputs.length !== 1 ||
+      input?.delivery !== 'queue' ||
+      input.intent?.status !== 'pending' ||
+      input.intent.invalidateTask ||
+      input.intent.taskId
+    )
+      return;
+
+    return () => {
+      // Only settlePlainReply keeps the captured batch while advancing its receipt.
+      if (this.batch === batch && this.binding?.pending === false) {
+        this.coordinator.assertCurrent(batch.snapshot, true);
+      } else {
+        this.coordinator.assertPending(batch);
+      }
+    };
+  }
+
   bindingSnapshot(): TaskIntentSnapshot | undefined {
     return this.binding ? structuredClone(this.binding) : undefined;
   }

@@ -4,6 +4,7 @@ import type {
   ContextCorrection,
 } from '@rdk-moss/contracts/versioned-context.js';
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type {
   TaskIntentInput,
   TaskIntentReceipt,
@@ -201,20 +202,25 @@ export class TaskIntentCoordinator {
 
   private assertBatchCurrent(inbox: SessionInbox, batch: TaskIntentBatch): TaskIntentSnapshot {
     const current = readTaskIntent(inbox.toEntries());
+    // Admission can bind a pending input to a task without changing its ID or sequence.
+    const binding = (e: SessionInboxEntry) => [e.id, e.admittedSeq, e.prompt, e.delivery, e.intent];
     if (
       current.revision !== batch.snapshot.revision ||
       current.inputSeq !== batch.snapshot.inputSeq ||
       current.processedSeq !== batch.snapshot.processedSeq ||
-      JSON.stringify(pendingInputs(inbox).map((entry) => entry.id)) !==
-        JSON.stringify(batch.inputs.map((entry) => entry.id))
+      !isDeepStrictEqual(pendingInputs(inbox).map(binding), batch.inputs.map(binding))
     ) {
       throw new TaskExecutionSupersededError('A newer user input superseded this response');
     }
     return current;
   }
 
+  assertPending(batch: TaskIntentBatch): TaskIntentSnapshot {
+    return this.assertBatchCurrent(this.port.read(), batch);
+  }
+
   settleReply(batch: TaskIntentBatch, retainPending: boolean): TaskIntentSnapshot {
-    if (retainPending) return this.assertBatchCurrent(this.port.read(), batch);
+    if (retainPending) return this.assertPending(batch);
     return this.port.mutate((inbox) => {
       const current = this.assertBatchCurrent(inbox, batch);
       const snapshot: TaskIntentSnapshot = {

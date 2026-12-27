@@ -86,6 +86,18 @@ When embedding, supply `new VersionedSessionStore(databasePath, legacyStore)`
 and set `taskIntent: true` to enable task intent. The store is scoped by the host's
 account and session identity. Close the agent before closing a store owned by the host.
 
+Set `streamVersionedDrafts: true` on `streamChat` only if the host can retract
+previews. A single unbound, queued input can preview live prose on the first
+request and after a plain answer. The input remains pending while the provider
+streams. Previewing gives no permission to run tools. Steering, task changes,
+decision repair and output guardrails keep their existing checks. A response
+that only arrives at completion produces no preview.
+
+Render `text_draft_delta` in a temporary message. Drop it on `text_draft_end`
+with `accepted: false`, including before retries. With `accepted: true`, replace
+the preview with the canonical `text_delta` output in the same message. Only
+the canonical answer belongs in history.
+
 Before dispatch, MossAgent checks the context revision and writes one entry to
 the SQLite `requests` table in the same transaction. New entries contain the run
 ID, model, projection stages and counts of messages, tools and source IDs.
