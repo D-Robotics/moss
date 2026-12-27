@@ -61,6 +61,7 @@ export const mossRuntimeCapabilities = Object.freeze({
   projectCommands: 1,
   projectTransfer: 1,
   projectTransferBatches: 1,
+  remoteJobs: 1,
 });
 
 export interface MossRuntimeOptions extends Omit<MossAgentConfig, 'sessionStore'> {

@@ -96,7 +96,17 @@ const plan = planProjectTransfer({ source, destination, previous });
 - `isProjectTransferPath(path, { discovery: true })` 用于目录遍历。它会排除隐藏条目、默认构建产物、缓存及常见凭据文件。显式选取文件时省略第二个参数，保留对相对路径及凭据的基本检查。过滤文件名无法排除所有敏感内容，请展示实际文件清单并核对授权。
 - `batchProjectTransfer(files, { maxFiles, maxBytes })` 按输入顺序把 `{ path, bytes }[]` 划分为路径数组。两个上限均为正安全整数。单个文件超限、重复路径和无效大小会抛出 `USER_INPUT_INVALID`。按需读取每批内容，检查源版本，再写入并记录已核对的批次。压缩包开销、远程命令长度和目标目录检查由宿主处理。
 
+## 断开连接后查询远程命令
+
+当 `mossRuntimeCapabilities.remoteJobs === 1` 时，从 SDK 根导入 `buildRemoteJobCommand(request: RemoteJobRequest)` 和 `decodeRemoteJobReceipt(stdout, jobId): RemoteJobReceipt`。目标端需要 POSIX、Python 3、可写的临时目录和支持文件锁的文件系统。宿主负责审批命令、绑定用户与执行目标、传输和持久化。
+
+1. 每次获批后生成独立的随机 UUID v4，在派发前保存。构造 `{ action: 'start', jobId, cwd, command, timeoutMs }`，其中 cwd 为目标端真实绝对目录，超时最长 24 小时。通过宿主连接执行返回的 shell 命令，检查传输结果和退出码，再解码标准输出。
+2. 重连后只发 `{ action: 'read', jobId }`。状态为 `unknown` 或通信失败时保留不确定性，不要自动重发启动命令。取消用 `cancel`，继续查询直到取得最终回执。取消针对子进程组，不能撤销已发生的副作用。
+3. 持久化终态后用 `forget` 清理。运行期间及清理前，目标端 `/tmp/.moss-job-<jobId>` 保存受限权限的状态和最多 16 KiB 的过滤后输出。常见敏感行和超长行会被遮蔽，不要在命令或输出中包含凭据。目标重启、临时目录被清理或系统终止进程都可能令结果无法确认。
+
 ## 如何判定完成
+
+普通对话中，对同一设备修改文件后，Moss 按执行目标和命令核对真实复测回执。新的写入会使旧的通过记录失效。缺失退出码、写入失败或改在另一台设备上测试都不能据此判定通过。显式验收条件仍按原契约检查。
 
 `TaskConclusion` 按 `taskId` 和 `revision` 标识。普通对话的 `taskId` 是本次运行 ID。`criteria` 给出各项 `metric/expected/observed/required/result/evidenceId`，`unmet` 也包含可选项，`evidenceIds` 指向回执或账本记录。`reason` 给出停止或失败原因，`recovery` 给出能否继续、是否要重新规划以及可用的会话或挂起标识。
 

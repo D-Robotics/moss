@@ -109,6 +109,8 @@ export {
 export { readWorkspaceFile } from '@rdk-moss/tools/file-tools.js';
 export { testReportStatus } from '@rdk-moss/tools/test-runners.js';
 export { discoverProjectCommands } from '@rdk-moss/tools/project-commands.js';
+export { buildRemoteJobCommand, decodeRemoteJobReceipt } from '@rdk-moss/device/remote-job.js';
+export type { RemoteJobRequest, RemoteJobReceipt } from '@rdk-moss/device/remote-job.js';
 export {
   planProjectTransfer,
   isProjectTransferPath,

@@ -11,7 +11,8 @@
  * behaviour was probed manually (see qa-results/task-quality/probe-moss-shell.mjs
  * in rdk-studio).
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -190,6 +191,8 @@ ok('sync: planner uploads changed only, keeps stale unless mirror, excludes buil
 
 const {
   discoverProjectCommands,
+  buildRemoteJobCommand,
+  decodeRemoteJobReceipt,
   planProjectTransfer,
   batchProjectTransfer,
   isProjectTransferPath,
@@ -253,6 +256,68 @@ for (const name of [
 assert.equal(isProjectTransferPath('build/app'), true);
 assert.equal(isProjectTransferPath('src/index.ts', { discovery: true }), true);
 ok('sdk: directory selection exclusions and bounded, ordered project batches');
+assert.equal(mossRuntimeCapabilities.remoteJobs, 1);
+const jobId = randomUUID();
+const startJob = { jobId, action: 'start', command: 'true', cwd: '/tmp', timeoutMs: 10000 };
+for (const bad of [
+  { jobId: '../id' },
+  { action: 'restart' },
+  { cwd: 'relative' },
+  { timeoutMs: 86400001 },
+]) {
+  assert.throws(() => buildRemoteJobCommand({ ...startJob, ...bad }), {
+    code: 'USER_INPUT_INVALID',
+  });
+}
+const good = { jobId, status: 'succeeded', exitCode: 0, output: '' };
+for (const bad of [
+  { jobId: randomUUID() },
+  { exitCode: null },
+  { status: 'running' },
+  { output: 1 },
+]) {
+  assert.throws(() => decodeRemoteJobReceipt(JSON.stringify({ ...good, ...bad }), jobId), {
+    code: 'TOOL_EXECUTION_FAILED',
+  });
+}
+if (process.platform === 'linux' || process.platform === 'darwin') {
+  const { runProcess } = await load('packages/foundation/dist/utils/run-process.js');
+  const cwd = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'moss-job-')));
+  const issue = async (action) => {
+    const shell = buildRemoteJobCommand({
+      ...startJob,
+      action,
+      cwd,
+      command: `printf x >> count; echo 'password: example private-marker'; echo '{"api_key":"private-marker"}'; printf 'hello 世界'; exit 7`,
+    });
+    const result = await runProcess('sh', { args: ['-c', shell], timeout: 5000 });
+    return decodeRemoteJobReceipt(result.stdout, jobId);
+  };
+  try {
+    assert.equal((await issue('read')).status, 'unknown');
+    await issue('start');
+    let observed = await issue('start');
+    for (let i = 0; i < 40 && observed.status === 'running'; i++) {
+      await delay(50);
+      observed = await issue('read');
+    }
+    assert.deepEqual(observed, {
+      jobId,
+      status: 'failed',
+      output: '[REDACTED]\n[REDACTED]\nhello 世界',
+      exitCode: 7,
+    });
+    assert.doesNotMatch(
+      await fs.readFile('/tmp/.moss-job-' + jobId + '/result', 'utf8'),
+      /private-marker/
+    );
+    assert.equal(await fs.readFile(path.join(cwd, 'count'), 'utf8'), 'x');
+  } finally {
+    await issue('forget');
+    await fs.rm(cwd, { recursive: true, force: true });
+  }
+}
+ok('sdk: remote jobs reject inconsistent receipts and survive a fresh shell without replay');
 const commands = discoverProjectCommands({
   'package.json': JSON.stringify({
     scripts: {
