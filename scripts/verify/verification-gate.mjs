@@ -118,6 +118,7 @@ function assessInWorkspace(workspaceDir, ...steps) {
       isError: !!block.is_error,
       outcome: block.outcome,
       verification: block.verification,
+      receipt: block.receipt,
     });
   }
   return {
@@ -614,6 +615,27 @@ check('only the known local workspace can be omitted on a direct test retry', ()
     receipt('device_exec', 'node test.js'),
     false
   );
+});
+
+check('device Python retests need the same target and a real exit code', () => {
+  const board = (target, exitCode, cmd = 'python3 -I -B /tmp/project/check.py') => {
+    const pair = receipt('device_exec', cmd, exitCode ? 'error' : 'ok');
+    pair.result.content[0].receipt = {
+      target,
+      exitCode,
+      toolName: 'device_exec',
+      dispatched: true,
+      status: exitCode ? 'failed' : 'succeeded',
+    };
+    return pair;
+  };
+  const edit = call('device_file_write', { path: '/tmp/project/settings.json' });
+  const before = board('lab', 1),
+    after = board('lab', 0);
+  assert.equal(assess(before, edit, after).gate.ok, true);
+  assert.equal(assess(before, edit, board('other', 0)).gate.ok, false);
+  assert.equal(assess(edit, board('lab', null)).gate.ok, false);
+  assert.equal(assess(edit, after, board('lab', 0, 'echo 1 > settings.json')).gate.ok, false);
 });
 
 check('an ordered edit and check is evidence only after the final write', () => {

@@ -99,7 +99,11 @@ export function isMutation({ name, input, receipt }: VerificationCall): boolean 
   if (receipt?.changes?.length) return true;
   if (isFileMutationTool(name) || name === 'device_file_write' || name === 'delete_file')
     return true;
-  if ((name !== 'exec' && name !== 'shell') || typeof input.command !== 'string') return false;
+  if (
+    (name !== 'exec' && name !== 'shell' && name !== 'device_exec') ||
+    typeof input.command !== 'string'
+  )
+    return false;
   return writes(input.command);
 }
 
@@ -137,7 +141,10 @@ function checkKinds(cmd: string): VerificationCheck[] {
     /^(?:(?:npm|yarn|pnpm|bun) (?:run )?(?:[\w-]+:)*(?:test|verify)(?::[\w-]+)*|npm t|node --test|(?:python3? -m )?pytest|python3? -m unittest|vitest|jest|mocha|(?:go|cargo|make|mvn|gradle|playwright) test)(?:\s|$)/.test(
       cmd
     ) ||
-    /^node\s+\S*(?:test|\.spec)\S*\.[cm]?js(?:\s|$)/.test(cmd)
+    /^node\s+\S*(?:test|\.spec)\S*\.[cm]?js(?:\s|$)/.test(cmd) ||
+    /^python(?:3(?:\.\d+)?)?(?:\s+-[BEIus]+)*\s+(?!-)(?:[^\s$|;&\x60]*\/)?(?:(?:check|verify|test)(?:_[\w-]+)?|[\w-]+_test)\.py(?:\s|$)/.test(
+      cmd
+    )
   )
     return ['test'];
   return [];
@@ -198,8 +205,12 @@ export class VerificationEvidence {
   observe(call: VerificationCall, ordinal = 0): boolean {
     const { name, input, outcome, verification } = call;
     if (!executed(outcome)) return false;
+    const remote = name === 'device_exec' ? call.receipt : undefined;
     const passed =
-      !call.isError && outcome !== 'error' && (!verification || verification === 'passed');
+      (!remote || (remote.status === 'succeeded' && remote.exitCode === 0)) &&
+      !call.isError &&
+      outcome !== 'error' &&
+      (!verification || verification === 'passed');
     const changed = isMutation(call);
     if (changed) {
       this.maskedExit = false;
@@ -210,6 +221,13 @@ export class VerificationEvidence {
           this.sources.delete(key);
         }
     }
+    if (
+      remote &&
+      (!remote.dispatched ||
+        remote.backgroundId ||
+        (remote.status !== 'succeeded' && remote.status !== 'failed'))
+    )
+      return false;
     if (name === 'diagnostics') {
       const receipt = call.receipt;
       if (!receipt?.dispatched || receipt.status === 'replayed') return false;
@@ -264,7 +282,7 @@ export class VerificationEvidence {
     if (changed && lastWrite < 0) return false;
     const scope: string[][] = [];
     const keyFor = (target: unknown) =>
-      JSON.stringify([name === 'device_exec', input.cwd, scope, target]);
+      JSON.stringify([name === 'device_exec', remote?.target, input.cwd, scope, target]);
     const checks: { key: string; kinds: VerificationCheck[] }[] = [];
     let inspected = false;
     for (const [index, { text, words }] of parts.entries()) {

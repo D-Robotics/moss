@@ -247,6 +247,10 @@ export async function evaluateAgentConclusion(
   const { runId: taskId, sessionKey, workspaceDir, acceptance, signal } = options;
   const revision = acceptance?.revision ?? 0;
   const verification = new VerificationEvidence(workspaceDir);
+  let remote: VerificationEvidence | undefined;
+  const deviceWrites = new Set<string | undefined>();
+  const failedWrites = new Set<unknown>();
+  let localWrite = false;
   const calls = new Map<ToolResult, ChatResult['toolCalls'][number]>();
   // deliverContinuation authenticated the persisted original invocation. Keep
   // its identity intact and scope every fresh call to the resumed run.
@@ -291,10 +295,23 @@ export async function evaluateAgentConclusion(
       verification: row.verification,
       isError: !hasSuccessfulToolOutcome(row),
     };
-    changed ||= isMutation(call);
-    // An arbitrary remote command cannot establish a local result or a
-    // particular device identity. Device evidence goes through the contract.
-    if (tool.name !== 'device_exec') verification.observe(call, index);
+    const onDevice = tool.name === 'device_exec' || tool.name === 'device_file_write';
+    if (isMutation(call)) {
+      changed = true;
+      if (onDevice) {
+        deviceWrites.add(row.receipt?.target);
+        if (tool.name === 'device_file_write') {
+          const path = tool.input.path;
+          if (!row.receipt?.dispatched || row.receipt.status !== 'succeeded' || call.isError)
+            failedWrites.add(path);
+          else if (typeof path === 'string') failedWrites.delete(path);
+        }
+      } else localWrite = true;
+    }
+    if (onDevice) {
+      if (!acceptance && row.receipt?.target)
+        (remote ??= new VerificationEvidence()).observe(call, index);
+    } else verification.observe(call, index);
   }
   const suspended = result.suspendedTool;
   if (suspended) stop = 'blocked';
@@ -308,6 +325,48 @@ export async function evaluateAgentConclusion(
   }
   const evidence: EvidenceRecord[] = [];
   const criteria = [...(acceptance?.criteria ?? [])];
+  // A plain conversation can verify a single device edit. An explicit contract
+  // still requires its own evidence, including any deployment or host checks.
+  const targetDeviceId =
+    acceptance?.targetDeviceId ??
+    (!acceptance && deviceWrites.size === 1 ? deviceWrites.values().next().value : undefined);
+  if (!acceptance && deviceWrites.size) {
+    const results = remote?.results;
+    if (
+      !stop &&
+      (!targetDeviceId ||
+        failedWrites.size ||
+        (localWrite && !verification.results.size) ||
+        !results?.size)
+    ) {
+      stop = 'incomplete';
+      reason = 'missing_evidence';
+    }
+    for (const [kind, { ordinal, passed }] of results ?? []) {
+      const metric = verificationMetrics[kind];
+      criteria.push({ metric, expected: '==true', scope: 'device' });
+      const receipt = result.toolResults[ordinal]?.receipt;
+      if (
+        !targetDeviceId ||
+        receipt?.target !== targetDeviceId ||
+        receipt.toolName !== 'device_exec' ||
+        receipt.exitCode == null
+      )
+        continue;
+      evidence.push({
+        taskId,
+        taskRevision: revision,
+        metric,
+        evidenceId: receipt.receiptId,
+        source: 'device_exec',
+        observed: passed,
+        result: passed ? 'pass' : 'fail',
+        timestamp: ordinal,
+        deviceId: targetDeviceId,
+        deviceExecution: { deploymentId: null, exitCode: receipt.exitCode, timedOut: false },
+      });
+    }
+  }
   for (const [kind, { ordinal, passed }] of verification.results) {
     const metric = verificationMetrics[kind];
     const row = result.toolResults[ordinal]!;
@@ -355,7 +414,7 @@ export async function evaluateAgentConclusion(
       taskId,
       goal: '',
       revision,
-      targetDeviceId: acceptance?.targetDeviceId,
+      targetDeviceId,
       acceptanceCriteria: criteria,
       status: 'active',
       createdAt: 0,

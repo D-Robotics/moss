@@ -192,6 +192,63 @@ const successful = { toolUseId: call.id, outcome: 'ok', receipt: facts, content:
 const assess = (results, calls = [call]) =>
   sdk.evaluateChatConclusion({ toolCalls: calls, toolResults: results }, scope);
 {
+  const command = 'python3 -I -B /tmp/project/check.py';
+  const board = (id, name, exitCode, target = 'lab', cmd = command) => [
+    {
+      id,
+      name,
+      input: name === 'device_exec' ? { command: cmd } : { path: '/tmp/project/settings.json' },
+    },
+    {
+      toolUseId: id,
+      content: '',
+      outcome: exitCode ? 'error' : 'ok',
+      isError: !!exitCode,
+      receipt: {
+        ...receipt(name, id),
+        target,
+        exitCode,
+        status: exitCode ? 'failed' : 'succeeded',
+      },
+    },
+  ];
+  const before = board('first', 'device_exec', 1);
+  const edit = board('repair', 'device_file_write');
+  const after = board('retest', 'device_exec', 0);
+  const run = (...steps) =>
+    assess(
+      steps.map((s) => s[1]),
+      steps.map((s) => s[0])
+    );
+  const fixed = await run(before, edit, after);
+  assert.equal(fixed.status, 'accepted');
+  assert.equal(fixed.criteria[0].scope, 'device');
+  assert.deepEqual(fixed.evidenceIds, ['retest']);
+  const other = board('elsewhere', 'device_exec', 0, 'other');
+  const different = board('different', 'device_exec', 0, 'lab', 'python3 verify_other.py');
+  const stale = board('newer', 'device_file_write');
+  const failedEdit = board('bad-write', 'device_file_write', 1);
+  assert.equal((await run(failedEdit, edit, after)).status, 'accepted');
+  assert.equal((await run(edit)).reason, 'missing_evidence');
+  for (const seq of [
+    [failedEdit, after],
+    [edit, after, board('overwrite', 'device_exec', 0, 'lab', 'printf bad > settings.json')],
+    [edit, other],
+    [before, edit, different],
+    [edit, after, stale],
+    [edit, board('noop', 'device_exec', 0, 'lab', 'true')],
+    [edit, board('lost', 'device_exec', null)],
+    [edit, board('elsewhere', 'device_file_write', undefined, 'other'), after],
+    [edit, board('host', 'write_file'), after],
+  ])
+    assert.notEqual((await run(...seq)).status, 'accepted');
+  const withHost = await sdk.evaluateChatConclusion(
+    { toolCalls: [edit[0], after[0]], toolResults: [edit[1], after[1]] },
+    { ...scope, acceptance: { criteria: [{ metric: 'quality', expected: '>=30' }] } }
+  );
+  assert.notEqual(withHost.status, 'accepted');
+}
+{
   const diag = (id, ok, target = 'sandbox') => [
     {
       name: 'diagnostics',
