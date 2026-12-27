@@ -188,10 +188,71 @@ assert.equal(
 );
 ok('sync: planner uploads changed only, keeps stale unless mirror, excludes build/, caps size');
 
-const { discoverProjectCommands, planProjectTransfer, mossRuntimeCapabilities } =
-  await load('dist/index.js');
+const {
+  discoverProjectCommands,
+  planProjectTransfer,
+  batchProjectTransfer,
+  isProjectTransferPath,
+  mossRuntimeCapabilities,
+} = await load('dist/index.js');
 assert.equal(mossRuntimeCapabilities.projectCommands, 1);
 assert.equal(mossRuntimeCapabilities.projectTransfer, 1);
+assert.equal(mossRuntimeCapabilities.projectTransferBatches, 1);
+const limits = { maxFiles: 2, maxBytes: 8 };
+const sized = (path, bytes) => ({ path, bytes });
+const entries = [sized('a', 8), sized('b', 0), sized('c', 3), sized('d', 6)];
+assert.deepEqual(batchProjectTransfer(entries, limits), [['a', 'b'], ['c'], ['d']]);
+assert.deepEqual(batchProjectTransfer([], limits), []);
+const large = Array.from({ length: 10000 }, (_, i) => sized('src/文件-' + i, i % 9));
+const chunks = batchProjectTransfer(large, { maxFiles: 90, maxBytes: 250 });
+assert.deepEqual(
+  chunks.flat(),
+  large.map((item) => item.path)
+);
+const sizes = new Map(large.map((item) => [item.path, item.bytes]));
+for (const batch of chunks) {
+  assert.ok(batch.length <= 90 && batch.reduce((sum, path) => sum + sizes.get(path), 0) <= 250);
+}
+for (const set of [
+  [entries[0], entries[0]],
+  [sized('x', 9)],
+  [sized('x', -1)],
+  [sized('x', 0.1)],
+  [sized('../bad', 3)],
+  [sized('x', NaN)],
+]) {
+  assert.throws(() => batchProjectTransfer(set, limits), { code: 'USER_INPUT_INVALID' });
+}
+for (const bad of [{ maxFiles: 0, maxBytes: 1 }, { maxFiles: 1, maxBytes: Infinity }, null]) {
+  assert.throws(() => batchProjectTransfer([], bad), { code: 'USER_INPUT_INVALID' });
+}
+for (const name of [
+  '.git/config',
+  '../x',
+  'src/.env',
+  'a/.ssh/key',
+  'sub/.moss/agents',
+  './x',
+  'x//y',
+  'a/.apikey-key',
+]) {
+  assert.equal(isProjectTransferPath(name), false);
+}
+for (const name of [
+  'sub/Node_Modules/a.js',
+  'dist/foo.js',
+  'src/.DS_Store',
+  'build/main',
+  'venv/b',
+  'src/key.pem',
+  'some/.npmrc',
+  'src/.hidden/data',
+]) {
+  assert.equal(isProjectTransferPath(name, { discovery: true }), false);
+}
+assert.equal(isProjectTransferPath('build/app'), true);
+assert.equal(isProjectTransferPath('src/index.ts', { discovery: true }), true);
+ok('sdk: directory selection exclusions and bounded, ordered project batches');
 const commands = discoverProjectCommands({
   'package.json': JSON.stringify({
     scripts: {

@@ -91,6 +91,11 @@ const plan = planProjectTransfer({ source, destination, previous });
 
 宿主负责核对实际目录边界、符号链接和写入前版本。传输后读回核实，再更新基线。即使命令失败，已核实的副本仍可供下次复测。把命令、目标、目录、版本和实际退出状态一起记录。重新打开项目时只恢复配置与结果，等待用户明确重跑。
 
+当 `mossRuntimeCapabilities.projectTransferBatches === 1` 时，可以从 SDK 根导入下列两个函数。
+
+- `isProjectTransferPath(path, { discovery: true })` 用于目录遍历。它会排除隐藏条目、默认构建产物、缓存及常见凭据文件。显式选取文件时省略第二个参数，保留对相对路径及凭据的基本检查。过滤文件名无法排除所有敏感内容，请展示实际文件清单并核对授权。
+- `batchProjectTransfer(files, { maxFiles, maxBytes })` 按输入顺序把 `{ path, bytes }[]` 划分为路径数组。两个上限均为正安全整数。单个文件超限、重复路径和无效大小会抛出 `USER_INPUT_INVALID`。按需读取每批内容，检查源版本，再写入并记录已核对的批次。压缩包开销、远程命令长度和目标目录检查由宿主处理。
+
 ## 如何判定完成
 
 `TaskConclusion` 按 `taskId` 和 `revision` 标识。普通对话的 `taskId` 是本次运行 ID。`criteria` 给出各项 `metric/expected/observed/required/result/evidenceId`，`unmet` 也包含可选项，`evidenceIds` 指向回执或账本记录。`reason` 给出停止或失败原因，`recovery` 给出能否继续、是否要重新规划以及可用的会话或挂起标识。

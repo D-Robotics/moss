@@ -60,6 +60,7 @@ export const mossRuntimeCapabilities = Object.freeze({
   skillSearch: 1,
   projectCommands: 1,
   projectTransfer: 1,
+  projectTransferBatches: 1,
 });
 
 export interface MossRuntimeOptions extends Omit<MossAgentConfig, 'sessionStore'> {
