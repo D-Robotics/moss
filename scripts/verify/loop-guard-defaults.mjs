@@ -25,7 +25,25 @@ const { createToolLoopGuardState, recordToolLoopOutcome, shouldShortCircuitToolC
 
 installToolClassifications(builtinTools);
 
-const { collectSurgicalEditPathKeys } = await load('core/tools/tool-loop-guard.js');
+const { collectSurgicalEditPathKeys, formatToolLoopGuardMessage } = await load(
+  'core/tools/tool-loop-guard.js'
+);
+for (const tool of [
+  'device_exec',
+  'device_file_read',
+  'create_subagent',
+  'load_skill',
+  'read_file',
+]) {
+  for (const reason of [
+    'identical input was already requested 3 time(s) in this user turn',
+    tool + ' has failed 3 times',
+  ]) {
+    const message = formatToolLoopGuardMessage(reason, tool);
+    assert.ok(message.includes(tool) && message.includes(reason));
+    assert.doesNotMatch(message, /Never invent|Next:|Do NOT keep/);
+  }
+}
 assert.deepEqual(
   collectSurgicalEditPathKeys({
     path: 'ABC',

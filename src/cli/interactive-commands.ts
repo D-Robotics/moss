@@ -48,314 +48,217 @@ export interface InteractiveCommandSection {
   rows: InteractiveCommandRow[];
 }
 
+function policy(availableDuringRun: RunAvailability) {
+  return (
+    command: string,
+    description: string,
+    options?: Omit<InteractiveCommandRow, 'command' | 'description' | 'availableDuringRun'>
+  ): InteractiveCommandRow => ({ command, description, ...options, availableDuringRun });
+}
+const immediate = policy('immediate');
+const queue = policy('queue');
+const reject = policy('reject');
+
 export const INTERACTIVE_COMMAND_SECTIONS: readonly InteractiveCommandSection[] = [
   {
     title: 'Work',
     rows: [
-      {
-        command: '/status',
-        description: 'view model, workspace, and tool state',
+      immediate('/status', 'view model, workspace, and tool state', {
         hidden: true,
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/model',
+      }),
+      immediate('/model', 'choose or switch the active model for this session', {
         args: '[name|number]',
-        description: 'choose or switch the active model for this session',
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/compact',
+      }),
+      reject('/compact', 'compress older conversation history into a summary', {
         args: '[instructions]',
-        description: 'compress older conversation history into a summary',
-        availableDuringRun: 'reject',
-      },
-      {
-        command: '/goal',
-        args: '<condition> [--accept "<cmd>"] | resume [task_id] | clear',
-        description:
-          'work until a condition (or acceptance command) passes; /goal resume continues, /goal clear cancels',
-        aliases: ['/run'],
-        availableDuringRun: 'queue',
-      },
-      {
-        command: '/plan',
+      }),
+      queue(
+        '/goal',
+        'work until a condition (or acceptance command) passes; /goal resume continues, /goal clear cancels',
+        {
+          args: '<condition> [--accept "<cmd>"] | resume [task_id] | clear',
+          aliases: ['/run'],
+        }
+      ),
+      reject('/plan', 'enter plan mode; with a description, start planning immediately', {
         args: '[description]',
-        description: 'enter plan mode; with a description, start planning immediately',
-        availableDuringRun: 'reject',
-      },
-      {
-        command: '/review',
+      }),
+      reject('/review', 'review the working-tree diff (or a GitHub PR) for bugs and security', {
         args: '[PR#]',
-        description: 'review the working-tree diff (or a GitHub PR) for bugs and security',
-        availableDuringRun: 'reject',
-      },
-      {
-        command: '/task',
-        args: 'status|timeline|resume|view|verify',
-        description:
-          'Task OS entry (hidden): status, timeline, resume, view, and verify — everyday work is /goal',
+      }),
+      queue(
+        '/task',
+        'Task OS entry (hidden): status, timeline, resume, view, and verify — everyday work is /goal',
+        {
+          args: 'status|timeline|resume|view|verify',
+          hidden: true,
+        }
+      ),
+      immediate('/context', 'show current context-window usage', {
         hidden: true,
-        availableDuringRun: 'queue',
-      },
-      {
-        command: '/context',
-        description: 'show current context-window usage',
-        hidden: true,
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/usage',
-        description: 'show cumulative token usage for this session',
+      }),
+      immediate('/usage', 'show cumulative token usage for this session', {
         aliases: ['/cost', '/stats'],
         hidden: true,
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/style',
+      }),
+      immediate('/style', 'show or switch the output style for this session', {
         args: '[default|explanatory|learning]',
-        description: 'show or switch the output style for this session',
         aliases: ['/output-style'],
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/export',
+      }),
+      queue('/export', 'export this session to markdown (path optional; - prints to stdout)', {
         args: '[path]',
-        description: 'export this session to markdown (path optional; - prints to stdout)',
         hidden: true,
-        availableDuringRun: 'queue',
-      },
+      }),
     ],
   },
   {
     title: 'Inspect',
     rows: [
-      {
-        command: '/runs',
+      immediate('/runs', 'unified run ledger: what ran, how it ended, what is next', {
         args: '[list|show|export|prune] [--json]',
-        description: 'unified run ledger: what ran, how it ended, what is next',
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/capabilities',
-        args: '[--json] [--kind <section>]',
-        description: 'one screen for tools/skills/commands/agents/hooks/MCP/devices (read-only)',
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/doctor',
-        description: 'health-check model, egress, and config in this session',
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/diff',
-        description: 'show git working-tree changes',
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/resume',
+      }),
+      immediate(
+        '/capabilities',
+        'one screen for tools/skills/commands/agents/hooks/MCP/devices (read-only)',
+        {
+          args: '[--json] [--kind <section>]',
+        }
+      ),
+      immediate('/doctor', 'health-check model, egress, and config in this session'),
+      immediate('/diff', 'show git working-tree changes'),
+      queue('/resume', 'resume a saved conversation', {
         args: '[id|name]',
-        description: 'resume a saved conversation',
-        availableDuringRun: 'queue',
-      },
-      {
-        command: '/rewind',
+      }),
+      queue('/rewind', 'undo file edits from a checkpoint', {
         args: '[seq]',
-        description: 'undo file edits from a checkpoint',
         aliases: ['/undo', '/checkpoint'],
         hidden: true,
-        availableDuringRun: 'queue',
-      },
-      {
-        command: '/mcp',
+      }),
+      immediate('/mcp', 'MCP server status; list prompt templates or run one as a turn', {
         args: '[prompts | prompt <server> <name> [k=v...]]',
-        description: 'MCP server status; list prompt templates or run one as a turn',
         hidden: true,
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/paste',
-        args: '[prompt]',
-        description:
-          'attach the clipboard image (or paste its text) to this turn; read_image opens the staged file',
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/rules',
+      }),
+      immediate(
+        '/paste',
+        'attach the clipboard image (or paste its text) to this turn; read_image opens the staged file',
+        {
+          args: '[prompt]',
+        }
+      ),
+      immediate('/rules', 'list scoped rules with activation class (always / globs / manual)', {
         args: '[list]',
-        description: 'list scoped rules with activation class (always / globs / manual)',
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/remember',
-        args: '<fact>',
-        description: 'append one fact to AGENTS.md (explicit memory; shows a preview first)',
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/skills',
-        description: 'list skills: scope, real usage, catalog cost, evals',
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/agents',
-        description: 'list file-defined sub-agents with source paths and warnings',
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/tasks',
-        description: 'list background shell and sub-agent jobs',
+      }),
+      immediate(
+        '/remember',
+        'append one fact to AGENTS.md (explicit memory; shows a preview first)',
+        {
+          args: '<fact>',
+        }
+      ),
+      immediate('/skills', 'list skills: scope, real usage, catalog cost, evals'),
+      immediate('/agents', 'list file-defined sub-agents with source paths and warnings'),
+      immediate('/tasks', 'list background shell and sub-agent jobs', {
         aliases: ['/ps', '/bashes'],
         hidden: true,
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/todos',
-        description: 'list the checklist the model is tracking (todo_write progress)',
-        availableDuringRun: 'immediate',
-      },
+      }),
+      immediate('/todos', 'list the checklist the model is tracking (todo_write progress)'),
     ],
   },
   {
     title: 'Configure',
     rows: [
-      {
-        command: '/permissions',
+      immediate('/permissions', 'show safety and approval settings; --verbose prints every knob', {
         args: '[--verbose]',
-        description: 'show safety and approval settings; --verbose prints every knob',
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/language',
+      }),
+      immediate('/language', 'show or switch the UI language for this session', {
         args: '[en|zh|auto] [save]',
-        description: 'show or switch the UI language for this session',
         aliases: ['/lang'],
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/theme',
+      }),
+      immediate('/theme', 'show or set the terminal colour theme for this session', {
         args: '[dark|light|mono]',
-        description: 'show or set the terminal colour theme for this session',
         // The readline REPL has no theme chrome. Advertising it there makes
         // `/theme` an unknown command (U2).
         surfaces: ['tui'],
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/mode',
-        args: '[manual|accept-edits|plan|full]',
-        description: 'show or set interaction mode (plan = read-only planning; Shift+Tab cycles)',
+      }),
+      immediate(
+        '/mode',
+        'show or set interaction mode (plan = read-only planning; Shift+Tab cycles)',
+        {
+          args: '[manual|accept-edits|plan|full]',
+          hidden: true,
+        }
+      ),
+      immediate('/hooks', 'list configured lifecycle hooks and where to edit them', {
         hidden: true,
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/hooks',
-        description: 'list configured lifecycle hooks and where to edit them',
+      }),
+      immediate(
+        '/trust',
+        'trust this folder for project settings (remembered in your user config)',
+        {
+          hidden: true,
+        }
+      ),
+      immediate('/untrust', 'forget trust for this folder; applies the next time Moss starts', {
         hidden: true,
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/trust',
-        description: 'trust this folder for project settings (remembered in your user config)',
-        hidden: true,
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/untrust',
-        description: 'forget trust for this folder; applies the next time Moss starts',
-        hidden: true,
-        availableDuringRun: 'immediate',
-      },
+      }),
     ],
   },
   {
     title: 'Control',
     rows: [
-      {
-        command: '/stop',
-        description: 'stop background processes; Esc interrupts the current run',
+      immediate('/stop', 'stop background processes; Esc interrupts the current run', {
         aliases: ['/abort'],
         hidden: true,
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/init',
-        description: 'create or update an AGENTS.md project memory file',
+      }),
+      reject('/init', 'create or update an AGENTS.md project memory file', {
         hidden: true,
-        availableDuringRun: 'reject',
-      },
-      {
-        command: '/clear',
-        description: 'start a new conversation with an empty context',
+      }),
+      reject('/clear', 'start a new conversation with an empty context', {
         aliases: ['/new', '/reset'],
-        availableDuringRun: 'reject',
-      },
-      {
-        command: '/quit',
-        description: 'exit moss',
+      }),
+      immediate('/quit', 'exit moss', {
         aliases: ['/exit'],
         hidden: true,
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/help',
-        description: 'show the key and command reference',
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/hotkeys',
-        description: 'show every shortcut, the keys the composer keeps, and keybinding problems',
-        // Keybindings belong to the TUI shell; the readline REPL has none.
-        surfaces: ['tui'],
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/thinking',
+      }),
+      immediate('/help', 'show the key and command reference'),
+      immediate(
+        '/hotkeys',
+        'show every shortcut, the keys the composer keeps, and keybinding problems',
+        {
+          // Keybindings belong to the TUI shell; the readline REPL has none.
+          surfaces: ['tui'],
+        }
+      ),
+      immediate('/thinking', 'show or set how much reasoning the model uses in this session', {
         args: '[off|minimal|low|medium|high|xhigh|max|default]',
-        description: 'show or set how much reasoning the model uses in this session',
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/session',
-        description: 'show this session: id, message count, context use, token usage and cost',
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/changelog',
-        description: 'show what changed in this version',
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/debug',
-        description: 'write the session messages and the screen lines to a log file',
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/copy',
-        description: 'copy the last answer to the clipboard, as markdown',
+      }),
+      immediate(
+        '/session',
+        'show this session: id, message count, context use, token usage and cost'
+      ),
+      immediate('/changelog', 'show what changed in this version'),
+      immediate('/debug', 'write the session messages and the screen lines to a log file'),
+      immediate('/copy', 'copy the last answer to the clipboard, as markdown', {
         // The clipboard write belongs to the TUI shell (OSC 52, then the
         // session's clipboard tool).
         surfaces: ['tui'],
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/queue',
-        args: '[<follow-up> | pause|resume|drop|clear]',
-        description: 'queue a follow-up for after the run, or inspect and control the input queue',
-        // Mid-run input only exists in the TUI: the REPL cannot type while a
-        // turn is running, so advertising these on the repl surface made the
-        // catalog claim commands that answer "unknown command".
-        surfaces: ['tui'],
-        availableDuringRun: 'immediate',
-      },
-      {
-        command: '/steer',
+      }),
+      immediate(
+        '/queue',
+        'queue a follow-up for after the run, or inspect and control the input queue',
+        {
+          args: '[<follow-up> | pause|resume|drop|clear]',
+          // Mid-run input only exists in the TUI: the REPL cannot type while a
+          // turn is running, so advertising these on the repl surface made the
+          // catalog claim commands that answer "unknown command".
+          surfaces: ['tui'],
+        }
+      ),
+      immediate('/steer', 'inject a constraint into the live run', {
         args: '<constraint>',
-        description: 'inject a constraint into the live run',
         hidden: true,
         surfaces: ['tui'],
-        availableDuringRun: 'immediate',
-      },
+      }),
     ],
   },
 ] as const;

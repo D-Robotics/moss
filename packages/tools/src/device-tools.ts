@@ -5,6 +5,17 @@ import {
   DEVICE_PROBE_FIRST,
 } from '@rdk-moss/device/device-probe-prompt.js';
 
+function parameter(type: 'string' | 'number' | 'boolean', description: string) {
+  return { type, description };
+}
+
+function approvalReason(action: string) {
+  return parameter(
+    'string',
+    `One line on why this ${action} is needed for the task (shown to the user in the approval prompt)`
+  );
+}
+
 function legacyProbe(
   name: string,
   description: string,
@@ -64,27 +75,18 @@ export const deviceExecTool: Tool = {
   inputSchema: {
     type: 'object',
     properties: {
-      command: { type: 'string', description: 'Shell command to execute on the device' },
-      task_id: { type: 'string', description: 'Task to measure on its target device.' },
-      metric: {
-        type: 'string',
-        description:
-          'With task_id, record stdout as the device measurement. Print only the value. Pipelines require pipefail and run in a subshell.',
-      },
-      persistent: {
-        type: 'boolean',
-        description:
-          'Run inside the per-device persistent shell (default true). false = fresh one-shot process.',
-      },
-      timeout_ms: {
-        type: 'number',
-        description: `Timeout in ms (default ${EXEC_DEFAULT_TIMEOUT_MS}).`,
-      },
-      reason: {
-        type: 'string',
-        description:
-          'One line on why this device mutation is needed for the task (shown to the user in the approval prompt)',
-      },
+      command: parameter('string', 'Shell command to execute on the device'),
+      task_id: parameter('string', 'Task to measure on its target device.'),
+      metric: parameter(
+        'string',
+        'With task_id, record stdout as the device measurement. Print only the value. Pipelines require pipefail and run in a subshell.'
+      ),
+      persistent: parameter(
+        'boolean',
+        'Run inside the per-device persistent shell (default true). false = fresh one-shot process.'
+      ),
+      timeout_ms: parameter('number', `Timeout in ms (default ${EXEC_DEFAULT_TIMEOUT_MS}).`),
+      reason: approvalReason('device mutation'),
     },
     required: ['command'],
   },
@@ -108,11 +110,8 @@ export const deviceFileReadTool: Tool = {
   inputSchema: {
     type: 'object',
     properties: {
-      path: { type: 'string', description: 'Absolute path on the device' },
-      max_bytes: {
-        type: 'number',
-        description: 'Read cap in bytes (default 262144).',
-      },
+      path: parameter('string', 'Absolute path on the device'),
+      max_bytes: parameter('number', 'Read cap in bytes (default 262144).'),
     },
     required: ['path'],
   },
@@ -134,7 +133,7 @@ export const deviceFileListTool: Tool = {
   inputSchema: {
     type: 'object',
     properties: {
-      path: { type: 'string', description: 'Absolute directory path on the device' },
+      path: parameter('string', 'Absolute directory path on the device'),
     },
     required: ['path'],
   },
@@ -157,24 +156,14 @@ export const deviceFileWriteTool: Tool = {
   inputSchema: {
     type: 'object',
     properties: {
-      path: { type: 'string', description: 'Absolute destination path on the device' },
-      content: {
-        type: 'string',
-        description: 'Text content to write (omit when using local_path)',
-      },
-      local_path: {
-        type: 'string',
-        description: 'Workspace-relative (or in-workspace absolute) local file to upload',
-      },
-      reason: {
-        type: 'string',
-        description:
-          'One line on why this device file change is needed for the task (shown to the user in the approval prompt)',
-      },
-      mode: {
-        type: 'number',
-        description: 'Unix permission bits as a decimal (e.g. 493 = 0o755).',
-      },
+      path: parameter('string', 'Absolute destination path on the device'),
+      content: parameter('string', 'Text content to write (omit when using local_path)'),
+      local_path: parameter(
+        'string',
+        'Workspace-relative (or in-workspace absolute) local file to upload'
+      ),
+      reason: approvalReason('device file change'),
+      mode: parameter('number', 'Unix permission bits as a decimal (e.g. 493 = 0o755).'),
     },
     required: ['path'],
   },
@@ -218,31 +207,18 @@ export const deviceDeployTool: Tool = {
   inputSchema: {
     type: 'object',
     properties: {
-      artifact_path: { type: 'string', description: 'Workspace-relative artifact path to deploy' },
-      remote_path: { type: 'string', description: 'Absolute destination path on the device' },
-      executable: { type: 'boolean', description: 'chmod +x the artifact on the device' },
-      start_command: {
-        type: 'string',
-        description: 'Device command that starts the artifact (optional)',
-      },
-      health_command: {
-        type: 'string',
-        description: 'Device command proving the deployment is alive (optional)',
-      },
-      health_expect: {
-        type: 'string',
-        description: 'Regex the health command output must match (optional)',
-      },
-      task_id: {
-        type: 'string',
-        description: 'Task this deployment belongs to (default: bound task)',
-      },
-      reason: {
-        type: 'string',
-        description:
-          'One line on why this deployment is needed for the task (shown to the user in the approval prompt)',
-      },
-      timeout_ms: { type: 'number', description: 'Per-step timeout in ms (default 60000)' },
+      artifact_path: parameter('string', 'Workspace-relative artifact path to deploy'),
+      remote_path: parameter('string', 'Absolute destination path on the device'),
+      executable: parameter('boolean', 'chmod +x the artifact on the device'),
+      start_command: parameter('string', 'Device command that starts the artifact (optional)'),
+      health_command: parameter(
+        'string',
+        'Device command proving the deployment is alive (optional)'
+      ),
+      health_expect: parameter('string', 'Regex the health command output must match (optional)'),
+      task_id: parameter('string', 'Task this deployment belongs to (default: bound task)'),
+      reason: approvalReason('deployment'),
+      timeout_ms: parameter('number', 'Per-step timeout in ms (default 60000)'),
     },
     required: ['artifact_path', 'remote_path'],
   },
@@ -345,35 +321,27 @@ export const deviceSyncTool: Tool = {
   inputSchema: {
     type: 'object',
     properties: {
-      task_id: { type: 'string', description: 'Task to bind to this sync.' },
-      remote_dir: {
-        type: 'string',
-        description: 'Absolute destination directory on the device (project root on the board)',
-      },
-      local_dir: {
-        type: 'string',
-        description: 'Workspace-relative source directory (default: the workspace root)',
-      },
-      delete_removed: {
-        type: 'boolean',
-        description:
-          'Also delete remote files that no longer exist locally (mirror). Default false.',
-      },
+      task_id: parameter('string', 'Task to bind to this sync.'),
+      remote_dir: parameter(
+        'string',
+        'Absolute destination directory on the device (project root on the board)'
+      ),
+      local_dir: parameter(
+        'string',
+        'Workspace-relative source directory (default: the workspace root)'
+      ),
+      delete_removed: parameter(
+        'boolean',
+        'Also delete remote files that no longer exist locally (mirror). Default false.'
+      ),
       excludes: {
         type: 'array',
         items: { type: 'string' },
         description: 'Override the default exclusions with segment names or *.ext.',
       },
-      max_file_mb: {
-        type: 'number',
-        description: 'Skip files above this size and report them (default 64).',
-      },
-      dry_run: { type: 'boolean', description: 'Only report what would change; transfer nothing.' },
-      reason: {
-        type: 'string',
-        description:
-          'One line on why this sync is needed for the task (shown to the user in the approval prompt)',
-      },
+      max_file_mb: parameter('number', 'Skip files above this size and report them (default 64).'),
+      dry_run: parameter('boolean', 'Only report what would change; transfer nothing.'),
+      reason: approvalReason('sync'),
     },
     required: ['remote_dir'],
   },
