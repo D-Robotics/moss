@@ -687,6 +687,33 @@ check(
   }
 );
 
+check('verbose test runs count, but version, help and masked exits do not', () => {
+  const command = 'python3 -m unittest -v test_sensor.py';
+  const failure = receipt('exec', command, 'error');
+  const retry = exec(command);
+  assert.equal(assess(writeFile(), failure, writeFile(), retry).gate.ok, true);
+  assert.equal(assess(writeFile(), failure, readFile()).gate.ok, false);
+  for (const cmd of [
+    'python -m unittest discover -v',
+    'python3 -m pytest -v',
+    'pytest -v',
+    'go test -v ./...',
+  ]) {
+    assert.equal(assess(writeFile(), exec(cmd)).gate.ok, true, cmd);
+  }
+  for (const cmd of [
+    'tsc -v',
+    'vitest -v',
+    'python3 -m unittest -v -h',
+    'python3 -m pytest -v --collect-only',
+    'pytest -v --version',
+    command + ' | cat',
+    command + ' || true',
+  ]) {
+    assert.equal(assess(writeFile(), exec(cmd)).gate.ok, false, cmd);
+  }
+});
+
 check('edit with no check afterwards is held', () => {
   const decision = evaluateVerificationCompletionGate({
     response: 'Done — the file was written successfully.',

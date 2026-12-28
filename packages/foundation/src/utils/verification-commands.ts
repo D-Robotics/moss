@@ -64,7 +64,16 @@ function parseSteps(command: string, includePipelines: boolean, depth = 0): Step
 export function informationalCommand(step: string): boolean {
   // Keep the launcher's original spelling for retry identity, including local .bin paths.
   if (/(?:^|[\s\\/])vitest(?:\.cmd|\.exe)? list(?: |$)/i.test(step)) return true;
-  return /(?:^|\s)(?:--(?:version|help|showConfig|listFilesOnly|dry-run|listTests|list|collect-only)(?:=\S*)?|-[hvV])(?:\s|$)/.test(
-    step
+  if (
+    /(?:^|\s)(?:--(?:version|help|showConfig|listFilesOnly|dry-run|listTests|list|collect-only)(?:=\S*)?|-[hV])(?:\s|$)/.test(
+      step
+    )
+  )
+    return true;
+  // Only these test runners use -v for verbosity here. Keep version probes
+  // (e.g. tsc -v, vitest -v) out of the evidence ledger.
+  return (
+    /(?:^|\s)-v(?:\s|$)/.test(step) &&
+    !/^(?:python3? -m (?:unittest|pytest)|pytest|go test)(?:\s|$)/.test(step)
   );
 }
