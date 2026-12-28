@@ -284,6 +284,14 @@ assert.equal(burst.push('a/b.。'), 'a/b.。');
 assert.equal(burst.flush(), '');
 
 const formatted = createAssistantTextRedactor();
+for (const marker of ['<|FunctionCallBegin|>', '<｜DSML｜', '<|DSML|']) {
+  const text = 'Public.' + marker + 'Private\n';
+  for (let i = 1; i < text.length; i++) {
+    const live = formatted.push(text.slice(0, i)) + formatted.push(text.slice(i));
+    assert.equal(live, 'Public.');
+    formatted.reset();
+  }
+}
 for (const expression of ['lo <= hi', 'a<b', 'a>=b', 'a≤b', '左 → 右', '第一项 · 第二项']) {
   const code = `\`\`\`python\nif ${expression}:\n    return 1\n\`\`\`\n`;
   const next = '下一段继续显示。';

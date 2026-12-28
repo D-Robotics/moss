@@ -112,8 +112,8 @@ const CREDENTIAL_WORD = new RegExp(
   'i'
 );
 const PROSE_SYMBOL =
-  /[\p{L}\p{M}\p{N}\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u200D.,!?;'"()[\]{}#*`|，。！？、；：“”‘’（）《》「」『』【】…—–]/uy;
-const PROSE_BREAK = /^[ \t\r\n.,!?;'"()[\]{}#*`|]|^[^\x00-\x7f]/u;
+  /[\p{L}\p{M}\p{N}\p{Sm}\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u200D.,!?;'"()[\]{}#*`|，。！？、；：“”‘’（）《》「」『』【】…—–·]/uy;
+const PROSE_BREAK = /^[ \t\r\n.,!?;'"()[\]{}#*`|<>]|^[^\x00-\x7f]/u;
 const ATOM_BREAK = /^[\s'"`()\[\]{};,!]/u;
 
 /**
@@ -152,6 +152,15 @@ export function createAssistantTextRedactor(
       if (/\s/u.test(char)) {
         scanned += 1;
         continue;
+      }
+      // A split comparison can still become a provider control envelope.
+      // Keep its contents private until the canonical reply is available.
+      if (char === '<') {
+        if (scanned + 1 === raw.length) return;
+        if (/[|｜]/.test(raw.charAt(scanned + 1))) {
+          held = true;
+          return;
+        }
       }
       // A Markdown bullet or quote can still introduce a PEM diff line.
       if ((char === '-' || char === '>') && /\s/u.test(raw.charAt(scanned + 1))) {
@@ -195,7 +204,7 @@ export function createAssistantTextRedactor(
         if (scanned + 1 === raw.length && /[\uD800-\uDBFF]/.test(char)) return;
         symbol.lastIndex = scanned;
         if (!symbol.test(raw)) return;
-        structured ||= char === '`' || char === '{' || char === '}' || char === '|';
+        structured ||= /[`{}|<>]/.test(char);
         scanned = symbol.lastIndex;
       }
       proseEnd = scanned;
