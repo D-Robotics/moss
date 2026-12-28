@@ -2105,10 +2105,15 @@ if (process.argv[2] === '--commit-and-exit') {
 }
 
 async function testVersionedDrafts(workspace) {
-  for (const steer of [false, true]) {
-    const store = new VersionedSessionStore(
-      path.join(workspace, steer ? 'steer.sqlite' : 'accept.sqlite')
-    );
+  for (const { name, disposition, followUp, steer = false } of [
+    { name: 'execute', disposition: 'execute' },
+    { name: 'steer-execute', disposition: 'execute', steer: true },
+    { name: 'initial' },
+    { name: 'follow-up', followUp: true },
+    { name: 'steer-pending', steer: true },
+    { name: 'answer-only', disposition: 'answer' },
+  ]) {
+    const store = new VersionedSessionStore(path.join(workspace, `${name}.sqlite`));
     const session = 'draft-test';
     const seen = latch();
     const withdrawn = latch();
@@ -2118,6 +2123,7 @@ async function testVersionedDrafts(workspace) {
     const tail = '这段文字由第二个模型增量产生。';
     const corrected = '更正已生效，以下仅以最新输入为准。';
     let requests = 0;
+    const streamingStep = disposition || followUp ? 2 : 1;
     const agent = new MossAgent({
       sessionStore: store,
       workspaceDir: workspace,
@@ -2132,21 +2138,30 @@ async function testVersionedDrafts(workspace) {
         },
         async stream(request, emit) {
           const step = ++requests;
-          if (step === 1) return response(...decide(request, 'execute'));
-          if (step === 2) {
+          if (step === 1 && followUp) return response(text('Previous reply.'));
+          if (step === 1 && disposition) return response(...decide(request, disposition));
+          if (step === streamingStep) {
+            assert.deepEqual(
+              intentFrame(request).pendingInputs.map(({ id }) => id),
+              disposition ? [] : [name]
+            );
             emit({ type: 'content_block_delta', text: first });
             await release.promise;
             emit({ type: 'content_block_delta', text: tail });
             return response(text(first + tail));
           }
-          assert.equal(step, 3);
+          assert.equal(step, streamingStep + 1);
           return response(...decide(request, 'answer', { answer: corrected }));
         },
       },
     });
     const run = (async () => {
+      if (followUp) {
+        await agent.chat(session, 'First question.', { userInput: { id: 'previous' } });
+        assert.equal(agent.getTaskIntentReceipt(session, 'previous').status, 'replied');
+      }
       for await (const event of agent.streamChat(session, 'Check the workspace before answering.', {
-        userInput: { id: 'initial' },
+        userInput: { id: name },
         streamVersionedDrafts: true,
       })) {
         events.push(event);
@@ -2155,7 +2170,8 @@ async function testVersionedDrafts(workspace) {
       }
     })();
     try {
-      await observeRace(run, seen, 'the first draft before provider completion');
+      await observeRace(run, seen, `${name} draft before provider completion`);
+      if (!disposition) assert.equal(agent.getTaskIntentReceipt(session, name).status, 'pending');
       assert.equal(
         events.some((event) => event.type === 'text_delta'),
         false
@@ -2177,6 +2193,10 @@ async function testVersionedDrafts(workspace) {
         .join('');
       assert.equal(draft, steer ? first : first + tail);
       assert.equal(canonical, steer ? corrected : first + tail);
+      assert.equal(
+        agent.getTaskIntentReceipt(session, name).status,
+        disposition || steer ? 'committed' : 'replied'
+      );
       assert.deepEqual(
         events.filter((event) => event.type === 'text_draft_end').map((event) => event.accepted),
         [!steer]
