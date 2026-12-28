@@ -2119,7 +2119,9 @@ async function testVersionedDrafts(workspace) {
     const withdrawn = latch();
     const release = latch();
     const events = [];
-    const first = '这里是实时输出的待校验正文。';
+    const first = followUp
+      ? '```json\n{"answer":"普通代码示例"}\n```'
+      : '这里是实时输出的待校验正文。';
     const tail = '这段文字由第二个模型增量产生。';
     const corrected = '更正已生效，以下仅以最新输入为准。';
     let requests = 0;
@@ -2145,7 +2147,8 @@ async function testVersionedDrafts(workspace) {
               intentFrame(request).pendingInputs.map(({ id }) => id),
               disposition ? [] : [name]
             );
-            emit({ type: 'content_block_delta', text: first });
+            if (followUp) emit({ type: 'content_block_delta', text: first.slice(0, 2) });
+            emit({ type: 'content_block_delta', text: followUp ? first.slice(2) : first });
             await release.promise;
             emit({ type: 'content_block_delta', text: tail });
             return response(text(first + tail));
@@ -2207,8 +2210,36 @@ async function testVersionedDrafts(workspace) {
       store.close();
     }
   }
+  await usingAgent(
+    workspace,
+    async ({ agent }) => {
+      const events = [];
+      const result = await agent.chat('draft-repair', 'Answer without tools.', {
+        userInput: { id: 'repair' },
+        streamVersionedDrafts: true,
+        onEvent: (event) => events.push(event),
+      });
+      assert.equal(result.response, 'Repaired answer.');
+      assert.deepEqual(
+        events.filter((event) => event.type === 'text_draft_delta'),
+        []
+      );
+    },
+    {
+      onMain(request, step) {
+        if (step === 1) {
+          const wire = JSON.stringify({
+            turn_decision: { disposition: 'answer', answer: 'Private' },
+          });
+          return response(text('```json\n' + ' '.repeat(96) + wire + '\n```'));
+        }
+        assert(request.decisionRepair);
+        return response(text('Repaired answer.'));
+      },
+    }
+  );
   console.log(
-    'PASS versioned drafts stream before provider completion and disappear when a new input supersedes them'
+    'PASS versioned drafts stream before provider completion, withdraw on new input and hide decision envelopes and repair turns'
   );
 }
 
