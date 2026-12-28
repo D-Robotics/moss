@@ -433,6 +433,16 @@ export class TaskIntentTurn {
     return () => this.coordinator.assertCurrent(binding);
   }
 
+  draftGuard(): () => void {
+    const batch = this.batch;
+    return () => {
+      if (!batch || this.batch !== batch)
+        throw new TaskExecutionSupersededError('Task input changed during the draft');
+      if (this.binding?.pending) this.coordinator.assertBatchCurrent(batch);
+      else this.assertCurrent(this.binding?.disposition !== 'execute');
+    };
+  }
+
   bindingSnapshot(): TaskIntentSnapshot | undefined {
     return this.binding ? structuredClone(this.binding) : undefined;
   }

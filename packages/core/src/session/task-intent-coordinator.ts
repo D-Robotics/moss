@@ -199,7 +199,7 @@ export class TaskIntentCoordinator {
     }
   }
 
-  private assertBatchCurrent(inbox: SessionInbox, batch: TaskIntentBatch): TaskIntentSnapshot {
+  assertBatchCurrent(batch: TaskIntentBatch, inbox = this.port.read()): TaskIntentSnapshot {
     const current = readTaskIntent(inbox.toEntries());
     if (
       current.revision !== batch.snapshot.revision ||
@@ -214,9 +214,9 @@ export class TaskIntentCoordinator {
   }
 
   settleReply(batch: TaskIntentBatch, retainPending: boolean): TaskIntentSnapshot {
-    if (retainPending) return this.assertBatchCurrent(this.port.read(), batch);
+    if (retainPending) return this.assertBatchCurrent(batch);
     return this.port.mutate((inbox) => {
-      const current = this.assertBatchCurrent(inbox, batch);
+      const current = this.assertBatchCurrent(batch, inbox);
       const snapshot: TaskIntentSnapshot = {
         ...current,
         processedSeq: current.inputSeq,
@@ -298,7 +298,7 @@ export class TaskIntentCoordinator {
     const lastId = batch.inputs.at(-1)?.id;
     if (!lastId) throw new Error('No pending user input to commit');
     this.port.mutate((inbox) => {
-      this.assertBatchCurrent(inbox, batch);
+      this.assertBatchCurrent(batch, inbox);
       beforeJournal?.();
       for (const { messageId, targetId, quote } of corrections) {
         try {

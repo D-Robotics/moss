@@ -9,6 +9,7 @@ import {
   normalizeAssistantToolCalls,
   isThinkingOnlyAssistantTurn,
   buildVisibleAssistantText,
+  classifyReplyPrefix,
 } from './agent-loop-assistant-turn.js';
 import { stripThinkingTagsKeepVisible } from '@rdk-moss/ai/llm/inline-thinking-stream.js';
 import {
@@ -167,8 +168,7 @@ export async function processLlmResponse(
     outputLimited,
     abortSignal,
     runId,
-    !!replyText &&
-      !/^(?:```(?:json)?\s*)?\{\s*"(?:turn_decision|context_claims)"\s*:/.test(replyText),
+    !!replyText && classifyReplyPrefix(replyText) !== 'declaration',
     streamStopReason === 'toolUse' && !params.invalidToolCall ? params.offeredTools : undefined
   );
   if (intentResponse?.retry || intentResponse?.superseded) {

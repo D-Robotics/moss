@@ -570,19 +570,19 @@ export function runTurnEngine(
             projectionRevision !== undefined &&
             params.assertContextRevision &&
             !bufferOutput &&
+            !repair &&
             !state.claimRecovery &&
-            !state.carriedAssistantText &&
-            (!intent ||
-              (!intent.needsDecision && intent.bindingSnapshot()?.disposition === 'execute'))
+            !state.carriedAssistantText
           ) {
-            const assertIntent = intent?.executionGuard();
+            const assertIntent = intent?.draftGuard();
             textDraft = createVersionedTextDraft(
               (event) => stream.push(event),
               () => {
                 params.assertContextRevision!(projectionRevision);
                 assertIntent?.();
               },
-              abortSignal
+              abortSignal,
+              Boolean(intent?.needsDecision)
             );
           }
           if (state.claimRecovery) state.claimRecoveryTurns++;

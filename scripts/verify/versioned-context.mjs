@@ -2224,9 +2224,29 @@ async function testVersionedDrafts(workspace) {
         events.filter((event) => event.type === 'text_draft_delta'),
         []
       );
+      const plain = await agent.chat('draft-tools', 'Give the result.', {
+        userInput: { id: 'plain' },
+        streamVersionedDrafts: true,
+        onEvent: (event) => events.push(event),
+      });
+      assert.equal(plain.response, 'Public text.');
+      assert.doesNotMatch(
+        events
+          .filter((event) => event.type === 'text_draft_delta')
+          .map((event) => event.delta)
+          .join(''),
+        /FunctionCall|Private/
+      );
     },
     {
       onMain(request, step) {
+        if (step === 3) {
+          return response(
+            text(
+              'Public text.' + ' '.repeat(80) + '<|FunctionCallBegin|>Private<|FunctionCallEnd|>\n'
+            )
+          );
+        }
         if (step === 1) {
           const wire = JSON.stringify({
             turn_decision: { disposition: 'answer', answer: 'Private' },

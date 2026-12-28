@@ -42,6 +42,23 @@ export function buildVisibleAssistantText(params: {
   return params.trim === false ? visible : visible.trim();
 }
 
+export function classifyReplyPrefix(text: string): 'partial' | 'declaration' | 'text' {
+  const start = text.trimStart();
+  if ('```json'.startsWith(start)) return 'partial';
+  const body = start.replace(/^```(?:json)?\s*/, '');
+  if (!body) return 'partial';
+  if (!body.startsWith('{')) return 'text';
+  const field = body.slice(1).trimStart();
+  for (const name of ['"turn_decision"', '"context_claims"']) {
+    if (name.startsWith(field)) return 'partial';
+    if (!field.startsWith(name)) continue;
+    const separator = field.slice(name.length).trimStart();
+    if (!separator) return 'partial';
+    return separator.startsWith(':') ? 'declaration' : 'text';
+  }
+  return 'text';
+}
+
 export type AgentLoopToolCallDraft = {
   id: string;
   name: string;
