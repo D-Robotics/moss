@@ -305,7 +305,7 @@ export const turnDecisionSchema = {
       type: 'string',
       enum: ['answer', 'execute', 'clarify', 'cancel'],
       description:
-        'answer finishes with a complete reply needing no further tools. execute continues with tools, including read-only search or lookup, and requires a concrete plan; it does not grant tool permissions. clarify asks for missing user information; cancel stops.',
+        'answer settles an amendment or correction without further tools. execute continues with tools, including read-only search or lookup, and requires a concrete plan; it does not grant tool permissions. clarify asks for missing user information; cancel stops.',
     },
     plan: {
       type: 'array',
@@ -369,13 +369,13 @@ export const versionedTurnDecisionSchema = {
     plan: {
       ...turnDecisionSchema.properties.plan,
       description:
-        'Required and non-empty for execute, including read-only search or lookup. For answer, clarify and cancel omit plan or use an empty array; put the reply in answer.',
+        'Required and non-empty for execute, including read-only search or lookup. For answer, clarify and cancel omit plan or use an empty array.',
     },
     planDependsOn: turnDecisionSchema.properties.planDependsOn,
     answer: {
       type: 'string',
       description:
-        'For answer, include the complete final reply, not a promise to search or act later. If tools are still needed, choose execute with a plan. For clarify or cancel, include the user-facing question or reply.',
+        'Reply accompanying a task change, clarification or cancellation. Ordinary answers belong in assistant text outside this tool. If tools are still needed, choose execute with a plan.',
     },
   },
   required: ['disposition'],
