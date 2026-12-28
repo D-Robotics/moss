@@ -27,6 +27,10 @@ noteKnownSecret(known);
 const cases = [
   'The first lines are plain. The final word is here.',
   '第一批汉字不等待换行。第二批也即时可见。',
+  '下标 i<j 时，范围缩小 → 左半区；比较 a≤b · 再看下一项。',
+  'if a<b: return a\n后续文字 password="full credential sample"',
+  '分支 x < 2 → ' + known,
+  '比较 a<b 后 https://username:sample1234@example.test',
   '漢字𠮷和另一个字。',
   'Plain prose. ' + known,
   'Plain prose. ' + JSON.stringify(known).slice(1, -1),
@@ -280,6 +284,14 @@ assert.equal(burst.push('a/b.。'), 'a/b.。');
 assert.equal(burst.flush(), '');
 
 const formatted = createAssistantTextRedactor();
+for (const expression of ['lo <= hi', 'a<b', 'a>=b', 'a≤b', '左 → 右', '第一项 · 第二项']) {
+  const code = `\`\`\`python\nif ${expression}:\n    return 1\n\`\`\`\n`;
+  const next = '下一段继续显示。';
+  let visible = '';
+  for (const char of code + next) visible += formatted.push(char);
+  assert.equal(visible, code + next, `stream stalled at ${expression}`);
+  assert.equal(formatted.flush(), '');
+}
 assert.equal(
   formatted.push('第一行是 `name=stream-check`，表示名称。'),
   '第一行是 `name=stream-check`，表示名称。'
