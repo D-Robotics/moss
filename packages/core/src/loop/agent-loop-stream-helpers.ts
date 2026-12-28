@@ -70,42 +70,6 @@ export class LlmFirstChunkTimeoutError extends Error {
   }
 }
 
-const MESSAGE_DELTA_CATCHUP_CHUNK = 96;
-
-export async function pushMessageDeltaCatchup(
-  stream: { push: (e: MiniAgentEvent) => void },
-  text: string,
-  signal: AbortSignal
-): Promise<void> {
-  if (!text) return;
-  const step = MESSAGE_DELTA_CATCHUP_CHUNK;
-  for (let i = 0; i < text.length; i += step) {
-    if (signal.aborted) break;
-    const delta = text.slice(i, i + step);
-    if (delta) stream.push({ type: 'message_delta', delta });
-    if (i + step < text.length) {
-      await new Promise<void>((r) => setImmediate(r));
-    }
-  }
-}
-
-export async function pushThinkingDeltaCatchup(
-  stream: { push: (e: MiniAgentEvent) => void },
-  body: string,
-  signal: AbortSignal
-): Promise<void> {
-  if (!body || signal.aborted) return;
-  const step = 72;
-  for (let i = 0; i < body.length; i += step) {
-    if (signal.aborted) break;
-    const delta = body.slice(i, i + step);
-    if (delta) stream.push({ type: 'thinking_delta', delta });
-    if (i + step < body.length) {
-      await new Promise<void>((r) => setImmediate(r));
-    }
-  }
-}
-
 export function chainTopPOnPayload(
   topP: number,
   existing?: SimpleStreamOptions['onPayload']
@@ -198,10 +162,17 @@ export async function runAgentLoopLlmTurn(
   const messageThinkingChunks: string[] = [];
   const toolCalls: { id: string; name: string; input: Record<string, unknown> }[] = [];
   const turnTextParts: string[] = [];
-  let currentThinkingParts: string[] | null = null;
   let invalidToolCall = false;
   let streamStopReason: StopReason | undefined;
   let responseModel: string | undefined;
+
+  const catchUpDelta = async (type: 'message_delta' | 'thinking_delta', text: string) => {
+    const step = type === 'message_delta' ? 96 : 72;
+    for (let i = 0; i < text.length && !abortSignal.aborted; i += step) {
+      stream.push({ type, delta: text.slice(i, i + step) });
+      if (i + step < text.length) await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+  };
 
   const totalAttempts = Math.max(1, Math.floor(maxLLMRetries ?? 2) + 1);
   try {
@@ -213,13 +184,20 @@ export async function runAgentLoopLlmTurn(
         turnTextParts.length = 0;
         streamStopReason = undefined;
         responseModel = undefined;
-        currentThinkingParts = null;
-
+        const currentThinkingParts: string[] = [];
         const inlineThinking = createInlineThinkingRouter();
         let streamedVisibleAccum = '';
         let thinkingStreamedToClient = false;
-        const markThinkingStreamed = (delta: unknown) => {
-          if (String(delta ?? '').length > 0) thinkingStreamedToClient = true;
+        const pushThinking = (delta: string) => {
+          if (delta) thinkingStreamedToClient = true;
+          stream.push({ type: 'thinking_delta', delta });
+          currentThinkingParts.push(delta);
+        };
+        const pushVisible = (delta: string) => {
+          firstTokenMs ??= Date.now() - runStartMs;
+          ttftMs ??= Date.now() - callStartMs;
+          if (!suppressVisibleDeltas) stream.push({ type: 'message_delta', delta });
+          streamedVisibleAccum += delta;
         };
 
         const firstChunkBudgetMs = resolveLlmFirstChunkTimeoutMs();
@@ -267,44 +245,22 @@ export async function runAgentLoopLlmTurn(
             if (ttftMs === undefined) ttftMs = Date.now() - callStartMs;
 
             switch (event.type) {
-              case 'thinking_delta': {
-                const ext = event as PiStreamEventExt;
-                const td = ext.delta ?? '';
-                markThinkingStreamed(td);
-                stream.push({ type: 'thinking_delta', delta: td });
-                if (!currentThinkingParts) currentThinkingParts = [];
-                currentThinkingParts.push(td);
+              case 'thinking_delta':
+                pushThinking(event.delta ?? '');
+                break;
+
+              case 'thinking_end': {
+                const thinkingText = currentThinkingParts.join('');
+                if (thinkingText.trim()) messageThinkingChunks.push(thinkingText);
+                currentThinkingParts.length = 0;
                 break;
               }
 
-              case 'thinking_end':
-                if (currentThinkingParts && currentThinkingParts.length > 0) {
-                  const thinkingText = currentThinkingParts.join('');
-                  if (thinkingText.trim()) {
-                    messageThinkingChunks.push(thinkingText);
-                  }
-                  currentThinkingParts = null;
-                }
-                break;
-
               case 'text_delta': {
                 const routed = inlineThinking.push(event.delta);
-                if (routed.thinking.length > 0 || routed.message.length > 0) {
-                  if (firstTokenMs == null) firstTokenMs = Date.now() - runStartMs;
-                  if (ttftMs === undefined) ttftMs = Date.now() - callStartMs;
-                }
-                for (const th of routed.thinking) {
-                  markThinkingStreamed(th);
-                  stream.push({ type: 'thinking_delta', delta: th });
-                  if (!currentThinkingParts) currentThinkingParts = [];
-                  currentThinkingParts.push(th);
-                }
-                for (const msg of routed.message) {
-                  if (!suppressVisibleDeltas) {
-                    stream.push({ type: 'message_delta', delta: msg });
-                  }
-                  streamedVisibleAccum += msg;
-                }
+                if (routed.thinking.length) firstTokenMs ??= Date.now() - runStartMs;
+                routed.thinking.forEach(pushThinking);
+                routed.message.forEach(pushVisible);
                 break;
               }
 
@@ -319,17 +275,11 @@ export async function runAgentLoopLlmTurn(
                   if (t) messageThinkingChunks.push(t);
                 }
 
-                if (thinkingBodies.length > 0) {
-                  currentThinkingParts = null;
-                } else if (currentThinkingParts && currentThinkingParts.length > 0) {
+                if (!thinkingBodies.length && currentThinkingParts.length) {
                   const thinkingText = currentThinkingParts.join('').trim();
-                  if (thinkingText) {
-                    messageThinkingChunks.push(thinkingText);
-                  }
-                  currentThinkingParts = null;
-                } else {
-                  currentThinkingParts = null;
+                  if (thinkingText) messageThinkingChunks.push(thinkingText);
                 }
+                currentThinkingParts.length = 0;
 
                 if (visible.trim()) {
                   assistantContent.push({ type: 'text', text: visible });
@@ -343,7 +293,7 @@ export async function runAgentLoopLlmTurn(
                 ) {
                   for (const body of thinkingBodies) {
                     if (!body || abortSignal.aborted) continue;
-                    await pushThinkingDeltaCatchup(stream, body, abortSignal);
+                    await catchUpDelta('thinking_delta', body);
                     thinkingStreamedToClient = true;
                   }
                 }
@@ -366,7 +316,7 @@ export async function runAgentLoopLlmTurn(
                 if (catchUp && !abortSignal.aborted && !suppressVisibleDeltas) {
                   if (firstTokenMs == null) firstTokenMs = Date.now() - runStartMs;
                   if (ttftMs === undefined) ttftMs = Date.now() - callStartMs;
-                  await pushMessageDeltaCatchup(stream, catchUp, abortSignal);
+                  await catchUpDelta('message_delta', catchUp);
                 }
 
                 streamedVisibleAccum = '';
@@ -440,27 +390,10 @@ export async function runAgentLoopLlmTurn(
           }
 
           const orphan = inlineThinking.end();
-          for (const th of orphan.thinking) {
-            markThinkingStreamed(th);
-            stream.push({ type: 'thinking_delta', delta: th });
-            if (!currentThinkingParts) currentThinkingParts = [];
-            currentThinkingParts.push(th);
-          }
-          for (const msg of orphan.message) {
-            if (firstTokenMs == null) firstTokenMs = Date.now() - runStartMs;
-            if (ttftMs === undefined) ttftMs = Date.now() - callStartMs;
-            if (!suppressVisibleDeltas) {
-              stream.push({ type: 'message_delta', delta: msg });
-            }
-            streamedVisibleAccum += msg;
-          }
-          if (currentThinkingParts && currentThinkingParts.length > 0) {
-            const t = currentThinkingParts.join('').trim();
-            if (t) {
-              messageThinkingChunks.push(t);
-            }
-            currentThinkingParts = null;
-          }
+          orphan.thinking.forEach(pushThinking);
+          orphan.message.forEach(pushVisible);
+          const thinkingTail = currentThinkingParts.join('').trim();
+          if (thinkingTail) messageThinkingChunks.push(thinkingTail);
           if (streamedVisibleAccum.trim()) {
             assistantContent.push({ type: 'text', text: streamedVisibleAccum });
             turnTextParts.push(streamedVisibleAccum);
@@ -497,13 +430,13 @@ export async function runAgentLoopLlmTurn(
                 if (!body.trim()) continue;
 
                 messageThinkingChunks.push(body.trim());
-                await pushThinkingDeltaCatchup(stream, body, abortSignal);
+                await catchUpDelta('thinking_delta', body);
               }
               if (visible.trim()) {
                 assistantContent.push({ type: 'text', text: visible });
                 turnTextParts.push(visible);
                 if (!suppressVisibleDeltas) {
-                  await pushMessageDeltaCatchup(stream, visible, abortSignal);
+                  await catchUpDelta('message_delta', visible);
                 }
               }
             }
