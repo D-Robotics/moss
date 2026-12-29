@@ -395,19 +395,17 @@ export const readFileTool: Tool = {
         );
       }
       const { text: content } = decodeTextBytes(raw);
-      const hasRange = input.offset !== undefined || input.limit !== undefined;
+      const hasRange = rangeKey !== 'full';
+      const lines = hasRange ? contentLines(content) : undefined;
+      const start = Math.max(1, Math.floor(Number(input.offset) || 1));
+      if (lines && start > lines.length) {
+        return (
+          `Error: offset ${start} is past the end of ${String(input.path ?? '')} ` +
+          `(${lines.length} line(s)). Use offset 1–${lines.length}.`
+        );
+      }
       const result = (() => {
-        if (hasRange) {
-          const lines = contentLines(content);
-          const start = Math.max(1, Math.floor(Number(input.offset) || 1));
-          if (start > lines.length) {
-            // An empty window used to print `[lines 99-4 of 4]` with no body,
-            // which reads as "line 99 exists and is empty".
-            return (
-              `Error: offset ${start} is past the end of ${String(input.path ?? '')} ` +
-              `(${lines.length} line(s)). Use offset 1–${lines.length}.`
-            );
-          }
+        if (lines) {
           const count =
             input.limit !== undefined
               ? Math.max(1, Math.floor(Number(input.limit)) || 1)

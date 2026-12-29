@@ -103,24 +103,23 @@ export function partialReadNextStep(displayPath: string): string {
   );
 }
 
+interface FileObservation {
+  mtimeMs: number;
+  version?: string;
+  /** A page may replace the cached window without revoking a full read of the same bytes. */
+  readInFull: boolean;
+  rangeKey: string;
+  truncated: boolean;
+}
+
 export class ToolStateManager {
-  private readonly fileReadState = new Map<string, number>();
-  /** Last read window per path (`full` or `offset:limit`) for unchanged stubs. */
-  private readonly fileReadRange = new Map<string, string>();
-  /** Whether the last served window was elided by the tool output budget. */
-  private readonly fileReadTruncated = new Map<string, boolean>();
+  private readonly fileReadState = new Map<string, FileObservation>();
   /**
    * O86: paths last recorded by a write/edit/patch/move, not by read_file. The
    * earlier read body is replaced by STALE_READ_PLACEHOLDER after a mutation,
    * so the next read must serve real content, not "refer to the earlier read".
    */
   private readonly fileMutatedSinceRead = new Set<string>();
-  /**
-   * O86: content hash at the last record. The reuse stub is served only when
-   * the bytes on disk still hash the same — mtime alone misses same-tick,
-   * same-size shell edits and edits made through another path or agent.
-   */
-  private readonly fileReadHash = new Map<string, string>();
   /** O86: paths whose earlier read body left the model context (compaction/elision). */
   private readonly fileReadDropped = new Set<string>();
 
@@ -160,21 +159,25 @@ export class ToolStateManager {
   ): Promise<void> {
     try {
       const st = await fs.stat(resolvedPath);
-      this.fileReadState.set(resolvedPath, st.mtimeMs);
-      this.fileReadRange.set(resolvedPath, rangeKey);
-      this.fileReadTruncated.set(resolvedPath, truncated);
+      const hash = version ?? (await hashFile(resolvedPath));
+      const prior = this.fileReadState.get(resolvedPath);
+      this.fileReadState.set(resolvedPath, {
+        mtimeMs: st.mtimeMs,
+        version: hash,
+        readInFull:
+          rangeKey === 'full' || Boolean(hash && prior?.readInFull && prior.version === hash),
+        rangeKey,
+        truncated,
+      });
       this.fileMutatedSinceRead.delete(resolvedPath);
       this.fileReadDropped.delete(resolvedPath);
-      const hash = version ?? (await hashFile(resolvedPath));
-      if (hash) this.fileReadHash.set(resolvedPath, hash);
-      else this.fileReadHash.delete(resolvedPath);
     } catch {
       // File may not exist yet; ignore
     }
   }
 
   recordedVersion(resolvedPath: string): string | undefined {
-    return this.fileReadHash.get(resolvedPath);
+    return this.fileReadState.get(resolvedPath)?.version;
   }
 
   /** True when read_file (or a successful write/edit) recorded this path. */
@@ -204,16 +207,15 @@ export class ToolStateManager {
     if (seen === undefined) return 'miss';
     if (this.fileMutatedSinceRead.has(resolvedPath)) return 'miss';
     if (this.fileReadDropped.has(resolvedPath)) return 'miss';
-    if ((this.fileReadRange.get(resolvedPath) ?? 'full') !== rangeKey) return 'miss';
+    if (seen.rangeKey !== rangeKey) return 'miss';
     try {
       const current = (await fs.stat(resolvedPath)).mtimeMs;
-      if (Math.abs(current - seen) >= 1) return 'miss';
+      if (Math.abs(current - seen.mtimeMs) >= 1) return 'miss';
     } catch {
       return 'miss';
     }
-    const recorded = this.fileReadHash.get(resolvedPath);
-    if (!recorded || recorded !== (await hashFile(resolvedPath))) return 'miss';
-    return this.fileReadTruncated.get(resolvedPath) ? 'truncated' : 'fresh';
+    if (!seen.version || seen.version !== (await hashFile(resolvedPath))) return 'miss';
+    return seen.truncated ? 'truncated' : 'fresh';
   }
 
   /**
@@ -227,16 +229,16 @@ export class ToolStateManager {
     displayPath: string,
     attach?: PartialReadAttach
   ): Promise<string | null> {
-    if (!this.hasRecorded(resolvedPath)) {
+    const seen = this.fileReadState.get(resolvedPath);
+    if (!seen) {
       return (
         `You must call read_file on ${displayPath} at least once before editing it. ` +
         `Read the current contents (full file, or omit offset/limit), then retry the edit with an exact old_string match.`
       );
     }
-    const range = this.fileReadRange.get(resolvedPath) ?? 'full';
-    if (range !== 'full') {
+    if (!seen.readInFull) {
       const base =
-        `You only read a partial window of ${displayPath} (${range}). ` +
+        `You only read a partial window of ${displayPath} (${seen.rangeKey}). ` +
         `Call read_file again without offset/limit (full file) before edit_file/multi_edit/apply_patch, ` +
         `so old_string can match anywhere in the file. ` +
         partialReadNextStep(displayPath);
@@ -312,8 +314,10 @@ export class ToolStateManager {
     } catch {
       return null; // File deleted or inaccessible
     }
-    const recorded = this.fileReadHash.get(resolvedPath);
-    if (current > seen + 1 || (recorded && recorded !== (await hashFile(resolvedPath, true)))) {
+    if (
+      current > seen.mtimeMs + 1 ||
+      (seen.version && seen.version !== (await hashFile(resolvedPath, true)))
+    ) {
       return (
         `File has been modified since you last read it: ${displayPath}. ` +
         `Another process (editor, linter, or a concurrent task) changed it on disk. ` +
@@ -326,10 +330,7 @@ export class ToolStateManager {
   clearFileState(): void {
     this.fileFullReadTruncated.clear();
     this.fileReadState.clear();
-    this.fileReadRange.clear();
-    this.fileReadTruncated.clear();
     this.fileMutatedSinceRead.clear();
-    this.fileReadHash.clear();
     this.fileReadDropped.clear();
   }
 
@@ -366,9 +367,6 @@ export class ToolStateManager {
   invalidateFileState(resolvedPath: string): boolean {
     const hadReadCredit = this.fileReadState.has(resolvedPath);
     this.fileReadState.delete(resolvedPath);
-    this.fileReadRange.delete(resolvedPath);
-    this.fileReadTruncated.delete(resolvedPath);
-    this.fileReadHash.delete(resolvedPath);
     this.fileReadDropped.delete(resolvedPath);
     this.fileMutatedSinceRead.delete(resolvedPath);
     this.fileFullReadTruncated.delete(resolvedPath);
@@ -383,10 +381,10 @@ export class ToolStateManager {
   markFoldedReadTruncated(pathHint: string): void {
     const hint = pathHint.replaceAll('\\', '/');
     if (!hint) return;
-    for (const key of this.fileReadState.keys()) {
+    for (const [key, seen] of this.fileReadState) {
       const norm = key.replaceAll('\\', '/');
       if (norm === hint || norm.endsWith(`/${hint}`) || hint.endsWith(`/${norm}`)) {
-        this.fileReadTruncated.set(key, true);
+        seen.truncated = true;
       }
     }
   }
