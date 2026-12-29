@@ -1,4 +1,6 @@
+import path from 'node:path';
 import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
+import { ErrorCode } from '@rdk-moss/foundation/errors.js';
 import {
   evaluateAcceptance,
   type AcceptanceCriterion,
@@ -6,6 +8,7 @@ import {
 } from '@rdk-moss/contracts/task.js';
 import { isResumableTaskPhase, type TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
 import type { ChatResult } from '../agent/moss-agent-types.js';
+import { isFileMutationTool } from '../tools/tool-classes.js';
 import { captureAcceptanceInputs } from './acceptance-inputs.js';
 import {
   VerificationEvidence,
@@ -123,6 +126,35 @@ export const verificationMetrics: Readonly<Record<VerificationCheck, string>> = 
 });
 
 type ToolResult = ChatResult['toolResults'][number];
+type ToolCall = ChatResult['toolCalls'][number];
+
+/** A rejected proposal never wrote anything. Only later readback of every target resolves it. */
+function rejectedEditPaths(call: ToolCall, row: ToolResult): string[] {
+  if (
+    row.outcome !== 'blocked' ||
+    row.error?.code !== ErrorCode.USER_INPUT_INVALID ||
+    row.error.context?.filePreflight !== true ||
+    row.receipt?.status !== 'not_executed' ||
+    row.receipt.dispatched ||
+    row.receipt.denial ||
+    row.receipt.mutationOutcome ||
+    row.denial ||
+    row.aborted ||
+    row.verification ||
+    !['edit_file', 'multi_edit', 'write_file'].includes(call.name)
+  )
+    return [];
+  const { path: fallback, edits } = call.input;
+  const targets: string[] = [];
+  for (const edit of Array.isArray(edits) ? edits : [call.input]) {
+    if (!edit || typeof edit !== 'object') return [];
+    const target: unknown = edit.path || fallback || edit.file_path;
+    if (typeof target !== 'string' || !target.trim()) return [];
+    targets.push(target);
+  }
+  return targets;
+}
+
 type Observation = Partial<
   Pick<ToolResult, 'receipt' | 'verification' | 'execution' | 'denial' | 'isError'>
 > & {
@@ -250,8 +282,10 @@ export async function evaluateAgentConclusion(
   let remote: VerificationEvidence | undefined;
   const deviceWrites = new Set<string | undefined>();
   const failedWrites = new Set<unknown>();
+  const pendingEdits = new Map<string, number>();
+  const editKey = (file: string) => (workspaceDir ? path.resolve(workspaceDir, file) : file);
   let localWrite = false;
-  const calls = new Map<ToolResult, ChatResult['toolCalls'][number]>();
+  const calls = new Map<ToolResult, ToolCall>();
   // deliverContinuation authenticated the persisted original invocation. Keep
   // its identity intact and scope every fresh call to the resumed run.
   if (delivery) calls.set(delivery.result, delivery.call);
@@ -267,6 +301,34 @@ export async function evaluateAgentConclusion(
   let reason = result.stopReason;
   for (const [index, row] of result.toolResults.entries()) {
     const tool = calls.get(row);
+    const receipt = row.receipt;
+    if (
+      tool &&
+      receipt?.mutating &&
+      receipt.runId === taskId &&
+      isFileMutationTool(tool.name) &&
+      !stop
+    ) {
+      const targets = rejectedEditPaths(tool, row);
+      if (targets.length) {
+        for (const file of targets) pendingEdits.set(editKey(file), receipt.turn);
+        continue;
+      }
+      if (pendingEdits.size && hasSuccessfulToolOutcome(row)) {
+        for (const change of receipt.changes ?? []) {
+          const key = editKey(change.path);
+          const rejectedAt = pendingEdits.get(key);
+          if (
+            rejectedAt !== undefined &&
+            receipt.turn > rejectedAt &&
+            (change.kind === 'update' || change.kind === 'create') &&
+            change.afterVersion &&
+            change.beforeVersion !== change.afterVersion
+          )
+            pendingEdits.delete(key);
+        }
+      }
+    }
     if (row.outcome === 'denied' || row.receipt?.status === 'denied') stop = 'denied';
     else if (
       !stop &&
@@ -312,6 +374,10 @@ export async function evaluateAgentConclusion(
       if (!acceptance && row.receipt?.target)
         (remote ??= new VerificationEvidence()).observe(call, index);
     } else verification.observe(call, index);
+  }
+  if (!stop && pendingEdits.size) {
+    stop = 'blocked';
+    reason = ErrorCode.USER_INPUT_INVALID;
   }
   const suspended = result.suspendedTool;
   if (suspended) stop = 'blocked';

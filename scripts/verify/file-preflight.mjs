@@ -41,6 +41,7 @@ try {
   const requests = [];
   const receipts = [];
   let decision = async () => ({ approved: true });
+  const preflightFailures = [];
   let next;
   let id = 0;
   const agent = new sdk.MossAgent({
@@ -49,7 +50,10 @@ try {
     sessionStore: new sdk.InMemorySessionStore(),
     verificationGate: false,
     hooks: {
-      onToolResult: (_, result) => receipts.push(result.receipt),
+      onToolResult: (call, result) => {
+        receipts.push(result.receipt);
+        if (result.error?.context?.filePreflight) preflightFailures.push(call.name);
+      },
       onBeforeToolExec: async (req) => {
         requests.push(req);
         return decision(req);
@@ -120,6 +124,7 @@ try {
   assert.equal(receipts.at(-1).status, 'succeeded');
   assert.equal(receipts.at(-1).changes[0].afterVersion, version);
   assert.equal(receipts.at(-1).changes[0].diff, undefined);
+  assert.ok(preflightFailures.includes('edit_file'));
   await attempt({ path: 'app.txt' }, 'read_file');
   assert.equal(receipts.at(-1).target, 'app.txt');
   assert.equal(receipts.at(-1).version, version);

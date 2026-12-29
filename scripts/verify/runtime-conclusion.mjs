@@ -231,6 +231,8 @@ const assess = (results, calls = [call]) =>
   delete unrelated[1].error.context;
   const foreign = structuredClone(repaired);
   foreign[1].receipt.sessionKey = 'other';
+  const remote = structuredClone(repaired);
+  remote[0].name = remote[1].receipt.toolName = 'device_file_write';
   for (const steps of [
     [rejected, check],
     [rejected, other, check],
@@ -238,6 +240,7 @@ const assess = (results, calls = [call]) =>
     [rejected, check, repaired],
     [rejected, replay, check],
     [rejected, foreign, check],
+    [rejected, remote, check],
     [denied, repaired, check],
     [unrelated, repaired, check],
     [rejected, edit('concurrent', 1, 'a.py'), check],

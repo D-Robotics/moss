@@ -550,7 +550,11 @@ async function executeOneToolCallInner(
             effectiveAbortSignal
           );
           if (typeof changes === 'string')
-            throw new MossError({ code: ErrorCode.USER_INPUT_INVALID, message: changes });
+            throw new MossError({
+              code: ErrorCode.USER_INPUT_INVALID,
+              message: changes,
+              context: { filePreflight: true },
+            });
           approvedFileChanges = Object.freeze(
             changes.map((change) => Object.freeze({ ...change }))
           );
