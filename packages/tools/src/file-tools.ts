@@ -217,7 +217,8 @@ export function findClosestLineHints(content: string, needle: string, maxHints =
       if (hit === 0) continue;
       score = Math.min(50, hit * 15);
     }
-    if (score > 0) scored.push({ score, line: i + 1, text: trimmed.slice(0, 160) });
+    if (score > 0 && trimmed.length >= 4)
+      scored.push({ score, line: i + 1, text: textLine.slice(0, 160) });
   }
   scored.sort((a, b) => b.score - a.score || a.line - b.line);
   const out: string[] = [];
@@ -730,7 +731,7 @@ export function applyPreciseEditToContent(
     const hints = findClosestLineHints(content, oldStr);
     const hintBlock =
       hints.length > 0
-        ? `\nClosest lines in the file (re-read and copy verbatim):\n${hints.join('\n')}`
+        ? `\nNearby matches (line numbers are not source):\n${hints.join('\n')}`
         : '';
     return {
       ok: false,
@@ -971,7 +972,17 @@ async function applyEditBatch(
         replaceAll,
       });
       if (!result.ok) {
-        // Nothing is written on a miss, so the staged files keep their reads.
+        if (result.reason === 'not-found' || result.reason === 'ambiguous') {
+          fileState(ctx).markReadContextDropped(filePath);
+          if (buf.content !== buf.original) {
+            return (
+              `Error: edits[${i}] on ${displayPath}: old_string ` +
+              (result.reason === 'not-found' ? 'not found' : 'is not unique') +
+              ' after earlier edits in this batch. No files were written (all-or-nothing).\n' +
+              'Call read_file for the original text. Rebuild the batch in order or split overlapping edits into separate calls.'
+            );
+          }
+        }
         const missExtra =
           result.reason === 'not-found' || result.reason === 'ambiguous'
             ? ''
@@ -1104,8 +1115,9 @@ export const editFileTool: Tool = {
         replaceAll: Boolean(input.replace_all),
       });
       if (!result.ok) {
-        // Nothing is written on a miss, so the read stays valid and a retry
-        // needs no extra read_file round trip.
+        if (result.reason === 'not-found' || result.reason === 'ambiguous') {
+          fileState(ctx).markReadContextDropped(filePath);
+        }
         const body = result.error.includes('old_string not found')
           ? result.error.replace('old_string not found.', `old_string not found in ${displayPath}.`)
           : result.error;

@@ -140,6 +140,7 @@ try {
     ],
     ['read_file', { path: file }],
     ['apply_patch', correct],
+    ['read_file', { path: file }],
   ]);
   for (const index of [1, 3]) {
     assert.equal(recovery[index].isError, true);

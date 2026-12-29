@@ -122,80 +122,42 @@ export function applyUpdateHunk(
   original: string,
   hunk: PatchHunk
 ): { result: string; error?: string } {
-  const origLines = original.split('\n');
-  const patchLines = hunk.lines;
-
-  if (patchLines.length === 0) return { result: original };
-
-  const contextGroups: { contextLines: string[]; removes: string[]; adds: string[] }[] = [];
-  let currentGroup: { contextLines: string[]; removes: string[]; adds: string[] } = {
-    contextLines: [],
-    removes: [],
-    adds: [],
-  };
-
-  for (const pl of patchLines) {
-    if (pl.op === 'context_marker') {
-      if (
-        currentGroup.contextLines.length > 0 ||
-        currentGroup.removes.length > 0 ||
-        currentGroup.adds.length > 0
-      ) {
-        contextGroups.push(currentGroup);
-        currentGroup = { contextLines: [], removes: [], adds: [] };
-      }
-      if (pl.text.trim()) currentGroup.contextLines.push(pl.text);
-      continue;
-    }
-    if (pl.op === ' ') {
-      if (currentGroup.removes.length > 0 || currentGroup.adds.length > 0) {
-        contextGroups.push(currentGroup);
-        currentGroup = { contextLines: [], removes: [], adds: [] };
-      }
-      currentGroup.contextLines.push(pl.text);
-    } else if (pl.op === '-') {
-      currentGroup.removes.push(pl.text);
-    } else if (pl.op === '+') {
-      currentGroup.adds.push(pl.text);
+  const result = original.split('\n');
+  const groups: PatchLine[][] = [[]];
+  for (const line of hunk.lines) {
+    if (line.op === 'context_marker') {
+      groups.push(line.text.trim() ? [{ op: ' ', text: line.text }] : []);
+    } else {
+      groups[groups.length - 1].push(line);
     }
   }
-  if (
-    currentGroup.contextLines.length > 0 ||
-    currentGroup.removes.length > 0 ||
-    currentGroup.adds.length > 0
-  ) {
-    contextGroups.push(currentGroup);
-  }
 
-  const result = [...origLines];
   let offset = 0;
+  for (const group of groups) {
+    if (!group.some((line) => line.op === '-' || line.op === '+')) continue;
 
-  for (const group of contextGroups) {
-    if (group.removes.length === 0 && group.adds.length === 0) continue;
-
-    const anchor = findContextAnchor(result, group.contextLines, group.removes, offset);
-    if (anchor.error) {
-      return {
-        result: original,
-        error: anchor.error,
-      };
-    }
+    // All unchanged and removed lines in one @@ block identify a single location.
+    const before = group.filter((line) => line.op !== '+').map((line) => line.text);
+    const anchor = findContextAnchor(result, before, offset);
+    if (anchor.error) return { result: original, error: anchor.error };
     if (anchor.index < 0) {
-      return {
-        result: original,
-        error: describeAnchorMiss(group.contextLines, group.removes, offset),
-      };
+      const context = group.filter((line) => line.op === ' ').map((line) => line.text);
+      const removed = group.filter((line) => line.op === '-').map((line) => line.text);
+      return { result: original, error: describeAnchorMiss(context, removed, offset) };
     }
 
-    const insertAt = anchor.index + group.contextLines.length;
-    const removeCount = group.removes.length;
-
-    // Anchors match the entire deletion at or beyond the previous splice end.
-    const adds = anchor.indent
-      ? group.adds.map((line) => (line.trim() ? anchor.indent + line : line))
-      : group.adds;
-    result.splice(insertAt, removeCount, ...adds);
-    offset = insertAt + adds.length;
+    let cursor = anchor.index;
+    const after: string[] = [];
+    for (const line of group) {
+      if (line.op === '+') {
+        after.push(line.text.trim() ? anchor.indent + line.text : line.text);
+      } else {
+        if (line.op === ' ') after.push(result[cursor]);
+        cursor++;
+      }
+    }
+    result.splice(anchor.index, before.length, ...after);
+    offset = anchor.index + after.length;
   }
 
   return { result: result.join('\n') };
@@ -210,11 +172,10 @@ export function extractAddContent(hunk: PatchHunk): string {
 
 function findContextAnchor(
   lines: string[],
-  contextLines: string[],
-  removeLines: string[],
+  before: string[],
   startFrom: number
 ): { index: number; indent: string; error?: string } {
-  const block = [...contextLines, ...removeLines].map((line) => line.trimEnd());
+  const block = before.map((line) => line.trimEnd());
   if (!block.length) return { index: startFrom, indent: '' };
 
   // Never redirect a near miss to a different scope. Only when the first
