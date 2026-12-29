@@ -44,7 +44,7 @@ const UNVERIFIED_DISCLOSURE_RE =
  * turn and answers a second time (inline scrollback keeps both).
  */
 const NO_COMMAND_INSTRUCTION_RE =
-  /(?:do\s*n(?:o|')?t|do\s+not|without)\s+(?:run(?:ning)?|execut(?:e|ing))\b[^.\n]{0,40}\b(?:commands?|tests?|checks?|anything|it)\b|no\s+commands?\b|不(?:要|必|需)(?:运行|执行|跑)|别(?:运行|执行|跑)|无需(?:运行|执行)/i;
+  /(?:do\s*n(?:o|')?t|do\s+not|without)\s+(?:run(?:ning)?|execut(?:e|ing))\b[^.\n]{0,40}\b(?:commands?|tests?|checks?|anything|it)\b|no\s+commands?\b|(?:不(?:要|必|需)|(?<!分)别|无需)(?:运行|执行|跑)/i;
 
 /** The latest human instruction in the transcript (skips internal turns). */
 function latestUserInstruction(messages: readonly Message[]): string {
