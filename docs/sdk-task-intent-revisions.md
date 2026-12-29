@@ -78,6 +78,13 @@ return a dispatch context with the new workspace. The SDK rechecks the decision,
 resolves the updated tools and applies its usual approval and execution guards.
 An answer or decision with no business calls skips the hook.
 
+For tools that wait for approval inside `execute` or `executeStructured`, a
+trusted host wrapper can set `dispatchBoundary: 'host'`. Call
+`ctx.beginToolDispatch()` synchronously once after approval and immediately
+before the first possible side effect. This checks cancellation and the captured
+task before recording dispatch. A wrapper that reports success without this
+call fails. Other tools register before entering the execution function.
+
 Each active constraint may have an exact author citation in `state.constraintSources`. A host can use that citation to bind an execution allowance to its originating input. `VersionedSessionStore.claimExecutionReceipt(scope, id)` atomically reserves a host action in a durable namespace. Call it when a validated operation is about to cross its dispatch boundary. A reservation only records admission and survives an uncertain or failed dispatch. Confirm the outcome from the transport or tool receipt.
 
 The SDK defaults to the existing path when this option is absent. Studio enables it for ordinary runs, while fixed JSON execution profiles retain their own protocol.

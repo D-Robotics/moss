@@ -55,6 +55,8 @@ export interface FileChangePreview {
 }
 
 export interface ToolContext extends CommandExecutionPolicy {
+  /** A host approval wrapper calls this once, synchronously before its first side effect. */
+  beginToolDispatch?: () => void;
   /** The exact proposal approved by the host, rechecked by the file tool before writing. */
   approvedFileChanges?: readonly FileChangePreview[];
   /** Let the loop acknowledge inline process output with its containing tool result. */
@@ -413,6 +415,8 @@ export interface ToolMetadata {
 export interface Tool<TInput = any> {
   name: string;
   description: string;
+  /** Only for trusted wrappers that await consent inside execute and then call beginToolDispatch. */
+  dispatchBoundary?: 'host';
   metadata?: ToolMetadata;
   inputSchema: {
     type: 'object';

@@ -807,7 +807,6 @@ async function executeOneToolCallInner(
               ? 'A new user instruction must be applied before this tool can start.'
               : undefined);
           if (reason) throw new MossError({ code: ErrorCode.TOOL_NOT_ALLOWED, message: reason });
-          reachedExecute = true;
           const rpcDeadline = AbortSignal.timeout(deps.toolTimeoutMs);
           const rpcSignal = AbortSignal.any([signal, rpcDeadline]);
           const rpcCtx: ToolContext = { ...attemptCtx, abortSignal: rpcSignal };
@@ -847,19 +846,47 @@ async function executeOneToolCallInner(
           };
           rpcSignal.throwIfAborted();
           const effect = tool.metadata?.sideEffectClass;
-          // Only the tool implementation can certify the final action after approval rewrites.
-          const deviceRead =
-            effect === 'device_mutation' && tool.isReadOnlyInvocation?.(validation.value) === true;
-          const mutates = !deviceRead && effect !== 'readonly' && effect !== 'runtime_state';
+          let deviceRead = false;
+          let mutates = effect !== 'readonly' && effect !== 'runtime_state';
           let unknownMutation = false;
           rpcCtx.reportUnknownMutation = () => {
             unknownMutation = true;
           };
-          const settle = deps.registerToolInvocation?.(
-            JSON.stringify([deps.runId, deps.turnIndex, call.id, attempt, invocationIndex++]),
-            call.name,
-            mutates
-          );
+          let settle: (() => void) | undefined;
+          let dispatched = false;
+          let closed = false;
+          const beginDispatch = () => {
+            rpcSignal.throwIfAborted();
+            if (closed || dispatched) {
+              throw new MossError({
+                code: ErrorCode.EXECUTION_STATE_INVALID,
+                message: 'Tool dispatch is no longer available.',
+              });
+            }
+            assertTaskExecutionCurrent();
+            // Only the tool implementation can certify the final action after approval rewrites.
+            deviceRead =
+              effect === 'device_mutation' &&
+              tool.isReadOnlyInvocation?.(validation.value) === true;
+            if (deviceRead) mutates = false;
+            settle = deps.registerToolInvocation?.(
+              JSON.stringify([deps.runId, deps.turnIndex, call.id, attempt, invocationIndex++]),
+              call.name,
+              mutates
+            );
+            dispatched = true;
+            reachedExecute = true;
+          };
+          const checkResult = (isError: boolean) => {
+            if (!dispatched && !isError)
+              throw new MossError({
+                code: ErrorCode.EXECUTION_STATE_INVALID,
+                message: 'Host tool returned without starting dispatch.',
+              });
+            return isError;
+          };
+          if (tool.dispatchBoundary === 'host') rpcCtx.beginToolDispatch = beginDispatch;
+          else beginDispatch();
           try {
             if (tool.executeStructured) {
               const structured = await abortable(
@@ -873,26 +900,29 @@ async function executeOneToolCallInner(
                 : (structured.verification ?? reportedVerification);
               return {
                 text: textFromStructuredContent(structured.content),
-                isError:
+                isError: checkResult(
                   unknownMutation ||
-                  structured.isError ||
-                  structuralError ||
-                  !!(exit && (exit.exitCode !== 0 || exit.timedOut)),
+                    structured.isError ||
+                    structuralError ||
+                    !!(exit && (exit.exitCode !== 0 || exit.timedOut))
+                ),
               };
             }
             const text = await abortable(tool.execute(validation.value, rpcCtx), rpcSignal);
             verification = unknownMutation ? undefined : reportedVerification;
             return {
               text,
-              isError:
+              isError: checkResult(
                 unknownMutation ||
-                structuralError ||
-                (exit ? exit.exitCode !== 0 || exit.timedOut : isStringToolFailureResult(text)),
+                  structuralError ||
+                  (exit ? exit.exitCode !== 0 || exit.timedOut : isStringToolFailureResult(text))
+              ),
             };
           } catch (error) {
             // A host-provided device tool may throw after dispatch. Normal nonzero
             // exits and preflight refusals are returned as completed results.
             if (
+              dispatched &&
               effect === 'device_mutation' &&
               !(error instanceof MossError && error.context?.deviceDispatch === 'not_started')
             )
@@ -906,9 +936,10 @@ async function executeOneToolCallInner(
             }
             throw error;
           } finally {
+            closed = true;
             processExit = exit;
             // A failed observation is still an error, but cannot leave a write to reconcile.
-            if ((!deviceRead && unknownMutation) || (mutates && rpcSignal.aborted))
+            if ((!deviceRead && unknownMutation) || (dispatched && mutates && rpcSignal.aborted))
               observed.mutationOutcome = 'unknown';
             if (deviceRead || (!rpcSignal.aborted && !unknownMutation)) settle?.();
           }

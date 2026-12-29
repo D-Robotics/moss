@@ -141,9 +141,15 @@ try {
   try {
     let attempts = 0;
     const { conn } = fakeConnection(ACCT_A, 'receipt');
-    const send = async (sessionKey, tool, input, factory = () => conn, checkToolApproval) => {
+    const send = async (
+      sessionKey,
+      tool,
+      input,
+      factory = () => conn,
+      checkToolApproval,
+      signal = new AbortController().signal
+    ) => {
       const id = String(++attempts);
-      const { signal } = new AbortController();
       return executeOneToolCall(
         { id, name: tool.name, input },
         {
@@ -171,6 +177,36 @@ try {
         }
       );
     };
+    for (const phase of ['awaiting', 'dispatched', 'missing', 'ordinary']) {
+      store.recordRequest(phase, 0, {});
+      const stop = new AbortController();
+      let pendingAtEntry;
+      let begin;
+      const wrapped = {
+        name: 'host_write',
+        description: 'Host with an interactive approval step',
+        inputSchema: { type: 'object', properties: {} },
+        metadata: { sideEffectClass: 'device_mutation' },
+        ...(phase === 'ordinary' ? {} : { dispatchBoundary: 'host' }),
+        async execute(_, context) {
+          pendingAtEntry = store.unsettledInvocations(phase).length;
+          begin = context.beginToolDispatch;
+          if (phase === 'missing') return 'Premature success';
+          if (phase === 'dispatched') begin();
+          stop.abort();
+          context.abortSignal.throwIfAborted();
+        },
+      };
+      const result = await send(phase, wrapped, {}, undefined, undefined, stop.signal);
+      const dispatched = phase === 'dispatched' || phase === 'ordinary';
+      assert.equal(pendingAtEntry, Number(phase === 'ordinary'), phase);
+      assert.equal(result.isError, true, phase);
+      assert.equal(result.dispatched, dispatched, phase);
+      assert.equal(result.facts?.mutationOutcome, dispatched ? 'unknown' : undefined, phase);
+      if (phase !== 'ordinary') assert.throws(() => begin(), undefined, phase);
+      assert.equal(store.unsettledInvocations(phase).length, Number(dispatched), phase);
+    }
+    ok('cancellation during host approval never creates an uncertain write before dispatch');
     const command = { command: 'echo ok' };
     store.recordRequest('known', 0, {});
     await send('known', deviceExecTool, command, () => {
