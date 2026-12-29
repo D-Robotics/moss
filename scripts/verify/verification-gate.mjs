@@ -546,6 +546,25 @@ check('failed checks can be rerun separately without replaying mutations', () =>
   );
 });
 
+check('a Python CLI self-test must run directly and prove its own status', () => {
+  const direct = 'python3 tool.py selftest';
+  const masked = [
+    writeFile(),
+    exec('python3 tool.py --help 2>&1 | head -8'),
+    exec(direct + ' > output.log 2>&1; echo "exit=$?"; tail -2 output.log'),
+  ];
+  const { gate } = assess(...masked);
+  assert.equal(gate.ok, false);
+  assert.match(gate.correction, /read_file/);
+  assert.match(gate.correction, /redirection/i);
+  assert.equal(assess(...masked, exec(direct)).gate.ok, true);
+  assert.equal(assess(writeFile(), exec('python3 tool.py report selftest')).gate.ok, false);
+  assert.equal(assess(writeFile(), exec(direct + ' --help')).gate.ok, false);
+  const failed = receipt('exec', direct, 'error');
+  assert.equal(assess(writeFile(), failed, exec('python3 other.py selftest')).gate.ok, false);
+  assert.equal(assess(writeFile(), failed, writeFile(), exec(direct)).gate.ok, true);
+});
+
 check('an exit hidden by shell operators is explained, never trusted as a check', () => {
   for (const before of [[], [receipt('exec', 'npx tsc --noEmit', 'error')]]) {
     const steps = [...before, writeFile(), exec('tsc --noEmit; echo "exit: $?"')];

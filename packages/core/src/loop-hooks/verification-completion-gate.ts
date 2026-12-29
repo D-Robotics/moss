@@ -226,7 +226,7 @@ export function evaluateVerificationCompletionGate(request: {
   const ledgers = [local, ...devices.values()];
   const maskedExit = ledgers.some((entry) => entry.maskedExit);
   const status = maskedExit
-    ? 'The compound shell result does not prove the check’s exit status. A direct command returns its own status even when silent. Pipes, ; echo and || true can mask failures. '
+    ? 'The compound shell result does not prove the check’s exit status. Run just the check in the original working directory, with no redirection, pipe, echo, tail, semicolon or || true. The tool captures output and exit status itself. '
     : '';
   if (ledgers.some((entry) => entry.failed)) {
     const pending = ledgers
@@ -281,7 +281,7 @@ export function evaluateVerificationCompletionGate(request: {
     reason: 'files were changed but the result was never checked',
     correction:
       status +
-      'The last edit has no verification. Inspect the result or run a direct check. If verification is impossible, report what is unverified and why. ' +
+      'The last edit has no verification. Use read_file on the changed file or run a standalone test command. Do not repeat writes or transfers. If verification is impossible, report what is unverified and why. ' +
       GATE_ANSWER_RULE,
   };
 }

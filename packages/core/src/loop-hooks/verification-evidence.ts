@@ -140,6 +140,9 @@ function checkKinds(cmd: string): VerificationCheck[] {
     return ['build'];
   if (
     isPythonTestRunner(cmd) ||
+    /^python(?:3(?:\.\d+)?)?(?:\s+-[BEIus]+)*\s+(?!-)[^\s$|;&`]+\.py\s+self-?test(?:\s|$)/.test(
+      cmd
+    ) ||
     /^(?:(?:npm|yarn|pnpm|bun) (?:run )?(?:[\w-]+:)*(?:test|verify)(?::[\w-]+)*|npm t|node --test|vitest|jest|mocha|(?:go|cargo|make|mvn|gradle|playwright) test)(?:\s|$)/.test(
       cmd
     ) ||
