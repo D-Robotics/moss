@@ -131,8 +131,10 @@ try {
     ['read_file', { path: file }],
     ['read_file', page],
     ['edit_file', editReturn],
+    ['read_file', { path: file }],
   ]);
   assert.equal(reread[2].isError, false, reread[2].content);
+  assert.equal(reread[3].content, `[full file]\n${PATCHED}`);
   assert.equal(await fs.readFile(fullPath, 'utf8'), PATCHED);
   const scope = { workspaceDir, sessionKey: 'page-version', fileReadScope: {} };
   await readFileTool.execute({ path: file }, scope);
