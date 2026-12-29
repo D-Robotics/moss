@@ -210,6 +210,8 @@ export interface MossAgentConfig
   taskIntent?: boolean;
   /** Allow actual offered tool calls to supply an execute decision or plan on the initial input only. */
   allowInitialToolDecision?: boolean;
+  /** In versioned sessions, resolve follow-up input before offering business tools. */
+  isolateFollowUpDecisions?: boolean;
 
   /**
    * Synchronously check a parsed decision before it commits. Throw a

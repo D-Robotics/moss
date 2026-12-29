@@ -204,13 +204,25 @@ try {
     );
     assert.ok(request.systemPrompt.includes(amendment));
     assert.ok(JSON.stringify(request.messages).includes('The first interval was too short.'));
-    assert.ok(!JSON.stringify(request.messages).includes(payload), 'old tool payload in decision');
+    assert.doesNotMatch(JSON.stringify(request.messages), /old-tool-output-/);
   }
   assert.equal(requests[2].decisionRepair, undefined);
   assert.match(requests[3].systemPrompt, /action_conflict/);
   assert.ok(requests[4].tools.some((tool) => tool.name === 'sample'));
-  assert.ok(JSON.stringify(requests[4].messages).includes(payload), 'execution must see evidence');
+  const evidence = requests[1].messages.find((message) =>
+    JSON.stringify(message).includes('old-tool-output-')
+  );
+  assert.ok(evidence);
+  assert.ok(
+    requests[4].messages.some((message) => JSON.stringify(message) === JSON.stringify(evidence)),
+    'execution must see the same evidence as the original turn'
+  );
   assert.deepEqual(followUp.agent.getTaskIntent(followUpSession).state.constraints, ['passive']);
+  const directReply = await chat('explain', 'Explain the result in one word.');
+  assert.equal(directReply.response, 'Measured.');
+  assert.equal(requests.length, 7);
+  assert.equal(requests[6].toolChoice, undefined);
+  assert.deepEqual(calls, ['first-sample', 'new-sample']);
   console.log(
     'PASS separate follow-up decision fences early actions and restores evidence on commit'
   );

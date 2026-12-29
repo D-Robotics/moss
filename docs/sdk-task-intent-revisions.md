@@ -18,6 +18,15 @@ The model proposes field-level changes and a plan through `turn_decision` in its
 
 Hosts can opt into `allowInitialToolDecision: true` with `taskIntent`. On the first ordinary, unbound input only, a complete batch of offered tool calls can supply a missing `execute` declaration with no changes or supply an absent plan using the actual tool names. For this batch Moss also normalizes quoted scalar `add` and list `set` operations before checking their sources. It records no synthetic tool call or receipt. Validation and approval still apply. Later inputs, steering, invalidation, repair, claims and truncated batches keep strict handling.
 
+For versioned sessions, set `isolateFollowUpDecisions: true` to offer only
+`turn_decision` while resolving subsequent user inputs. A complete text reply
+still needs one request. To continue work the model submits an execution plan.
+Moss rejects a response that also includes a business call, even if the plan
+itself is valid. The decision uses the conversation without historical tool
+payloads when it fits the context window. The next request uses normal context
+and tool selection. Approvals still apply to each action. The default keeps
+decisions and actions in the same response.
+
 A complete final text response can answer the current input without a decision.
 For an ordinary input batch, Moss records a `replied` inbox receipt, preserves the
 task state and plan, and grants no execution authorization. A batch with a

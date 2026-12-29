@@ -1811,7 +1811,8 @@ ${result.stderr ?? ''}`.trim();
                 )
             : undefined,
           this.config.validateTaskIntentDecision,
-          this.config.allowInitialToolDecision
+          this.config.allowInitialToolDecision,
+          this.config.isolateFollowUpDecisions
         )
       : undefined;
     await intentTurn?.prepare();
@@ -2096,7 +2097,7 @@ ${result.stderr ?? ''}`.trim();
         hostFiltersTools &&
         (!claimTool || !hostFiltersTools(claimTool))
       );
-      if (intentTurn?.isRepairingDecision) {
+      if (intentTurn?.isDecisionOnly) {
         const decisionTool = intentTurn.tool(readOnlyIntentSurface);
         if (decisionTool) return [decisionTool];
       }
@@ -2186,7 +2187,7 @@ ${result.stderr ?? ''}`.trim();
       provider,
       decisionRepair: () => intentTurn?.repair?.forRequest(runId, abortSignal),
       getToolChoice: (tools) =>
-        (readOnlyIntentSurface || intentTurn?.isRepairingDecision) &&
+        (readOnlyIntentSurface || intentTurn?.repair) &&
         intentTurn?.needsDecision &&
         tools?.length === 1
           ? 'required'
@@ -2739,6 +2740,7 @@ ${result.stderr ?? ''}`.trim();
                 minOutput: outputTokensPinned ? input.output : Math.min(input.output, 1024),
                 policyKey: this.contextPolicyKey(),
                 signal: input.repairSignal ?? abortSignal,
+                decisionOnly: intentTurn?.isDecisionOnly && !readOnlyIntentSurface,
                 skipModelSummary: Boolean(input.repairSignal),
                 summarize: this.buildSummarizeFn(
                   { sessionKey, runId: `${runId}:compact` },

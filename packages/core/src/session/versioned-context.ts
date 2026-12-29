@@ -304,6 +304,18 @@ function activeTurnStart(sources: ContextSourceMessage[]): number {
   return Math.max(0, sources.length - RECENT_GROUP_MESSAGES);
 }
 
+/** A decision concerns the conversation. Execution reopens the original tool exchanges. */
+function decisionSources(sources: ContextSourceMessage[]): ContextSourceMessage[] {
+  return sources.flatMap((source) => {
+    const { role, content } = source.message;
+    const visible =
+      typeof content === 'string'
+        ? content
+        : content.filter((part) => part.type === 'text' || part.type === 'image');
+    return visible.length ? [{ ...source, message: { role, content: visible } }] : [];
+  });
+}
+
 function currentUserText(sources: ContextSourceMessage[]): string | undefined {
   const latest = sources[activeTurnStart(sources)];
   if (!latest || !trustedUser(latest)) return;
@@ -374,6 +386,7 @@ export interface ProjectionInput {
   signal: AbortSignal;
   force?: boolean;
   skipModelSummary?: boolean;
+  decisionOnly?: boolean;
   ephemeral?: Message[];
   policyKey: string;
 }
@@ -482,6 +495,42 @@ export class VersionedContextPipeline {
       }
       return { messages, output: input.output, tokens, legal: false };
     };
+    const finish = (selected: ReturnType<typeof fit>, sourceIds: string[]) => {
+      input.signal.throwIfAborted();
+      if (this.store.revision(input.sessionKey) !== snapshot.revision) {
+        throw new MossError({
+          code: ErrorCode.EXECUTION_REVISION_CONFLICT,
+          message: 'Context changed while the model request was prepared',
+          recoverable: true,
+        });
+      }
+      if (!selected.legal) {
+        if (summaryFailure) throw summaryFailure.error;
+        throw new MossError({
+          code: ErrorCode.PROVIDER_CONTEXT_OVERFLOW,
+          message: 'Protected context cannot fit the model window with the current output budget',
+        });
+      }
+      return {
+        messages: selected.messages,
+        output: selected.output,
+        revision: snapshot.revision,
+        stages,
+        sourceIds,
+      };
+    };
+    let summaryFailure: { error: unknown } | undefined;
+    if (input.decisionOnly) {
+      const visible = decisionSources(sources);
+      const decision = fit(complete(visible.map(asMessage)));
+      if (decision.legal && !input.force) {
+        stages.push('decision');
+        return finish(
+          decision,
+          visible.map(({ id }) => id)
+        );
+      }
+    }
     let submittedSources = sources.map(({ id }) => id);
     const lastEvidence = sources
       .filter(
@@ -601,7 +650,6 @@ export class VersionedContextPipeline {
       return best;
     };
     let pressureCheckpoint = isCompatible ? { checkpoint: candidate, stage: 'S4' } : undefined;
-    let summaryFailure: { error: unknown } | undefined;
     if (isCompatible) {
       const projection = projected(candidate);
       if (projection.legal && projection.tokens < selected.tokens) {
@@ -684,28 +732,7 @@ export class VersionedContextPipeline {
         }
       }
     }
-    input.signal.throwIfAborted();
-    if (this.store.revision(input.sessionKey) !== snapshot.revision) {
-      throw new MossError({
-        code: ErrorCode.EXECUTION_REVISION_CONFLICT,
-        message: 'Context changed while the model request was prepared',
-        recoverable: true,
-      });
-    }
-    if (!selected.legal) {
-      if (summaryFailure) throw summaryFailure.error;
-      throw new MossError({
-        code: ErrorCode.PROVIDER_CONTEXT_OVERFLOW,
-        message: 'Protected context cannot fit the model window with the current output budget',
-      });
-    }
-    return {
-      messages: selected.messages,
-      output: selected.output,
-      revision: snapshot.revision,
-      stages,
-      sourceIds: submittedSources,
-    };
+    return finish(selected, submittedSources);
   }
 
   private prepareSummary(
