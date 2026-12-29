@@ -900,6 +900,21 @@ check('an explicit "do not run any commands" request is not held by the gate', (
   assert.equal(held.ok, false, 'without the instruction the gate still holds');
 });
 
+check('分别运行 asks for separate runs, while 别运行 forbids a retry', () => {
+  const evaluate = (content) =>
+    evaluateVerificationCompletionGate({
+      response: '已完成。',
+      messages: [
+        { role: 'user', content },
+        ...messages(writeFile(), exec('python3 -m unittest -v 2>&1 | tail -12; echo EXIT=$?')),
+      ],
+    });
+  for (const verb of ['运行', '执行', '跑']) {
+    assert.equal(evaluate('在本机和设备分别' + verb + '单测。').ok, false);
+    assert.equal(evaluate('修改后先别' + verb + '单测。').ok, true);
+  }
+});
+
 check('a review_changes PASS clears an earlier FAIL', () => {
   const decision = evaluateVerificationCompletionGate({
     response: 'Fixed and re-reviewed.',
