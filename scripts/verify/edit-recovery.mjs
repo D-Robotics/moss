@@ -96,6 +96,10 @@ try {
     assert.equal(result, expected ?? before);
   };
   update('a\nb\na\nc\n', '-a\n-c\n+d', 'a\nb\nd\n');
+  update('a\n}\nb\n}\n', '-a\n+A\n }\n+next', 'A\n}\nnext\nb\n}\n');
+  update('a\nb\na\nc\n', '-a\n+A\n c', 'a\nb\nA\nc\n');
+  update('a\nb\n', '-a\n+A\n missing');
+  update('  a\n  b  \n  c\n', '-a\n+A\n b\n-c\n+C', '  A\n  b  \n  C\n');
   update('a\nb\na\nb\n', '-a\n-b\n+d');
   update('a\nb', '-b\n-c\n+d');
   update('  a\n  b\n', '-a\n-b\n+d', '  d\n');
@@ -121,6 +125,30 @@ try {
   // --- Default: every attempt reaches the tool, the valid patch applies ---
   await fs.writeFile(fullPath, ORIGINAL);
   const wrong = patch('    return 101');
+  const recovery = await runPatches('edit-retry', [
+    ['read_file', { path: file }],
+    ['apply_patch', wrong],
+    ['read_file', { path: file }],
+    [
+      'edit_file',
+      {
+        edits: [
+          { path: file, old_string: 'main', new_string: 'staged' },
+          { path: file, old_string: 'def staged():\n    return 99', new_string: 'oops' },
+        ],
+      },
+    ],
+    ['read_file', { path: file }],
+    ['apply_patch', correct],
+  ]);
+  for (const index of [1, 3]) {
+    assert.equal(recovery[index].isError, true);
+    assert.equal(recovery[index + 1].content, `[full file]\n${ORIGINAL}`);
+  }
+  assert.doesNotMatch(recovery[3].content, /def staged/);
+  assert.equal(recovery[5].isError, false);
+  assert.equal(await fs.readFile(fullPath, 'utf8'), PATCHED);
+  await fs.writeFile(fullPath, ORIGINAL);
   const results = await runPatches('edit-defaults', [
     ['read_file', { path: file }],
     ...Array.from({ length: 4 }, () => ['apply_patch', wrong]),
