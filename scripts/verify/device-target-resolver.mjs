@@ -141,7 +141,7 @@ try {
   try {
     let attempts = 0;
     const { conn } = fakeConnection(ACCT_A, 'receipt');
-    const send = async (sessionKey, tool, input, factory = () => conn) => {
+    const send = async (sessionKey, tool, input, factory = () => conn, checkToolApproval) => {
       const id = String(++attempts);
       const { signal } = new AbortController();
       return executeOneToolCall(
@@ -151,6 +151,7 @@ try {
           runId: 'test',
           turnIndex: 1,
           toolsForRun: [tool],
+          checkToolApproval,
           toolCtx: { ...ctx(() => ACCT_A, factory), sessionKey, abortSignal: signal },
           abortSignal: signal,
           toolTimeoutMs: 10000,
@@ -208,6 +209,27 @@ try {
     assert.equal(writes, 1);
     const read = await send('lost', deviceFileReadTool, { path: '/tmp/test.txt' });
     assert.equal(read.isError, false);
+    const inspected = [];
+    const mixed = {
+      ...deviceExecTool,
+      isReadOnlyInvocation: (args) => args.command === 'uptime',
+      async execute(args, context) {
+        inspected.push(args.command);
+        if (inspected.length === 2) context.reportUnknownMutation();
+        return 'probe';
+      },
+    };
+    const probe = { command: 'uptime' };
+    assert.equal((await send('lost', mixed, probe)).isError, false);
+    const failedProbe = await send('lost', mixed, probe);
+    assert.equal(failedProbe.isError, true);
+    assert.equal(failedProbe.facts.mutationOutcome, undefined);
+    const rewrite = async () => ({ approved: true, decision: 'allow-once', updatedInput: command });
+    await send('lost', mixed, probe, undefined, rewrite);
+    await send('lost', mixed, { ...command, effect: 'inspect' });
+    await send('lost', { ...mixed, isReadOnlyInvocation: undefined }, probe);
+    assert.deepEqual(inspected, ['uptime', 'uptime']);
+    assert.deepEqual(store.unsettledInvocations('lost'), pending);
     assert.equal(store.reconcileInvocation('lost', pending[0].id, 'read back target'), true);
     conn.writeFile = async () => {
       writes++;

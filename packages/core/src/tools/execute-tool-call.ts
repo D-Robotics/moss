@@ -847,6 +847,10 @@ async function executeOneToolCallInner(
           };
           rpcSignal.throwIfAborted();
           const effect = tool.metadata?.sideEffectClass;
+          // Only the tool implementation can certify the final action after approval rewrites.
+          const deviceRead =
+            effect === 'device_mutation' && tool.isReadOnlyInvocation?.(validation.value) === true;
+          const mutates = !deviceRead && effect !== 'readonly' && effect !== 'runtime_state';
           let unknownMutation = false;
           rpcCtx.reportUnknownMutation = () => {
             unknownMutation = true;
@@ -854,7 +858,7 @@ async function executeOneToolCallInner(
           const settle = deps.registerToolInvocation?.(
             JSON.stringify([deps.runId, deps.turnIndex, call.id, attempt, invocationIndex++]),
             call.name,
-            effect !== 'readonly' && effect !== 'runtime_state'
+            mutates
           );
           try {
             if (tool.executeStructured) {
@@ -903,12 +907,10 @@ async function executeOneToolCallInner(
             throw error;
           } finally {
             processExit = exit;
-            if (
-              unknownMutation ||
-              (rpcSignal.aborted && effect !== 'readonly' && effect !== 'runtime_state')
-            )
+            // A failed observation is still an error, but cannot leave a write to reconcile.
+            if ((!deviceRead && unknownMutation) || (mutates && rpcSignal.aborted))
               observed.mutationOutcome = 'unknown';
-            if (!rpcSignal.aborted && !unknownMutation) settle?.();
+            if (deviceRead || (!rpcSignal.aborted && !unknownMutation)) settle?.();
           }
         };
         const invocation = async () => {

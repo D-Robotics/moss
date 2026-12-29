@@ -420,6 +420,13 @@ export interface Tool<TInput = any> {
     required?: string[];
   };
 
+  /**
+   * Trusted device tool policy for the durable mutation fence only. Return true
+   * only for proven reads of the final validated input, never on a model claim
+   * alone. Does not change approval, scheduling, retry or tool visibility.
+   */
+  isReadOnlyInvocation?: (input: Readonly<TInput>) => boolean;
+
   /** Validate file conditions without writing. A string rejects the request before prompting. */
   prepareFileChanges?: (
     input: TInput,
