@@ -185,7 +185,7 @@ export function evaluateVerificationCompletionGate(request: {
           `(record ${structuredFailure.id}; \`moss review check\` exits 1 on it). Fix the blocking ` +
           'findings and call review_changes again so a new record passes, or report exactly which ' +
           'findings are still open and why — do not present the change as done while a critical ' +
-          `finding is open. ${GATE_ANSWER_RULE}`,
+          'finding is open.',
       };
     }
     return {
@@ -196,7 +196,7 @@ export function evaluateVerificationCompletionGate(request: {
       correction:
         'The independent reviewer returned FAIL. Fix the findings and re-review, or report the ' +
         'unresolved findings honestly (what is still broken and why) — do not present the change ' +
-        `as done while a critical finding is open. ${GATE_ANSWER_RULE}`,
+        'as done while a critical finding is open.',
     };
   }
   // Verification on a board cannot recover a masked local exit (or vice versa).
@@ -270,8 +270,7 @@ export function evaluateVerificationCompletionGate(request: {
         status +
         'Missing direct checks (' +
         checks.join('; ') +
-        '). Rerun only those checks on their original targets as standalone commands. Do not repeat setup, writes or transfers. ' +
-        GATE_ANSWER_RULE,
+        '). Rerun only those checks on their original targets as standalone commands. Do not repeat setup, writes or transfers.',
     };
   }
   return {
@@ -281,15 +280,9 @@ export function evaluateVerificationCompletionGate(request: {
     reason: 'files were changed but the result was never checked',
     correction:
       status +
-      'The last edit has no verification. Use read_file on the changed file or run a standalone test command. Do not repeat writes or transfers. If verification is impossible, report what is unverified and why. ' +
-      GATE_ANSWER_RULE,
+      'The last edit has no verification. Use read_file on the changed file or run a standalone test command. Do not repeat writes or transfers. If verification is impossible, report what is unverified and why.',
   };
 }
-
-/** The transcript cannot retract an earlier answer. Request only the change. */
-export const GATE_ANSWER_RULE =
-  'Answer in the same message as the work: report only what changed since your previous message ' +
-  '(a line or two, e.g. the observed check output) and do not restate or re-print the earlier answer.';
 
 /** Review-repair cycles allowed per run (Bugbot's autofix cap is 3). */
 const REVIEW_REPAIR_LIMIT = 3;

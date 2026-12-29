@@ -479,6 +479,7 @@ async function executeOneToolCallInner(
       ...deps.toolCtx,
       abortSignal: effectiveAbortSignal,
       toolCallId: call.id,
+      toolCallTurn: deps.turnIndex,
     };
     if (deps.enrichToolContext) {
       callToolCtx = deps.enrichToolContext(callToolCtx, deps.sessionKey);
@@ -553,7 +554,9 @@ async function executeOneToolCallInner(
             throw new MossError({
               code: ErrorCode.USER_INPUT_INVALID,
               message: changes,
-              context: { filePreflight: true },
+              // An approval hook may propose a different target. Its failure cannot be
+              // resolved by a later edit of the original model-supplied path.
+              context: { filePreflight: input === call.input },
             });
           approvedFileChanges = Object.freeze(
             changes.map((change) => Object.freeze({ ...change }))

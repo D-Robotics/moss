@@ -139,7 +139,9 @@ try {
   console.log('PASS implicit initial plan passes host validation and user denial stops execution');
 
   const followUpSession = 'decision-before-actions';
-  const payload = 'old-tool-output-'.repeat(2500);
+  const payload =
+    'BEGIN_OUTPUT' + '.'.repeat(1800) + 'old-tool-output-' + '.'.repeat(1800) + 'END_OUTPUT';
+  const short = 'STATUS READY; '.repeat(12) + 'ACTUAL_EXIT_CODE=73';
   const amendment = 'Measure six complete seconds. No load testing.';
   const calls = [];
   const requests = [];
@@ -186,7 +188,7 @@ try {
   );
   register(followUp.agent, 'sample', async (_, context) => {
     calls.push(context.toolCallId);
-    return payload;
+    return calls.length === 1 ? payload : short;
   });
   const chat = (id, prompt) =>
     followUp.agent.chat(followUpSession, prompt, {
@@ -204,7 +206,10 @@ try {
     );
     assert.ok(request.systemPrompt.includes(amendment));
     assert.ok(JSON.stringify(request.messages).includes('The first interval was too short.'));
-    assert.doesNotMatch(JSON.stringify(request.messages), /old-tool-output-/);
+    const history = JSON.stringify(request.messages);
+    assert.match(history, /BEGIN_OUTPUT.*Output shortened.*Original source: .+END_OUTPUT/);
+    assert.doesNotMatch(history, /old-tool-output-/);
+    assert.ok(request.messages.every((message) => !message.thinking));
   }
   assert.equal(requests[2].decisionRepair, undefined);
   assert.match(requests[3].systemPrompt, /action_conflict/);
@@ -222,6 +227,7 @@ try {
   assert.equal(directReply.response, 'Measured.');
   assert.equal(requests.length, 7);
   assert.equal(requests[6].toolChoice, undefined);
+  assert.ok(JSON.stringify(requests[6].messages).includes(short));
   assert.deepEqual(calls, ['first-sample', 'new-sample']);
   console.log(
     'PASS separate follow-up decision fences early actions and restores evidence on commit'

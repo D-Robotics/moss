@@ -146,7 +146,8 @@ function rejectedEditPaths(call: ToolCall, row: ToolResult): string[] {
     return [];
   const { path: fallback, edits } = call.input;
   const targets: string[] = [];
-  for (const edit of Array.isArray(edits) ? edits : [call.input]) {
+  const batch = call.name !== 'write_file' && Array.isArray(edits) ? edits : [call.input];
+  for (const edit of batch) {
     if (!edit || typeof edit !== 'object') return [];
     const target: unknown = edit.path || fallback || edit.file_path;
     if (typeof target !== 'string' || !target.trim()) return [];
@@ -283,7 +284,8 @@ export async function evaluateAgentConclusion(
   const deviceWrites = new Set<string | undefined>();
   const failedWrites = new Set<unknown>();
   const pendingEdits = new Map<string, number>();
-  const editKey = (file: string) => (workspaceDir ? path.resolve(workspaceDir, file) : file);
+  const editKey = (file: string, task?: string) =>
+    JSON.stringify([task, workspaceDir ? path.resolve(workspaceDir, file) : file]);
   let localWrite = false;
   const calls = new Map<ToolResult, ToolCall>();
   // deliverContinuation authenticated the persisted original invocation. Keep
@@ -299,7 +301,12 @@ export async function evaluateAgentConclusion(
   let changed = false;
   let stop: TaskConclusion['status'] | undefined;
   let reason = result.stopReason;
-  for (const [index, row] of result.toolResults.entries()) {
+  // A host may return results in completion order. Preserve order within a turn.
+  const rows = [...result.toolResults];
+  if (!delivery && rows.every((row) => Number.isSafeInteger(row.receipt?.turn))) {
+    rows.sort((a, b) => a.receipt!.turn - b.receipt!.turn);
+  }
+  for (const [index, row] of rows.entries()) {
     const tool = calls.get(row);
     const receipt = row.receipt;
     if (
@@ -311,17 +318,19 @@ export async function evaluateAgentConclusion(
     ) {
       const targets = rejectedEditPaths(tool, row);
       if (targets.length) {
-        for (const file of targets) pendingEdits.set(editKey(file), receipt.turn);
+        for (const file of targets) pendingEdits.set(editKey(file, receipt.taskId), receipt.turn);
         continue;
       }
       if (pendingEdits.size && hasSuccessfulToolOutcome(row)) {
         for (const change of receipt.changes ?? []) {
-          const key = editKey(change.path);
+          const key = editKey(change.path, receipt.taskId);
           const rejectedAt = pendingEdits.get(key);
           if (
             rejectedAt !== undefined &&
             receipt.turn > rejectedAt &&
-            (change.kind === 'update' || change.kind === 'create') &&
+            ((change.kind === 'update' && change.beforeVersion) || change.kind === 'create') &&
+            (!receipt.target || receipt.target === change.path) &&
+            (!receipt.version || receipt.version === change.afterVersion) &&
             change.afterVersion &&
             change.beforeVersion !== change.afterVersion
           )
@@ -411,7 +420,7 @@ export async function evaluateAgentConclusion(
     for (const [kind, { ordinal, passed }] of results ?? []) {
       const metric = verificationMetrics[kind];
       criteria.push({ metric, expected: '==true', scope: 'device' });
-      const receipt = result.toolResults[ordinal]?.receipt;
+      const receipt = rows[ordinal]?.receipt;
       if (
         !targetDeviceId ||
         receipt?.target !== targetDeviceId ||
@@ -435,7 +444,7 @@ export async function evaluateAgentConclusion(
   }
   for (const [kind, { ordinal, passed }] of verification.results) {
     const metric = verificationMetrics[kind];
-    const row = result.toolResults[ordinal]!;
+    const row = rows[ordinal]!;
     if (!criteria.some((c) => c.metric === metric && c.scope !== 'device'))
       criteria.push({ metric, expected: '==true', scope: 'local' });
     evidence.push({

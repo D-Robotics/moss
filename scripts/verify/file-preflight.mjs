@@ -13,6 +13,14 @@ const change = { path: 'app.txt', old_string: 'old', new_string: 'new' };
 const edit = sdk.editFileTool;
 const original = 'old\ntail\n';
 try {
+  {
+    const smallWindow = { ...scope, contextWindowTokens: 4096 };
+    const large = { path: 'large.txt', content: 'short' };
+    await writeFile(path.join(root, large.path), 'sample test '.repeat(640));
+    const body = await sdk.readFileTool.execute({ path: large.path }, smallWindow);
+    assert.notEqual(sdk.truncateToolOutput('read_file', body, smallWindow), body);
+    assert.match(await sdk.writeFileTool.prepareFileChanges(large, smallWindow), /truncated/);
+  }
   await writeFile(file, original);
   assert.match(await sdk.readFileTool.execute({ path: 'app.txt' }, scope), /old/);
   for (const other of [

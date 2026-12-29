@@ -97,15 +97,17 @@ export { lastMessageNeedsToolFollowUpLlm };
 export const CORRECTION_ANSWER_RULE =
   'Add only what is new in your next message — do not restate or re-print your earlier answer.';
 
-export function buildCorrectionMessage(systemText: string): Message {
+export function buildCorrectionMessage(systemText: string, unpublished = false): Message {
   // B203: every harness correction is marked `[System]` so transcript replay and
   // the internal-text filter can tell it apart from something the user typed.
   // Some gates (e.g. verification) shipped bare text, which resurfaced as a
   // fake user turn after `--continue`.
   const prefixed = /^\s*\[System\]/.test(systemText) ? systemText : `[System] ${systemText}`;
-  const text = /do not restate|不要重述/i.test(prefixed)
-    ? prefixed
-    : `${prefixed} ${CORRECTION_ANSWER_RULE}`;
+  const text = unpublished
+    ? `${prefixed} The draft was withheld. Give a complete answer to the original request using the latest evidence, including the requested results.`
+    : /do not restate|不要重述/i.test(prefixed)
+      ? prefixed
+      : `${prefixed} ${CORRECTION_ANSWER_RULE}`;
   return {
     role: 'user',
     content: [{ type: 'text', text }],

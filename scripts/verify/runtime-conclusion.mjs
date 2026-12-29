@@ -233,11 +233,26 @@ const assess = (results, calls = [call]) =>
   foreign[1].receipt.sessionKey = 'other';
   const remote = structuredClone(repaired);
   remote[0].name = remote[1].receipt.toolName = 'device_file_write';
+  const write = structuredClone(rejected);
+  write[0].name = write[1].receipt.toolName = 'write_file';
+  write[0].input.path = 'other.py';
+  const staleCheck = [call, { ...successful, receipt: { ...facts, turn: 1 } }];
+  const rewritten = structuredClone(rejected);
+  rewritten[1].error.context.filePreflight = false;
+  const wrongVersion = structuredClone(repaired);
+  wrongVersion[1].receipt.version = 'v3';
+  const otherTask = structuredClone(repaired);
+  otherTask[1].receipt.taskId = 'other';
   for (const steps of [
     [rejected, check],
     [rejected, other, check],
     [batch, repaired, check],
-    [rejected, check, repaired],
+    [rejected, staleCheck, repaired],
+    [rejected, repaired, staleCheck],
+    [write, repaired, check],
+    [rewritten, repaired, check],
+    [rejected, wrongVersion, check],
+    [rejected, otherTask, check],
     [rejected, replay, check],
     [rejected, foreign, check],
     [rejected, remote, check],

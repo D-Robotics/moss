@@ -884,15 +884,13 @@ check('an unaddressed review_changes FAIL is held', () => {
   assert.equal(decision.ok, false);
 });
 
-check('gate corrections ask for the delta, not a second full answer', () => {
-  // B238: the retried turn used to re-print the whole answer (same facts,
-  // second code block) and inline scrollback cannot retract it.
+check('verification leaves answer delivery to the turn that knows what was published', () => {
   const decision = evaluateVerificationCompletionGate({
     response: 'All done — the change is complete and correct.',
     messages: messages(writeFile()),
   });
   assert.equal(decision.ok, false);
-  assert.match(String(decision.correction), /do not restate or re-print the earlier answer/);
+  assert.doesNotMatch(String(decision.correction), /do not restate|report only what changed/);
 });
 
 check('an explicit "do not run any commands" request is not held by the gate', () => {
@@ -1129,6 +1127,9 @@ console.log('[verification-gate] no-change directive ok');
   // [System] prefix, no duplicate rule when the caller already asked for it).
   assert.match(already.content[0].text, /^\[System\] Completion rejected: prove it\./);
   assert.match(already.content[0].text, /do not restate or re-print your earlier answer/);
+  const withheld = buildCorrectionMessage('Completion rejected: prove it.', true);
+  assert.match(withheld.content[0].text, /complete answer to the original request/);
+  assert.doesNotMatch(withheld.content[0].text, /do not restate|only what is new/i);
   const twice = buildCorrectionMessage('do not restate your earlier answer: just the delta.');
   assert.equal(
     (twice.content[0].text.match(/do not restate/gi) ?? []).length,

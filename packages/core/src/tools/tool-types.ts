@@ -167,6 +167,8 @@ export interface ToolContext extends CommandExecutionPolicy {
   fileReadScope?: object;
   asyncTaskRegistry?: MossAsyncTaskRegistry;
   toolCallId?: string;
+  /** Model turn owning this call. Provider call IDs may recur on later turns. */
+  toolCallTurn?: number;
   /** Optional callback for live tool output — the TUI / headless renderer
    *  uses this to show incremental output from long-running commands (e.g.
    *  `npm install`, `pytest`) instead of buffering until the tool finishes. */

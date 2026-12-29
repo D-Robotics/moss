@@ -437,7 +437,8 @@ export const readFileTool: Tool = {
       // Record against the raw body size; credential paths are redacted below
       // so an unchanged re-read still short-circuits on disk state.
       const truncated =
-        (!hasRange && content.length > 100_000) || wouldTruncateToolOutput('read_file', result);
+        (!hasRange && content.length > 100_000) ||
+        wouldTruncateToolOutput('read_file', result, ctx.contextWindowTokens);
       const version = fileVersion(raw);
       await state.recordFileState(filePath, rangeKey, truncated, version);
       state.markFullReadTruncation(filePath, rangeKey, truncated);

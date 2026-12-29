@@ -35,8 +35,11 @@ export function registerToolOutputLimits(limits: Record<string, number>): void {
   );
 }
 
-function getToolOutputLimitTokens(toolName: string): number {
-  return _declarations.get(toolName)?.maxTokens ?? DEFAULT_LIMIT_TOKENS;
+function getToolOutputLimitTokens(toolName: string, contextWindowTokens?: number): number {
+  const declared = _declarations.get(toolName)?.maxTokens ?? DEFAULT_LIMIT_TOKENS;
+  const cap =
+    contextWindowTokens === undefined ? undefined : tinyWindowToolResultTokens(contextWindowTokens);
+  return cap === undefined ? declared : Math.min(declared, cap);
 }
 
 const DEFAULT_LIMIT_TOKENS = 4_000;
@@ -51,8 +54,12 @@ function estimateTokens(text: string): number {
  * implementations use it to avoid promising that a body is still in context
  * when the budget will elide it.
  */
-export function wouldTruncateToolOutput(toolName: string, output: string): boolean {
-  return estimateTokens(output) > getToolOutputLimitTokens(toolName);
+export function wouldTruncateToolOutput(
+  toolName: string,
+  output: string,
+  contextWindowTokens?: number
+): boolean {
+  return estimateTokens(output) > getToolOutputLimitTokens(toolName, contextWindowTokens);
 }
 
 export function truncateToolOutput(
@@ -60,12 +67,7 @@ export function truncateToolOutput(
   output: string,
   options: { contextWindowTokens?: number } = {}
 ): string {
-  const declared = getToolOutputLimitTokens(toolName);
-  const windowCap =
-    options.contextWindowTokens === undefined
-      ? undefined
-      : tinyWindowToolResultTokens(options.contextWindowTokens);
-  const limitTokens = windowCap === undefined ? declared : Math.min(declared, windowCap);
+  const limitTokens = getToolOutputLimitTokens(toolName, options.contextWindowTokens);
   const outputTokens = estimateTokens(output);
 
   if (outputTokens <= limitTokens) return output;

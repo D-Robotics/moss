@@ -83,7 +83,7 @@ export interface ProcessLlmResponseParams extends Omit<
   completionGate?: AgentLoopExtensions['completionGate'];
   delayedVisibleDeltas?: boolean;
   settleTextDraft?: (accepted: boolean) => void;
-  buildCorrectionMessage: (systemText: string) => Message;
+  buildCorrectionMessage: (systemText: string, unpublished?: boolean) => Message;
 }
 
 export type TurnDisposition = 'request' | 'answered' | 'stop';
@@ -368,7 +368,8 @@ export async function processLlmResponse(
       state.pendingMessages = [
         buildCorrectionMessage(
           decision.correction ??
-            `[System] Completion rejected: ${decision.reason}. Continue the task and only finish when the required evidence is available.`
+            `[System] Completion rejected: ${decision.reason}. Continue the task and only finish when the required evidence is available.`,
+          delayedVisibleDeltas
         ),
       ];
       pushTurnEnd();
@@ -472,7 +473,7 @@ export async function processLlmResponse(
 
     state.pendingMessages = [
       buildCorrectionMessage(
-        '[Runtime] The task update and plan are committed. Continue with the next actual tool action using that plan; do not submit another turn_decision without new user input.'
+        '[Runtime] The task update and plan are committed. Use the restored evidence to answer if it is sufficient. Otherwise continue the plan within the requested scope. Do not submit another turn_decision without new user input.'
       ),
     ];
     pushTurnEnd();
