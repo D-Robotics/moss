@@ -648,6 +648,45 @@ check('device Python retests need the same target and a real exit code', () => {
   assert.equal(assess(edit, after, board('lab', 0, 'echo 1 > settings.json')).gate.ok, false);
 });
 
+check('a mixed run must recover masked test exits on the execution target that lost them', () => {
+  const board = (command, target = 'lab') => {
+    const pair = receipt('device_exec', command);
+    pair.result.content[0].receipt = {
+      target,
+      toolName: 'device_exec',
+      dispatched: true,
+      exitCode: 0,
+      status: 'succeeded',
+    };
+    return pair;
+  };
+  const local = 'cd "/work/project" && python3 -m unittest -v';
+  const remote = 'cd /tmp/example && python3 -m unittest -q';
+  const mask = ' 2>&1 | tail -12';
+  const change = board('echo data > /tmp/example/sample.jsonl');
+  const first = [writeFile(), exec(local + mask), change, board(remote), readFile()];
+  const second = [change, board(remote + mask), writeFile(), exec(local), board(remote, 'other')];
+  for (const [steps, target, retry] of [
+    [first, /local/i, exec(local)],
+    [second, /device/i, board(remote)],
+  ]) {
+    const pending = assess(...steps, exec('npm run lint')).gate;
+    assert.equal(pending.ok, false);
+    assert.match(pending.correction, target);
+    assert.equal(assess(...steps, retry).gate.ok, true);
+  }
+  assert.equal(assess(writeFile(), exec('ls | head'), readFile()).gate.ok, true);
+  assert.equal(assess(writeFile(), exec(local), change, board(remote)).gate.ok, true);
+  assert.equal(assess(writeFile(), exec(local + mask), readFile()).gate.ok, false);
+  assert.equal(
+    evaluateVerificationCompletionGate({
+      response: 'Local tests unverified.',
+      messages: messages(...first),
+    }).ok,
+    true
+  );
+});
+
 check('an ordered edit and check is evidence only after the final write', () => {
   const finish = (r) => r.finish({ finalText: 'All tests passed.' }).exitCode;
   const verified = assess(writeFile(), exec('rm old.js && node test.js && ls src'));
