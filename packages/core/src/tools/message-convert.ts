@@ -55,6 +55,24 @@ export function modelToolResultText(
     .join('\n');
 }
 
+/** Only project the observed exit code. Stored output and private receipt fields stay separate. */
+export function withProcessExit(
+  output: string,
+  block: { tool_use_id?: string; name?: string; receipt?: ToolExecutionReceipt }
+): string {
+  const receipt = block.receipt;
+  if (
+    !receipt?.dispatched ||
+    receipt.toolCallId !== block.tool_use_id ||
+    receipt.toolName !== block.name ||
+    !['exec', 'shell', 'device_exec', 'run_tests'].includes(receipt.toolName) ||
+    !['succeeded', 'failed'].includes(receipt.status) ||
+    !Number.isSafeInteger(receipt.exitCode)
+  )
+    return output;
+  return `[Process exit code: ${receipt.exitCode}]\n${output}`;
+}
+
 function createEmptyUsage() {
   return {
     input: 0,
@@ -135,7 +153,7 @@ export function convertMessagesToPi(
             role: 'toolResult',
             toolCallId: block.tool_use_id ?? '',
             toolName: block.name ?? '',
-            content: [{ type: 'text', text: textContent }],
+            content: [{ type: 'text', text: withProcessExit(textContent, block) }],
             isError: block.is_error ?? false,
             timestamp: msg.timestamp,
           });

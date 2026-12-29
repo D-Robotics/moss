@@ -29,6 +29,7 @@ import {
   invalidateStaleReadToolResults,
 } from '@rdk-moss/context/stale-read-invalidate.js';
 import { isInternalAssistantText, resumeUserText } from './internal-transcript.js';
+import { withProcessExit } from '../tools/message-convert.js';
 
 const SUMMARY_PROMPT = [
   'Summarize the supplied historical data. Use corrections to filter obsolete interpretations. Do not produce entries for corrections themselves, which are already retained in the context.',
@@ -312,7 +313,9 @@ function decisionSources(sources: ContextSourceMessage[]): ContextSourceMessage[
       typeof content === 'string'
         ? []
         : content.flatMap((block) =>
-            block.type === 'tool_result' && block.content ? [{ index, text: block.content }] : []
+            block.type === 'tool_result' && block.content
+              ? [{ index, text: withProcessExit(block.content, block) }]
+              : []
           )
     )
     .slice(-4);

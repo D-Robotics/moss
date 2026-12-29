@@ -45,6 +45,7 @@ const calls = [
 let index = 0;
 let observations = 0;
 const hooks = [];
+const providerOutputs = new Map();
 const events = [];
 let done;
 const agent = new MossAgent({
@@ -60,6 +61,11 @@ const agent = new MossAgent({
     capabilities: { streaming: false },
     async complete({ messages }) {
       assert.ok(!JSON.stringify(messages).includes('receipt-target'));
+      for (const message of messages) {
+        if (Array.isArray(message.content))
+          for (const block of message.content)
+            if (block.type === 'tool_result') providerOutputs.set(block.tool_use_id, block.content);
+      }
       const entry = calls[index++];
       if (!entry) return { stopReason: 'end_turn', content: [{ type: 'text', text: 'done' }] };
       return {
@@ -155,6 +161,10 @@ try {
   assert.equal(receipts[1].exitCode, 17);
   assert.equal(receipts[1].target, 'receipt-target');
   assert.equal(receipts[2].exitCode, null);
+  assert.match(providerOutputs.get('call-1'), /^\[Process exit code: 0\]\n/);
+  assert.match(providerOutputs.get('call-2'), /^\[Process exit code: 17\]\n/);
+  assert.doesNotMatch(providerOutputs.get('call-3'), /\[Process exit code: 0\]/);
+  assert.doesNotMatch(done.toolResults[0].content, /\[Process exit code:/);
   assert.equal(receipts[8].dispatched, false);
   assert.equal(receipts[5].mutationOutcome, 'unknown');
   assert.equal(receipts[6].verification, 'passed');
