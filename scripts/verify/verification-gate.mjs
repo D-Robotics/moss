@@ -677,7 +677,11 @@ check('a mixed run must recover masked test exits on the execution target that l
   }
   assert.equal(assess(writeFile(), exec('ls | head'), readFile()).gate.ok, true);
   assert.equal(assess(writeFile(), exec(local), change, board(remote)).gate.ok, true);
-  assert.equal(assess(writeFile(), exec(local + mask), readFile()).gate.ok, false);
+  for (const suffix of [mask, mask + '; echo EXIT=$?', ' || true', '\necho done']) {
+    const steps = [writeFile(), exec(local + suffix), readFile(), board(remote)];
+    assert.equal(assess(...steps).gate.ok, false, suffix);
+    assert.equal(assess(...steps, exec(local)).gate.ok, true, suffix);
+  }
   assert.equal(
     evaluateVerificationCompletionGate({
       response: 'Local tests unverified.',
