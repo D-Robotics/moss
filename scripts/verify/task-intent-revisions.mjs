@@ -138,6 +138,83 @@ try {
   assert.deepEqual(phases, [['proposed_edit'], 'proposed_edit']);
   console.log('PASS implicit initial plan passes host validation and user denial stops execution');
 
+  const followUpSession = 'decision-before-actions';
+  const payload = 'old-tool-output-'.repeat(2500);
+  const amendment = 'Measure six complete seconds. No load testing.';
+  const calls = [];
+  const requests = [];
+  const followUp = createAgent(
+    (request, count) => {
+      requests.push(request);
+      switch (count) {
+        case 1:
+          return response(toolCall('sample', 'first-sample'));
+        case 2:
+          return response(text('The first interval was too short.'));
+        case 3:
+          // A provider can emit a call it was never offered. The entire batch must be refused.
+          return response(declaration(frame(request)), toolCall('sample', 'premature'));
+        case 4:
+          if (!request.decisionRepair) return response(text('Measured.'));
+          return response(
+            declaration(
+              frame(request),
+              'execute',
+              [
+                {
+                  field: 'constraints',
+                  operation: 'add',
+                  value: 'passive',
+                  quote: 'No load testing.',
+                },
+              ],
+              ['Measure elapsed time']
+            )
+          );
+        case 5:
+          return response(toolCall('sample', 'new-sample'));
+        default:
+          return response(text('Measured.'));
+      }
+    },
+    {
+      allowInitialToolDecision: true,
+      isolateFollowUpDecisions: true,
+      sessionStore: validationStore,
+      verificationGate: false,
+    }
+  );
+  register(followUp.agent, 'sample', async (_, context) => {
+    calls.push(context.toolCallId);
+    return payload;
+  });
+  const chat = (id, prompt) =>
+    followUp.agent.chat(followUpSession, prompt, {
+      userInput: { id },
+      taskFlow: false,
+      maxTurns: 6,
+    });
+  await chat('start', 'Measure the interval.');
+  await chat('amend', amendment);
+  assert.deepEqual(calls, ['first-sample', 'new-sample']);
+  for (const request of requests.slice(2, 4)) {
+    assert.deepEqual(
+      request.tools.map((tool) => tool.name),
+      ['turn_decision']
+    );
+    assert.ok(request.systemPrompt.includes(amendment));
+    assert.ok(JSON.stringify(request.messages).includes('The first interval was too short.'));
+    assert.ok(!JSON.stringify(request.messages).includes(payload), 'old tool payload in decision');
+  }
+  assert.equal(requests[2].decisionRepair, undefined);
+  assert.match(requests[3].systemPrompt, /action_conflict/);
+  assert.ok(requests[4].tools.some((tool) => tool.name === 'sample'));
+  assert.ok(JSON.stringify(requests[4].messages).includes(payload), 'execution must see evidence');
+  assert.deepEqual(followUp.agent.getTaskIntent(followUpSession).state.constraints, ['passive']);
+  console.log(
+    'PASS separate follow-up decision fences early actions and restores evidence on commit'
+  );
+
   const workspaceSteps = [];
   const admittedWorkspace = path.join(workspace, 'admitted');
   const admitted = createAgent(
