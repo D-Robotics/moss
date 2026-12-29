@@ -4,12 +4,19 @@ import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 /** A rejected model citation, distinct from a concurrent context change or storage failure. */
 export class ContextClaimRejection extends MossError {
   constructor(
-    readonly reason: 'missing_source' | 'invalidated_source' | 'inactive_dependency',
+    readonly reason:
+      | 'missing_source'
+      | 'invalidated_source'
+      | 'inactive_dependency'
+      | 'invalid_draft',
     readonly ids: string[]
   ) {
     super({
       code: ErrorCode.EXECUTION_REVISION_CONFLICT,
-      message: 'Claim refers to a missing or invalidated source',
+      message:
+        reason === 'invalid_draft'
+          ? 'A context claim requires bounded text and original sources'
+          : 'Claim refers to a missing or invalidated source',
       source: 'runtime',
       recoverable: true,
     });
@@ -31,9 +38,10 @@ export const claimDraftSchema = {
 };
 
 export function parseClaimDrafts(input: unknown): ContextClaimDraft[] {
-  if (!Array.isArray(input) || input.length > 16) throw new Error('Invalid context claims');
+  if (!Array.isArray(input) || input.length > 16)
+    throw new ContextClaimRejection('invalid_draft', []);
   return input.map((value: unknown) => {
-    if (!value || typeof value !== 'object') throw new Error('Invalid context claim');
+    if (!value || typeof value !== 'object') throw new ContextClaimRejection('invalid_draft', []);
     const { text, sourceIds, dependsOn } = value as Partial<ContextClaimDraft>;
     const validIds = (ids: unknown): ids is string[] =>
       Array.isArray(ids) &&
@@ -47,7 +55,7 @@ export function parseClaimDrafts(input: unknown): ContextClaimDraft[] {
       !sourceIds.length ||
       !validIds(dependsOn)
     ) {
-      throw new Error('A context claim requires bounded text and original sources');
+      throw new ContextClaimRejection('invalid_draft', []);
     }
     return { text, sourceIds: [...new Set(sourceIds)], dependsOn: [...new Set(dependsOn)] };
   });
