@@ -192,6 +192,59 @@ const successful = { toolUseId: call.id, outcome: 'ok', receipt: facts, content:
 const assess = (results, calls = [call]) =>
   sdk.evaluateChatConclusion({ toolCalls: calls, toolResults: results }, scope);
 {
+  const edit = (id, turn, path, rejected = false) => [
+    { id, turn, name: 'edit_file', input: { edits: [{ path }] } },
+    {
+      toolUseId: id,
+      outcome: rejected ? 'blocked' : 'ok',
+      isError: rejected,
+      ...(rejected && { error: { code: 'USER_INPUT_INVALID', context: { filePreflight: true } } }),
+      receipt: {
+        ...receipt('edit_file', id),
+        turn,
+        mutating: true,
+        dispatched: !rejected,
+        ...(rejected
+          ? { status: 'not_executed', errorCode: 'USER_INPUT_INVALID' }
+          : { changes: [{ path, kind: 'update', beforeVersion: 'v1', afterVersion: 'v2' }] }),
+      },
+    },
+  ];
+  const rejected = edit('proposal', 1, 'a.py', true);
+  const repaired = edit('repair', 2, 'a.py');
+  const check = [call, { ...successful, receipt: { ...facts, turn: 3 } }];
+  const evaluate = (...steps) =>
+    assess(
+      steps.map((step) => step[1]),
+      steps.map((step) => step[0])
+    );
+  assert.equal((await evaluate(rejected, repaired, check)).status, 'accepted');
+  const batch = structuredClone(rejected);
+  batch[0].input.edits.push({ file_path: 'b.py' });
+  const other = edit('other', 2, 'b.py');
+  assert.equal((await evaluate(batch, repaired, other, check)).status, 'accepted');
+  const replay = structuredClone(repaired);
+  replay[1].receipt.status = 'replayed';
+  const denied = structuredClone(rejected);
+  denied[1].outcome = denied[1].receipt.status = 'denied';
+  const unrelated = structuredClone(rejected);
+  delete unrelated[1].error.context;
+  const foreign = structuredClone(repaired);
+  foreign[1].receipt.sessionKey = 'other';
+  for (const steps of [
+    [rejected, check],
+    [rejected, other, check],
+    [batch, repaired, check],
+    [rejected, check, repaired],
+    [rejected, replay, check],
+    [rejected, foreign, check],
+    [denied, repaired, check],
+    [unrelated, repaired, check],
+    [rejected, edit('concurrent', 1, 'a.py'), check],
+  ])
+    assert.notEqual((await evaluate(...steps)).status, 'accepted');
+}
+{
   const command = 'python3 -I -B /tmp/project/check.py';
   const board = (id, name, exitCode, target = 'lab', cmd = command) => [
     {
