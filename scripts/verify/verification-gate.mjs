@@ -558,6 +558,14 @@ check('a Python CLI self-test must run directly and prove its own status', () =>
   assert.match(gate.correction, /read_file/);
   assert.match(gate.correction, /redirection/i);
   assert.equal(assess(...masked, exec(direct)).gate.ok, true);
+  for (const form of ['selftest', 'self-test', '--selftest', '--self-test']) {
+    const check = 'python3 tool.py ' + form;
+    assert.equal(assess(writeFile(), exec(check)).gate.ok, true, form);
+    for (const suffix of ['; echo EXIT=$?', ' | tail', ' --help', ' --dry-run']) {
+      assert.equal(assess(writeFile(), exec(check + suffix)).gate.ok, false, form + suffix);
+    }
+  }
+  assert.equal(assess(writeFile(), exec('python3 tool.py --selftest=false')).gate.ok, false);
   assert.equal(assess(writeFile(), exec('python3 tool.py report selftest')).gate.ok, false);
   assert.equal(assess(writeFile(), exec(direct + ' --help')).gate.ok, false);
   const failed = receipt('exec', direct, 'error');

@@ -46,7 +46,7 @@
 
 嵌入应用可以通过 [CommandExecutionAdapter](sdk-host-integration.md#run-shell-commands-through-the-host) 统一执行命令、测试探测、后台任务、子 Agent 和工作区验收。开启 `requireExecutionAdapter` 后，Moss 拒绝在本机启动子进程。缺少执行端时命令验收会阻塞。宿主恢复任务时应绑定同一执行环境。显式 `acceptanceExecutor` 优先，板端验收必须提供该执行器。
 
-Python 命令行程序可直接运行 `python3 tool.py selftest` 或 `python3 tool.py self-test` 验证改动。工具会记录输出和退出码。帮助、管道或重定向后再执行其他命令不能证明自测通过。若只需检查文件内容，可以用 `read_file` 读回改动。已失败的自测仍需在原目标复测。
+Python 命令行程序可直接运行自测子命令（`selftest`、`self-test`）或自测选项（`--selftest`、`--self-test`），例如 `python3 tool.py --selftest`。工具会记录输出和退出码。帮助、管道或重定向后再执行其他命令不能证明自测通过。若只需检查文件内容，可以用 `read_file` 读回改动。已失败的自测仍需在原目标复测。
 
 自动修复只重跑已执行的显式验证命令。拒绝审批不会触发自动重试。按文件或整套测试发现的运行器可能因环境而变化，Moss 不会把文件名拼成另一条命令交给自动复测。
 
