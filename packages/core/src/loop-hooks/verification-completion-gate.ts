@@ -199,11 +199,19 @@ export function evaluateVerificationCompletionGate(request: {
         `as done while a critical finding is open. ${GATE_ANSWER_RULE}`,
     };
   }
-  const evidence = new VerificationEvidence(request.workspaceDir);
+  // Verification on a board cannot recover a masked local exit (or vice versa).
+  const local = new VerificationEvidence(request.workspaceDir);
+  const devices = new Map<string | undefined, VerificationEvidence>();
   let changed = false;
   let checkedAfter = false;
   for (const [index, call] of calls.entries()) {
     if (!executed(call.outcome)) continue;
+    let evidence = local;
+    if (call.name === 'device_exec' || call.name === 'device_file_write') {
+      const target = call.receipt?.target;
+      evidence = devices.get(target) ?? new VerificationEvidence();
+      devices.set(target, evidence);
+    }
     if (isMutation(call)) {
       changed = true;
       checkedAfter = false;
@@ -215,11 +223,16 @@ export function evaluateVerificationCompletionGate(request: {
       checkedAfter = true;
   }
   if (!changed) return { ok: true, reason: 'no file mutations in this run' };
-  const status = evidence.maskedExit
+  const ledgers = [local, ...devices.values()];
+  const maskedExit = ledgers.some((entry) => entry.maskedExit);
+  const status = maskedExit
     ? 'The compound shell result does not prove the check’s exit status. A direct command returns its own status even when silent. Pipes, ; echo and || true can mask failures. '
     : '';
-  if (evidence.failed) {
-    const pending = evidence.pendingCalls.map((n) => 'call #' + n).join(', ');
+  if (ledgers.some((entry) => entry.failed)) {
+    const pending = ledgers
+      .flatMap((entry) => entry.pendingCalls)
+      .map((n) => 'call #' + n)
+      .join(', ');
     return {
       ok: false,
       gate: 'verification',
@@ -232,14 +245,34 @@ export function evaluateVerificationCompletionGate(request: {
         ' After fixing the cause, rerun the failing check on the same target as a standalone command. Do not replay setup or mutations. Reading files or running a different test does not resolve that failure.',
     };
   }
-  if (checkedAfter) return { ok: true, reason: 'the change was inspected after the last edit' };
-  if (!evidence.maskedExit && pendingCommandCheck(request.workspaceDir, request.taskId))
+  const missing = ledgers.filter((entry) => entry.maskedChecks.size);
+  if (checkedAfter && !missing.length)
+    return { ok: true, reason: 'the change was inspected after the last edit' };
+  if (!maskedExit && !missing.length && pendingCommandCheck(request.workspaceDir, request.taskId))
     return { ok: true, reason: 'the task runtime will verify this edit' };
   if (UNVERIFIED_DISCLOSURE_RE.test(request.response)) {
     return { ok: true, reason: 'the answer states it is unverified' };
   }
   if (NO_COMMAND_INSTRUCTION_RE.test(latestUserInstruction(request.messages))) {
     return { ok: true, reason: 'the user asked for no commands, so verification was not possible' };
+  }
+  if (missing.length) {
+    const checks = missing.map(
+      (entry) =>
+        (entry === local ? 'local workspace' : 'device') + ': ' + [...entry.maskedChecks].join(', ')
+    );
+    return {
+      ok: false,
+      gate: 'verification',
+      kind: 'unverified-change',
+      reason: 'a check has no independent exit status',
+      correction:
+        status +
+        'Missing direct checks (' +
+        checks.join('; ') +
+        '). Rerun only those checks on their original targets as standalone commands. Do not repeat setup, writes or transfers. ' +
+        GATE_ANSWER_RULE,
+    };
   }
   return {
     ok: false,

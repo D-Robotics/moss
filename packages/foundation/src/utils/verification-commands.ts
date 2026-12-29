@@ -9,14 +9,14 @@ export function verificationCommands(command: string) {
   return parseSteps(command, false);
 }
 
-/** Only for recording outstanding checks. A pipeline can never prove success. */
+/** Classification only: a pipeline or trailing command cannot prove success. */
 export function blockedVerificationCommands(command: string): string[] {
   return parseSteps(command, true).map((step) => step.text);
 }
 
 type Step = { text: string; words: string[] };
 
-function parseSteps(command: string, includePipelines: boolean, depth = 0): Step[] {
+function parseSteps(command: string, includeMasked: boolean, depth = 0): Step[] {
   const { balanced, tokens } = tokenize(command);
   if (!balanced || depth > 4) return [];
   const steps: Step[] = [];
@@ -24,7 +24,10 @@ function parseSteps(command: string, includePipelines: boolean, depth = 0): Step
   for (const token of tokens) {
     if (token.text.startsWith('#')) return [];
     if (token.kind === 'word') commands.at(-1)!.push(token.text);
-    else if (token.text === '&&' || (includePipelines && ['|', '|&'].includes(token.text)))
+    else if (
+      token.text === '&&' ||
+      (includeMasked && ['|', '|&', ';', '||', '\n'].includes(token.text))
+    )
       commands.push([]);
     else return [];
   }
@@ -53,7 +56,7 @@ function parseSteps(command: string, includePipelines: boolean, depth = 0): Step
       if (!args[index] || /[$`]/.test(args[index]!)) return [];
     }
     if (inline) {
-      const nested = parseSteps(args[index] ?? '', includePipelines, depth + 1);
+      const nested = parseSteps(args[index] ?? '', includeMasked, depth + 1);
       if (!nested.length) return [];
       for (const { text } of nested) steps.push({ text, words });
     } else steps.push({ text: args.join(' '), words });

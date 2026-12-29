@@ -181,6 +181,8 @@ export class VerificationEvidence {
   /** Index into this run's structured tool results, including a still-open failure. */
   readonly sources = new Map<VerificationCheck, number>();
   maskedExit = false;
+  /** A masked check calls for a direct retry, not a fabricated test failure. */
+  readonly maskedChecks = new Set<VerificationCheck>();
   private readonly openFailures = new Map<
     string,
     { ordinal: number; kinds: VerificationCheck[] }
@@ -250,6 +252,7 @@ export class VerificationEvidence {
         if (ok) this.openFailures.delete(key);
         else this.openFailures.set(key, { ordinal, kinds: [kind] });
         this.checks.set(kind, ok);
+        if (ok) this.maskedChecks.delete(kind);
         this.sources.set(kind, ordinal);
         checked = true;
       }
@@ -264,13 +267,12 @@ export class VerificationEvidence {
     // A masked exit cannot clear a failure.
     if (command && !parts.length && !(runner && input.file)) {
       this.maskedExit = true;
+      const masked = blockedVerificationCommands(command).flatMap(checkKinds);
+      for (const kind of masked) this.maskedChecks.add(kind);
       if (runner && !passed) {
         // A rejected command never ran. Require its check category on retry,
         // without recording a failed test for e.g. a piped typecheck.
-        const kinds =
-          verification === 'blocked'
-            ? blockedVerificationCommands(command).flatMap(checkKinds)
-            : [];
+        const kinds = verification === 'blocked' ? masked : [];
         if (!kinds.length) kinds.push('test');
         for (const kind of kinds) {
           this.checks.set(kind, false);
@@ -336,6 +338,7 @@ export class VerificationEvidence {
     for (const { key, kinds } of checks) {
       for (const kind of kinds) {
         this.checks.set(kind, passed);
+        if (passed) this.maskedChecks.delete(kind);
         this.sources.set(kind, ordinal);
       }
       if (passed) this.openFailures.delete(key);
