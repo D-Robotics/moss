@@ -169,6 +169,7 @@ export const execTool: Tool = {
       'Run shell commands. Prefer read_file, edit_file and run_tests for code changes. Pipes can mask failures.',
     promptGuidelines: [
       'For a server, watcher, or anything that may not exit, use run_in_background, then read output with exec_logs or stop it with exec_stop.',
+      'Run tests separately from setup, demos and cleanup so each exit status is visible. After a fix, repeat the same test command.',
       'Before finishing, stop jobs you started unless the user asked them to stay live.',
     ],
     classification: { verifyShell: true, shellCommand: true, execLike: true },

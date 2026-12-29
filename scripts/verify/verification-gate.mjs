@@ -131,6 +131,16 @@ function assessInWorkspace(workspaceDir, ...steps) {
     tracker,
   };
 }
+check('a Python -B unittest failure needs a direct same-target retest after repair', () => {
+  const command = 'python3 -B -m unittest -v';
+  const red = receipt('exec', command, 'error');
+  const steps = [writeFile(), red, writeFile(), readFile()];
+  for (const retry of [command + '; echo done', command + ' other_suite']) {
+    assert.equal(assess(...steps, exec(retry)).gate.ok, false);
+  }
+  assert.equal(assess(...steps, exec(command)).gate.ok, true);
+  assert.equal(assess(writeFile(), exec(command)).gate.ok, true);
+});
 check('one real verification after the edit needs no second model answer', () => {
   for (const entry of [testRun(), exec('node test.js'), exec('cd src && node ./foo.test.mjs')]) {
     const r = assess(writeFile(), entry);
@@ -696,6 +706,7 @@ check('verbose test runs count, but version, help and masked exits do not', () =
   for (const cmd of [
     'python -m unittest discover -v',
     'python3 -m pytest -v',
+    'python3 -B -m pytest -v',
     'pytest -v',
     'go test -v ./...',
   ]) {
@@ -705,6 +716,7 @@ check('verbose test runs count, but version, help and masked exits do not', () =
     'tsc -v',
     'vitest -v',
     'python3 -m unittest -v -h',
+    'python3 -B -m unittest -v --help',
     'python3 -m pytest -v --collect-only',
     'pytest -v --version',
     command + ' | cat',
@@ -1050,6 +1062,7 @@ console.log('[verification-gate] no-change directive ok');
   assert.ok(checksForCommand('cd /tmp/ws && node test.js').includes('test'));
   assert.ok(checksForCommand('node --test').includes('test'));
   assert.ok(checksForCommand('npm test').includes('test'));
+  assert.deepEqual(checksForCommand('python3 -B -m unittest -v'), ['test']);
   assert.deepEqual(checksForCommand('node app.js'), []);
   const { analyzeVerificationCommand, execTool, testReportStatus } =
     await import('@rdk-moss/agent');

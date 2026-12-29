@@ -229,7 +229,7 @@ export function evaluateVerificationCompletionGate(request: {
         status +
         'A verification failed and has not passed since.' +
         (pending ? ' Unresolved checks: ' + pending + '.' : '') +
-        ' Reading files or running a different test does not resolve that failure.',
+        ' After fixing the cause, rerun the failing check on the same target as a standalone command. Do not replay setup or mutations. Reading files or running a different test does not resolve that failure.',
     };
   }
   if (checkedAfter) return { ok: true, reason: 'the change was inspected after the last edit' };

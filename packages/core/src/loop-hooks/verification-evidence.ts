@@ -2,6 +2,7 @@ import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import {
   blockedVerificationCommands,
   informationalCommand,
+  isPythonTestRunner,
   verificationCommands,
 } from '@rdk-moss/foundation/utils/verification-commands.js';
 import { detectShellWriteTargets } from '@rdk-moss/foundation/safety/shell-write-detect.js';
@@ -138,7 +139,8 @@ function checkKinds(cmd: string): VerificationCheck[] {
   )
     return ['build'];
   if (
-    /^(?:(?:npm|yarn|pnpm|bun) (?:run )?(?:[\w-]+:)*(?:test|verify)(?::[\w-]+)*|npm t|node --test|(?:python3? -m )?pytest|python3? -m unittest|vitest|jest|mocha|(?:go|cargo|make|mvn|gradle|playwright) test)(?:\s|$)/.test(
+    isPythonTestRunner(cmd) ||
+    /^(?:(?:npm|yarn|pnpm|bun) (?:run )?(?:[\w-]+:)*(?:test|verify)(?::[\w-]+)*|npm t|node --test|vitest|jest|mocha|(?:go|cargo|make|mvn|gradle|playwright) test)(?:\s|$)/.test(
       cmd
     ) ||
     /^node\s+\S*(?:test|\.spec)\S*\.[cm]?js(?:\s|$)/.test(cmd) ||

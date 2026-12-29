@@ -61,6 +61,10 @@ function parseSteps(command: string, includePipelines: boolean, depth = 0): Step
   return steps;
 }
 
+export function isPythonTestRunner(step: string): boolean {
+  return /^(?:python3?(?: -B)? -m (?:unittest|pytest)|pytest)(?:\s|$)/.test(step);
+}
+
 export function informationalCommand(step: string): boolean {
   // Keep the launcher's original spelling for retry identity, including local .bin paths.
   if (/(?:^|[\s\\/])vitest(?:\.cmd|\.exe)? list(?: |$)/i.test(step)) return true;
@@ -73,7 +77,6 @@ export function informationalCommand(step: string): boolean {
   // Only these test runners use -v for verbosity here. Keep version probes
   // (e.g. tsc -v, vitest -v) out of the evidence ledger.
   return (
-    /(?:^|\s)-v(?:\s|$)/.test(step) &&
-    !/^(?:python3? -m (?:unittest|pytest)|pytest|go test)(?:\s|$)/.test(step)
+    /(?:^|\s)-v(?:\s|$)/.test(step) && !isPythonTestRunner(step) && !/^go test(?:\s|$)/.test(step)
   );
 }
