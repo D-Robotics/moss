@@ -123,6 +123,30 @@ try {
   assert.equal(row('red\n', '2\t', 'blue').ok, false, 'never search for an empty string');
 
   // --- Default: every attempt reaches the tool, the valid patch applies ---
+  const page = { path: file, offset: 1, limit: 1 };
+  const pastEnd = { path: file, offset: 99 };
+  const editReturn = { path: file, old_string: 'return 1', new_string: 'return 2' };
+  await fs.writeFile(fullPath, ORIGINAL);
+  const reread = await runPatches('edit-after-page', [
+    ['read_file', { path: file }],
+    ['read_file', page],
+    ['edit_file', editReturn],
+  ]);
+  assert.equal(reread[2].isError, false, reread[2].content);
+  assert.equal(await fs.readFile(fullPath, 'utf8'), PATCHED);
+  const scope = { workspaceDir, sessionKey: 'page-version', fileReadScope: {} };
+  await readFileTool.execute({ path: file }, scope);
+  for (let i = 0; i < 2; i++)
+    assert.match(await readFileTool.execute(pastEnd, scope), /^Error: offset/);
+  const undo = { path: file, old_string: 'return 2', new_string: 'return 1' };
+  assert.doesNotMatch(await editFileTool.execute(undo, scope), /^Error:/);
+  assert.equal(await fs.readFile(fullPath, 'utf8'), ORIGINAL);
+  await fs.writeFile(fullPath, PATCHED);
+  await readFileTool.execute(page, scope);
+  assert.match(await editFileTool.execute(undo, scope), /partial window/);
+  assert.equal(await fs.readFile(fullPath, 'utf8'), PATCHED);
+  console.log('[edit-recovery] ok only same-version pages preserve full read credit');
+
   await fs.writeFile(fullPath, ORIGINAL);
   const wrong = patch('    return 101');
   const recovery = await runPatches('edit-retry', [
