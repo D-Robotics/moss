@@ -153,6 +153,8 @@ try {
     { command: 'x', workspaceDir: workspace, device: true, timeoutMs: 1234 }
   );
   assert.match(timedOut, /device timeout after 1234ms/);
+  assert.match(timedOut, /read-only/);
+  assert.doesNotMatch(timedOut, /raise timeout_ms|nohup/);
   // looksBinary treats short captures (<20 chars) as text; use a realistic
   // binary blob so the suppression path is exercised.
   const binary = formatCommandResult(
@@ -302,6 +304,10 @@ try {
     const { end } = await foreground({ adapter });
     assert.equal(end.isError, true);
     assert.deepEqual(end.execution, { exitCode, timedOut });
+    if (exitCode === null || timedOut) {
+      assert.match(end.content, /read-only.*reconciliation/);
+      assert.doesNotMatch(end.content, /raise timeout_ms|use run_in_background/);
+    }
   }
   await fs.writeFile(file, 'process.exitCode=3;');
   assert.equal((await foreground({ post: 'exit_code: 0' })).end.isError, true);

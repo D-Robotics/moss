@@ -301,20 +301,24 @@ function classifyThrownToolFailure(
 }
 
 function policyBlockedToolResult(error: MossError): string {
+  if (error.context?.unsettledMutation === true) return errorMessage(error);
   return [
     'Operation blocked by workspace policy. The tool did not inspect the target: its existence is unknown and no contents were read.',
     `Reason: ${errorMessage(error)}`,
   ].join('\n');
 }
 
-/**
- * B20: a tool timeout is recoverable, so it says how. Long-running work belongs
- * in `exec_background` (then `exec_logs` / `exec_wait`); a blocked or huge call
- * should be narrowed instead of retried as-is. The default per-call ceiling is
- * five minutes (agent-loop DEFAULT_TOOL_TIMEOUT_MS); tools may declare their own
- * `metadata.timeoutMs`.
- */
-function toolTimeoutHint(): string {
+const mutationRecoveryHint =
+  'The write may have taken effect. Do not repeat it. Check the original target with a read-only tool and report the evidence or gaps. Conflicting writes require user reconciliation.';
+
+function withRecoveryHint(text: string, facts?: ObservedToolFacts): string {
+  return facts?.mutationOutcome === 'unknown' && !text.includes(mutationRecoveryHint)
+    ? `${text}\n${mutationRecoveryHint}`
+    : text;
+}
+
+function toolTimeoutHint(dispatchedMutation: boolean): string {
+  if (dispatchedMutation) return mutationRecoveryHint;
   return (
     'Narrow the call (page a file with offset/limit, shorten the command) and retry, or run long work ' +
     'with exec_background and poll it with exec_logs/exec_wait. The default per-call limit is 5 minutes.'
@@ -330,6 +334,7 @@ export interface ToolStartGuard {
 
 export interface ExecuteToolCallDeps {
   assertExecutionCurrent?: () => void;
+  assertMutationAllowed?(scope?: Tool['mutationScope']): void;
   toolsForRun: Tool[];
   toolCtx: ToolContext;
   sessionKey: string;
@@ -374,7 +379,12 @@ export interface ExecuteToolCallDeps {
 
   push: (event: MiniAgentEvent) => void;
 
-  registerToolInvocation?(id: string, name: string, mutates: boolean): () => void;
+  registerToolInvocation?(
+    id: string,
+    name: string,
+    mutates: boolean,
+    scope?: Tool['mutationScope']
+  ): () => void;
 
   onBeforeStartEmit?: (mutatedInput: Record<string, unknown>) => void;
 
@@ -534,10 +544,26 @@ async function executeOneToolCallInner(
       };
     }
 
+    const effect = tool.metadata?.sideEffectClass;
+    // Approval may replace the input. Neither the initial classification nor a
+    // successful check before a dialog can authorize a later dispatch.
+    const willMutate = (input: Record<string, unknown>) =>
+      effect !== 'readonly' &&
+      effect !== 'runtime_state' &&
+      !(
+        (effect === 'device_mutation' || effect === 'local_write') &&
+        tool.isReadOnlyInvocation?.(input) === true
+      );
+    const checkMutation = (input: Record<string, unknown>) => {
+      assertTaskExecutionCurrent();
+      if (deps.assertMutationAllowed && willMutate(input))
+        deps.assertMutationAllowed(tool.mutationScope);
+    };
     let approvalTriggered = false;
+    if (effectiveAbortSignal.aborted)
+      throw new MossError({ code: ErrorCode.USER_ABORTED, message: 'Cancelled before approval' });
+    checkMutation(call.input);
     if (deps.checkToolApproval) {
-      if (effectiveAbortSignal.aborted)
-        throw new MossError({ code: ErrorCode.USER_ABORTED, message: 'Cancelled before approval' });
       const prepare = tool.prepareFileChanges;
       let approvedFileChanges: ToolContext['approvedFileChanges'];
       const prepareFileChanges =
@@ -565,6 +591,7 @@ async function executeOneToolCallInner(
         });
       const fileChanges = await prepareFileChanges?.(call.input);
       effectiveAbortSignal.throwIfAborted();
+      if (prepareFileChanges) checkMutation(call.input);
       const approval = await abortable(
         deps.checkToolApproval({
           ...call,
@@ -630,6 +657,7 @@ async function executeOneToolCallInner(
     let text = '';
     let errFlag = false;
     let reachedExecute = false;
+    let dispatchedMutation = false;
     let processExit: ProcessExit | undefined;
     let facts: ObservedToolFacts | undefined;
     let aborted: { by: 'user' | 'timeout' } | undefined;
@@ -713,7 +741,7 @@ async function executeOneToolCallInner(
                 new MossError({
                   code: ErrorCode.TOOL_EXECUTION_TIMEOUT,
                   message: `Tool ${call.name} timed out (${deps.toolTimeoutMs / 1000}s)`,
-                  hint: toolTimeoutHint(),
+                  hint: toolTimeoutHint(dispatchedMutation),
                 })
               );
             }, attemptTimeoutMs))
@@ -848,21 +876,20 @@ async function executeOneToolCallInner(
             reportedVerification = status === 'unknown' ? undefined : status;
             judge?.noteVerification(call.id, target, status);
           };
+          let unknownMutation = false;
           rpcCtx.reportProcessExit = (exitCode, timedOut) => {
             exit = { exitCode, timedOut };
+            if (timedOut || exitCode === null) unknownMutation = true;
           };
           rpcSignal.throwIfAborted();
-          const effect = tool.metadata?.sideEffectClass;
-          let deviceRead = false;
-          let mutates = effect !== 'readonly' && effect !== 'runtime_state';
-          let unknownMutation = false;
+          let mutates = false;
           rpcCtx.reportUnknownMutation = () => {
             unknownMutation = true;
           };
           let settle: (() => void) | undefined;
           let dispatched = false;
           let closed = false;
-          const beginDispatch = () => {
+          const assertOpen = () => {
             rpcSignal.throwIfAborted();
             if (closed || dispatched) {
               throw new MossError({
@@ -870,19 +897,20 @@ async function executeOneToolCallInner(
                 message: 'Tool dispatch is no longer available.',
               });
             }
+          };
+          const beginDispatch = () => {
+            assertOpen();
             assertTaskExecutionCurrent();
-            // Only the tool implementation can certify the final action after approval rewrites.
-            deviceRead =
-              effect === 'device_mutation' &&
-              tool.isReadOnlyInvocation?.(validation.value) === true;
-            if (deviceRead) mutates = false;
+            mutates = willMutate(validation.value);
             settle = deps.registerToolInvocation?.(
               JSON.stringify([deps.runId, deps.turnIndex, call.id, attempt, invocationIndex++]),
               call.name,
-              mutates
+              mutates,
+              tool.mutationScope
             );
             dispatched = true;
             reachedExecute = true;
+            dispatchedMutation ||= mutates;
           };
           const checkResult = (isError: boolean) => {
             if (!dispatched && !isError)
@@ -892,8 +920,14 @@ async function executeOneToolCallInner(
               });
             return isError;
           };
-          if (tool.dispatchBoundary === 'host') rpcCtx.beginToolDispatch = beginDispatch;
-          else beginDispatch();
+          if (tool.dispatchBoundary === 'host') {
+            rpcCtx.assertToolDispatchAllowed = () => {
+              assertOpen();
+              checkMutation(validation.value);
+            };
+            rpcCtx.assertToolDispatchAllowed();
+            rpcCtx.beginToolDispatch = beginDispatch;
+          } else beginDispatch();
           try {
             if (tool.executeStructured) {
               const structured = await abortable(
@@ -946,9 +980,9 @@ async function executeOneToolCallInner(
             closed = true;
             processExit = exit;
             // A failed observation is still an error, but cannot leave a write to reconcile.
-            if ((!deviceRead && unknownMutation) || (dispatched && mutates && rpcSignal.aborted))
+            if (dispatched && mutates && (unknownMutation || rpcSignal.aborted))
               observed.mutationOutcome = 'unknown';
-            if (deviceRead || (!rpcSignal.aborted && !unknownMutation)) settle?.();
+            else settle?.();
           }
         };
         const invocation = async () => {
@@ -1060,7 +1094,7 @@ async function executeOneToolCallInner(
                 : new MossError({
                     code: ErrorCode.TOOL_EXECUTION_TIMEOUT,
                     message: `Tool ${call.name} timed out (${deps.toolTimeoutMs / 1000}s)`,
-                    hint: toolTimeoutHint(),
+                    hint: toolTimeoutHint(dispatchedMutation),
                     cause: err,
                   });
           } else {
@@ -1068,7 +1102,7 @@ async function executeOneToolCallInner(
             attemptError = new MossError({
               code: ErrorCode.TOOL_EXECUTION_TIMEOUT,
               message: rawMessage,
-              hint: toolTimeoutHint(),
+              hint: toolTimeoutHint(dispatchedMutation),
               cause: err,
             });
           }
@@ -1151,7 +1185,7 @@ async function executeOneToolCallInner(
       if (attemptTimeout && !aborted) {
         aborted = { by: 'timeout' };
       }
-      text = attemptText;
+      text = withRecoveryHint(attemptText, facts);
       errFlag = attemptErrFlag;
       toolError = attemptError;
       break;
@@ -1196,6 +1230,7 @@ async function executeOneToolCallInner(
       isError: errFlag,
       durationMs: Date.now() - startMs,
       dispatched: reachedExecute,
+      ...(reachedExecute ? { mutating: dispatchedMutation } : {}),
       ...(facts ? { facts } : {}),
       ...(processExit ? { processExit } : {}),
       ...(!processExit && toolError?.code === ErrorCode.TOOL_NOT_ALLOWED
@@ -1212,6 +1247,21 @@ async function executeOneToolCallInner(
     };
   } catch (err) {
     if (isTaskExecutionSupersededError(err)) throw err;
+    if (
+      isMossError(err) &&
+      err.code === ErrorCode.TOOL_NOT_ALLOWED &&
+      err.context?.unsettledMutation
+    ) {
+      return {
+        kind: 'completed',
+        text: err.message,
+        outcome: 'blocked',
+        dispatched: false,
+        isError: true,
+        durationMs: 0,
+        error: err,
+      };
+    }
     if (isMossError(err) && err.code === ErrorCode.USER_ABORTED) {
       return {
         kind: 'completed',

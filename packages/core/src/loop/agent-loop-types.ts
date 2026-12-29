@@ -126,12 +126,14 @@ export interface AgentLoopExtensions {
     repairSignal?: AbortSignal;
   }) => Promise<import('../session/versioned-context.js').PreparedContextProjection>;
   assertContextRevision?(revision: number): void;
+  assertMutationAllowed?(scope?: Tool['mutationScope']): void;
   registerToolInvocation?(
     revision: number,
     id: string,
     name: string,
     mutates: boolean,
-    assertIntent: () => void
+    assertIntent: () => void,
+    scope?: Tool['mutationScope']
   ): () => void;
   taskIntentTurn?: import('../session/task-intent-turn.js').TaskIntentTurn;
   /** Observation only; exceptions are ignored and cannot change loop execution. */

@@ -120,6 +120,11 @@ const SCHEMA = `
     tool TEXT NOT NULL, mutates INTEGER NOT NULL, resolution TEXT,
     PRIMARY KEY(session, id)
   );
+  CREATE TABLE IF NOT EXISTS invocation_scopes (
+    session TEXT NOT NULL, id TEXT NOT NULL, scope TEXT NOT NULL CHECK(scope IN ('local','device')),
+    PRIMARY KEY(session, id),
+    FOREIGN KEY(session, id) REFERENCES invocations(session, id) ON DELETE CASCADE
+  );
   CREATE TABLE IF NOT EXISTS overlays (
     session TEXT PRIMARY KEY REFERENCES sessions(key) ON DELETE CASCADE,
     covered INTEGER NOT NULL, body TEXT NOT NULL
@@ -984,13 +989,33 @@ export class VersionedSessionStore implements SessionStore {
     });
   }
 
+  /** Read-only admission check. Never reserves a write or substitutes for registration. */
+  assertMutationAllowed(key: string, scope?: Tool['mutationScope']): void {
+    // Older records and mixed operations have no scope and conflict with both sides.
+    const conflict = this.db
+      .prepare(
+        `SELECT 1 FROM invocations LEFT JOIN invocation_scopes USING(session,id)
+         WHERE session=? AND mutates=1 AND settled IS NULL
+           AND (? IS NULL OR scope IS NULL OR scope=?) LIMIT 1`
+      )
+      .get(key, scope ?? null, scope ?? null);
+    if (conflict)
+      throw new MossError({
+        code: ErrorCode.TOOL_NOT_ALLOWED,
+        context: { unsettledMutation: true },
+        message:
+          'A previously dispatched mutation has an unknown outcome. This write was not dispatched. Check the original target with a read-only tool and report what you verified. Conflicting writes require user reconciliation. Do not retry or switch tools to repeat the write.',
+      });
+  }
+
   registerInvocation(
     key: string,
     id: string,
     revision: number,
     tool: string,
     mutates: boolean,
-    assertIntent: () => void
+    assertIntent: () => void,
+    scope?: Tool['mutationScope']
   ): () => void {
     this.transaction(() => {
       assertIntent();
@@ -1000,18 +1025,16 @@ export class VersionedSessionStore implements SessionStore {
           message: 'Context changed before tool dispatch',
         });
       }
-      if (mutates && this.unsettledInvocations(key).length > 0) {
-        throw new MossError({
-          code: ErrorCode.TOOL_NOT_ALLOWED,
-          message:
-            'A previously dispatched mutation has an unknown outcome. Check the target state and reconcile the invocation before another write.',
-        });
-      }
+      if (mutates) this.assertMutationAllowed(key, scope);
       this.db
         .prepare(
           'INSERT INTO invocations(session,id,revision,started,tool,mutates) VALUES(?,?,?,?,?,?)'
         )
         .run(key, id, revision, Date.now(), tool, mutates ? 1 : 0);
+      if (mutates && scope !== undefined)
+        this.db
+          .prepare('INSERT INTO invocation_scopes(session,id,scope) VALUES(?,?,?)')
+          .run(key, id, scope);
     });
     return () => {
       this.db
@@ -1020,16 +1043,23 @@ export class VersionedSessionStore implements SessionStore {
     };
   }
 
-  unsettledInvocations(key: string): Array<{ id: string; tool: string; startedAt: number }> {
+  unsettledInvocations(key: string): Array<{
+    id: string;
+    tool: string;
+    startedAt: number;
+    scope?: Tool['mutationScope'];
+  }> {
     return this.db
       .prepare(
-        'SELECT id,tool,started FROM invocations WHERE session=? AND mutates=1 AND settled IS NULL ORDER BY started'
+        `SELECT id,tool,started,scope FROM invocations LEFT JOIN invocation_scopes USING(session,id)
+         WHERE session=? AND mutates=1 AND settled IS NULL ORDER BY started`
       )
       .all(key)
       .map((row) => ({
         id: String(row.id),
         tool: String(row.tool),
         startedAt: Number(row.started),
+        ...(row.scope === 'device' || row.scope === 'local' ? { scope: row.scope } : {}),
       }));
   }
 

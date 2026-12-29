@@ -55,6 +55,8 @@ export interface FileChangePreview {
 }
 
 export interface ToolContext extends CommandExecutionPolicy {
+  /** Recheck before a nested host approval. A successful check grants no permission. */
+  assertToolDispatchAllowed?: () => void;
   /** A host approval wrapper calls this once, synchronously before its first side effect. */
   beginToolDispatch?: () => void;
   /** The exact proposal approved by the host, rechecked by the file tool before writing. */
@@ -427,11 +429,15 @@ export interface Tool<TInput = any> {
   };
 
   /**
-   * Trusted device tool policy for the durable mutation fence only. Return true
+   * Trusted tool policy for the durable mutation fence only. Return true
    * only for proven reads of the final validated input, never on a model claim
    * alone. Does not change approval, scheduling, retry or tool visibility.
    */
   isReadOnlyInvocation?: (input: Readonly<TInput>) => boolean;
+
+  /** Set only when the implementation confines all writes to one side.
+   * Omit for mixed or arbitrary commands. Never derived from model input. */
+  mutationScope?: 'local' | 'device';
 
   /** Validate file conditions without writing. A string rejects the request before prompting. */
   prepareFileChanges?: (

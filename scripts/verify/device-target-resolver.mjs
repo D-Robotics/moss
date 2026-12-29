@@ -147,7 +147,8 @@ try {
       input,
       factory = () => conn,
       checkToolApproval,
-      signal = new AbortController().signal
+      signal = new AbortController().signal,
+      toolTimeoutMs = 10000
     ) => {
       const id = String(++attempts);
       return executeOneToolCall(
@@ -160,19 +161,21 @@ try {
           checkToolApproval,
           toolCtx: { ...ctx(() => ACCT_A, factory), sessionKey, abortSignal: signal },
           abortSignal: signal,
-          toolTimeoutMs: 10000,
+          toolTimeoutMs,
           enableHeartbeat: false,
           heartbeatIntervalMs: 5000,
           skipHeartbeatToolNames: new Set(),
           push: () => {},
-          registerToolInvocation: (key, name, mutates) =>
+          assertMutationAllowed: (scope) => store.assertMutationAllowed(sessionKey, scope),
+          registerToolInvocation: (key, name, mutates, scope) =>
             store.registerInvocation(
               sessionKey,
               key,
               store.revision(sessionKey),
               name,
               mutates,
-              () => {}
+              () => {},
+              scope
             ),
         }
       );
@@ -265,6 +268,21 @@ try {
     await send('lost', mixed, { ...command, effect: 'inspect' });
     await send('lost', { ...mixed, isReadOnlyInvocation: undefined }, probe);
     assert.deepEqual(inspected, ['uptime', 'uptime']);
+    const { outcomeToResult } = await load('packages/core/dist/tools/message-convert.js');
+    const local = { ...mixed, metadata: { sideEffectClass: 'local_write' } };
+    for (const tool of [mixed, local]) {
+      const result = await send('lost', tool, probe);
+      assert.equal(result.dispatched, true);
+      const { receipt } = outcomeToResult(
+        result,
+        { id: 'probe', name: tool.name },
+        { runId: 'probe', sessionKey: 'lost', turn: 1 },
+        tool.metadata.sideEffectClass
+      );
+      assert.equal(receipt.mutating, false);
+      assert.equal((await send('lost', tool, probe, undefined, rewrite)).dispatched, false);
+    }
+    assert.deepEqual(inspected, ['uptime', 'uptime', 'uptime', 'uptime']);
     assert.deepEqual(store.unsettledInvocations('lost'), pending);
     assert.equal(store.reconcileInvocation('lost', pending[0].id, 'read back target'), true);
     conn.writeFile = async () => {
@@ -272,6 +290,143 @@ try {
     };
     await send('lost', deviceFileWriteTool, input);
     assert.equal(writes, 2);
+
+    // Only a trusted implementation can bound writes to disjoint targets.
+    // Legacy rows and arbitrary commands without such proof conflict with both.
+    store.recordRequest('scoped', 0, {});
+    const scoped = (scope, lost) => ({
+      ...mixed,
+      metadata: { sideEffectClass: scope === 'local' ? 'local_write' : 'device_mutation' },
+      mutationScope: scope,
+      async execute(_, context) {
+        if (lost) context.reportUnknownMutation();
+        return 'done';
+      },
+    });
+    await send('scoped', scoped('device', true), command);
+    store.close();
+    store = new VersionedSessionStore(db);
+    const approvals = [];
+    const approve = async () => {
+      approvals.push('sdk');
+      return { approved: true, decision: 'allow-once' };
+    };
+    const wrappedUpload = {
+      ...scoped('device'),
+      dispatchBoundary: 'host',
+      async execute(_, context) {
+        approvals.push('host');
+        context.beginToolDispatch();
+        approvals.push('write');
+        return 'uploaded';
+      },
+    };
+    const suppressed = await send('scoped', wrappedUpload, command, undefined, approve);
+    assert.deepEqual(approvals, [], 'do not ask for approval for a fenced mutation');
+    assert.equal(suppressed.outcome, 'blocked');
+    assert.equal(suppressed.dispatched, false);
+    assert.match(suppressed.text, /read-only.*reconciliation/);
+    assert.equal(suppressed.facts?.mutationOutcome, undefined);
+    await send('scoped', wrappedUpload, command);
+    assert.deepEqual(approvals, [], 'a missing SDK approval hook must not expose a host dialog');
+    await send('scoped', wrappedUpload, probe, undefined, rewrite);
+    assert.deepEqual(approvals, [], 'recheck a read rewritten as a write before the host dialog');
+    await send('scoped', mixed, probe, undefined, approve);
+    await send('scoped', scoped('local'), command, undefined, approve);
+    assert.deepEqual(
+      approvals,
+      ['sdk', 'sdk'],
+      'read-only and disjoint operations retain normal approval'
+    );
+    assert.equal((await send('scoped', scoped('device'), command)).dispatched, false);
+    assert.equal((await send('scoped', scoped(undefined), command)).dispatched, false);
+    assert.equal((await send('scoped', scoped('local', true), command)).dispatched, true);
+    const [device, host] = store.unsettledInvocations('scoped');
+    assert.ok(device && host);
+    assert.equal(store.reconcileInvocation('scoped', device.id, 'checked device'), true);
+    assert.equal((await send('scoped', scoped('local'), command)).dispatched, false);
+    assert.equal((await send('scoped', scoped('device'), command)).dispatched, true);
+    assert.deepEqual(store.unsettledInvocations('scoped'), [host]);
+    assert.equal(store.reconcileInvocation('scoped', host.id, 'checked file'), true);
+    await send('scoped', scoped(undefined, true), command);
+    for (const scope of ['device', 'local'])
+      assert.equal((await send('scoped', scoped(scope), command)).dispatched, false);
+    ok('unknown writes only permit certified disjoint mutations, including after restart');
+
+    store.recordRequest('approval-race', 0, {});
+    approvals.length = 0;
+    const racingHost = {
+      ...wrappedUpload,
+      async execute(args, context) {
+        context.assertToolDispatchAllowed();
+        await send('approval-race', scoped('device', true), command);
+        return wrappedUpload.execute(args, context);
+      },
+    };
+    const raced = await send('approval-race', racingHost, command, undefined, approve);
+    assert.deepEqual(
+      approvals,
+      ['sdk', 'host'],
+      'approval cannot replace the atomic dispatch check'
+    );
+    assert.match(raced.text, /unknown outcome/);
+    assert.doesNotMatch(raced.text, /workspace policy|no contents were read/i);
+    assert.equal(raced.dispatched, false);
+    assert.equal(store.unsettledInvocations('approval-race').length, 1);
+    ok('preflight suppresses conflicting approval prompts without reserving a write');
+
+    for (const phase of ['waiting', 'read', 'write']) {
+      const session = 'deadline-' + phase;
+      store.recordRequest(session, 0, {});
+      const stalled = {
+        ...scoped('device'),
+        dispatchBoundary: 'host',
+        async execute(_, context) {
+          if (phase !== 'waiting') context.beginToolDispatch();
+          await new Promise((resolve) => context.abortSignal.addEventListener('abort', resolve));
+          return 'late response';
+        },
+      };
+      const result = await send(
+        session,
+        stalled,
+        phase === 'read' ? probe : command,
+        undefined,
+        undefined,
+        undefined,
+        40
+      );
+      assert.equal(result.aborted?.by, 'timeout', phase);
+      assert.equal(result.dispatched, phase !== 'waiting', phase);
+      assert.equal(result.facts?.mutationOutcome, phase === 'write' ? 'unknown' : undefined, phase);
+      assert.equal(store.unsettledInvocations(session).length, Number(phase === 'write'), phase);
+      if (phase === 'write') {
+        assert.doesNotMatch(result.text, /and retry|exec_background/i);
+        assert.match(result.text, /read-only.*reconcil/i);
+        assert.equal((await send(session, scoped('device'), command)).dispatched, false);
+      }
+    }
+    ok('a real deadline protects only a dispatched mutation and never recommends replaying it');
+
+    for (const [status, timedOut] of [
+      [null, true],
+      [null, false],
+      [1, false],
+    ]) {
+      const session = 'host-exit-' + status + '-' + timedOut;
+      store.recordRequest(session, 0, {});
+      const host = {
+        ...local,
+        async execute(_, context) {
+          context.reportProcessExit(status, timedOut);
+          return 'exit reported';
+        },
+      };
+      await send(session, host, command);
+      assert.equal(store.unsettledInvocations(session).length, Number(status === null));
+      await send(session, host, probe);
+      assert.equal(store.unsettledInvocations(session).length, Number(status === null));
+    }
 
     for (const mode of ['drop', 'timeout', 'no-status']) {
       store.recordRequest(mode, 0, {});

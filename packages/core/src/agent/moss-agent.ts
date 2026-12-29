@@ -2758,12 +2758,15 @@ ${result.stderr ?? ''}`.trim();
               preparedProjection = projection;
               return projection;
             },
+            assertMutationAllowed: (scope?: Tool['mutationScope']) =>
+              versionedStore.assertMutationAllowed(sessionKey, scope),
             registerToolInvocation: (
               revision: number,
               id: string,
               name: string,
               mutates: boolean,
-              assertIntent: () => void
+              assertIntent: () => void,
+              scope?: Tool['mutationScope']
             ) => {
               try {
                 return versionedStore.registerInvocation(
@@ -2772,7 +2775,8 @@ ${result.stderr ?? ''}`.trim();
                   revision,
                   name,
                   mutates,
-                  assertIntent
+                  assertIntent,
+                  scope
                 );
               } catch (error) {
                 if (isMossError(error) && error.code === ErrorCode.EXECUTION_REVISION_CONFLICT)

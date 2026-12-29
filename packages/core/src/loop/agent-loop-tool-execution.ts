@@ -52,7 +52,13 @@ export interface AgentLoopToolExecutionMetrics {
 export interface ExecuteAgentLoopToolCallsParams {
   initialToolResults?: ContentBlock[];
   assertExecutionCurrent?: () => void;
-  registerToolInvocation?(id: string, name: string, mutates: boolean): () => void;
+  assertMutationAllowed?: ExecuteToolCallDeps['assertMutationAllowed'];
+  registerToolInvocation?(
+    id: string,
+    name: string,
+    mutates: boolean,
+    scope?: Tool['mutationScope']
+  ): () => void;
   runId: string;
   sessionKey: string;
   turnIndex: number;
@@ -502,6 +508,7 @@ export async function executeAgentLoopToolCalls(
     const perToolTimeout = toolsForRun.find((tool) => tool.name === call.name)?.metadata?.timeoutMs;
     return {
       assertExecutionCurrent: params.assertExecutionCurrent,
+      assertMutationAllowed: params.assertMutationAllowed,
       registerToolInvocation: params.registerToolInvocation,
       toolsForRun,
       toolCtx: context,

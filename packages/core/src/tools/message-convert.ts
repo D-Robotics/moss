@@ -243,6 +243,7 @@ export type ExecuteToolCallOutcome =
       outcome?: ToolResultOutcome;
       processExit?: ProcessExit;
       dispatched?: boolean;
+      mutating?: boolean;
       facts?: ObservedToolFacts;
       verification?: ToolResult['verification'];
       aborted?: { by: 'user' | 'timeout' };
@@ -305,7 +306,7 @@ export function outcomeToResult(
       toolName: call.name,
       toolCallId: call.id,
       dispatched: completed?.dispatched === true,
-      mutating: effect !== 'readonly' && effect !== 'runtime_state',
+      mutating: completed?.mutating ?? (effect !== 'readonly' && effect !== 'runtime_state'),
     },
     {
       outcome: toolOutcome,
