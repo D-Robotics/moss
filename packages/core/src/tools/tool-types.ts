@@ -61,8 +61,6 @@ export interface ToolContext extends CommandExecutionPolicy {
   beginToolDispatch?: () => void;
   /** The exact proposal approved by the host, rechecked by the file tool before writing. */
   approvedFileChanges?: readonly FileChangePreview[];
-  /** Reviewed proposal only. Hosts still obtain consent before beginToolDispatch. */
-  approvedEditSequence?: import('../agent/agent-hooks.js').EditSequence;
   /** Let the loop acknowledge inline process output with its containing tool result. */
   onInlineBackgroundResult?: (id: string) => void;
   /** For embedded hosts whose interactive approval gate runs inside a wrapped tool. */
@@ -448,11 +446,6 @@ export interface Tool<TInput = any> {
     input: TInput,
     ctx: ToolContext
   ) => Promise<readonly FileChangePreview[] | string>;
-  /** Native edit implementation only. Simulate the original ordered calls without writing. */
-  previewEdits?: (
-    inputs: readonly Readonly<Record<string, unknown>>[],
-    ctx: ToolContext
-  ) => Promise<{ combined: FileChangePreview; steps: FileChangePreview[] } | undefined>;
   normalizeInput?: (input: TInput, ctx?: Pick<ToolContext, 'sessionKey' | 'sessionId'>) => TInput;
   execute: (input: TInput, ctx: ToolContext) => Promise<string>;
   executeStructured?: (input: TInput, ctx: ToolContext) => Promise<StructuredToolResult>;

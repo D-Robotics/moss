@@ -50,7 +50,7 @@ export const embeddingParityStage = probes(
   [
     'scripts/verify/tool-receipts',
     'scripts/verify/file-preflight',
-    'scripts/verify/edit-sequence',
+    'scripts/verify/authorized-edits',
     'scripts/verify/embedding-parity',
   ]
 );

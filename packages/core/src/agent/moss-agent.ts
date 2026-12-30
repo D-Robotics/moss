@@ -2271,8 +2271,6 @@ ${result.stderr ?? ''}`.trim();
               sessionKey: approvalSessionKey,
               runId: approvalRunId,
               toolCallId: call.id,
-              ...(call.prepareEditSequence && { prepareEditSequence: call.prepareEditSequence }),
-              ...(call.approvedEditSequence && { approvedEditSequence: call.approvedEditSequence }),
               ...(call.fileChanges
                 ? { fileChanges: call.fileChanges, prepareFileChanges: call.prepareFileChanges }
                 : {}),
@@ -2293,18 +2291,16 @@ ${result.stderr ?? ''}`.trim();
                 : {}),
             });
             return decision.approved
-              ? decision.updatedInput || decision.editSequence
+              ? decision.updatedInput
                 ? {
                     approved: true,
                     decision: 'allow-once',
-                    editSequence: decision.editSequence,
                     updatedInput: decision.updatedInput,
                   }
                 : null
               : {
                   approved: false,
                   decision: 'deny',
-                  editSequence: decision.editSequence,
                   reason: decision.reason,
                   ...(decision.denialClass ? { denialClass: decision.denialClass } : {}),
                   ...(decision.denialKind ? { denialKind: decision.denialKind } : {}),

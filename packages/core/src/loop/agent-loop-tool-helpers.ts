@@ -94,23 +94,14 @@ export function groupToolCallsForExecution(
   if (calls.length <= 1) return [{ calls, parallel: false }];
   const loads: ToolExecGroup[] = [];
   const groups: ToolExecGroup[] = [];
-  let uniqueIds: boolean | undefined;
-  for (const [index, call] of calls.entries()) {
+  for (const call of calls) {
     if (loadToolsMetaName && call.name === loadToolsMetaName) {
       loads.push({ calls: [call], parallel: false });
       continue;
     }
     const parallel = parallelSafeTools.has(call.name);
     const last = groups.at(-1);
-    const prior = calls[index - 1];
-    // Preserve adjacency in the proposal, even when load_tools runs first.
-    const sameFile =
-      !parallel &&
-      call.name === 'edit_file' &&
-      prior?.name === call.name &&
-      prior.input?.path === call.input?.path &&
-      (uniqueIds ??= new Set(calls.map((c) => c.id)).size === calls.length);
-    if (last && ((parallel && last.parallel) || sameFile)) last.calls.push(call);
+    if (parallel && last?.parallel) last.calls.push(call);
     else groups.push({ calls: [call], parallel });
   }
   return loads.length ? loads.concat(groups) : groups;

@@ -50,7 +50,8 @@ export const applyPatchTool: Tool = {
   name: 'apply_patch',
   description:
     'Prefer one complete patch for related files so they can be reviewed together. Keep independent changes separate. ' +
-    'Read existing files first. Give each update unique, exact context. All hunks are checked before writing. Not for renames (move_file). For one file, use edit_file for replacements or write_file for creation.',
+    'Read existing files first. Give each update unique, exact context. All hunks are checked before writing. ' +
+    'Not for a single replacement (edit_file), a single new file (write_file), or renames (move_file).',
   metadata: {
     leanDescription:
       'Prefer one patch for related files. Keep independent changes separate. Read existing files first. Use unique @@ context.',
