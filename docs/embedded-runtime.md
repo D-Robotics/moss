@@ -179,6 +179,8 @@ const reply = await runtime.chat('提高质量评分', {
 
 对于宿主自行执行的断言，调用 `assessCommandVerification({ command, exitCode, output, timedOut })`，传入截断前的标准输出和标准错误。返回的 `status` 为 `passed`、`failed` 或 `no-evidence`。缺少退出码、超时或测试退出码被遮蔽时保留未确认状态。普通管道断言按整体退出码判断。已识别的测试报告即使进程退出 0 也可能失败。单独的 stderr 警告不会导致失败。前台 `exec` 和 `device_exec` 复用相同的报告判断。
 
+后台任务无需保存命令原文。宿主在下发时调用 `describeCommandVerification(command)`，把返回的 `CommandVerificationProfile` 绑定到自己的运行记录。该描述只包含固定类型、版本号和布尔值，可用 JSON 保存，不含脚本名、路径或参数。恢复时先核对运行和目标，再调用 `assessCommandReceipt({ profile, exitCode, output, timedOut })`，传入同一执行的完整输出。它与直接验收使用同一判断逻辑。缺失、损坏或无法识别版本的描述返回 `no-evidence`，保留原始进程回执。描述本身无法证明身份或授权，请勿采用客户端提供的描述。
+
 直接运行命名明确的项目自检脚本时，`analyzeVerificationCommand` 会标注 `selfCheck: true`。已有测试类别保持不变，新识别的脚本归入 `check`。例如 `python3 "check project.py"` 报告 `42/43 checks passed`，即使整体退出 0 也未通过。缺少结构化退出码的历史记录可用 `testReportStatus(command, output)` 解读报告，无法辨认时返回 `undefined`。仅凭报告不能补造退出码。使用 `steps` 比对解码后的参数时保留路径大小写、目录和执行目标。
 
 项目自检的进程失败与报告失败分别记录。例如 `node check.mjs` 非零退出，仅输出 `failed`，后续同目标独立运行退出 0、仅输出 `ok`，可以解除进程错误，仍没有自检通过证据。若前次有明确的 `FAIL` 或失败计数，则须在相同目标上重新获得明确的通过报告。非零退出时也保留已观测到的 `verification: 'failed'`。

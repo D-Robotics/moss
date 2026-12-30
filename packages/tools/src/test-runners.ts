@@ -291,11 +291,12 @@ function parseCargo(output: string): TestResult | undefined {
   return next;
 }
 
-/** Missing runners are not failed suites. Spawn and Windows diagnostics can
- * appear on any exit. Only infer a missing executable from the shell on 127. */
-function missingRunnerHint(command: string, exitCode: number, text: string): string | null {
+const PYTEST = /\bpytest\b/;
+
+/** Spawn and Windows diagnostics can appear on any exit. */
+function runnerDiagnostic(pytest: boolean, text: string): string | null {
   if (
-    /\bpytest\b/.test(command) &&
+    pytest &&
     /No module named ['"]?pytest\b|\bpytest\b[^\n]{0,48}\b(?:command not found|not found|not recognized)\b|\b(?:command not found|not found|not recognized)\b[^\n]{0,48}\bpytest\b/i.test(
       text
     )
@@ -304,8 +305,13 @@ function missingRunnerHint(command: string, exitCode: number, text: string): str
   const missing =
     /\bspawn(?:Sync)?\s+([A-Za-z0-9_.+-]+)\s+ENOENT\b/.exec(text)?.[1] ??
     /'([A-Za-z0-9_.+-]+)' is not recognized as an internal or external command/i.exec(text)?.[1];
-  if (missing) return `${missing} not installed`;
-  if (exitCode !== 127) return null;
+  return missing ? `${missing} not installed` : null;
+}
+
+/** Only infer a missing executable from the shell on 127. */
+function missingRunnerHint(command: string, exitCode: number, text: string): string | null {
+  const diagnostic = runnerDiagnostic(PYTEST.test(command), text);
+  if (diagnostic || exitCode !== 127) return diagnostic;
   const binary = /(?:^|\n)[^\n]*?:\s*([A-Za-z0-9_.+-]+):\s*(?:command )?not found\b/.exec(
     text
   )?.[1];
@@ -373,29 +379,37 @@ export async function planTestRunners(
   return { run, skipped };
 }
 
-const REPORTERS: [RegExp, typeof parseNpm][] = [
-  [/\bunittest\b/, parseUnittest],
-  [/\bpytest\b/, parsePytest],
-  [/\bgo\s+test\b/, parseGo],
-  [/\bcargo\s+test\b/, parseCargo],
-  [/^npm\b/, parseNpm],
-];
+const REPORTERS = {
+  unittest: parseUnittest,
+  pytest: parsePytest,
+  npm: parseNpm,
+  go: parseGo,
+  cargo: parseCargo,
+  ctest: parseCTest,
+};
+type Reporter = keyof typeof REPORTERS | 'auto';
 
-function matchOutput(command: string, output: string) {
+function reporterFor(command: string): Reporter {
   const trimmed = command.trim();
   // A CTest filter may name another runner, and vice versa.
   if (
     /\bctest\b/i.test(trimmed) &&
     verificationSteps(trimmed).parts.some(({ text }) => /^ctest(?: |$)/.test(text))
-  ) {
-    const result = parseCTest(output);
-    return result ? { result, emptyNone: true } : null;
-  }
-  const explicit = REPORTERS.find(([pattern]) => pattern.test(trimmed))?.[1];
+  )
+    return 'ctest';
+  if (/\bunittest\b/.test(trimmed)) return 'unittest';
+  if (PYTEST.test(trimmed)) return 'pytest';
+  if (/\bgo\s+test\b/.test(trimmed)) return 'go';
+  if (/\bcargo\s+test\b/.test(trimmed)) return 'cargo';
+  return /^npm\b/.test(trimmed) ? 'npm' : 'auto';
+}
+
+function matchOutput(reporter: Reporter, output: string) {
   // An explicit runner owns its report. For a wrapper, try each known format.
-  const parsers = explicit
-    ? [explicit]
-    : [parseUnittest, parsePytest, parseNpm, parseGo, parseCargo];
+  const parsers =
+    reporter !== 'auto'
+      ? [REPORTERS[reporter]]
+      : [parseUnittest, parsePytest, parseNpm, parseGo, parseCargo];
   for (const parse of parsers) {
     const result = parse(output);
     // npm reporters keep their normal diagnostic even for an empty suite.
@@ -544,59 +558,101 @@ function projectReport(text: string): 'passed' | 'failed' | undefined {
 /** Interpret a reporter summary only. Callers must still verify command identity and exit. */
 export function testReportStatus(command: string, output: string): 'passed' | 'failed' | undefined {
   return reportStatus(
-    command,
-    stripVTControlCharacters(output),
-    analyzeVerificationCommand(command)
+    reportProfile(command, analyzeVerificationCommand(command)),
+    stripVTControlCharacters(output)
   );
 }
 
-function reportStatus(
-  command: string,
-  output: string,
-  analysis: ReturnType<typeof analyzeVerificationCommand>
-) {
+function reportProfile(command: string, analysis: ReturnType<typeof analyzeVerificationCommand>) {
+  return {
+    reporter: reporterFor(command),
+    test: analysis.checks.includes('test'),
+    selfCheck: !!analysis.selfCheck,
+    pytest: PYTEST.test(command),
+  };
+}
+
+type ReportProfile = ReturnType<typeof reportProfile>;
+
+function reportStatus(profile: ReportProfile, output: string) {
   if (emptyReport(output)) return 'failed';
-  if (analysis.checks.includes('test') && EXIT_FAILURE.test(output)) return 'failed';
-  const project = analysis.selfCheck && projectReport(output);
+  if (profile.test && EXIT_FAILURE.test(output)) return 'failed';
+  const project = profile.selfCheck ? projectReport(output) : undefined;
   if (project === 'failed') return project;
-  const matched = matchOutput(command, output);
+  const matched = matchOutput(profile.reporter, output);
   if (matched) return reportPassed(matched.result) ? 'passed' : 'failed';
   return project;
 }
 
-/** Evaluate a host-authored assertion before truncating the output. A recognized
- * test runner can falsify a zero exit, but arbitrary assertions own their exit. */
+/** Only fixed identifiers and flags can cross a job's persistence boundary. */
+export type CommandVerificationProfile =
+  | { version: 1; kind: 'unmeasured' | 'assertion' }
+  | ({ version: 1; kind: 'report' } & ReportProfile);
+
+export function describeCommandVerification(command: string): CommandVerificationProfile {
+  const analysis = analyzeVerificationCommand(command.trim());
+  if (!command.trim() || analysis.maskedChecks?.length) return { version: 1, kind: 'unmeasured' };
+  if (!analysis.selfCheck && !analysis.checks.includes('test'))
+    return { version: 1, kind: 'assertion' };
+  return { version: 1, kind: 'report', ...reportProfile(command, analysis) };
+}
+
+function knownProfile(value: unknown): value is CommandVerificationProfile {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  if (row.version !== 1) return false;
+  if (row.kind === 'assertion' || row.kind === 'unmeasured') return Object.keys(row).length === 2;
+  return (
+    row.kind === 'report' &&
+    Object.keys(row).length === 6 &&
+    typeof row.reporter === 'string' &&
+    (row.reporter === 'auto' || Object.hasOwn(REPORTERS, row.reporter)) &&
+    typeof row.test === 'boolean' &&
+    typeof row.selfCheck === 'boolean' &&
+    (row.test || row.selfCheck) &&
+    typeof row.pytest === 'boolean'
+  );
+}
+
+type CommandReceipt = { exitCode: number | null; output: string; timedOut?: boolean };
+
+/** Evaluate a host-authored assertion before truncating the output. */
 export function assessCommandVerification({
   command,
+  ...receipt
+}: CommandReceipt & { command: string }) {
+  return assessCommandReceipt({ ...receipt, profile: describeCommandVerification(command) });
+}
+
+/** Bind the profile to the host's job at dispatch. Unknown versions cannot attest to its outcome. */
+export function assessCommandReceipt({
+  profile,
   exitCode,
   output,
   timedOut,
-}: {
-  command: string;
-  exitCode: number | null;
-  output: string;
-  timedOut?: boolean;
-}): {
+}: CommandReceipt & { profile: unknown }): {
   status: 'passed' | 'failed' | 'no-evidence';
   verification?: 'passed' | 'failed' | 'blocked';
 } {
-  if (timedOut || !Number.isSafeInteger(exitCode) || !command.trim())
+  if (
+    timedOut ||
+    !Number.isSafeInteger(exitCode) ||
+    !knownProfile(profile) ||
+    profile.kind === 'unmeasured'
+  )
     return { status: 'no-evidence' };
-  const analysis = analyzeVerificationCommand(command.trim());
-  if (analysis.maskedChecks?.length) return { status: 'no-evidence' };
-  const test = analysis.checks.includes('test');
-  if (!analysis.selfCheck && (!test || exitCode !== 0))
+  if (profile.kind !== 'report' || (!profile.selfCheck && exitCode !== 0))
     return { status: exitCode === 0 ? 'passed' : 'failed' };
   const text = stripVTControlCharacters(output);
-  const report = reportStatus(command, text, analysis);
+  const report = reportStatus(profile, text);
   // Only a process-only failure can be resolved by a later successful exit
   // without a test report. Preserve explicit project failures on any exit.
   if (exitCode !== 0 && report !== 'failed') return { status: 'failed' };
   if (report) return { status: report, verification: report };
-  if (missingRunnerHint(command, 0, text))
+  if (runnerDiagnostic(profile.pytest, text))
     return { status: 'no-evidence', verification: 'blocked' };
   // Standard runners can use a custom reporter; arbitrary project checks need a verdict.
-  return test ? { status: 'passed', verification: 'passed' } : { status: 'no-evidence' };
+  return profile.test ? { status: 'passed', verification: 'passed' } : { status: 'no-evidence' };
 }
 
 /** Both adapters see the complete report before display truncation or redaction. */
@@ -639,7 +695,7 @@ export function judgeTestRun(
       ].join('\n'),
     };
   const unavailable = !timedOut && (exitCode === 126 || exitCode === 127);
-  const matched = unavailable ? null : matchOutput(command, output);
+  const matched = unavailable ? null : matchOutput(reporterFor(command), output);
   if (matched) {
     const { result, emptyNone } = matched;
     if (!timedOut && emptyNone && result.passed === 0 && result.failed === 0)

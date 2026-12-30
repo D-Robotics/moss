@@ -631,12 +631,41 @@ for (const [command, output, exitCode, status] of [
   [ctest, '1/1 Test #1: example ...***Skipped   0.01 sec\n100% tests passed out of 1', 0, 'failed'],
   [ctest, '100% tests passed, 0 tests failed out of 1', 8, 'failed'],
   ['printf "ctest" | grep -q ctest', ctestFailure, 0, 'passed'],
+  ['/opt/tools/ctest -R private_suite', ctestFailure, 0, 'failed'],
+  ['python3 -m pytest', 'No module named pytest', 0, 'no-evidence'],
+  ['python3 "check project.py"', '42/43 checks passed', 0, 'failed'],
+  ['node check.mjs', '', 0, 'no-evidence'],
+  ['cargo test', 'test result: ok. 1 passed; 0 failed; 0 ignored', 0, 'passed'],
+  ['go test ./...', 'FAIL example.org/suite', 0, 'failed'],
+  ['python3 -m unittest', 'Ran 1 test in 0.1s\nOK', 0, 'passed'],
+  ['', '', 0, 'no-evidence'],
+]) {
+  const direct = sdk.assessCommandVerification({ command, output, exitCode });
+  assert.equal(direct.status, status, command);
+  const profile = JSON.parse(JSON.stringify(sdk.describeCommandVerification(command)));
+  assert.deepEqual(sdk.assessCommandReceipt({ profile, output, exitCode }), direct, command);
+}
+const stored = sdk.describeCommandVerification('/opt/private/ctest -R private_suite');
+assert.deepEqual(stored, sdk.describeCommandVerification('ctest'));
+assert.deepEqual(
+  sdk.describeCommandVerification('node /opt/private/check-internal.mjs --key private_value'),
+  sdk.describeCommandVerification('node check.mjs')
+);
+for (const profile of [
+  undefined,
+  null,
+  {},
+  { ...stored, version: 99 },
+  { ...stored, reporter: 'unknown' },
+  { ...stored, reporter: 'constructor' },
 ])
-  assert.equal(
-    sdk.assessCommandVerification({ command, output, exitCode }).status,
-    status,
-    command
-  );
+  assert.deepEqual(sdk.assessCommandReceipt({ profile, output: '', exitCode: 0 }), {
+    status: 'no-evidence',
+  });
+assert.deepEqual(
+  sdk.assessCommandReceipt({ profile: stored, output: '', exitCode: 0, timedOut: true }),
+  { status: 'no-evidence' }
+);
 for (const command of [
   'ctest -N',
   'ctest --show-only=json-v1',
