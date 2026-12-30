@@ -195,16 +195,13 @@ const reply = await runtime.chat('提高质量评分', {
 4. `executionAdapter.execute(spec)` 接收 `purpose`、工作区、命令、超时、取消信号和可选输出回调，返回 `{ exitCode, stdout, stderr, timedOut }`。远端发现用 `discoverTests` 返回 `{ run, skipped }`。`requireExecutionAdapter: true` 禁止 Moss 本地进程回退。自有命令工具声明 `metadata.usesCommandExecution: true` 并实际调用执行端。宿主必须逐次授权真实命令，包括自动复测，并响应 `AbortSignal` 终止实际作业。后台适配器不提供本机 PID 或标准输入。
 5. 专用 `acceptanceExecutor` 优先于通用适配器。`acceptanceLocation: 'board'` 要求专用执行器。设备连接、MCP 服务与宿主自行执行的代码由各自端口保护。普通文件工具仍需本地或挂载目录。执行适配器无法代替操作系统隔离。
 
-### 同文件的多处替换
+### 工作区内的文件修改
 
-一次 `edit_file` 可以使用单次替换字段，或把所有替换放入 `edits[]`，批量形式允许顶层 `path`。混用两种实际替换会在审批前退回。修改请求需完整重提。
+`onBeforeToolExec` 对每次调用检查当前授权。已有授权覆盖所有目标且策略允许时，宿主可以直接执行。一次同意仅覆盖当前提案，不能用于后续调用。拒绝、取消及未知写入仍按各自回执处理。宿主在工具内部做最终授权时，保留 `dispatchBoundary: 'host'`，在实际下发前调用 `ctx.beginToolDispatch()`。
 
-同轮相邻的多个独立 `edit_file` 仍是独立调用。首项进入 `onBeforeToolExec` 后，宿主可以调用 `await request.prepareEditSequence?.()`。只对同一路径、同一作用域、原文唯一、不重叠且正反顺序预演一致的单次替换提供 `EditSequence`，最多 40 项。无法预演、权限或审核要求不同，沿用逐项审批。
+同一文件的多处替换可以由模型一次提出 `edit_file.edits[]`。不要混用顶层替换字段和数组。相关文件可一次提交 `apply_patch`。两者都保留逐文件的预检、版本绑定和写后核对。多个独立调用按原顺序分别处理，不共享许可。实际变更由 `receipt.changes[]` 确认。
 
-1. 核对 `items[]` 的调用 ID、有序输入和各次 `fileChanges`，向用户展示整组 `fileChanges` 及每一项。用户明确同意整个范围后，返回 `{ approved: true, editSequence: sequence }`。普通同意只适用于本次调用。
-2. 后续各项仍经过同一回调。复核政策、调用与版本后，回传 `request.approvedEditSequence` 原对象。副本、跨轮复用、改写输入或缺少确认都不能继续使用整组授权。对象仅在本轮内存中有效，不能作为持久权限。
-3. 若人工审批在 `dispatchBoundary: 'host'` 包装器中，回调回传原对象只绑定预览。包装器用 `ctx.approvedEditSequence` 核对同一对象，在首项取得用户对整组的决定。缺少真实授权不得派发。每一项分别复核后，才在执行前调用 `ctx.beginToolDispatch()`。
-4. 任一项失败、拒绝、取消或版本漂移，停止余项。每个文件操作各自提交，已完成的步骤不会回滚。仅以每次实际回执的 `status`、`dispatched`、`mutationOutcome` 和 `changes[]` 说明进度。未决写入仍需核对。
+从旧版迁移时，移除 `EditSequence` 和 `previewEdits` 的接入。继续用 `prepareFileChanges` 预检和 `approvedFileChanges` 绑定本次变更。显式选择逐次确认的用户仍会看到独立请求，已有会话授权必须逐次核对目标、当前策略和有效期。
 
 ## 恢复、能力装配与编排
 

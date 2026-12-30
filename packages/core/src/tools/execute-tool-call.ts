@@ -14,8 +14,8 @@ import type { MiniAgentEvent } from '../loop/agent-events.js';
 import { abortable, combineAbortSignals } from '@rdk-moss/foundation/utils/abort-signals.js';
 import { describeError, isTimeoutError, isTransientError } from '@rdk-moss/ai/provider/errors.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
-import { commandBinding, validateToolInputObject, type editReview } from './tool-pipeline.js';
-import type { ToolApprovalRequest, EditSequence } from '../agent/agent-hooks.js';
+import { commandBinding, validateToolInputObject } from './tool-pipeline.js';
+import type { ToolApprovalRequest } from '../agent/agent-hooks.js';
 import { runPreToolHookChain, type ToolHookRegistry } from './tool-hooks.js';
 import {
   MossError,
@@ -263,13 +263,6 @@ function refused(reason: string | undefined, denialClass?: DenialClass, kind?: D
   };
 }
 
-const changedSequence = {
-  approved: false,
-  decision: 'deny',
-  denialClass: 'policy' as const,
-  reason: 'The reviewed edit sequence changed or stopped. Review the remaining edits again.',
-};
-
 function invalidInput(text: string, message = text): ExecuteToolCallOutcome {
   return {
     kind: 'pre-blocked',
@@ -375,17 +368,8 @@ export interface ExecuteToolCallDeps {
   toolStartGuard?: ToolStartGuard;
   runtimeJudge?: RuntimeJudgeRun;
 
-  review?: ReturnType<typeof editReview>;
-  groupIndex?: number;
   checkToolApproval?: (
-    call: Pick<
-      ToolApprovalRequest,
-      | 'abortSignal'
-      | 'fileChanges'
-      | 'prepareFileChanges'
-      | 'prepareEditSequence'
-      | 'approvedEditSequence'
-    > & {
+    call: Pick<ToolApprovalRequest, 'abortSignal' | 'fileChanges' | 'prepareFileChanges'> & {
       id: string;
       name: string;
       input: unknown;
@@ -394,7 +378,6 @@ export interface ExecuteToolCallDeps {
     }
   ) => Promise<{
     approved: boolean;
-    editSequence?: EditSequence;
     decision: string;
     reason?: string;
     denialClass?: DenialClass;
@@ -507,7 +490,6 @@ async function executeOneToolCallInner(
       combineAbortSignals(deps.abortSignal, perToolAbortSignal) ?? deps.abortSignal;
     let callToolCtx: ToolContext = {
       ...deps.toolCtx,
-      approvedEditSequence: undefined,
       abortSignal: effectiveAbortSignal,
       toolCallId: call.id,
       toolCallTurn: deps.turnIndex,
@@ -604,43 +586,16 @@ async function executeOneToolCallInner(
       const fileChanges = await prepareFileChanges?.(call.input);
       effectiveAbortSignal.throwIfAborted();
       if (prepareFileChanges) checkMutation(call.input);
-      const { review, groupIndex = 0, checkToolApproval } = deps;
-      const prior = review?.sequence;
-      const match = () => review?.match(groupIndex, call, tool, callToolCtx, approvedFileChanges);
-      const decide = (prepareEditSequence?: ToolApprovalRequest['prepareEditSequence']) =>
-        abortable(
-          checkToolApproval({
-            ...call,
-            tool,
-            abortSignal: effectiveAbortSignal,
-            ...(fileChanges ? { fileChanges, prepareFileChanges } : {}),
-            ...(prior && { approvedEditSequence: prior }),
-            ...(prepareEditSequence && { prepareEditSequence }),
-          }),
-          effectiveAbortSignal
-        );
-      let approval: Awaited<ReturnType<typeof checkToolApproval>>;
-      if (prior && !match()) approval = changedSequence;
-      else if (review && groupIndex === 0)
-        approval = await review.offer(tool, callToolCtx, fileChanges, decide);
-      else approval = await decide();
+      const approval = await abortable(
+        deps.checkToolApproval({
+          ...call,
+          tool,
+          abortSignal: effectiveAbortSignal,
+          ...(fileChanges ? { fileChanges, prepareFileChanges } : {}),
+        }),
+        effectiveAbortSignal
+      );
       if (approvedFileChanges) callToolCtx = { ...callToolCtx, approvedFileChanges };
-      if (approval?.approved !== false && (prior || approval?.editSequence)) {
-        // A host wrapper can still require consent at dispatch.
-        const item = match();
-        if (
-          !item ||
-          !approval ||
-          approval.editSequence !== review?.sequence ||
-          approval.updatedInput
-        )
-          approval = changedSequence;
-        else {
-          call.input = item.input;
-          callToolCtx.approvedEditSequence = approval.editSequence;
-          approval = null;
-        }
-      }
       if (approval !== null) {
         approvalTriggered = true;
         const decision = approval.decision as 'allow-once' | 'allow-always' | 'deny';

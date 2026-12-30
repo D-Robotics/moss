@@ -1,15 +1,9 @@
 import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {
-  fileMutation,
-  stageTextFile,
-  stageMove,
-  previewChange,
-  type FileMutation,
-} from './file-mutation.js';
+import { fileMutation, stageTextFile, stageMove, type FileMutation } from './file-mutation.js';
 import { FULL_FILE_HEADER } from '@rdk-moss/contracts/file-read-observation.js';
-import type { Tool, ToolContext, FileChangePreview } from '@rdk-moss/core/tools/tool-types.js';
+import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
 import { ErrorCode, wrapAsMoss } from '@rdk-moss/foundation/errors.js';
 import { atomicWriteBytes } from '@rdk-moss/foundation/utils/atomic-write.js';
 import {
@@ -848,8 +842,7 @@ async function loadEditableFile(
 async function applyEditBatch(
   input: Record<string, unknown>,
   ctx: ToolContext,
-  toolName: string,
-  steps?: FileChangePreview[]
+  toolName: string
 ): Promise<string | FileMutation> {
   try {
     const raw: unknown[] = Array.isArray(input.edits) ? input.edits : [];
@@ -863,9 +856,7 @@ async function applyEditBatch(
     // Load each unique file once; apply edits in order into memory.
     type FileBuf = Exclude<Awaited<ReturnType<typeof loadEditableFile>>, string>;
     const buffers = new Map<string, FileBuf>();
-    let previous: FileBuf | undefined;
     const summaries: string[] = [];
-    const spans: (PreciseEditRequest & { start: number; end: number; delta: number })[] = [];
 
     for (let i = 0; i < raw.length; i++) {
       const item = raw[i] as Record<string, unknown>;
@@ -884,10 +875,7 @@ async function applyEditBatch(
         return `Error: edits[${i}] requires string old_string and new_string.`;
       if (typeof replaceAll !== 'boolean') return `Error: edits[${i}].replace_all must be boolean.`;
 
-      const filePath =
-        steps && previous?.displayPath === displayPath
-          ? previous.filePath
-          : await safePath(displayPath, ctx.workspaceDir, ctx.fileWriteRoots);
+      const filePath = await safePath(displayPath, ctx.workspaceDir, ctx.fileWriteRoots);
       let buf = buffers.get(filePath);
       if (!buf) {
         const loaded = await loadEditableFile(filePath, displayPath, ctx, toolName, i);
@@ -895,15 +883,12 @@ async function applyEditBatch(
         buf = loaded;
         buffers.set(filePath, buf);
       }
-      previous = buf;
-
       const result = applyPreciseEditToContent(buf.content, {
         oldString: oldStr,
         newString: newStr,
         replaceAll,
       });
       if (!result.ok) {
-        if (steps) return result.error; // A speculative preview cannot revoke read credit.
         if (result.reason === 'not-found' || result.reason === 'ambiguous') {
           fileState(ctx).markReadContextDropped(filePath);
           if (buf.content !== buf.original) {
@@ -931,44 +916,6 @@ async function applyEditBatch(
           'No files were written (all-or-nothing).'
         );
       }
-      if (steps) {
-        // An ordered batch may edit newly inserted text. Separate calls can
-        // share a review only when each has its own exact original span.
-        const start = buf.original.indexOf(oldStr);
-        const end = start + oldStr.length;
-        if (
-          replaceAll ||
-          result.matchMode !== 'exact' ||
-          start < 0 ||
-          start !== buf.original.lastIndexOf(oldStr) ||
-          spans.some((s) => s.start < end && start < s.end)
-        )
-          return 'Dependent edits';
-        const offset = spans.reduce((pos, s) => (s.end <= start ? pos + s.delta : pos), start);
-        if (
-          buf.content.indexOf(oldStr) !== offset ||
-          result.content !==
-            buf.content.slice(0, offset) + newStr + buf.content.slice(offset + oldStr.length)
-        )
-          return 'Dependent edits';
-        spans.push({
-          start,
-          end,
-          delta: newStr.length - oldStr.length,
-          oldString: oldStr,
-          newString: newStr,
-        });
-        // Do not retain a closure over every intermediate file version.
-        const step = previewChange(
-          stageTextFile(displayPath, buf.content, result.content, buf.encoding),
-          ctx,
-          true
-        );
-        if (!step.diff) return 'Incomplete preview';
-        steps.push(step);
-        buf.content = result.content;
-        continue;
-      }
       buf.content = result.content;
       const preview = formatCompactEditPreview(oldStr, newStr, 6);
       summaries.push(
@@ -979,17 +926,6 @@ async function applyEditBatch(
 
     // Commit all files only after every edit succeeded.
     const changed = [...buffers.values()].filter((buf) => buf.content !== buf.original);
-    if (steps && changed.length === 1) {
-      // Also reject changes whose replacement creates another edit's anchor.
-      const file = changed[0]!;
-      let reversed = file.original;
-      for (const span of spans.reverse()) {
-        const result = applyPreciseEditToContent(reversed, span);
-        if (!result.ok || result.matchMode !== 'exact') return 'Order-dependent edits';
-        reversed = result.content;
-      }
-      if (reversed !== file.content) return 'Order-dependent edits';
-    }
     return {
       files: changed.map((buf) =>
         stageTextFile(buf.displayPath, buf.original, buf.content, buf.encoding)
@@ -1013,13 +949,6 @@ async function applyEditBatch(
 
 export const editFileTool: Tool = {
   name: 'edit_file',
-  async previewEdits(inputs, ctx) {
-    const steps: FileChangePreview[] = [];
-    const staged = await applyEditBatch({ edits: inputs }, ctx, 'edit_file', steps);
-    if (typeof staged === 'string' || staged.files.length !== 1) return;
-    const combined = previewChange(staged.files[0]!, ctx, true);
-    return combined.diff ? { combined, steps } : undefined;
-  },
   description:
     'Read the file first. Match old_string exactly, including whitespace, without line numbers. Use replace_all for repeated matches. Empty new_string deletes the match. ' +
     'For several replacements in one file use edits[] without top-level replacement fields. ' +
