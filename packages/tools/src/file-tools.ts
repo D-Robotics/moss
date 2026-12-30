@@ -438,7 +438,7 @@ const relatedFiles = 'Prefer one apply_patch for related files.';
 export const writeFileTool: Tool = {
   name: 'write_file',
   description:
-    'Create or overwrite one complete workspace file, creating parent directories. Read an existing target first. Use edit_file for a local replacement. ' +
+    'Create or overwrite one complete workspace file, creating parent directories. Read an existing target first. Not for partial replacements (edit_file). ' +
     relatedFiles,
   metadata: {
     leanDescription: 'Write one whole file. Read before overwriting. ' + relatedFiles,
@@ -951,7 +951,7 @@ export const editFileTool: Tool = {
   name: 'edit_file',
   description:
     'Read the file first. Match old_string exactly, including whitespace, without line numbers. Use replace_all for repeated matches. Empty new_string deletes the match. ' +
-    'For several replacements in one file use edits[] without top-level replacement fields. ' +
+    'For several replacements in one file use edits[] without top-level replacement fields. Not for creating a new file (write_file). ' +
     relatedFiles,
   metadata: {
     leanDescription:
