@@ -36,6 +36,7 @@ export const embeddedRuntimeStage = probes(
   [
     'scripts/verify/runtime-conclusion',
     'scripts/verify/scoped-verification',
+    'scripts/verify/command-receipts',
     'scripts/verify/host-evidence',
     'scripts/verify/embedded-lifecycle',
     'scripts/verify/host-execution',

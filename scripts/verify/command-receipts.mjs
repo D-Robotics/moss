@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import * as sdk from '@rdk-moss/agent';
+import { runTestsTool } from '@rdk-moss/tools/harness-tools.js';
+
+const scope = { sessionKey: 'verification', runId: 'receipts' };
+const workspaceDir = await mkdtemp(path.join(tmpdir(), 'moss-command-receipts-'));
+const success = '100% tests passed out of 2';
+const command = 'ctest -V';
+const result = (stdout, truncated = false) => ({
+  stdout,
+  truncated,
+  stderr: '',
+  exitCode: 0,
+  timedOut: false,
+});
+
+async function executeChecks(replies) {
+  let turn = 0;
+  const agent = sdk.createAgent({
+    workspaceDir,
+    sessionStore: new sdk.InMemorySessionStore(),
+    domainPrompt: false,
+    requireExecutionAdapter: true,
+    executionAdapter: {
+      target: 'fixture',
+      async execute(spec) {
+        const [expected, output] = replies[turn - 1];
+        assert.equal(spec.command, expected);
+        return output;
+      },
+    },
+    llmProvider: {
+      id: 'offline',
+      displayName: 'offline',
+      capabilities: { streaming: false },
+      async complete() {
+        const step = replies[turn++];
+        return step
+          ? {
+              stopReason: 'tool_use',
+              content: [
+                { type: 'tool_use', id: 'step-' + turn, name: 'exec', input: { command: step[0] } },
+              ],
+            }
+          : { stopReason: 'end_turn', content: [{ type: 'text', text: 'Checked.' }] };
+      },
+    },
+  });
+  agent.tools.register(sdk.execTool);
+  try {
+    return await agent.chat(scope.sessionKey, 'Verify the suite', {
+      runId: scope.runId,
+      maxTurns: 8,
+    });
+  } finally {
+    await agent.close();
+  }
+}
+
+try {
+  for (const [cmd, output] of [
+    ['ctest -Q -R other', result('')],
+    [command, result('1/2 Test #2: B ...***Skipped 0.1 sec\n' + success, true)],
+    ['pytest -q', result('')],
+    ['python3 -m unittest', result('warning on stderr')],
+  ]) {
+    const receipt = { exitCode: 0, output: output.stdout, truncated: output.truncated };
+    const profile = JSON.parse(JSON.stringify(sdk.describeCommandVerification(cmd)));
+    assert.equal(sdk.assessCommandReceipt({ profile, ...receipt }).status, 'no-evidence', cmd);
+    const run = await executeChecks([[cmd, output]]);
+    assert.equal(run.toolResults[0].receipt.exitCode, 0);
+    assert.equal(run.toolResults[0].receipt.verification, 'unknown', cmd);
+    assert.equal(run.conclusion.status, 'incomplete', JSON.stringify(run.conclusion));
+    assert.equal(run.conclusion.verificationGaps[0].reason, 'missing_report');
+    assert.deepEqual(run.conclusion.evidenceIds, []);
+    const measured = await runTestsTool.executeStructured(
+      { command: cmd },
+      {
+        workspaceDir,
+        executionAdapter: { execute: async () => output },
+      }
+    );
+    assert.equal(measured.verification, 'unknown', cmd);
+    assert.doesNotMatch(measured.content[0].text, /tests_pass=true/);
+  }
+  const truncated = [command, result(success, true)];
+  const repaired = await executeChecks([
+    truncated,
+    ['ctest -R other', result(success)],
+    [command, result(success)],
+  ]);
+  assert.equal(repaired.conclusion.status, 'accepted');
+  const wrong = await sdk.evaluateChatConclusion(
+    {
+      ...repaired,
+      toolCalls: repaired.toolCalls.slice(0, 2),
+      toolResults: repaired.toolResults.slice(0, 2),
+    },
+    scope
+  );
+  assert.equal(wrong.status, 'incomplete');
+  const prior = structuredClone(repaired.toolResults[2]);
+  delete prior.receipt.verification;
+  delete prior.verification;
+  const legacy = await sdk.evaluateChatConclusion(
+    { ...repaired, toolCalls: [repaired.toolCalls[2]], toolResults: [prior] },
+    scope
+  );
+  assert.equal(legacy.status, 'incomplete');
+  for (const prefix of [
+    'time',
+    'cmake -E env FOO=1',
+    'cmake -E time',
+    'timeout 3 env MODE=ci',
+    'nice -n 1',
+  ]) {
+    const cmd = prefix + ' ctest | tail -n 10';
+    assert.equal(
+      sdk.assessCommandVerification({ command: cmd, exitCode: 0, output: '' }).status,
+      'no-evidence',
+      cmd
+    );
+    assert.deepEqual(sdk.analyzeVerificationCommand(cmd).maskedChecks, ['test'], cmd);
+  }
+  const temporary = path.join(workspaceDir, 'Testing', 'Temporary');
+  await mkdir(temporary, { recursive: true });
+  await writeFile(path.join(workspaceDir, 'CTestTestfile.cmake'), '');
+  let index = 0;
+  const test = (file) =>
+    runTestsTool.executeStructured(
+      { command },
+      {
+        workspaceDir,
+        taskId: 'unit',
+        executionAdapter: {
+          execute: async () => {
+            await writeFile(file, String(++index));
+            return result(success);
+          },
+        },
+      }
+    );
+  for (let i = 0; i < 2; i++)
+    assert.equal((await test(path.join(temporary, 'LastTest.log'))).verification, 'passed');
+  assert.equal((await test(path.join(workspaceDir, 'source.cc'))).verification, 'blocked');
+  console.log('PASS reports survive capture, task settlement, retries and generated output');
+} finally {
+  await rm(workspaceDir, { recursive: true, force: true });
+}
