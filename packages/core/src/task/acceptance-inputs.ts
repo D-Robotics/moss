@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstat, readdir, realpath } from 'node:fs/promises';
+import { lstat, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { runGit } from '@rdk-moss/foundation/utils/git-spawn.js';
 import { envForSystemPaths } from '@rdk-moss/foundation/utils/startup-env.js';
@@ -91,13 +91,20 @@ export async function workspaceInputVersion(root: string, signal?: AbortSignal, 
     return st ? [st.dev, st.ino, st.mode, st.size, st.mtimeNs, st.ctimeNs].join('/') : '';
   };
   try {
+    signal?.throwIfAborted();
+    const directory = await stat(root, { bigint: true });
+    if (!directory.isDirectory()) return;
     const inputs = paths ?? (await inputPaths(root, signal)).sort();
     const hash = createHash('sha256');
+    // Generated files change directory timestamps without replacing the workspace.
+    hash.update(`${directory.dev}/${directory.ino}\0`);
     for (let i = 0; i < inputs.length; i += 32) {
       signal?.throwIfAborted();
       const names = inputs.slice(i, i + 32);
       hash.update(JSON.stringify([names, await Promise.all(names.map(stamp))]));
     }
+    const current = await stat(root, { bigint: true });
+    if (current.dev !== directory.dev || current.ino !== directory.ino) return;
     return hash.digest('hex');
   } catch {
     return undefined;

@@ -90,6 +90,21 @@ if (!Object.keys(process.env).some((key) => /^GIT_(DIR|WORK_TREE|COMMON_DIR)$/i.
     );
     const selected = () => hostEvidenceInputVersion(nested, undefined, ['value']);
     const missing = await selected();
+    const empty = () => hostEvidenceInputVersion(nested, undefined, []);
+    const initialRoot = await empty();
+    fs.renameSync(nested, path.join(dir, 'old-project'));
+    fs.mkdirSync(nested);
+    assert.notEqual(await version(), before, 'same path can be a different empty workspace');
+    assert.notEqual(await selected(), missing, 'an explicit input set belongs to its workspace');
+    assert.notEqual(await empty(), initialRoot);
+    const replacementRoot = await empty();
+    fs.writeFileSync(path.join(nested, 'generated'), 'new');
+    assert.equal(
+      await empty(),
+      replacementRoot,
+      'creating output does not change the root identity'
+    );
+    fs.unlinkSync(path.join(nested, 'generated'));
     if (!plain) assert.equal(children, 0, 'a plain input scan must not spawn a process');
     fs.writeFileSync(path.join(nested, 'value'), 'a');
     assert.notEqual(await version(), before);
