@@ -7,6 +7,9 @@ const a = 'node test_a.cjs';
 const b = 'node test_b.cjs';
 const masked = a + ' 2>&1 | tail';
 const red = { command: a, exit: 7 };
+const ctest = 'ctest --output-on-failure';
+const ctestPipeline = ctest + ' | tail -n 10';
+const ctestFailure = '0% tests passed, 1 tests failed out of 1';
 
 // A missing admission field must not permanently veto the same corrected command.
 // The first failed execution remains failed; only the later real pass is evidence.
@@ -438,6 +441,7 @@ for (const seq of [
   [a, 'env CI=true ' + masked, a],
   ['npm test > result.log 2>&1; tail result.log', b],
   ['python3 -m unittest -v; echo "exit=$?"', b],
+  [ctestPipeline, 'ctest -R different'],
   ["bash -lc 'npm test | tail'", 'npm test'],
 ]) {
   const c = await run(seq);
@@ -453,6 +457,7 @@ for (const seq of [
 for (const seq of [
   [a, masked, a],
   [masked, b, a],
+  [ctestPipeline, ctest],
   ['npm test > result.log; tail result.log', 'npm test'],
   ["bash -lc 'npm test | tail'", "bash -lc 'npm test'"],
   [a, 'printf "ready" | grep -q ready'],
@@ -611,12 +616,39 @@ for (const [command, output, exitCode, status] of [
   ['printf "No tests found"', 'No tests found', 0, 'passed'],
   ['node --test', '# tests 1\n# pass 0\n# fail 1', 0, 'failed'],
   ['npm test', '', null, 'no-evidence'],
+  [ctestPipeline, ctestFailure, 0, 'no-evidence'],
+  [ctestPipeline + '; exit 0', ctestFailure, 0, 'no-evidence'],
+  [ctestPipeline + ' # excerpt', '', 0, 'no-evidence'],
+  ['npm test; exit 0', '', 0, 'no-evidence'],
+  ['printf ready; exit 0', '', 0, 'passed'],
+  ['ctest -V 2>&1 | tee log', '', 0, 'no-evidence'],
+  ['cd build && /usr/bin/ctest || true', '', 0, 'no-evidence'],
+  ["bash -lc 'ctest --test-dir build; echo done'", '', 0, 'no-evidence'],
+  [ctest, ctestFailure, 0, 'failed'],
+  ['ctest -R pytest', ctestFailure, 0, 'failed'],
+  ['npm test -- ctest', '# tests 1\n# pass 0\n# fail 1', 0, 'failed'],
+  [ctest, 'No tests were found!!!', 0, 'failed'],
+  [ctest, '1/1 Test #1: example ...***Skipped   0.01 sec\n100% tests passed out of 1', 0, 'failed'],
+  [ctest, '100% tests passed, 0 tests failed out of 1', 8, 'failed'],
+  ['printf "ctest" | grep -q ctest', ctestFailure, 0, 'passed'],
 ])
   assert.equal(
     sdk.assessCommandVerification({ command, output, exitCode }).status,
     status,
     command
   );
+for (const command of [
+  'ctest -N',
+  'ctest --show-only=json-v1',
+  'ctest --list-presets',
+  'ctest --print-labels',
+])
+  assert.deepEqual(sdk.analyzeVerificationCommand(command).checks, [], command);
+assert.deepEqual(sdk.analyzeVerificationCommand('ctest -V').checks, ['test']);
+assert.deepEqual(sdk.analyzeVerificationCommand(ctestPipeline).maskedChecks, ['test']);
+assert.equal(sdk.testReportStatus(ctest, '100% tests passed out of 2'), 'passed');
+assert.equal(sdk.testReportStatus(ctest, '100% tests passed, 0 tests failed out of 2'), 'passed');
+assert.equal(sdk.testReportStatus(ctest, '50% tests passed, 1 tests failed out of 2'), 'failed');
 assert.equal(
   sdk.assessCommandVerification({ command: a, output: '', exitCode: 0, timedOut: true }).status,
   'no-evidence'
