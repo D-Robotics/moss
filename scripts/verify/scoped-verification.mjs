@@ -646,6 +646,20 @@ for (const [command, output, exitCode, status] of [
   assert.deepEqual(sdk.assessCommandReceipt({ profile, output, exitCode }), direct, command);
 }
 const stored = sdk.describeCommandVerification('/opt/private/ctest -R private_suite');
+for (const [command, output, exitCode, expected] of [
+  [ctest, '100% tests passed out of 1', 0, 'no-evidence'],
+  [ctest, ctestFailure, 0, 'failed'],
+  [ctest, '', 8, 'failed'],
+  ['node --test', 'unrecognized tail', 0, 'no-evidence'],
+  ['node check.mjs', 'RESULT: PASS', 0, 'no-evidence'],
+  ['printf ready | grep -q ready', '', 0, 'passed'],
+]) {
+  const profile = sdk.describeCommandVerification(command);
+  const observation = { output, exitCode, truncated: true };
+  const result = sdk.assessCommandReceipt({ profile, ...observation });
+  assert.equal(result.status, expected, command);
+  assert.deepEqual(sdk.assessCommandVerification({ command, ...observation }), result);
+}
 assert.deepEqual(stored, sdk.describeCommandVerification('ctest'));
 assert.deepEqual(
   sdk.describeCommandVerification('node /opt/private/check-internal.mjs --key private_value'),

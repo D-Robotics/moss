@@ -10,6 +10,8 @@ export type RemoteJobReceipt = {
   status: 'running' | 'succeeded' | 'failed' | 'timeout' | 'cancelled' | 'unknown';
   exitCode: number | null;
   output: string;
+  /** Absent on legacy receipts and before output capture starts. */
+  outputTruncated?: boolean;
 };
 
 // The detached owner holds an advisory lock until the final atomic rename.
@@ -95,16 +97,19 @@ child = subprocess.Popen(['/bin/sh', '-c', command], cwd=cwd,
                          start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 deadline = time.monotonic() + timeout/1000
 out, last, pipe = b'', time.monotonic(), child.stdout.fileno()
-pending, oversized, key = b'', False, False
+pending, oversized, key, truncated = b'', False, False, False
 secret = re.compile(br'(?i)(password|token|api[_-]?key|cookie|authorization|bearer|secret|sk-[a-z0-9_-]{8,})')
 def append(data, final=False):
-    global out, pending, oversized, key
+    global out, pending, oversized, key, truncated
     lines = (pending + data).split(b'\n')
     pending = b'' if final else lines.pop()
     clean = bytearray()
     for line in lines:
         key = key or (b'-----BEGIN' in line and b'PRIVATE KEY' in line)
-        if key or oversized or len(line) > 16384 or secret.search(line):
+        oversized = oversized or len(line) > 16384
+        if oversized:
+            truncated = True
+        if key or oversized or secret.search(line):
             clean.extend(b'[REDACTED]')
         else:
             clean.extend(line)
@@ -117,10 +122,13 @@ def append(data, final=False):
         pending = pending[-100:]
     if final:
         clean.pop()
+    if len(out) + len(clean) > 16384:
+        truncated = True
     out = (out + clean)[-16384:]
 def record(status, code=None):
-    text = out.decode('utf8', errors='replace')
-    write(result(status, code, text[-16384:]))
+    row = result(status, code, out.decode('utf8', errors='replace'))
+    row['outputTruncated'] = truncated or (status != 'running' and pipe is not None)
+    write(row)
 def drain(delay):
     global pipe
     if pipe is None:
@@ -215,6 +223,7 @@ export function decodeRemoteJobReceipt(stdout: string, jobId: string): RemoteJob
     receipt?.jobId !== jobId ||
     typeof receipt.output !== 'string' ||
     receipt.output.length > 32768 ||
+    (receipt.outputTruncated !== undefined && typeof receipt.outputTruncated !== 'boolean') ||
     !['running', 'succeeded', 'failed', 'timeout', 'cancelled', 'unknown'].includes(receipt.status)
   )
     throw invalidJob();
@@ -226,5 +235,12 @@ export function decodeRemoteJobReceipt(stdout: string, jobId: string): RemoteJob
         ? exitCode !== null && Number.isInteger(exitCode) && exitCode > 0 && exitCode < 256
         : exitCode === null;
   if (!valid) throw invalidJob();
-  return { jobId, status, output: sanitizeSecrets(output), exitCode };
+  const { outputTruncated } = receipt;
+  return {
+    jobId,
+    status,
+    output: sanitizeSecrets(output),
+    exitCode,
+    ...(outputTruncated !== undefined && { outputTruncated }),
+  };
 }

@@ -614,7 +614,12 @@ function knownProfile(value: unknown): value is CommandVerificationProfile {
   );
 }
 
-type CommandReceipt = { exitCode: number | null; output: string; timedOut?: boolean };
+type CommandReceipt = {
+  exitCode: number | null;
+  output: string;
+  timedOut?: boolean;
+  truncated?: boolean;
+};
 
 /** Evaluate a host-authored assertion before truncating the output. */
 export function assessCommandVerification({
@@ -630,6 +635,7 @@ export function assessCommandReceipt({
   exitCode,
   output,
   timedOut,
+  truncated,
 }: CommandReceipt & { profile: unknown }): {
   status: 'passed' | 'failed' | 'no-evidence';
   verification?: 'passed' | 'failed' | 'blocked';
@@ -648,6 +654,8 @@ export function assessCommandReceipt({
   // Only a process-only failure can be resolved by a later successful exit
   // without a test report. Preserve explicit project failures on any exit.
   if (exitCode !== 0 && report !== 'failed') return { status: 'failed' };
+  // A retained tail can refute success, but cannot rule out an earlier failure.
+  if (truncated && report !== 'failed') return { status: 'no-evidence' };
   if (report) return { status: report, verification: report };
   if (runnerDiagnostic(profile.pytest, text))
     return { status: 'no-evidence', verification: 'blocked' };

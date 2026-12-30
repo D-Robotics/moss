@@ -270,11 +270,13 @@ for (const bad of [
   });
 }
 const good = { jobId, status: 'succeeded', exitCode: 0, output: '' };
+assert.deepEqual(decodeRemoteJobReceipt(JSON.stringify(good), jobId), good);
 for (const bad of [
   { jobId: randomUUID() },
   { exitCode: null },
   { status: 'running' },
   { output: 1 },
+  { outputTruncated: 'false' },
 ]) {
   assert.throws(() => decodeRemoteJobReceipt(JSON.stringify({ ...good, ...bad }), jobId), {
     code: 'TOOL_EXECUTION_FAILED',
@@ -283,15 +285,20 @@ for (const bad of [
 if (process.platform === 'linux' || process.platform === 'darwin') {
   const { runProcess } = await load('packages/foundation/dist/utils/run-process.js');
   const cwd = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'moss-job-')));
-  const issue = async (action) => {
+  const issue = async (
+    action,
+    id = jobId,
+    command = `printf x >> count; echo 'password: example private-marker'; echo '{"api_key":"private-marker"}'; printf 'hello 世界'; exit 7`
+  ) => {
     const shell = buildRemoteJobCommand({
       ...startJob,
+      jobId: id,
       action,
       cwd,
-      command: `printf x >> count; echo 'password: example private-marker'; echo '{"api_key":"private-marker"}'; printf 'hello 世界'; exit 7`,
+      command,
     });
     const result = await runProcess('sh', { args: ['-c', shell], timeout: 5000 });
-    return decodeRemoteJobReceipt(result.stdout, jobId);
+    return decodeRemoteJobReceipt(result.stdout, id);
   };
   try {
     assert.equal((await issue('read')).status, 'unknown');
@@ -305,6 +312,7 @@ if (process.platform === 'linux' || process.platform === 'darwin') {
       jobId,
       status: 'failed',
       output: '[REDACTED]\n[REDACTED]\nhello 世界',
+      outputTruncated: false,
       exitCode: 7,
     });
     assert.doesNotMatch(
@@ -312,6 +320,26 @@ if (process.platform === 'linux' || process.platform === 'darwin') {
       /private-marker/
     );
     assert.equal(await fs.readFile(path.join(cwd, 'count'), 'utf8'), 'x');
+    for (const [expression, truncated] of [
+      ['"ab\\n"*5460+"tail"', false],
+      ['"ab\\n"*5461+"tail"', true],
+      ['"x"*17000+"\\ntail"', true],
+    ]) {
+      const id = randomUUID();
+      try {
+        let receipt = await issue('start', id, `python3 -c 'print(${expression}, end="")'`);
+        for (let i = 0; i < 40 && receipt.status === 'running'; i++) {
+          await delay(50);
+          receipt = await issue('read', id);
+        }
+        assert.equal(receipt.status, 'succeeded');
+        assert.equal(receipt.outputTruncated, truncated, expression);
+        assert.ok(receipt.output.endsWith('tail'));
+        assert.ok(Buffer.byteLength(receipt.output) <= 16384);
+      } finally {
+        await issue('forget', id);
+      }
+    }
   } finally {
     await issue('forget');
     await fs.rm(cwd, { recursive: true, force: true });
