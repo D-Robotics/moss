@@ -259,6 +259,23 @@ function parseGo(output: string): TestResult | undefined {
   return plain;
 }
 
+function parseCTest(output: string): TestResult | undefined {
+  if (/^No tests were found!+\s*$/m.test(output)) return counts(output);
+  // Recent CTest versions omit the zero-failure clause. Skipped cases still
+  // count towards "100% tests passed", even when no test actually ran.
+  const next = counts(output);
+  const summary = /^\d+% tests passed(?:, (\d+) tests failed)? out of (\d+)\s*$/gm;
+  for (const [, failures, total] of output.matchAll(summary)) {
+    if (!Number(total)) return counts(output);
+    next.total += Number(total);
+    next.failed += Number(failures ?? 0);
+  }
+  if (!next.total) return;
+  next.skipped = output.match(/^\s*\d+\/\d+ Test #\s*\d+:.*\*\*\*Skipped\b/gm)?.length ?? 0;
+  next.passed = Math.max(0, next.total - next.failed - next.skipped);
+  return next;
+}
+
 function parseCargo(output: string): TestResult | undefined {
   const matches = [
     ...output.matchAll(/test result:.*?(\d+)\s+passed;\s*(\d+)\s+failed;\s*(\d+)\s+ignored/g),
@@ -366,6 +383,14 @@ const REPORTERS: [RegExp, typeof parseNpm][] = [
 
 function matchOutput(command: string, output: string) {
   const trimmed = command.trim();
+  // A CTest filter may name another runner, and vice versa.
+  if (
+    /\bctest\b/i.test(trimmed) &&
+    verificationSteps(trimmed).parts.some(({ text }) => /^ctest(?: |$)/.test(text))
+  ) {
+    const result = parseCTest(output);
+    return result ? { result, emptyNone: true } : null;
+  }
   const explicit = REPORTERS.find(([pattern]) => pattern.test(trimmed))?.[1];
   // An explicit runner owns its report. For a wrapper, try each known format.
   const parsers = explicit

@@ -210,6 +210,7 @@ function checkKinds(cmd: string, project: boolean): VerificationCheck[] {
     return ['build'];
   if (
     isPythonTestRunner(cmd) ||
+    /^ctest(?:\s|$)/.test(cmd) ||
     /^python(?:3(?:\.\d+)?)?(?:\s+-[BEIus]+)*\s+(?!-)[^\s$|;&`]+\.py\s+(?:--)?self-?test(?:\s|$)/.test(
       cmd
     ) ||

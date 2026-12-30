@@ -21,7 +21,11 @@ function parseSteps(command: string, status: { masked: boolean }, depth = 0): St
   const commands: string[][] = [[]];
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]!;
-    if (token.text.startsWith('#')) return [];
+    // An opaque suffix cannot certify execution or erase a preceding check.
+    if (token.text.startsWith('#')) {
+      status.masked = true;
+      break;
+    }
     if (token.kind === 'word') commands.at(-1)!.push(token.text);
     else if (/^(?:\d*|&)>(?:>|\|)?$/.test(token.text)) {
       // An output target is not a test argument. Only the non-certifying
@@ -41,8 +45,12 @@ function parseSteps(command: string, status: { masked: boolean }, depth = 0): St
     const args = words.slice(start);
     const executable = args[0] ?? '';
     if (executable.startsWith('-')) return [];
-    if (/^(?:!|exit|return|exec)(?:\s|$)/.test(executable)) return [];
+    if (/^(?:!|exit|return|exec)(?:\s|$)/.test(executable)) {
+      status.masked = true;
+      break;
+    }
     if (/(?:^|[\\/])tsc(?:\.cmd|\.exe)?$/.test(executable)) args[0] = 'tsc';
+    if (/(?:^|[\\/])ctest(?:\.exe)?$/i.test(executable)) args[0] = 'ctest';
     // Classify the script, but retries must still match the original launcher and arguments.
     let inline = false;
     let index = 1;
@@ -79,6 +87,11 @@ export function isPythonTestRunner(step: string): boolean {
 }
 
 export function informationalCommand(step: string): boolean {
+  // CTest uses -V for verbosity and -N for discovery without execution.
+  if (/^ctest(?: |$)/.test(step))
+    return / (?:-N|--show-only(?:=\S+)?|--list-presets|--print-labels|--version|--help(?:-\S+)?|-h)(?: |$)/.test(
+      step
+    );
   // Keep the launcher's original spelling for retry identity, including local .bin paths.
   if (/(?:^|[\s\\/])vitest(?:\.cmd|\.exe)? list(?: |$)/i.test(step)) return true;
   if (

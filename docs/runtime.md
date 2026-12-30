@@ -100,6 +100,8 @@ Moss 在命令执行前后核对任务历史，提交时再次核对任务、验
 
 在 `python3 -m unittest -v`、`pytest -v` 和 `go test -v` 中，`-v` 打开详细输出，完成校验仍依据实际测试结果。查看版本、打印帮助或只收集用例不能证明测试通过。
 
+CTest 的 `-V` 开启详细输出，`-N` 和 `--show-only` 只列出测试。对于 `ctest --output-on-failure | tail -n 10`，宿主调用 `assessCommandVerification` 时会得到 `no-evidence`。管道退出码无法单独证明 CTest 的结果。请在同一目录和目标上直接运行 `ctest --output-on-failure`。若报告显示失败、没有找到测试或全部跳过，即便退出码为零也无法通过。
+
 **长日志里能看到哪段报错？** 本地 `--accept` 命令失败且可以重试时，Moss 默认给修复回合提供末尾 2,000 个字符。它会在合并输出和标准错误中分别搜索前 131,072 个字符，尝试找回被截掉的第一处可识别报错，并保留末尾 700 个字符。支持 Node.js 错误、TAP 失败行、TypeScript 编译错误和 Python 回溯。摘录会脱敏，并按原日志尾部的估算 Token 数限制长度。找不到匹配时沿用原尾部。SDK 的 `AcceptanceResult.tail`、验收证据和宿主提供的执行结果保持原样。
 
 **如何记录其他本地测量？** `record_evidence` 用 `observed` 保存实际测量值。工具参数使用字符串，SDK 也接受有限数字和布尔值。数组和对象会被拒绝。数值比较不会把 `false` 当成 0 或把 `true` 当成 1。例如实际退出码为 0 时，向 `==0` 提交 `observed: "0"`。只把退出码写进 `details` 并声明 `result: "pass"`，仍然缺少测量值。
