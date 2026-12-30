@@ -7,11 +7,19 @@ import {
 import { detectShellWriteTargets } from '@rdk-moss/foundation/safety/shell-write-detect.js';
 import { isFileMutationTool } from '../tools/tool-classes.js';
 
-export type VerificationCheck = 'format' | 'lint' | 'typecheck' | 'test' | 'check' | 'build';
+export type VerificationCheck =
+  | 'format'
+  | 'lint'
+  | 'typecheck'
+  | 'test'
+  | 'check'
+  | 'build'
+  | 'script';
 
 const SHELL_TOOLS = new Set(['exec', 'device_exec', 'shell']);
 
 export interface VerificationCall {
+  id?: string;
   name: string;
   input: Record<string, unknown>;
   isError: boolean;
@@ -114,6 +122,7 @@ export function collectCalls({
       if (block.type !== 'tool_use' || !block.name) continue;
       const result = block.id ? results.get(block.id) : undefined;
       calls.push({
+        id: block.id,
         name: block.name,
         input: block.input ?? {},
         resultText: result ? toolResultText(result) : '',
@@ -265,6 +274,79 @@ function laterThan(prior: PendingCheck, turn?: number) {
 export class VerificationEvidence {
   constructor(private readonly workspaceDir?: string) {}
 
+  // A smoke run proves only that one edited entry point exited successfully.
+  // Never infer test coverage from arbitrary shell output or from the filename.
+  private edit?: VerificationCall['receipt'];
+  private ambiguousEdit = false;
+
+  private rememberEdit(call: VerificationCall, passed: boolean) {
+    const r = call.receipt;
+    const files = r?.changes;
+    if (
+      !passed ||
+      !r?.dispatched ||
+      !r.mutating ||
+      r.status !== 'succeeded' ||
+      !call.id ||
+      r.toolCallId !== call.id ||
+      r.toolName !== call.name ||
+      r.mutationOutcome ||
+      r.denial ||
+      !['write_file', 'edit_file', 'apply_patch'].includes(call.name) ||
+      files?.length !== 1 ||
+      !files[0]?.afterVersion ||
+      files[0].source ||
+      !['create', 'update'].includes(files[0].kind) ||
+      (this.edit && this.edit.changes?.[0]?.path !== files[0].path)
+    ) {
+      this.ambiguousEdit = true;
+    }
+    this.edit = r;
+  }
+
+  private runsEditedScript(call: VerificationCall, words: string[]) {
+    const { receipt: r, input, name } = call;
+    const edit = this.edit;
+    if (
+      !edit ||
+      this.ambiguousEdit ||
+      name !== 'exec' ||
+      input.cwd !== undefined ||
+      input.runInBackground ||
+      input.background ||
+      input.wait === false ||
+      !r?.dispatched ||
+      !call.id ||
+      r.toolCallId !== call.id ||
+      r.toolName !== name ||
+      r.target !== 'local' ||
+      r.backgroundId ||
+      r.mutationOutcome ||
+      r.denial ||
+      r.runId !== edit.runId ||
+      r.sessionKey !== edit.sessionKey ||
+      r.taskId !== edit.taskId ||
+      r.taskRevision !== edit.taskRevision ||
+      !(r.turn > edit.turn) ||
+      !['succeeded', 'failed'].includes(r.status) ||
+      !Number.isInteger(r.exitCode)
+    )
+      return false;
+    const [launcher, ...args] = words;
+    const python = /^python(?:3(?:\.\d+)?)?(?:\.exe)?$/i.test(launcher ?? '');
+    if (!python && !/^node(?:\.exe)?$/i.test(launcher ?? '')) return false;
+    if (python && args[0] === '-B') args.shift();
+    const file = args[0];
+    if (
+      !file ||
+      !/^[\p{L}\p{N}_.][\p{L}\p{N}_./-]*$/u.test(file) ||
+      file.split('/').includes('..') ||
+      !(python ? file.endsWith('.py') : /\.[cm]?js$/.test(file))
+    )
+      return false;
+    return edit.changes?.[0]?.path === file.replace(/^\.\//, '');
+  }
+
   /** Keep the status and its source index together, including a still-open failure. */
   readonly checks = new Map<VerificationCheck, { passed: boolean; ordinal: number }>();
   maskedExit = false;
@@ -328,6 +410,7 @@ export class VerificationEvidence {
       outcome !== 'error' &&
       (!verification || verification === 'passed');
     if (changed) {
+      this.rememberEdit(call, passed);
       this.maskedExit = false;
       // Even a failed shell chain may already have modified the workspace.
       this.expire(this.checks.keys());
@@ -444,6 +527,8 @@ export class VerificationEvidence {
         !writes(text)
       )
         kinds.push('test');
+      if (!kinds.length && !obscured && parts.length === 1 && this.runsEditedScript(call, words))
+        kinds.push('script');
       if (kinds.length) checks.push({ key: keyFor(identity ?? normalizedWords(words)), kinds });
     }
     if (obscured) {

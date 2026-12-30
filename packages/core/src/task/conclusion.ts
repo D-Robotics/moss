@@ -122,6 +122,7 @@ export function taskConclusion(
 }
 
 export const verificationMetrics: Readonly<Record<VerificationCheck, string>> = Object.freeze({
+  script: 'edited_script_exit_ok',
   test: 'tests_pass',
   build: 'build_ok',
   typecheck: 'typecheck_ok',

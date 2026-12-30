@@ -584,3 +584,102 @@ try {
   await Promise.all([owner.close(), other.close()]);
   await fs.rm(dir, { recursive: true, force: true });
 }
+
+// A standalone run of the edited program is a smoke check, not a test suite.
+{
+  const { evaluateVerificationCompletionGate } =
+    await import('../../packages/core/dist/loop-hooks/verification-completion-gate.js');
+  const script = async ({
+    command = 'python calc.py',
+    write = {},
+    exec = {},
+    input = {},
+    acceptance,
+    later = false,
+  } = {}) => {
+    const calls = [
+      { id: 'w', name: 'write_file', input: { path: 'calc.py' } },
+      { id: 'e', name: 'exec', input: { command, ...input } },
+    ];
+    if (later) calls.push({ ...calls[0], id: 'w2' });
+    const results = calls.map(({ name, id }, i) => ({
+      toolUseId: id,
+      content: i === 1 ? '5' : 'saved',
+      outcome: 'ok',
+      receipt: {
+        ...receipt(name, id),
+        turn: i + 1,
+        mutating: true,
+        ...(i === 1
+          ? { target: 'local', exitCode: 0, ...exec }
+          : { changes: [{ kind: 'update', path: 'calc.py', afterVersion: 'v2' }], ...write }),
+      },
+    }));
+    const messages = calls.flatMap((call, i) => [
+      { role: 'assistant', content: [{ type: 'tool_use', ...call }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: call.id, ...results[i] }] },
+    ]);
+    const gate = evaluateVerificationCompletionGate({
+      messages,
+      response: '5',
+      totalToolCalls: calls.length,
+    });
+    const verdict = await sdk.evaluateChatConclusion(
+      { response: '5', toolCalls: calls, toolResults: results },
+      { ...scope, acceptance }
+    );
+    return { gate, verdict };
+  };
+  const ok = await script();
+  assert.equal(ok.gate.ok, true, ok.gate.reason);
+  assert.equal(ok.verdict.status, 'accepted');
+  assert.equal(ok.verdict.criteria[0].metric, 'edited_script_exit_ok');
+  assert.deepEqual(ok.verdict.evidenceIds, ['e']);
+  const scoped = await script({ write: { taskRevision: 3 }, exec: { taskRevision: 3 } });
+  assert.equal(scoped.verdict.criteria[0].metric, 'edited_script_exit_ok');
+  const stale = await script({ write: { taskRevision: 2 }, exec: { taskRevision: 3 } });
+  assert.ok(!stale.verdict.criteria?.some((c) => c.metric === 'edited_script_exit_ok'));
+  assert.notEqual(
+    (
+      await script({
+        acceptance: { criteria: [{ metric: 'tests_pass', expected: '==true', scope: 'local' }] },
+      })
+    ).verdict.status,
+    'accepted'
+  );
+  for (const bad of [
+    { command: 'python other.py' },
+    { exec: { toolCallId: 'wrong-id' } },
+    { write: { toolCallId: 'wrong-id' } },
+    { write: { changes: [{ kind: 'update', path: 'else.py', afterVersion: 'v2' }] } },
+    {
+      write: {
+        changes: [
+          { kind: 'update', path: 'calc.py', afterVersion: 'v2' },
+          { kind: 'create', path: 'unrelated.py', afterVersion: 'v1' },
+        ],
+      },
+    },
+    { command: 'python calc.py | cat' },
+    { command: 'python calc.py && echo ok' },
+    { command: 'python -c "print(5)"' },
+    { input: { cwd: 'different' } },
+    { input: { run_in_background: true } },
+    { exec: { exitCode: null } },
+    { exec: { exitCode: 1 } },
+    { exec: { dispatched: false } },
+    { exec: { status: 'replayed' } },
+    { exec: { backgroundId: 'bg' } },
+    { exec: { target: 'device' } },
+    { exec: { runId: 'stale' } },
+    { exec: { turn: 1 } },
+    { exec: { sessionKey: 'other' } },
+    { write: { changes: [] } },
+    { write: { status: 'failed' } },
+    { later: true },
+  ]) {
+    const { gate, verdict } = await script(bad);
+    assert.equal(gate.ok, false, JSON.stringify(bad));
+    assert.notEqual(verdict.status, 'accepted', JSON.stringify(bad));
+  }
+}

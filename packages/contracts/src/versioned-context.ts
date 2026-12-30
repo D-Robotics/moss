@@ -14,6 +14,8 @@ export interface ContextCorrection {
   id: string;
   targetId: string;
   text: string;
+  /** Original excerpts when one correction groups several citations. */
+  quotes?: readonly string[];
 }
 
 export interface CommittedContextCorrection extends ContextCorrection {
