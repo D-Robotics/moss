@@ -42,10 +42,13 @@ async function makeProject(name) {
   await fs.writeFile(
     path.join(dir, testFile),
     `import assert from 'node:assert/strict';
+import test from 'node:test';
 import {evaluateExpectation} from './evidence.mjs';
-assert.equal(evaluateExpectation('>=30',30).result,'pass');
-assert.equal(evaluateExpectation('>=30',29).result,'fail');
-assert.equal(evaluateExpectation('>30',30).result,'fail');
+test('inclusive and exclusive lower bounds', () => {
+  assert.equal(evaluateExpectation('>=30',30).result,'pass');
+  assert.equal(evaluateExpectation('>=30',29).result,'fail');
+  assert.equal(evaluateExpectation('>30',30).result,'fail');
+});
 `
   );
   return dir;

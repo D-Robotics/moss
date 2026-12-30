@@ -640,7 +640,7 @@ ok('no-runner and not-started guards are unchanged');
     const report =
       name === 'npm'
         ? `Tests: ${1 - code} passed, ${code} failed, 1 total`
-        : `${code ? 'FAIL' : 'ok'} example`;
+        : `${code ? 'FAIL' : 'ok'} example 0.01s`;
     if (process.platform === 'win32')
       write(name + '.cmd', `@echo ${report}\r\n@exit /b ${code}\r\n`);
     else

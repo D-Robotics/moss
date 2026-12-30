@@ -238,10 +238,12 @@ export function analyzeVerificationCommand(command: string) {
   const { parts, masked, selfCheck, sharedReport } = verificationPlan(command);
   const checks = [...new Set(parts.flatMap((part) => part.kinds))];
   const discovery = parts.some((part) => part.informational && part.reporter);
+  const optional = parts.some((part) => part.optional && !part.reporter);
   return {
     steps: masked ? [] : parts.map((part) => part.words),
     checks: masked ? [] : checks,
     ...(discovery && !checks.length && { discovery: true as const }),
+    ...(optional && { optional: true as const }),
     ...(!masked && selfCheck && { selfCheck: true as const }),
     ...(!masked && sharedReport && { sharedReport: true as const }),
     ...(masked && checks.length && { maskedChecks: checks }),
@@ -535,7 +537,10 @@ export class VerificationEvidence {
         kinds.push('test');
       if (!kinds.length && !obscured && parts.length === 1 && this.runsEditedScript(call, words))
         kinds.push('script');
-      if (kinds.length) checks.push({ key: keyFor(identity ?? normalizedWords(words)), kinds });
+      if (kinds.length) {
+        const retry = part.optional ? words.filter((_, index) => index !== part.optional) : words;
+        checks.push({ key: keyFor(identity ?? normalizedWords(retry)), kinds });
+      }
     }
     // A host test runner can use an arbitrary reporter, a single file, or a suite.
     if (runner && !checks.length) {
@@ -545,7 +550,7 @@ export class VerificationEvidence {
     }
     const missingReport =
       verification === 'unknown' ||
-      (passed && sharedReport) ||
+      (passed && (sharedReport || parts.some((part) => part.optional && !part.reporter))) ||
       (receipt &&
         passed &&
         !verification &&

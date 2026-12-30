@@ -136,10 +136,48 @@ try {
   const crash = ['node check.mjs', { ...result(''), exitCode: 1 }];
   const retry = await executeChecks([crash, ['node check.mjs', result('ok')]]);
   assert.equal(retry.conclusion.status, 'unverified');
+  const optionalLint = 'npm run lint --if-present';
+  const failedLint = await executeChecks([
+    [optionalLint, { ...result(''), exitCode: 2 }],
+    [command, result(success)],
+  ]);
+  assert.equal(failedLint.conclusion.status, 'failed');
+  assert.equal(
+    sdk.assessCommandVerification({ command: optionalLint, exitCode: 2, output: '' }).status,
+    'failed'
+  );
+  const retriedLint = await executeChecks([
+    [optionalLint, result('')],
+    ['npm run lint', result('')],
+  ]);
+  assert.equal(retriedLint.toolResults[0].receipt.verification, 'unknown');
+  assert.equal(retriedLint.conclusion.status, 'accepted');
   const filter = 'node --test --test-name-pattern=smoke main.cjs';
   const summary = '1..1\n# tests 1\n# pass 1\n# fail 0';
   const fileOnly = '1..0\n# Subtest: main.cjs\nok 1 - main.cjs\n' + summary;
   const selected = '# Subtest: smoke\nok 1 - smoke\n' + summary;
+  for (const [output, expected] of [
+    ['✔ main.test.cjs (1.1ms)\nℹ tests 1\nℹ pass 1\nℹ fail 0', 'unknown'],
+    ['✔ smoke (1.1ms)\nℹ tests 1\nℹ pass 1\nℹ fail 0', 'passed'],
+    ['100% tests passed out of 1', 'passed'],
+    ['Ran 1 test in 0.01s\nOK', 'passed'],
+    ['0% tests passed, 1 tests failed out of 1\nexit_code=8', 'failed'],
+    ['exit_code=1', 'failed'],
+    ['ok no-results', 'unknown'],
+  ]) {
+    const cmd = 'npm test --silent';
+    const assessment = sdk.assessCommandVerification({ command: cmd, output, exitCode: 0 });
+    assert.equal(assessment.status, expected === 'unknown' ? 'no-evidence' : expected, output);
+    const reply = await runTestsTool.executeStructured(
+      { command: cmd },
+      {
+        workspaceDir,
+        executionAdapter: { execute: async () => result(output) },
+      }
+    );
+    assert.equal(reply.verification, expected, output);
+    assert.equal(reply.isError, expected !== 'passed');
+  }
   for (const [cmd, output, expected] of [
     [filter, fileOnly, 'failed'],
     ['npm test', fileOnly, 'failed'],
@@ -156,6 +194,16 @@ try {
     ['npm run test -- --listTests', 'foo.spec.ts', 'no-evidence'],
     ['npm test', 'Tests: 1 passed, 1 total', 'passed'],
     ['go test ./...', 'ok example.com/app 0.1s', 'passed'],
+    ['go test -v', '--- SKIP: First (0.0s)\nPASS\nok module 0.1s', 'failed'],
+    ['go test -v', '--- PASS: First (0.0s)\nPASS\nok module 0.1s', 'passed'],
+    ['npm run --if-present check', '', 'no-evidence'],
+    ['npm run check --if-present', '', 'no-evidence'],
+    ['npm run lint --if-present', '', 'no-evidence'],
+    ['npm run build --if-present', '', 'no-evidence'],
+    ['npm run typecheck --if-present', '', 'no-evidence'],
+    ['npm run build -- --if-present', '', 'passed'],
+    ['npm run --if-present test', selected, 'passed'],
+    ['npm test', '[test] passed 1 file', 'no-evidence'],
     ['node -e "require(\'node:assert\').ok(true)"', '', 'passed'],
     [filter, selected, 'passed'],
     [filter, summary, 'no-evidence'],

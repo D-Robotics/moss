@@ -102,35 +102,22 @@ function noExecuted(result: TestResult): boolean {
 }
 
 function parseNode(output: string): TestResult | undefined {
-  let tests = false;
+  let recorded = false;
   const next = counts(output);
-  for (const [, key, value] of output.matchAll(/(?:ℹ|#)\s*(tests|pass|fail|skipped)\s+(\d+)/g)) {
-    if (key === 'tests') {
-      tests = true;
-      next.total += Number(value);
-    } else if (key === 'pass') next.passed += Number(value);
+  for (const [, key, value] of output.matchAll(
+    /^(?:ℹ|#)\s*(tests|pass|fail|skipped)\s+(\d+)\s*$/gm
+  )) {
+    recorded = true;
+    if (key === 'tests') next.total += Number(value);
+    else if (key === 'pass') next.passed += Number(value);
     else if (key === 'fail') next.failed += Number(value);
     else next.skipped += Number(value);
   }
+  if (!recorded) return;
   for (const [, value] of output.matchAll(/(?:ℹ|#)\s*duration_ms\s+([\d.]+)/g))
     next.durationMs += Number(value) || 0;
   const files = output.match(/\[test\]\s+passed\s+(\d+)\s+file/);
-  if (
-    !tests &&
-    !files &&
-    next.passed === 0 &&
-    next.failed === 0 &&
-    !/^(?:ℹ|#)\s+pass\s+0\s*$/m.test(output)
-  )
-    return;
-  if (files) {
-    next.testFiles = parseInt(files[1] ?? '0', 10);
-    if (!tests) {
-      next.total = next.testFiles;
-      next.passed = next.testFiles;
-      next.failed = 0;
-    }
-  }
+  if (files) next.testFiles = Number(files[1]);
   next.total ||= next.passed + next.failed + next.skipped;
   // TAP workers with an empty test plan can contribute a passing file to the parent.
   const emptyWorkers = output.match(/^1\.\.0\s*$/gm)?.length ?? 0;
@@ -166,21 +153,19 @@ function parseJs(output: string): TestResult | undefined {
   return counts(output, Number(passing?.[1] ?? 0), Number(failing?.[1] ?? 0));
 }
 
-const parseNpm = (output: string) => parseNode(output) ?? parseJs(output);
-
 /** A Node worker with an empty selection can be counted as a passing file. */
-function parseNodeSelection(output: string): TestResult | undefined {
-  const result = parseNode(output);
-  if (!result || !reportPassed(result)) return result;
-  if (!/^(?:#|ℹ) tests \d+\s*$/m.test(output) || !/^(?:#|ℹ) fail 0\s*$/m.test(output)) return;
-  // A positive aggregate or an opaque reporter cannot identify an executed test.
+function observedNodeCase(output: string, selected: boolean) {
+  if (selected && (!/^(?:#|ℹ) tests \d+\s*$/m.test(output) || !/^(?:#|ℹ) fail 0\s*$/m.test(output)))
+    return false;
+  let files = false;
   for (const line of output.split(/\r?\n/)) {
     const name = /^\s*(?:ok \d+ - |✔ )(.+)$/.exec(line)?.[1]?.trim();
     if (!name || / # (?:SKIP|TODO)\b/.test(name)) continue;
     const title = name.replace(/ \([\d.]+ms\)$/, '');
-    if (/\.[cm]?[jt]sx?$/i.test(title)) continue;
-    return result;
+    if (!/\.[cm]?[jt]sx?$/i.test(title)) return true;
+    files = true;
   }
+  return !selected && !files;
 }
 
 function parseUnittest(output: string): TestResult | undefined {
@@ -231,19 +216,26 @@ function parsePytest(output: string): TestResult | undefined {
 /** Prefer Go test events when present. Plain package summaries and named
  * failures cover non-JSON runs without scanning the report a second time. */
 function parseGo(output: string): TestResult | undefined {
-  const json = counts(output);
+  const cases = counts(output);
   const plain = counts(output);
   const failedPkg = new Set<string>();
-  const tests: string[] = [];
   for (const raw of output.split('\n')) {
     const line = raw.trim();
     if (!line.startsWith('{')) {
-      if (json.passed || json.failed || json.skipped) continue;
-      const named = line.match(/^--- FAIL:\s+(\S+)/);
-      if (named) tests.push(named[1]!);
+      const named = line.match(/^--- (PASS|FAIL|SKIP):\s+(\S+)/);
+      if (named?.[1] === 'PASS') cases.passed++;
+      else if (named?.[1] === 'SKIP') cases.skipped++;
+      else if (named) {
+        cases.failed++;
+        cases.failures.push({ name: named[2]!, message: 'failed' });
+      }
       const pkg = line.match(/^(ok|FAIL)\s+(\S+)/);
       if (pkg?.[1] === 'ok') {
-        if (!line.includes('[no tests to run]')) plain.passed++;
+        if (
+          /^ok\s+\S+\s+(?:[\d.]+s|\(cached\))(?:\s|$)/.test(line) &&
+          !line.includes('[no tests to run]')
+        )
+          plain.passed++;
       } else if (pkg) {
         plain.failed++;
         plain.failures.push({ name: pkg[2]!, message: 'package failed' });
@@ -258,24 +250,22 @@ function parseGo(output: string): TestResult | undefined {
     }
     const pkg = typeof event.Package === 'string' ? event.Package : '';
     if (typeof event.Test === 'string' && event.Test) {
-      if (event.Action === 'pass') json.passed++;
-      else if (event.Action === 'skip') json.skipped++;
+      if (event.Action === 'pass') cases.passed++;
+      else if (event.Action === 'skip') cases.skipped++;
       else if (event.Action === 'fail') {
-        json.failed++;
+        cases.failed++;
         if (pkg) failedPkg.add(pkg);
       }
     } else if (event.Action === 'fail' && !failedPkg.has(pkg)) {
       // Package failures without a failing test include build errors and panics.
-      json.failed++;
-      if (pkg) json.failures.push({ name: pkg, message: 'package failed' });
+      cases.failed++;
+      if (pkg) cases.failures.push({ name: pkg, message: 'package failed' });
     }
   }
-  json.total = json.passed + json.failed + json.skipped;
-  if (json.total) return json;
-  plain.failed ||= tests.length;
+  cases.total = cases.passed + cases.failed + cases.skipped;
+  if (cases.total && (cases.failed || !plain.failed)) return cases;
   plain.total = plain.passed + plain.failed;
   if (!plain.total && !/\[no test files\]/.test(output)) return;
-  for (const name of tests) plain.failures.push({ name, message: 'failed' });
   return plain;
 }
 
@@ -399,23 +389,20 @@ export async function planTestRunners(
   return { run, skipped };
 }
 
-const commonReporters = [parseUnittest, parsePytest, parseNpm, parseGo, parseCargo];
-const REPORTERS = {
-  nodeSelection: [parseNodeSelection],
-  unittest: [parseUnittest],
-  pytest: [parsePytest],
-  ctest: [parseCTest],
-  npm: [parseNpm],
-  go: [parseGo],
-  cargo: [parseCargo],
-  auto: commonReporters,
-  script: commonReporters,
+const nativeReports = {
+  nodeSelection: parseNode,
+  unittest: parseUnittest,
+  pytest: parsePytest,
+  ctest: parseCTest,
+  go: parseGo,
+  cargo: parseCargo,
 };
+const commonReporters = [...Object.values(nativeReports), parseJs];
+const REPORTERS = { ...nativeReports, npm: null, auto: null, script: null };
 type Reporter = keyof typeof REPORTERS;
 
 function reporterFor(command: string): Reporter {
-  const trimmed = command.trim();
-  for (const step of verificationSteps(trimmed).parts) {
+  for (const step of verificationSteps(command).parts) {
     if (step.reporter && !informationalCommand(step)) return step.reporter;
   }
   return 'script';
@@ -423,10 +410,17 @@ function reporterFor(command: string): Reporter {
 
 function matchOutput(reporter: Reporter, output: string) {
   // An explicit runner owns its report. For a wrapper, try each known format.
-  for (const parse of REPORTERS[reporter]) {
+  const native = REPORTERS[reporter];
+  for (const parse of native ? [native] : commonReporters) {
     const result = parse(output);
-    // npm reporters keep their normal diagnostic even for an empty suite.
-    if (result) return { result, emptyNone: parse !== parseNpm };
+    if (!result) continue;
+    if (
+      parse === parseNode &&
+      reportPassed(result) &&
+      !observedNodeCase(output, reporter === 'nodeSelection')
+    )
+      return null;
+    return result;
   }
   return null;
 }
@@ -594,7 +588,7 @@ function reportStatus(profile: ReportProfile, output: string) {
   const project = profile.selfCheck ? projectReport(output) : undefined;
   if (project === 'failed') return project;
   const matched = matchOutput(profile.reporter, output);
-  if (matched && !reportPassed(matched.result)) return 'failed';
+  if (matched && !reportPassed(matched)) return 'failed';
   if (profile.sharedReport) return;
   if (matched) return 'passed';
   return project;
@@ -602,13 +596,14 @@ function reportStatus(profile: ReportProfile, output: string) {
 
 /** Only fixed identifiers and flags can cross a job's persistence boundary. */
 export type CommandVerificationProfile =
-  | { version: 1; kind: 'unmeasured' | 'assertion' }
+  | { version: 1; kind: 'unmeasured' | 'assertion' | 'optional' }
   | ({ version: 1; kind: 'report' } & ReportProfile);
 
 export function describeCommandVerification(command: string): CommandVerificationProfile {
   const analysis = analyzeVerificationCommand(command.trim());
   if (!command.trim() || analysis.discovery || analysis.maskedChecks?.length)
     return { version: 1, kind: 'unmeasured' };
+  if (analysis.optional) return { version: 1, kind: 'optional' };
   if (!analysis.selfCheck && !analysis.checks.includes('test'))
     return { version: 1, kind: 'assertion' };
   return { version: 1, kind: 'report', ...reportProfile(command, analysis) };
@@ -618,7 +613,8 @@ function knownProfile(value: unknown): value is CommandVerificationProfile {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const row = value as Record<string, unknown>;
   if (row.version !== 1) return false;
-  if (row.kind === 'assertion' || row.kind === 'unmeasured') return Object.keys(row).length === 2;
+  if (row.kind === 'assertion' || row.kind === 'unmeasured' || row.kind === 'optional')
+    return Object.keys(row).length === 2;
   return (
     row.kind === 'report' &&
     Object.keys(row).length === (row.sharedReport === true ? 7 : 6) &&
@@ -661,7 +657,8 @@ export function assessCommandReceipt({
     timedOut ||
     !Number.isSafeInteger(exitCode) ||
     !knownProfile(profile) ||
-    profile.kind === 'unmeasured'
+    profile.kind === 'unmeasured' ||
+    (profile.kind === 'optional' && exitCode === 0)
   )
     return { status: 'no-evidence' };
   if (profile.kind !== 'report' || (!profile.selfCheck && exitCode !== 0))
@@ -694,7 +691,7 @@ export function reportTestVerification(
 ) {
   if (result.exitCode === null || result.timedOut || !ctx.reportVerification) return;
   const profile = describeCommandVerification(command);
-  if (profile.kind !== 'report') return;
+  if (profile.kind !== 'report' && profile.kind !== 'optional') return;
   const { status, verification } = assessCommandReceipt({
     profile,
     exitCode: result.exitCode,
@@ -702,7 +699,10 @@ export function reportTestVerification(
     output: result.stdout + '\n' + result.stderr,
   });
   if (verification) ctx.reportVerification(undefined, verification);
-  else if (status === 'no-evidence' && (profile.test || result.truncated))
+  else if (
+    status === 'no-evidence' &&
+    (profile.kind === 'optional' || profile.test || result.truncated)
+  )
     ctx.reportVerification(undefined, 'unknown');
 }
 
@@ -734,32 +734,10 @@ export function judgeTestRun(
         'tests_pass=unknown',
       ].join('\n'),
     };
-  if (
-    exitCode === 0 &&
-    profile.kind === 'report' &&
-    profile.selfCheck &&
-    assessment.status === 'failed'
-  )
-    return {
-      status: 'failed',
-      text: [
-        'Test Results: project check did not pass',
-        command,
-        output.slice(-2000),
-        'tests_pass=false',
-      ].join('\n'),
-    };
   const unavailable = !timedOut && (exitCode === 126 || exitCode === 127);
-  const matched = unavailable
-    ? null
-    : matchOutput(
-        profile.kind === 'report' ? profile.reporter : reporterFor(command),
-        stripVTControlCharacters(output)
-      );
-  if (matched) {
-    const { result, emptyNone } = matched;
-    if (!timedOut && emptyNone && result.passed === 0 && result.failed === 0)
-      return unmeasured(`Test Results:\nCommand: ${command}\nno tests\ntests_pass=false`);
+  const reporter = profile.kind === 'report' ? profile.reporter : 'script';
+  const result = unavailable ? null : matchOutput(reporter, stripVTControlCharacters(output));
+  if (result) {
     const pass = assessment.status === 'passed' && reportPassed(result);
     return {
       status: pass ? 'passed' : 'failed',
@@ -769,7 +747,7 @@ export function judgeTestRun(
   }
   const hint = !timedOut && missingRunnerHint(command, exitCode, `${output}\n${spawnError ?? ''}`);
   if (unavailable || hint) return blocked(notRunText(command, hint || `exit ${exitCode}`));
-  if (exitCode === 0 && !timedOut) {
+  if (assessment.status === 'passed') {
     // Custom reporters still have an exit status. Keep a short output tail
     // so verification does not require running the same command twice.
     return {
@@ -791,7 +769,7 @@ export function judgeTestRun(
     const why = spawnError + (body === spawnError ? '' : detail);
     return unmeasured(`Test command failed to run: ${why}\nCommand: ${command}\ntests_pass=false`);
   }
-  const why = timedOut ? 'timed out' : `exit ${exitCode}`;
+  const why = timedOut ? 'timed out' : exitCode === 0 ? 'check failed' : `exit ${exitCode}`;
   const shown = detail || (timedOut ? '' : '\n(no output)');
   const text = `Test Results: ❌ ${why}\nCommand: ${command}${shown}\ntests_pass=false`;
   return timedOut ? unmeasured(text) : { status: 'failed', text };

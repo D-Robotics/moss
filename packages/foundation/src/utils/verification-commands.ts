@@ -15,6 +15,7 @@ export function verificationSteps(command: string) {
 
 type Step = {
   text: string;
+  optional?: number;
   words: string[];
   identity?: string[][];
   reporter?: 'ctest' | 'unittest' | 'pytest' | 'nodeSelection' | 'npm' | 'go' | 'cargo' | 'auto';
@@ -173,7 +174,22 @@ function parseSteps(command: string, status: { masked: boolean }, depth = 0): St
           words,
           identity: [launcher, ...(step.identity ?? [step.words])],
         });
-    } else steps.push({ text: args.join(' '), words, reporter: requiredReporter(args) });
+    } else {
+      const reporter = requiredReporter(args);
+      const end = args.indexOf('--');
+      const option = args.findIndex((arg) => arg === '--if-present' || arg === '--if-present=true');
+      const optional =
+        ['npm', 'yarn', 'pnpm', 'bun'].includes(args[0]!) &&
+        option > 0 &&
+        (end < 0 || option < end);
+      if (optional) args.splice(option, 1);
+      steps.push({
+        text: args.join(' '),
+        words,
+        reporter,
+        ...(optional && { optional: start + option }),
+      });
+    }
   }
   return steps;
 }
