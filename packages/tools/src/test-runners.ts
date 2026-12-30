@@ -213,8 +213,8 @@ function parsePytest(output: string): TestResult | undefined {
   }
 }
 
-/** Prefer Go test events when present. Plain package summaries and named
- * failures cover non-JSON runs without scanning the report a second time. */
+/** A Go package can succeed with every case skipped. Only case events or
+ * verbose case lines establish a pass. Package errors still refute it. */
 function parseGo(output: string): TestResult | undefined {
   const cases = counts(output);
   const plain = counts(output);
@@ -229,16 +229,10 @@ function parseGo(output: string): TestResult | undefined {
         cases.failed++;
         cases.failures.push({ name: named[2]!, message: 'failed' });
       }
-      const pkg = line.match(/^(ok|FAIL)\s+(\S+)/);
-      if (pkg?.[1] === 'ok') {
-        if (
-          /^ok\s+\S+\s+(?:[\d.]+s|\(cached\))(?:\s|$)/.test(line) &&
-          !line.includes('[no tests to run]')
-        )
-          plain.passed++;
-      } else if (pkg) {
+      const pkg = line.match(/^FAIL\s+(\S+)/);
+      if (pkg) {
         plain.failed++;
-        plain.failures.push({ name: pkg[2]!, message: 'package failed' });
+        plain.failures.push({ name: pkg[1]!, message: 'package failed' });
       }
       continue;
     }
@@ -264,7 +258,7 @@ function parseGo(output: string): TestResult | undefined {
   }
   cases.total = cases.passed + cases.failed + cases.skipped;
   if (cases.total && (cases.failed || !plain.failed)) return cases;
-  plain.total = plain.passed + plain.failed;
+  plain.total = plain.failed;
   if (!plain.total && !/\[no test files\]/.test(output)) return;
   return plain;
 }

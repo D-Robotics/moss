@@ -193,7 +193,15 @@ try {
     ['pytest --collect-only', '1 test collected', 'no-evidence'],
     ['npm run test -- --listTests', 'foo.spec.ts', 'no-evidence'],
     ['npm test', 'Tests: 1 passed, 1 total', 'passed'],
-    ['go test ./...', 'ok example.com/app 0.1s', 'passed'],
+    // Both a passing suite and a suite where every test skipped can print this line.
+    ['go test ./...', 'ok example.com/app 0.1s', 'no-evidence'],
+    ['npm test', 'ok example.com/app (cached)', 'no-evidence'],
+    ['go test -json ./...', '{"Action":"pass","Test":"TestOne"}', 'passed'],
+    [
+      'go test -json ./...',
+      '{"Action":"skip","Test":"TestOne"}\n{"Action":"pass","Package":"app"}',
+      'failed',
+    ],
     ['go test -v', '--- SKIP: First (0.0s)\nPASS\nok module 0.1s', 'failed'],
     ['go test -v', '--- PASS: First (0.0s)\nPASS\nok module 0.1s', 'passed'],
     ['npm run --if-present check', '', 'no-evidence'],

@@ -636,11 +636,13 @@ ok('no-runner and not-started guards are unchanged');
 
   // Exercise the suite aggregator without requiring Go or invoking a package manager.
   const savedPath = process.env.PATH;
-  const stub = (name, code) => {
+  const stub = (name, code, measured = false) => {
     const report =
       name === 'npm'
         ? `Tests: ${1 - code} passed, ${code} failed, 1 total`
-        : `${code ? 'FAIL' : 'ok'} example 0.01s`;
+        : measured
+          ? '--- PASS: TestExample (0.01s)'
+          : `${code ? 'FAIL' : 'ok'} example 0.01s`;
     if (process.platform === 'win32')
       write(name + '.cmd', `@echo ${report}\r\n@exit /b ${code}\r\n`);
     else
@@ -666,6 +668,8 @@ ok('no-runner and not-started guards are unchanged');
     stub('go', 1);
     assert.match(await checkReceipt({ suite: true }, false), /overall tests_pass=false$/);
     stub('go', 0);
+    await checkReceipt({ suite: true }, null);
+    stub('go', 0, true);
     const complete = await checkReceipt({ suite: true }, true);
     assert.match(complete, /skipped: make test/);
     assert.match(complete, /overall tests_pass=true$/);
