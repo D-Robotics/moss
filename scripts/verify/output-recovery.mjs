@@ -149,7 +149,7 @@ const putTest = call(
   JSON.stringify({
     path: 'check.test.js',
     content:
-      "require('node:assert/strict').equal(require('node:fs').readFileSync('note.txt','utf8'),'done');",
+      "require('node:test')('note reflects the edit', () => require('node:assert/strict').equal(require('node:fs').readFileSync('note.txt','utf8'),'done'));",
   })
 );
 const batched = await scenario([tools(read), tools(write, putTest, verifyWrite), done], {

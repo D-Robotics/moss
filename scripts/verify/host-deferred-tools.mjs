@@ -232,8 +232,9 @@ for (const [group, members] of Object.entries(optional)) {
       description: 'Check the simulated move',
       metadata: { sideEffectClass: 'local_write' },
       inputSchema: { type: 'object', properties: { command: { type: 'string' } } },
-      async execute() {
+      async execute(_input, context) {
         assert.ok(calls > 0);
+        context.reportVerification(undefined, 'passed');
         return 'Move handler observed.';
       },
     });
