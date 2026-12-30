@@ -361,6 +361,7 @@ export function noteRunCompletionEvent(tracker: RunCompletionTracker, event: Mos
 
   if (performed) {
     const call = {
+      id: event.toolCallId,
       name: toolName,
       input,
       isError: failed,

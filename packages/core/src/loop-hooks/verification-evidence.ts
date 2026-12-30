@@ -8,9 +8,17 @@ import {
 import { detectShellWriteTargets } from '@rdk-moss/foundation/safety/shell-write-detect.js';
 import { isFileMutationTool } from '../tools/tool-classes.js';
 
-export type VerificationCheck = 'format' | 'lint' | 'typecheck' | 'test' | 'check' | 'build';
+export type VerificationCheck =
+  | 'format'
+  | 'lint'
+  | 'typecheck'
+  | 'test'
+  | 'check'
+  | 'build'
+  | 'script';
 
 export interface VerificationCall {
+  id?: string;
   name: string;
   input: Record<string, unknown>;
   isError: boolean;
@@ -76,6 +84,7 @@ export function collectCalls({
       if (block.type !== 'tool_use' || !block.name) continue;
       const result = block.id ? results.get(block.id) : undefined;
       calls.push({
+        id: block.id,
         name: block.name,
         input: block.input ?? {},
         resultText: result ? toolResultText(result) : '',
@@ -180,6 +189,78 @@ function normalizedWords(words: string[]) {
 export class VerificationEvidence {
   constructor(private readonly workspaceDir?: string) {}
 
+  // A smoke run proves only that one edited entry point exited successfully.
+  // Never infer test coverage from arbitrary shell output or from the filename.
+  private edit?: VerificationCall['receipt'];
+  private ambiguousEdit = false;
+
+  private rememberEdit(call: VerificationCall, passed: boolean) {
+    const r = call.receipt;
+    const files = r?.changes;
+    if (
+      !passed ||
+      !r?.dispatched ||
+      !r.mutating ||
+      r.status !== 'succeeded' ||
+      !call.id ||
+      r.toolCallId !== call.id ||
+      r.toolName !== call.name ||
+      r.mutationOutcome ||
+      r.denial ||
+      !['write_file', 'edit_file', 'apply_patch'].includes(call.name) ||
+      files?.length !== 1 ||
+      !files[0]?.afterVersion ||
+      files[0].source ||
+      !['create', 'update'].includes(files[0].kind) ||
+      (this.edit && this.edit.changes?.[0]?.path !== files[0].path)
+    ) {
+      this.ambiguousEdit = true;
+    }
+    this.edit = r;
+  }
+
+  private runsEditedScript(call: VerificationCall, words: string[]) {
+    const { receipt: r, input, name } = call;
+    const edit = this.edit;
+    if (
+      !edit ||
+      this.ambiguousEdit ||
+      name !== 'exec' ||
+      input.cwd !== undefined ||
+      input.runInBackground ||
+      input.background ||
+      input.wait === false ||
+      !r?.dispatched ||
+      !call.id ||
+      r.toolCallId !== call.id ||
+      r.toolName !== name ||
+      r.target !== 'local' ||
+      r.backgroundId ||
+      r.mutationOutcome ||
+      r.denial ||
+      r.runId !== edit.runId ||
+      r.sessionKey !== edit.sessionKey ||
+      r.taskId !== edit.taskId ||
+      !(r.turn > edit.turn) ||
+      !['succeeded', 'failed'].includes(r.status) ||
+      !Number.isInteger(r.exitCode)
+    )
+      return false;
+    const [launcher, ...args] = words;
+    const python = /^python(?:3(?:\.\d+)?)?(?:\.exe)?$/i.test(launcher ?? '');
+    if (!python && !/^node(?:\.exe)?$/i.test(launcher ?? '')) return false;
+    if (python && args[0] === '-B') args.shift();
+    const file = args[0];
+    if (
+      !file ||
+      !/^[\p{L}\p{N}_.][\p{L}\p{N}_./-]*$/u.test(file) ||
+      file.split('/').includes('..') ||
+      !(python ? file.endsWith('.py') : /\.[cm]?js$/.test(file))
+    )
+      return false;
+    return edit.changes?.[0]?.path === file.replace(/^\.\//, '');
+  }
+
   readonly checks = new Map<VerificationCheck, boolean>();
   /** Index into this run's structured tool results, including a still-open failure. */
   readonly sources = new Map<VerificationCheck, number>();
@@ -220,6 +301,7 @@ export class VerificationEvidence {
       (!verification || verification === 'passed');
     const changed = isMutation(call);
     if (changed) {
+      this.rememberEdit(call, passed);
       this.maskedExit = false;
       // Even a failed shell chain may already have modified the workspace.
       for (const [key, ok] of this.checks)
@@ -334,6 +416,15 @@ export class VerificationEvidence {
       const file = typeof input.file === 'string' ? input.file.trim().replace(/^\.\//, '') : '';
       const target = file && !file.endsWith('.py') ? ['node', '--test', file] : { file, command };
       checks.push({ key: keyFor(target), kinds: ['test'] });
+    }
+    if (!checks.length && parts.length === 1 && this.runsEditedScript(call, parts[0]!.words)) {
+      const ok = passed && call.receipt?.exitCode === 0 && call.receipt.status === 'succeeded';
+      this.checks.set('script', ok);
+      this.sources.set('script', ordinal);
+      const key = keyFor(parts[0]!.words);
+      if (ok) this.openFailures.delete(key);
+      else this.openFailures.set(key, { ordinal, kinds: ['script'] });
+      return ok;
     }
     if (!checks.length) return passed && inspected;
 

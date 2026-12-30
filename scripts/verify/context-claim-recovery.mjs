@@ -600,6 +600,33 @@ const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'moss-claim-recovery-'
 try {
   await rejectedReferences(workspace);
   await correctedBatch(workspace);
+  for (const disposition of ['answer', 'execute']) {
+    const f = await fixture(workspace, 'multi-quote-' + disposition);
+    try {
+      const first = 'The last packet belongs to arm-6.';
+      const second = 'Do not use it for arm-7.';
+      f.coordinator.admit({ id: 'new-input', text: first + ' ' + second });
+      await f.turn.prepare();
+      const decision = (quotes) =>
+        call('turn_decision', 'fix-' + quotes.length, {
+          disposition,
+          ...(disposition === 'execute' ? { plan: ['Review earlier data'] } : {}),
+          contextCorrections: quotes.map((quote) => ({ targetId: f.assistant.id, quote })),
+        });
+      const invalid = await f.turn.process([decision([first, 'not in the input'])], false);
+      assert.ok(invalid.retry);
+      assert.equal(f.store.snapshot(f.key).corrections.length, 0);
+      const result = await f.turn.process([decision([second, first, second])], false);
+      assert.equal(result.results[0].is_error, undefined);
+      const saved = f.store.snapshot(f.key).corrections;
+      assert.equal(saved.length, 1);
+      assert.equal(saved[0].text, [first, second].join('\n'));
+      for (const quote of [first, second])
+        assert.equal(f.coordinator.hasRecordedCorrection(f.assistant.id, quote), true);
+    } finally {
+      f.store.close();
+    }
+  }
   await guardBoundaries(workspace);
   await loopRecovery(workspace);
   await loopRecovery(workspace, 'empty-sources');

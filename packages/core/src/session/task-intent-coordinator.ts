@@ -268,6 +268,9 @@ export class TaskIntentCoordinator {
     const corrections = decision.contextCorrections ?? [];
     if (corrections.length && !this.context)
       throw new TaskDecisionRejection('invalid_field', 'Context corrections are unavailable.');
+    // A single observation can be corrected by several excerpts from the same input.
+    // Validate all citations before invalidating the target (including a claim).
+    const grouped = new Map<string, ContextCorrection>();
     for (const correction of corrections) {
       if (
         !batch.inputs.some(
@@ -279,6 +282,25 @@ export class TaskIntentCoordinator {
           'Context corrections must cite an exact quote from pending user input.'
         );
       }
+      const { messageId, targetId, quote } = correction;
+      const key = JSON.stringify([messageId, targetId]);
+      const prior = grouped.get(key);
+      if (!prior) {
+        grouped.set(key, { id: `intent:${messageId}:${targetId}`, targetId, text: quote });
+        continue;
+      }
+      const quotes = prior.quotes ?? [prior.text];
+      if (quotes.includes(quote)) continue;
+      const source = batch.inputs.find((entry) => entry.id === messageId)!.prompt;
+      prior.quotes = [...quotes, quote].sort(
+        (a, b) => source.indexOf(a) - source.indexOf(b) || b.length - a.length
+      );
+      prior.text = prior.quotes.join('\n');
+      if (prior.text.length > 8000)
+        throw new TaskDecisionRejection(
+          'invalid_field',
+          'Use shorter citations for this correction.'
+        );
     }
     const changed =
       !sameFields(batch.snapshot.state, state) ||
@@ -300,9 +322,9 @@ export class TaskIntentCoordinator {
     this.port.mutate((inbox) => {
       this.assertBatchCurrent(batch, inbox);
       beforeJournal?.();
-      for (const { messageId, targetId, quote } of corrections) {
+      for (const correction of grouped.values()) {
         try {
-          this.context?.correct({ id: `intent:${messageId}:${targetId}`, targetId, text: quote });
+          this.context?.correct(correction);
         } catch (error) {
           if (!(error instanceof MossError) || error.code !== ErrorCode.USER_INPUT_INVALID)
             throw error;

@@ -1,20 +1,4 @@
-/**
- * O98 → O99 stable run-outcome surface.
- *
- * Tracker / claim detection stay in {@link ./run-completion.js}; this module
- * maps them to a single bilingual outcome O99 can read without re-deriving:
- *
- *   { status: 'completed' | 'incomplete' | 'verify_failed' | 'blocked' | 'unverified',
- *     reason, reasonZh, exitCode }
- *
- * - `completed` — honest finish (formatOutcomeLine always returns「完成：…」)
- * - `incomplete` — unfinished work (no edits when expected, run errors, …) → non-0
- * - `verify_failed` — MOSS_GOAL_VERIFY_CMD failed / timed out / would not start → non-0
- * - `blocked` — Stop hook blocked the run ending → non-0
- * - `unverified` — final answer claimed checks passed without a real pass, and no
- *   VERIFY_CMD hard failure (exit ExitCode.INCOMPLETE=9 so scripts can tell
- *   it from success; last line still「未验证」/ Unverified — not Completed / verify_failed)
- */
+/** Bilingual terminal outcomes. Only completed exits successfully. */
 import type { VerificationCheck } from '@rdk-moss/core/loop-hooks/verification-evidence.js';
 import { ExitCode } from './exit-codes.js';
 import {
@@ -29,7 +13,7 @@ import {
 } from './run-completion.js';
 import {
   protectedPathModReason,
-  type GitConfigChangeReason,
+  type ProtectedPathChange,
 } from '@rdk-moss/foundation/safety/protected-path-snapshot.js';
 import { hookEventZhName } from './hook-event-names.js';
 
@@ -40,12 +24,7 @@ export {
   noteRunCompletionEvent,
 };
 
-/**
- * B299: does the request ask Moss to run/check something? Prose that merely
- * *talks about* passing tests (an essay, an explanation) is not a claim that
- * this run verified anything, so claim detection only applies to runs with a
- * tool step or a request that explicitly asks for verification.
- */
+/** A verification claim needs either a tool step or a request to actually verify. */
 export function requestMentionsVerification(request: string | undefined): boolean {
   if (!request) return false;
   // A question or a writing/explanation about verification ("how to check
@@ -104,6 +83,7 @@ export interface ResolveRunOutcomeInput {
 }
 
 const CHECK_LABEL: Record<VerificationCheck, string> = {
+  script: 'edited script',
   build: 'build',
   check: 'npm run check',
   format: 'format:check',
@@ -133,49 +113,31 @@ function goalVerifyFailReason(
     const zh = '验收期间工作区输入有变化或无法确认，请在工作区稳定后重新验证。';
     return { en, zh, stuckEn: en, stuckZh: zh };
   }
-  if (gv.failureKind === 'timeout') {
-    const en = detail
-      ? `verification command timed out: ${cmd} (${detail})`
-      : `verification command timed out: ${cmd}`;
-    const zh = detail ? `验证命令超时：${cmd}（${detail}）` : `验证命令超时：${cmd}`;
-    return { en, zh, stuckEn: `VERIFY_CMD timeout: ${cmd}`, stuckZh: `VERIFY_CMD 超时：${cmd}` };
-  }
-  if (gv.failureKind === 'command_unavailable') {
-    const en = detail
-      ? `verification command unavailable: ${cmd} (${detail})`
-      : `verification command unavailable: ${cmd}`;
-    const zh = detail ? `验证命令不可用：${cmd}（${detail}）` : `验证命令不可用：${cmd}`;
+  if (gv.failureKind === 'timeout' || gv.failureKind === 'command_unavailable') {
+    const timeout = gv.failureKind === 'timeout';
+    const zh = timeout ? '超时' : '不可用';
     return {
-      en,
-      zh,
-      stuckEn: `VERIFY_CMD unavailable: ${cmd}`,
-      stuckZh: `VERIFY_CMD 不可用：${cmd}`,
+      en:
+        `verification command ${timeout ? 'timed out' : 'unavailable'}: ${cmd}` +
+        (detail ? ` (${detail})` : ''),
+      zh: `验证命令${zh}：${cmd}` + (detail ? `（${detail}）` : ''),
+      stuckEn: `VERIFY_CMD ${timeout ? 'timeout' : 'unavailable'}: ${cmd}`,
+      stuckZh: `VERIFY_CMD ${zh}：${cmd}`,
     };
   }
   const tail = detail ? ` — ${detail}` : '';
   const en = `verification failed: ${cmd} (exit ${gv.exitCode ?? 'non-zero'})${tail}`;
   const zh = `验证失败：${cmd}（退出码 ${gv.exitCode ?? '非 0'}）${tail}`;
-  return {
-    en,
-    zh,
-    stuckEn: `VERIFY_CMD: ${cmd}`,
-    stuckZh: `VERIFY_CMD：${cmd}`,
-  };
+  return { en, zh, stuckEn: `VERIFY_CMD: ${cmd}`, stuckZh: `VERIFY_CMD：${cmd}` };
 }
 
 /** O128: last-line reason for an unresolved resolvable gate block (never 「被拦」). */
 function unresolvedGateReason(block: SafetyBlock): { en: string; zh: string } {
   const path = block.path?.trim() || block.step;
-  if (block.kind === 'truncated-write') {
-    return {
-      en: `\`${path}\` not changed (truncated when read; use edit)`,
-      zh: `\`${path}\` 还没改（读取被截断，请改用 edit）`,
-    };
-  }
-  return {
-    en: `\`${path}\` not changed (read in full first, then edit)`,
-    zh: `\`${path}\` 还没改（先完整读取再编辑）`,
-  };
+  const truncated = block.kind === 'truncated-write';
+  const en = truncated ? 'truncated when read; use edit' : 'read in full first, then edit';
+  const zh = truncated ? '读取被截断，请改用 edit' : '先完整读取再编辑';
+  return { en: `\`${path}\` not changed (${en})`, zh: `\`${path}\` 还没改（${zh}）` };
 }
 
 /** Resolve the stable O98/O99 outcome from a filled tracker + final answer. */
@@ -219,22 +181,12 @@ export function resolveRunOutcome(input: ResolveRunOutcomeInput): RunOutcome {
     status = status ?? 'incomplete';
     const mods = tracker.protectedPathChanges;
     const reason = protectedPathModReason(
-      mods.map((m) => ({
-        path: m.path,
-        kind: (m.kind as 'added' | 'modified' | 'deleted') || 'modified',
-        ...(m.keys ? { keys: m.keys } : {}),
-        ...(m.reason ? { reason: m.reason as GitConfigChangeReason } : {}),
-        ...(m.restoreOutcome
-          ? {
-              restoreOutcome: m.restoreOutcome as
-                | 'restored'
-                | 'skipped-oversize'
-                | 'skipped-symlink-git'
-                | 'skipped-no-snapshot'
-                | 'skipped-approved'
-                | 'failed',
-            }
-          : {}),
+      mods.map(({ kind, path, keys, reason, restoreOutcome }) => ({
+        path,
+        kind: (kind || 'modified') as ProtectedPathChange['kind'],
+        keys,
+        reason: reason as ProtectedPathChange['reason'],
+        restoreOutcome: restoreOutcome as ProtectedPathChange['restoreOutcome'],
       })),
       mods[0]?.command
     );
@@ -244,15 +196,9 @@ export function resolveRunOutcome(input: ResolveRunOutcomeInput): RunOutcome {
     stuckAtZh = stuckAtZh ?? reason.stuckZh;
   }
 
-  // O103: a protected-path write refused before it ran → incomplete, driven by
-  // the block record (not by claim detection). If the model then wrote the
-  // file another way, the L3 "modified" stuck half above stays authoritative.
+  // An observed protected write takes precedence over a refusal. Unresolved
+  // read gates alone get their own reason without a misleading blocked label.
   let protectedBlockStuck = false;
-  // O121: every safety / approval refusal (block record) → incomplete. One
-  // main cause on the last line, the rest as「（另有 N 处）」/`(+N more)`.
-  // O128 (PM/UX): unresolved *resolvable* gate blocks (partial-read,
-  // truncated-write) do NOT use 「被拦」 — they use「还没改（…）」. Safety-type
-  // refusals keep 「被拦」. When both remain, safety wins.
   let skipBlockedHalf = false;
   const blocks: SafetyBlock[] =
     tracker.safetyBlocks && tracker.safetyBlocks.length > 0
@@ -265,52 +211,42 @@ export function resolveRunOutcome(input: ResolveRunOutcomeInput): RunOutcome {
         }));
   if (blocks.length > 0) {
     status = status ?? 'incomplete';
-    const safety = blocks.filter((b) => !b.resolvable);
-    const gates = blocks.filter((b) => b.resolvable);
-    if (safety.length > 0) {
-      const main = safety[0]!;
-      const more = safety.length - 1 + gates.length;
-      const moreEn = more ? ` (+${more} more)` : '';
-      const moreZh = more ? `（另有 ${more} 处）` : '';
-      if (main.kind === 'protected') {
-        reasonsEn.push(`a protected-path write was blocked: ${main.en}${moreEn}`);
-        reasonsZh.push(`受保护路径的写入被拦下：${main.zh}${moreZh}`);
-        if (!stuckAt && !input.runError) {
-          stuckAt = main.step;
-          stuckAtZh = main.step;
-          protectedBlockStuck = true;
-        }
-      } else {
-        reasonsEn.push('a safety check refused an action');
-        reasonsZh.push('有操作被安全检查拒绝');
-        if (!stuckAt && !input.runError) {
-          stuckAt = `${main.en}${moreEn}`;
-          stuckAtZh = `${main.zh}${moreZh}`;
-          protectedBlockStuck = true;
-        }
-      }
-    } else {
-      const main = gates[0]!;
-      const more = gates.length - 1;
-      const moreEn = more ? ` (+${more} more)` : '';
-      const moreZh = more ? `（另有 ${more} 处）` : '';
-      const gate = unresolvedGateReason(main);
-      reasonsEn.push(`${gate.en}${moreEn}`);
-      reasonsZh.push(`${gate.zh}${moreZh}`);
+    const safety = blocks.find((b) => !b.resolvable);
+    const more = blocks.length - 1;
+    const moreEn = more ? ` (+${more} more)` : '';
+    const moreZh = more ? `（另有 ${more} 处）` : '';
+    if (!safety) {
+      const gate = unresolvedGateReason(blocks[0]!);
+      reasonsEn.push(gate.en + moreEn);
+      reasonsZh.push(gate.zh + moreZh);
       skipBlockedHalf = true;
+    } else {
+      const protectedWrite = safety.kind === 'protected';
+      const en = safety.en + moreEn,
+        zh = safety.zh + moreZh;
+      reasonsEn.push(
+        protectedWrite
+          ? 'a protected-path write was blocked: ' + en
+          : 'a safety check refused an action'
+      );
+      reasonsZh.push(protectedWrite ? '受保护路径的写入被拦下：' + zh : '有操作被安全检查拒绝');
+      if (!stuckAt && !input.runError) {
+        stuckAt = protectedWrite ? safety.step : en;
+        stuckAtZh = protectedWrite ? safety.step : zh;
+        protectedBlockStuck = true;
+      }
     }
   }
 
   // O121 (PM): loop-guard stop → incomplete, 「卡在」 (not 被拦).
-  const guardStops: Array<{ step: string; en?: string; zh?: string }> =
-    tracker.loopGuardStops ?? [];
-  if (guardStops.length > 0) {
+  const guard = tracker.loopGuardStops?.[0];
+  if (guard) {
     status = status ?? 'incomplete';
     reasonsEn.push('the repeated-failure guard stopped a tool');
     reasonsZh.push('重复失败保护停下了工具');
     if (!stuckAt && !input.runError) {
-      stuckAt = guardStops[0]!.en ?? guardStops[0]!.step;
-      stuckAtZh = guardStops[0]!.zh ?? guardStops[0]!.step;
+      stuckAt = guard.en ?? guard.step;
+      stuckAtZh = guard.zh ?? guard.step;
     }
   }
 
@@ -382,17 +318,13 @@ export function resolveRunOutcome(input: ResolveRunOutcomeInput): RunOutcome {
     }
   }
 
-  if (!status) {
-    const passedVerify = tracker.goalVerify?.passed === true;
-    const reasonEn = passedVerify ? 'verification passed' : 'run finished';
-    const reasonZh = passedVerify ? '验证已通过' : '运行结束';
+  if (!status)
     return {
       status: 'completed',
-      reason: reasonEn,
-      reasonZh,
+      reason: 'run finished',
+      reasonZh: '运行结束',
       exitCode: ExitCode.SUCCESS,
     };
-  }
 
   // O111: unfinished class (turn/budget/…) plus the last tool step when both
   // are known, e.g. `run budget (read_file: src/a.ts)`; either alone otherwise.
@@ -419,18 +351,10 @@ export function resolveRunOutcome(input: ResolveRunOutcomeInput): RunOutcome {
     }
   }
 
-  // O109: soft unverified alone is ExitCode.INCOMPLETE (9), same as other
-  // non-completed statuses — scripts can tell Unverified from success via exit.
-  // O152: post-run protected-path detection (L3) is always exit 9, even when a
-  // concurrent session-persist error would otherwise surface as exit 7
-  // (SESSION). Exit 7 keeps its original meaning (session errors without L3).
-  const l3 = tracker.protectedPathChanges !== undefined && tracker.protectedPathChanges.length > 0;
-  const exitCode = l3
+  // Protected changes always exit 9, even with a concurrent session error.
+  const exitCode = tracker.protectedPathChanges?.length
     ? ExitCode.INCOMPLETE
-    : input.errorExitCode && input.errorExitCode !== 0
-      ? input.errorExitCode
-      : ExitCode.INCOMPLETE;
-
+    : input.errorExitCode || ExitCode.INCOMPLETE;
   return {
     status,
     reason: joinReasons(reasonsEn, false),
@@ -442,35 +366,7 @@ export function resolveRunOutcome(input: ResolveRunOutcomeInput): RunOutcome {
   };
 }
 
-/**
- * O111: concrete stuck step when known; never a placeholder stuck step.
- * When stuckAt is absent, omit the 「卡在：…」 / `stuck at:` half entirely.
- */
-function head(label: string, reason: string | undefined, zh: boolean): string {
-  if (!reason) return label;
-  return zh ? `${label}：${reason}` : `${label}: ${reason}`;
-}
-
-function appendStuckHalf(
-  base: string,
-  stuck: string | undefined,
-  zh: boolean,
-  blocked = false
-): string {
-  if (!stuck) return base;
-  // O113: safety/approval block → 「被拦：…」 / `Blocked by: …`
-  if (blocked) {
-    return zh ? `${base}；被拦：${stuck}` : `${base}; Blocked by: ${stuck}`;
-  }
-  return zh ? `${base}；卡在：${stuck}` : `${base}; stuck at: ${stuck}`;
-}
-
-/**
- * O116: the headless budget error is an English sentence
- * (`Run budget exceeded (tool_calls). Partial output above …`). In zh the
- * conclusion line must not carry it verbatim — keep only the counter key as a
- * parenthesised identifier. Other runErrors pass through unchanged.
- */
+/** Localize the budget error but retain its counter key. */
 export function zhRunErrorReason(runError: string): string {
   const m = /^\s*Run budget exceeded(?:\s*\(([^)]*)\))?/i.exec(runError);
   if (!m) return runError;
@@ -483,30 +379,20 @@ export function zhRunErrorReason(runError: string): string {
  * Returns undefined when the string is not a known unfinished class.
  */
 export function stuckClassFromUnfinished(runError: string): { en: string; zh: string } | undefined {
-  const s = runError.replace(/\s+/g, ' ').trim();
-  if (!s) return undefined;
-  const lower = s.toLowerCase();
-  if (/tool_wait_timeout|observation window|等待窗口/.test(lower)) {
-    return { en: 'waiting for external task', zh: '等待外部任务' };
-  }
-  if (
-    /error_max_turns|max_turns_reached|tool_followup_cap|turn limit|回合上限/.test(lower) ||
-    /hit the turn limit/.test(lower)
-  ) {
-    return { en: 'turn limit', zh: '回合上限' };
-  }
-  if (/tool_budget|工具预算|tool budget/.test(lower)) {
-    return { en: 'tool budget', zh: '工具预算' };
-  }
-  if (/error_budget|budget_|运行预算|run budget|budget exceeded/.test(lower)) {
-    return { en: 'run budget', zh: '运行预算' };
-  }
-  if (/error_output_limit|output_limit|max_tokens|输出长度|output limit/.test(lower)) {
-    return { en: 'output limit', zh: '输出长度上限' };
-  }
-  if (/aborted_by_user|用户中断|interrupted by user/.test(lower)) {
-    return { en: 'user interrupt', zh: '用户中断' };
-  }
+  const text = runError.replace(/\s+/g, ' ').trim();
+  const classes: [RegExp, string, string][] = [
+    [/tool_wait_timeout|observation window|等待窗口/i, 'waiting for external task', '等待外部任务'],
+    [
+      /error_max_turns|max_turns_reached|tool_followup_cap|turn limit|回合上限/i,
+      'turn limit',
+      '回合上限',
+    ],
+    [/tool_budget|工具预算|tool budget/i, 'tool budget', '工具预算'],
+    [/error_budget|budget_|运行预算|run budget|budget exceeded/i, 'run budget', '运行预算'],
+    [/output_limit|max_tokens|输出长度|output limit/i, 'output limit', '输出长度上限'],
+    [/aborted_by_user|用户中断|interrupted by user/i, 'user interrupt', '用户中断'],
+  ];
+  for (const [pattern, en, zh] of classes) if (pattern.test(text)) return { en, zh };
   return undefined;
 }
 
@@ -530,30 +416,20 @@ export function outcomeLineForSummary(outcome: RunOutcome, lang: OutcomeLang): s
  */
 export function formatOutcomeLine(outcome: RunOutcome, lang: OutcomeLang): string {
   const zh = lang === 'zh';
-  // O111: no placeholder reason — omit the reason when empty.
-  const reason = (zh ? outcome.reasonZh : outcome.reason)?.replace(/\s+/g, ' ').trim();
-  // O111: no placeholder stuck step — omit the stuck half when unset.
-  const stuckRaw = zh ? outcome.stuckAtZh : outcome.stuckAt;
-  const stuck = stuckRaw?.replace(/\s+/g, ' ').trim() || undefined;
-  // O113: incomplete + safety block uses 「被拦」 half; Stop-hook `blocked`
-  // status already carries 「被拦」/Blocked in the head — keep stuck half as 卡在.
-  const blockedHalf = outcome.stuckWasBlocked === true && outcome.status === 'incomplete';
-  switch (outcome.status) {
-    case 'completed':
-      return head(zh ? '完成' : 'Completed', reason, zh);
-    case 'unverified':
-      return head(zh ? '未验证' : 'Unverified', reason, zh);
-    case 'verify_failed':
-      return appendStuckHalf(head(zh ? '验证失败' : 'Verify failed', reason, zh), stuck, zh);
-    case 'blocked':
-      return appendStuckHalf(head(zh ? '被拦' : 'Blocked', reason, zh), stuck, zh);
-    case 'incomplete':
-    default:
-      return appendStuckHalf(
-        head(zh ? '未完成' : 'Incomplete', reason, zh),
-        stuck,
-        zh,
-        blockedHalf
-      );
-  }
+  const labels: Record<RunOutcomeStatus, string> = {
+    completed: zh ? '完成' : 'Completed',
+    unverified: zh ? '未验证' : 'Unverified',
+    verify_failed: zh ? '验证失败' : 'Verify failed',
+    blocked: zh ? '被拦' : 'Blocked',
+    incomplete: zh ? '未完成' : 'Incomplete',
+  };
+  const clean = (value?: string) => value?.replace(/\s+/g, ' ').trim();
+  const reason = clean(zh ? outcome.reasonZh : outcome.reason);
+  const label = labels[outcome.status] ?? labels.incomplete;
+  const base = reason ? label + (zh ? '：' : ': ') + reason : label;
+  const stuck = clean(zh ? outcome.stuckAtZh : outcome.stuckAt);
+  if (!stuck || outcome.status === 'completed' || outcome.status === 'unverified') return base;
+  const blocked = outcome.stuckWasBlocked && outcome.status === 'incomplete';
+  if (zh) return base + (blocked ? '；被拦：' : '；卡在：') + stuck;
+  return base + (blocked ? '; Blocked by: ' : '; stuck at: ') + stuck;
 }

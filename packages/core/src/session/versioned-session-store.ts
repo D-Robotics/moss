@@ -792,7 +792,12 @@ export class VersionedSessionStore implements SessionStore {
       !input.id.trim() ||
       !input.targetId.trim() ||
       !input.text.trim() ||
-      input.text.length > 8000
+      input.text.length > 8000 ||
+      (input.quotes !== undefined &&
+        (!Array.isArray(input.quotes) ||
+          input.quotes.length > 16 ||
+          !input.quotes.every((q) => typeof q === 'string' && q.trim()) ||
+          input.quotes.join('\n') !== input.text))
     ) {
       throw new MossError({
         code: ErrorCode.USER_INPUT_INVALID,
@@ -1107,7 +1112,9 @@ export class VersionedSessionStore implements SessionStore {
       redactJsonLine({ targetId, text })
     );
     return this.activeCorrections(key).some(
-      (correction) => correction.targetId === clean.targetId && correction.text === clean.text
+      (correction) =>
+        correction.targetId === clean.targetId &&
+        (correction.text === clean.text || correction.quotes?.includes(clean.text) === true)
     );
   }
 
