@@ -509,8 +509,8 @@ export const execTool: Tool = {
           return (
             `timed out after ${waited}ms ` +
             (requestedTimeout > EXEC_MAX_FOREGROUND_TIMEOUT_MS
-              ? `(requested ${requestedTimeout}ms is capped at ${EXEC_MAX_FOREGROUND_TIMEOUT_MS}ms for foreground commands; use run_in_background for longer work)`
-              : '(raise timeout_ms or use run_in_background)') +
+              ? `(requested ${requestedTimeout}ms is capped at ${EXEC_MAX_FOREGROUND_TIMEOUT_MS}ms for foreground commands)`
+              : '(check the local state before deciding what to do next)') +
             silence +
             (eventCollector ? eventTail : output ? `\n${output}` : '') +
             `${l3Notice}` +

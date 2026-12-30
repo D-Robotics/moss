@@ -1953,6 +1953,8 @@ async function testUnknownMutationRecovery(workspace) {
     await add(previous, session, 'user', 'Confirm the current deployment before another write.');
     // Simulate process death between durable invocation admission and outcome settlement.
     previous.registerInvocation(session, 'dispatched-write', 0, 'old_deploy', true, () => {});
+    await add(previous, 'scoped', 'user', 'Edit a project file on this computer.');
+    previous.registerInvocation('scoped', 'upload', 0, 'upload', true, () => {}, 'device');
   } finally {
     previous.close();
   }
@@ -1963,6 +1965,41 @@ async function testUnknownMutationRecovery(workspace) {
   await usingAgent(
     workspace,
     async ({ agent, store, modelRequests }) => {
+      const pipeline = new VersionedContextPipeline(store);
+      const recoveryPrompt = async (sessionKey) => {
+        const projection = await pipeline.prepare({
+          sessionKey,
+          window: 16000,
+          output: 2048,
+          minOutput: 1024,
+          policyKey: 'scope-probe',
+          measure: (messages) => JSON.stringify(messages).length,
+          signal: AbortSignal.timeout(8000),
+        });
+        return (
+          projection.messages.find(
+            (m) => typeof m.content === 'string' && m.content.includes('unresolved outcomes')
+          )?.content ?? ''
+        );
+      };
+      assert.equal(store.unsettledInvocations('scoped')[0].scope, 'device');
+      assert.match(await recoveryPrompt('scoped'), /independent local file edits/i);
+      assert.doesNotMatch(await recoveryPrompt(session), /independent local file edits/i);
+      const { editFileTool } = await load('tools/file-tools.js');
+      store.registerInvocation(
+        'scoped',
+        'edit',
+        0,
+        editFileTool.name,
+        true,
+        () => {},
+        editFileTool.mutationScope
+      );
+      assert.doesNotMatch(await recoveryPrompt('scoped'), /independent local file edits/i);
+      store.reconcileInvocation('scoped', 'edit', 'Checked the local file.');
+      assert.match(await recoveryPrompt('scoped'), /independent local file edits/i);
+      store.reconcileInvocation('scoped', 'upload', 'Checked the original device.');
+      assert.equal(await recoveryPrompt('scoped'), '');
       assert.deepEqual(
         store.unsettledInvocations(session).map(({ id, tool }) => ({ id, tool })),
         [{ id: 'dispatched-write', tool: 'old_deploy' }]

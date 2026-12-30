@@ -73,6 +73,9 @@ type Plan = (input: Record<string, unknown>, ctx: ToolContext) => Promise<FileMu
 // current execution context so host wrappers and sandbox checks still run.
 export function fileMutation(plan: Plan) {
   return {
+    // Only the native workspace file implementations use this commit path.
+    // An arbitrary tool offering a preview need not be confined to local files.
+    mutationScope: 'local' as const,
     async prepareFileChanges(input: Record<string, unknown>, ctx: ToolContext) {
       const staged = await plan(input, ctx);
       if (typeof staged === 'string') return staged;

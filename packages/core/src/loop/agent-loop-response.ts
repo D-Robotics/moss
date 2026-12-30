@@ -5,6 +5,7 @@ import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import { MAX_CLAIM_RECOVERY_TURNS } from './agent-loop-state.js';
 
 import type { AgentLoopExtensions, AgentLoopToolInput } from './agent-loop-types.js';
+import type { Tool } from '../tools/tool-types.js';
 import {
   normalizeAssistantToolCalls,
   isThinkingOnlyAssistantTurn,
@@ -64,7 +65,8 @@ export interface ProcessLlmResponseParams extends Omit<
     id: string,
     name: string,
     mutates: boolean,
-    assertIntent: () => void
+    assertIntent: () => void,
+    scope?: Tool['mutationScope']
   ): () => void;
   messageThinkingChunks: string[];
   turnTextParts: string[];
@@ -631,9 +633,10 @@ export async function processLlmResponse(
   }
   const toolExecution = await executeAgentLoopToolCalls({
     initialToolResults: intentResponse?.results,
+    assertMutationAllowed: params.assertMutationAllowed,
     registerToolInvocation: params.registerToolInvocation
-      ? (id, name, mutates) =>
-          params.registerToolInvocation!(id, name, mutates, intentGuard ?? (() => {}))
+      ? (id, name, mutates, scope) =>
+          params.registerToolInvocation!(id, name, mutates, intentGuard ?? (() => {}), scope)
       : undefined,
     assertExecutionCurrent:
       params.assertContextCurrent || intentGuard || supersededPreparation

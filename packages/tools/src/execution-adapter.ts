@@ -105,7 +105,7 @@ export function formatCommandResult(
   if (options.device && result.timedOut) {
     return (
       `Command failed (device timeout after ${options.timeoutMs ?? 0}ms):\n${outText || '(no output)'}\n\n` +
-      '(hint: raise timeout_ms; for long-running device processes run them with nohup and poll with device_exec)'
+      '(check the original device with a read-only tool before taking further action)'
     );
   }
   const stderr = result.stderr.trim();

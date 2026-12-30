@@ -675,16 +675,18 @@ export function runTurnEngine(
               projectionRevision === undefined
                 ? undefined
                 : () => params.assertContextRevision?.(projectionRevision),
+            assertMutationAllowed: params.assertMutationAllowed,
             registerToolInvocation:
               projectionRevision === undefined || !params.registerToolInvocation
                 ? undefined
-                : (id, name, mutates, assertIntent) =>
+                : (id, name, mutates, assertIntent, scope) =>
                     params.registerToolInvocation!(
                       projectionRevision,
                       id,
                       name,
                       mutates,
-                      assertIntent
+                      assertIntent,
+                      scope
                     ),
             provider: modelDef.provider,
             modelId: modelDef.id,

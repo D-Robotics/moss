@@ -488,11 +488,16 @@ export class VersionedContextPipeline {
     const corrections = correctionMessage(snapshot);
     const unsettled = this.store.unsettledInvocations(input.sessionKey);
     if (unsettled.length > 0) {
+      const scope = unsettled.every((item) => item.scope === 'device')
+        ? 'Device writes are paused. Independent local file edits can continue with normal permissions and file checks.'
+        : unsettled.every((item) => item.scope === 'local')
+          ? 'Local writes are paused. Only independent device-only changes can proceed with normal permissions.'
+          : 'Both local and device writes are paused. An unspecified scope protects both.';
       corrections.push({
         role: 'user',
         timestamp: 0,
         content:
-          '[Runtime: These dispatched operations have unresolved outcomes. Use read-only checks to inspect actual state. Writes remain blocked until the user reconciles the result.]\n' +
+          `[Runtime: These dispatched operations have unresolved outcomes. ${scope} Unscoped writes, including arbitrary shell commands, remain blocked. Do not repeat a pending action. If needed, check the original target once with a read-only tool. Report evidence or gaps and ask the user to reconcile only the relevant item before a conflicting write. A missing file or empty directory alone cannot establish what happened.]\n` +
           JSON.stringify(unsettled),
       });
     }
