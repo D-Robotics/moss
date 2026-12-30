@@ -196,8 +196,19 @@ try {
       taskFlow: false,
       maxTurns: 6,
     });
-  await chat('start', 'Measure the interval.');
-  await chat('amend', amendment);
+  const firstSample = await chat('start', 'Measure the interval.');
+  const firstRevision = followUp.agent.getTaskIntent(followUpSession).revision;
+  const nextSample = await chat('amend', amendment);
+  const nextRevision = followUp.agent.getTaskIntent(followUpSession).revision;
+  assert.ok(nextRevision > firstRevision);
+  for (const [run, revision] of [
+    [firstSample, firstRevision],
+    [nextSample, nextRevision],
+  ]) {
+    const sample = run.toolResults.find((row) => row.receipt?.toolName === 'sample');
+    assert.equal(sample.receipt.taskRevision, revision);
+    assert.equal(run.conclusion.revision, revision);
+  }
   assert.deepEqual(calls, ['first-sample', 'new-sample']);
   for (const request of requests.slice(2, 4)) {
     assert.deepEqual(

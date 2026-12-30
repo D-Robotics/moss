@@ -3,7 +3,10 @@
 import path from 'node:path';
 
 import { isHttpUrl } from '@rdk-moss/ai/provider/api-v1-url.js';
-import { parsePermissionRuleSpec } from '@rdk-moss/core/agent/permission-rules.js';
+import {
+  parsePermissionRuleSpec,
+  type PermissionLevel,
+} from '@rdk-moss/core/agent/permission-rules.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
 
 import { uiText, parseLanguageSetting, isZhLocale } from './cli-locale.js';
@@ -93,11 +96,11 @@ function setGuardrailPatternList(config: ConfigFile, key: string, value: string)
  */
 export function appendUserPermissionRule(
   spec: string,
-  level: 'allow' | 'ask' | 'deny'
+  level: PermissionLevel
 ): { ok: true; message: string } | { ok: false; message: string } {
   try {
     // Validate the spec BEFORE touching the file (parse throws MossError).
-    parsePermissionRuleSpecPublic(spec, level);
+    parsePermissionRuleSpec(spec, 'user', level);
     const configPath = resolveConfigPath();
     const current = loadConfigFile(configPath);
     const permissions = current.permissions ?? {};
@@ -113,60 +116,6 @@ export function appendUserPermissionRule(
   } catch (err) {
     return { ok: false, message: errorMessage(err) };
   }
-}
-
-/** Thin re-export so config-commands keeps one import surface for the parser. */
-function parsePermissionRuleSpecPublic(
-  spec: string,
-  level: 'allow' | 'ask' | 'deny'
-): ReturnType<typeof parsePermissionRuleSpec> {
-  return parsePermissionRuleSpec(spec, 'user', level);
-}
-
-/**
- * v0.26 `permissions.*` set keys. Array lists REPLACE the whole table (same
- * semantics as the guardrails array keys — comma-separated specs).
- * permissions.defaultMode validates against the mode enum.
- */
-function setPermissionsKey(config: ConfigFile, key: string, value: string): boolean {
-  if (
-    key !== 'permissions.defaultMode' &&
-    key !== 'permissions.allow' &&
-    key !== 'permissions.ask' &&
-    key !== 'permissions.deny' &&
-    key !== 'permissions.deviceTrust' &&
-    key !== 'permissions.trustedDevices' &&
-    key !== 'permissions.osSandbox'
-  ) {
-    return false;
-  }
-  const subKey = key.split('.')[1] as
-    | 'defaultMode'
-    | 'allow'
-    | 'ask'
-    | 'deny'
-    | 'deviceTrust'
-    | 'trustedDevices'
-    | 'osSandbox';
-  const permissions = { ...(config.permissions ?? {}) };
-  if (subKey === 'defaultMode') {
-    permissions.defaultMode = value;
-  } else if (subKey === 'osSandbox') {
-    const raw = value.trim().toLowerCase();
-    if (raw !== 'true' && raw !== 'false') {
-      config.permissions = { ...(config.permissions ?? {}) };
-      throw new Error('permissions.osSandbox accepts true or false');
-    }
-    permissions.osSandbox = raw === 'true';
-  } else if (subKey === 'deviceTrust') {
-    permissions.deviceTrust = value;
-  } else if (subKey === 'trustedDevices') {
-    permissions.trustedDevices = parseConfigPatternList(value, key);
-  } else {
-    permissions[subKey] = parseConfigPatternList(value, key);
-  }
-  config.permissions = permissions;
-  return true;
 }
 
 export function supportedConfigKeys(): string {
@@ -299,9 +248,11 @@ export function applyConfigSetPair(
     }
     next.permissions = { ...next.permissions, defaultMode: mode };
   } else if (key === 'permissions.osSandbox') {
-    if (!setPermissionsKey(next, key, value)) {
-      return { ok: false, messages: [supportedConfigKeys()] };
-    }
+    const raw = value.trim().toLowerCase();
+    next.permissions = { ...next.permissions };
+    if (raw !== 'true' && raw !== 'false')
+      throw new Error('permissions.osSandbox accepts true or false');
+    next.permissions.osSandbox = raw === 'true';
   } else if (key === 'permissions.deviceTrust') {
     const trust = value.trim().toLowerCase();
     if (trust !== 'full' && trust !== 'gated') {
@@ -312,9 +263,7 @@ export function applyConfigSetPair(
     }
     next.permissions = { ...next.permissions, deviceTrust: trust };
   } else if (key === 'permissions.trustedDevices') {
-    if (!setPermissionsKey(next, key, value)) {
-      return { ok: false, messages: [supportedConfigKeys()] };
-    }
+    next.permissions = { ...next.permissions, trustedDevices: parseConfigPatternList(value, key) };
   } else if (
     key === 'permissions.allow' ||
     key === 'permissions.ask' ||
@@ -322,9 +271,9 @@ export function applyConfigSetPair(
   ) {
     // Array lists REPLACE the whole table (guardrails-array-key semantics).
     // Every spec is validated through the permission-rules parser first.
+    const level = key.slice('permissions.'.length) as PermissionLevel;
     const specs = parseConfigPatternList(value, key);
     try {
-      const level = key.split('.')[1] as 'allow' | 'ask' | 'deny';
       for (const spec of specs) parsePermissionRuleSpec(spec, 'user', level);
     } catch (err) {
       return {
@@ -335,9 +284,7 @@ export function applyConfigSetPair(
         ],
       };
     }
-    if (!setPermissionsKey(next, key, value)) {
-      return { ok: false, messages: [supportedConfigKeys()] };
-    }
+    next.permissions = { ...next.permissions, [level]: specs };
   } else if (key === 'outputStyle') {
     const style = parseOutputStyle(value);
     if (!style) {
@@ -378,41 +325,26 @@ export function applyConfigSetPair(
     messages.push(
       '[config] NOTE: approvalPolicy is a legacy key (deprecated next release) — prefer `moss config set permissions.defaultMode=full` (never) or `=manual` (prompt).'
     );
-  } else if (key === 'trustedTools') {
+  } else if (key === 'trustedTools' || key === 'deniedTools') {
     try {
-      const parsedTrusted = parseTrustedTools(value) ?? [];
-      next.trustedTools = parsedTrusted;
-      // v0.26 (T04): deprecated write-side notice + the synced translation
-      // into permissions.allow (one release of grace — both surfaces stay
-      // equivalent on read because the migration unions them).
+      // The legacy list is replaced. The read-side migration unions names
+      // with existing rules, so mirror that order on the write side.
+      const level = key === 'trustedTools' ? 'allow' : 'deny';
+      const names = parseTrustedTools(value) ?? [];
+      next[key] = names;
       next.permissions = {
         ...next.permissions,
-        allow: [...new Set([...(next.permissions?.allow ?? []), ...parsedTrusted])],
+        [level]: [...new Set([...(next.permissions?.[level] ?? []), ...names])],
       };
       messages.push(
-        '[config] NOTE: trustedTools is a legacy key (deprecated next release) — the same names were added to permissions.allow; prefer that key for new rules.'
+        `[config] NOTE: ${key} is a legacy key (deprecated next release) — the same names were added to permissions.${level}; prefer that key for new rules.`
       );
-      const broad = parsedTrusted.filter(isBroadTrustedToolPattern);
+      const broad = level === 'allow' ? names.filter(isBroadTrustedToolPattern) : [];
       if (broad.length > 0) {
         messages.push(
           `[config] WARNING: broad trusted pattern(s) ${broad.join(', ')} auto-approve every mutating tool the safety mode allows; prefer exact tool names or narrow server__tool globs.`
         );
       }
-    } catch (err) {
-      return { ok: false, messages: [errorMessage(err)] };
-    }
-  } else if (key === 'deniedTools') {
-    try {
-      const parsedDenied = parseTrustedTools(value) ?? [];
-      next.deniedTools = parsedDenied;
-      // v0.26 (T04): deprecated write-side notice + synced translation.
-      next.permissions = {
-        ...next.permissions,
-        deny: [...new Set([...(next.permissions?.deny ?? []), ...parsedDenied])],
-      };
-      messages.push(
-        '[config] NOTE: deniedTools is a legacy key (deprecated next release) — the same names were added to permissions.deny; prefer that key for new rules.'
-      );
     } catch (err) {
       return { ok: false, messages: [errorMessage(err)] };
     }

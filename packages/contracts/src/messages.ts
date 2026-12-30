@@ -30,6 +30,28 @@ export interface ToolExecutionFacts {
   }[];
 }
 
+export const TOOL_RECEIPT_STATES = [
+  'succeeded',
+  'failed',
+  'not_executed',
+  'denied',
+  'cancelled',
+  'timed_out',
+  'unknown',
+  'replayed',
+] as const;
+
+/** The initial dispatch and any later attempt or observation have separate journal keys. */
+export function toolInvocationId(
+  runId: string | undefined,
+  turn: number | undefined,
+  toolCallId: string,
+  attempt = 0,
+  observation = 0
+) {
+  return JSON.stringify([runId, turn, toolCallId, attempt, observation]);
+}
+
 /** A single terminal tool result, independent of rendered output or model text. */
 export interface ToolExecutionReceipt extends ToolExecutionFacts {
   /** Stable across delivery surfaces, including history. */
@@ -39,21 +61,21 @@ export interface ToolExecutionReceipt extends ToolExecutionFacts {
   sessionKey: string;
   turn: number;
   taskId?: string;
+  /** Intent revision captured before dispatch, when the run has a committed decision. */
+  taskRevision?: number;
+  /** Host command scope; missing fields are attested only by the initial input validator. */
+  commandBinding?: {
+    target: string;
+    workspaceRef: string;
+    missing?: readonly string[];
+  };
   toolCallId: string;
   toolName: string;
   /** The tool implementation was entered. This does not imply a write or process start. */
   dispatched: boolean;
   /** Tool capability, even if this particular call was refused. */
   mutating: boolean;
-  status:
-    | 'succeeded'
-    | 'failed'
-    | 'not_executed'
-    | 'denied'
-    | 'cancelled'
-    | 'timed_out'
-    | 'unknown'
-    | 'replayed';
+  status: (typeof TOOL_RECEIPT_STATES)[number];
   durationMs: number;
   exitCode?: number | null;
   mutationOutcome?: 'unknown';
@@ -95,6 +117,7 @@ export interface ContentBlock {
     runId?: string;
     turn?: number;
     taskId?: string;
+    taskRevision?: number;
     mutating?: boolean;
   };
   type: 'text' | 'image' | 'tool_use' | 'tool_result';

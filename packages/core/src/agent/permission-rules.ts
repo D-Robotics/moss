@@ -61,6 +61,8 @@ export interface PermissionDecisionInput {
   sideEffect: RuleSideEffectClass;
   /** Primary operand (exec.command / read_file.path / device_exec.command …). */
   operand?: string;
+  /** Every distinct file in an edit batch, including inherited paths. */
+  editPaths?: readonly string[];
   requiresApproval: boolean;
   mode: RuleInteractionMode;
   /** --read-only / MOSS_SAFETY_MODE=read-only / migrated cautious profile. */
@@ -481,11 +483,21 @@ export function resolvePermissionDecision(
   input: PermissionDecisionInput,
   resolved: ResolvedPermissionRules
 ): PermissionDecisionOutcome {
+  // A batch may require a stricter decision, never a new grant. One denied
+  // or reviewed file binds the call; an existing allow must cover all files.
+  const matches = (rule: PermissionRule) => {
+    const applies = (path?: string) => matchPermissionRule(rule, input.toolName, path);
+    const primary = applies(input.operand);
+    if (!input.editPaths?.length || !rule.operandPattern) return primary;
+    return rule.level === 'allow'
+      ? primary && input.editPaths.every(applies)
+      : primary || input.editPaths.some(applies);
+  };
   // 1. deny rules first — before the readonly short-circuit so a deny on a
   //    readonly tool (read_file .env) cannot be bypassed by the no-approval path.
   for (const rule of resolved.rules) {
     if (rule.level !== 'deny') continue;
-    if (matchPermissionRule(rule, input.toolName, input.operand)) {
+    if (matches(rule)) {
       return {
         decision: 'deny',
         reason: `blocked by deny rule ${rule.toolName}${
@@ -532,7 +544,7 @@ export function resolvePermissionDecision(
     for (const rule of resolved.rules) {
       if (rule.level !== 'ask') continue;
       if (input.mode === 'full' && rule.source !== 'policy') continue;
-      if (matchPermissionRule(rule, input.toolName, input.operand)) {
+      if (matches(rule)) {
         return { decision: 'ask-rule', matchedRule: rule };
       }
     }
@@ -542,7 +554,7 @@ export function resolvePermissionDecision(
   for (const rule of resolved.rules) {
     if (rule.level !== 'allow') continue;
     if (rule.workspaceFileOnly && input.acceptEditsEligible !== true) continue;
-    if (matchPermissionRule(rule, input.toolName, input.operand)) {
+    if (matches(rule)) {
       return { decision: 'allow', reason: 'rule', matchedRule: rule };
     }
   }

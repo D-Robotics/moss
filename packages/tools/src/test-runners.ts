@@ -1,5 +1,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
+import type {
+  CommandExecutionAdapter,
+  CommandExecutionResult,
+  LocalCommandInvocation,
+} from '@rdk-moss/contracts/execution.js';
+import { analyzeVerificationCommand } from '@rdk-moss/core/loop-hooks/verification-evidence.js';
 import { spillToolOutput, SPILL_MAX_BYTES } from '@rdk-moss/context/tool-output-spill.js';
 import { presentToolOutput } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import { captureAcceptanceInputs, UNSTABLE_INPUTS } from '@rdk-moss/core/task/acceptance-inputs.js';
@@ -19,10 +26,11 @@ import {
 } from '@rdk-moss/foundation/utils/python-test-layout.js';
 import {
   informationalCommand,
-  verificationCommands,
+  verificationSteps,
 } from '@rdk-moss/foundation/utils/verification-commands.js';
 import { pathExists } from '@rdk-moss/foundation/utils/workspace-paths.js';
 import { packageScripts } from './project-commands.js';
+import { createLocalExecutionAdapter } from './execution-adapter.js';
 
 export interface TestResult {
   testFiles?: number;
@@ -48,36 +56,19 @@ interface SuiteOutcome {
   status: 'passed' | 'failed' | 'blocked';
 }
 
-interface Runner {
-  cmd: () => string;
-  detect: (root: string) => boolean | Promise<boolean>;
-  /** Zero passed and zero failed is `no tests`, not an unknown exit 0. */
-  emptyNone?: boolean;
-  alone?: boolean;
-  parse: (output: string, result: TestResult) => boolean;
-}
-
-interface DirectSpawn {
-  cmd: string;
-  args: string[];
-}
-
-interface RunPlan {
-  commands: string[];
-  skipped: string[];
+interface RunPlan extends PlannedTestRun {
   env: Record<string, string>;
-  direct: DirectSpawn | null;
+  direct?: LocalCommandInvocation;
 }
 
-type Plan = { message: string } | RunPlan;
+function blocked(text: string) {
+  return { text, status: 'blocked' as const };
+}
 
 const childEnv = (): Record<string, string> => ({ ...process.env }) as Record<string, string>;
 
 function readText(filePath: string): Promise<string | null> {
-  return fs.readFile(filePath, 'utf8').then(
-    (value) => value,
-    () => null
-  );
+  return fs.readFile(filePath, 'utf8').catch(() => null);
 }
 
 export async function readPackageScripts(
@@ -87,12 +78,12 @@ export async function readPackageScripts(
   return raw === null ? null : packageScripts(raw);
 }
 
-function blank(output: string): TestResult {
+function counts(output: string, passed = 0, failed = 0, skipped = 0): TestResult {
   return {
-    total: 0,
-    passed: 0,
-    failed: 0,
-    skipped: 0,
+    total: passed + failed + skipped,
+    passed,
+    failed,
+    skipped,
     durationMs: 0,
     failures: [],
     rawOutput: output,
@@ -102,18 +93,6 @@ function blank(output: string): TestResult {
 const labeled = (line: string, label: string): number =>
   Number(line.match(new RegExp(`(\\d+)\\s+${label}\\b`, 'i'))?.[1] ?? 0);
 
-function sumMatches(output: string, pattern: RegExp): number {
-  let sum = 0;
-  for (const match of output.matchAll(pattern)) sum += Number(match[1]) || 0;
-  return sum;
-}
-
-const take = (result: TestResult, next: TestResult): boolean => {
-  next.rawOutput = result.rawOutput;
-  Object.assign(result, next);
-  return true;
-};
-
 function noExecuted(result: TestResult): boolean {
   return (
     result.failed === 0 &&
@@ -122,36 +101,39 @@ function noExecuted(result: TestResult): boolean {
   );
 }
 
-function parseNode(output: string, result: TestResult): boolean {
-  const tests = [...output.matchAll(/(?:ℹ|#)\s*tests\s+(\d+)/g)];
-  const next = blank(output);
-  next.passed = sumMatches(output, /(?:ℹ|#)\s*pass\s+(\d+)/g);
-  next.failed = sumMatches(output, /(?:ℹ|#)\s*fail\s+(\d+)/g);
-  next.skipped = sumMatches(output, /(?:ℹ|#)\s*skipped\s+(\d+)/g);
-  next.durationMs = sumMatches(output, /(?:ℹ|#)\s*duration_ms\s+([\d.]+)/g);
-  next.total = tests.reduce((sum, match) => sum + Number(match[1]), 0);
+function parseNode(output: string): TestResult | undefined {
+  let tests = false;
+  const next = counts(output);
+  for (const [, key, value] of output.matchAll(/(?:ℹ|#)\s*(tests|pass|fail|skipped)\s+(\d+)/g)) {
+    if (key === 'tests') {
+      tests = true;
+      next.total += Number(value);
+    } else if (key === 'pass') next.passed += Number(value);
+    else if (key === 'fail') next.failed += Number(value);
+    else next.skipped += Number(value);
+  }
+  for (const [, value] of output.matchAll(/(?:ℹ|#)\s*duration_ms\s+([\d.]+)/g))
+    next.durationMs += Number(value) || 0;
   const files = output.match(/\[test\]\s+passed\s+(\d+)\s+file/);
   if (
-    tests.length === 0 &&
+    !tests &&
     !files &&
     next.passed === 0 &&
     next.failed === 0 &&
     !/^(?:ℹ|#)\s+pass\s+0\s*$/m.test(output)
   )
-    return false;
+    return;
   if (files) {
     next.testFiles = parseInt(files[1] ?? '0', 10);
-    if (tests.length === 0) {
+    if (!tests) {
       next.total = next.testFiles;
       next.passed = next.testFiles;
       next.failed = 0;
     }
   }
-  if (next.total === 0 && (next.passed > 0 || next.failed > 0 || next.skipped > 0)) {
-    next.total = next.passed + next.failed + next.skipped;
-  }
+  next.total ||= next.passed + next.failed + next.skipped;
   collectFailures(output, next);
-  return take(result, next);
+  return next;
 }
 
 const JS_LINES: ReadonlyArray<{ re: RegExp; paren: boolean }> = [
@@ -159,294 +141,196 @@ const JS_LINES: ReadonlyArray<{ re: RegExp; paren: boolean }> = [
   { re: /^[ \t]*Tests[ \t]+(\d.*)$/gim, paren: true },
 ];
 
-function parseJs(output: string, result: TestResult): boolean {
-  const next = blank(output);
+function parseJs(output: string): TestResult | undefined {
   for (const row of JS_LINES) {
-    row.re.lastIndex = 0;
-    const hit = [...output.matchAll(row.re)].find((match) =>
-      row.paren ? /\(\d+\)/.test(match[1] ?? '') : /total/i.test(match[1] ?? '')
-    );
-    if (!hit) continue;
-    const line = hit[1] ?? '';
-    next.failed = labeled(line, 'failed');
-    next.passed = labeled(line, 'passed');
-    next.skipped = labeled(line, 'skipped') + labeled(line, 'pending') + labeled(line, 'todo');
-    const paren = line.match(/\((\d+)\)/);
-    next.total =
-      row.paren && paren
-        ? Number(paren[1])
-        : labeled(line, 'total') || next.passed + next.failed + next.skipped;
-    return take(result, next);
+    for (const [, line] of output.matchAll(row.re)) {
+      const total = row.paren ? line.match(/\((\d+)\)/)?.[1] : undefined;
+      if (row.paren ? !total : !/total/i.test(line)) continue;
+      const next = counts(
+        output,
+        labeled(line, 'passed'),
+        labeled(line, 'failed'),
+        labeled(line, 'skipped') + labeled(line, 'pending') + labeled(line, 'todo')
+      );
+      next.total = total ? Number(total) : labeled(line, 'total') || next.total;
+      return next;
+    }
   }
   const passing = output.match(/(\d+)\s+passing\b/);
   const failing = output.match(/(\d+)\s+failing\b/);
-  if (!passing && !failing) return false;
-  next.passed = passing ? Number(passing[1]) : 0;
-  next.failed = failing ? Number(failing[1]) : 0;
-  next.total = next.passed + next.failed;
-  return take(result, next);
+  if (!passing && !failing) return;
+  return counts(output, Number(passing?.[1] ?? 0), Number(failing?.[1] ?? 0));
 }
 
-const parseNpm = (output: string, result: TestResult): boolean =>
-  parseNode(output, result) || parseJs(output, result);
+const parseNpm = (output: string) => parseNode(output) ?? parseJs(output);
 
-function parseUnittest(output: string, result: TestResult): boolean {
+function parseUnittest(output: string): TestResult | undefined {
   const ran = output.match(/Ran (\d+) tests? in ([\d.]+)s/);
-  if (!ran) return false;
-  const next = blank(output);
+  if (!ran) return;
+  const next = counts(output);
   next.total = Number(ran[1]);
   next.durationMs = Math.round(Number(ran[2]) * 1000);
-  const failedLine = output.match(/FAILED \(([^)]+)\)/);
+  const failedLine = output.match(/^[ \t]*FAILED(?:[ \t]+\(([^)]+)\))?[ \t]*\r?$/m);
   const okLine = output.match(/^OK(?:\s+\(([^)]+)\))?$/m);
-  if (failedLine) {
-    const body = failedLine[1] ?? '';
+  if (failedLine || okLine) {
+    const body = (failedLine ?? okLine)?.[1] ?? '';
     const count = (label: string): number =>
       Number(new RegExp(`${label}=(\\d+)`).exec(body)?.[1] ?? 0);
     next.skipped = count('skipped');
-    const rawFailed = count('failures') + count('errors') + count('unexpected successes');
-    next.failed = rawFailed;
-    next.passed = Math.max(0, next.total - next.skipped - next.failed);
-  } else if (okLine) {
-    next.skipped = Number(okLine[1]?.match(/skipped=(\d+)/)?.[1] ?? 0);
-    next.passed = Math.max(0, next.total - next.skipped);
-    next.failed = 0;
-  } else if (/NO TESTS RAN/i.test(output)) {
-    next.passed = 0;
-    next.failed = 0;
-  } else {
-    return false;
-  }
+    if (failedLine)
+      next.failed = count('failures') + count('errors') + count('unexpected successes');
+    // A bare FAILED (even next to OK) supplies no positive count.
+    if (!failedLine || next.failed)
+      next.passed = Math.max(0, next.total - next.skipped - next.failed);
+  } else if (!/NO TESTS RAN/i.test(output)) return;
   for (const match of output.matchAll(/^(?:FAIL|ERROR|UNEXPECTED SUCCESS):\s+(.+)$/gm)) {
     const name = (match[1] ?? '').trim().slice(0, 200);
     if (name) next.failures.push({ name, message: 'failed' });
   }
-  return take(result, next);
+  return next;
 }
 
-function parsePytest(output: string, result: TestResult): boolean {
+function parsePytest(output: string): TestResult | undefined {
   const lines = output.split('\n');
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i] ?? '';
-    if (/test result:/i.test(line) || !/\bin\s+[\d.]+s\b/.test(line)) continue;
+    const duration = line.match(/\bin\s+([\d.]+)s\b/);
+    if (!duration || /test result:/i.test(line)) continue;
     if (!/\b(?:xfailed|passed|failed|errors?|skipped|no tests ran)\b/i.test(line)) continue;
-    const next = blank(output);
-    if (!/no tests ran/i.test(line)) {
-      const errors = labeled(line, 'errors?');
-      next.passed = labeled(line, 'passed') + labeled(line, 'xfailed');
-      next.failed = labeled(line, 'failed') + errors;
-      next.skipped = labeled(line, 'skipped');
-      next.total = next.passed + next.failed + next.skipped;
-      const duration = line.match(/\bin\s+([\d.]+)s\b/);
-      if (duration) next.durationMs = Math.round(Number(duration[1]) * 1000);
-    }
-    return take(result, next);
+    if (/no tests ran/i.test(line)) return counts(output);
+    const next = counts(
+      output,
+      labeled(line, 'passed') + labeled(line, 'xfailed'),
+      labeled(line, 'failed') + labeled(line, 'errors?'),
+      labeled(line, 'skipped')
+    );
+    next.durationMs = Math.round(Number(duration[1]) * 1000);
+    return next;
   }
-  return false;
 }
 
-function parseGo(output: string, result: TestResult): boolean {
-  const next = blank(output);
+/** Prefer Go test events when present. Plain package summaries and named
+ * failures cover non-JSON runs without scanning the report a second time. */
+function parseGo(output: string): TestResult | undefined {
+  const json = counts(output);
+  const plain = counts(output);
   const failedPkg = new Set<string>();
-  let saw = false;
-  for (const line of output.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith('{')) continue;
+  const tests: string[] = [];
+  for (const raw of output.split('\n')) {
+    const line = raw.trim();
+    if (!line.startsWith('{')) {
+      if (json.passed || json.failed || json.skipped) continue;
+      const named = line.match(/^--- FAIL:\s+(\S+)/);
+      if (named) tests.push(named[1]!);
+      const pkg = line.match(/^(ok|FAIL)\s+(\S+)/);
+      if (pkg?.[1] === 'ok') plain.passed++;
+      else if (pkg) {
+        plain.failed++;
+        plain.failures.push({ name: pkg[2]!, message: 'package failed' });
+      }
+      continue;
+    }
     let event: { Action?: unknown; Test?: unknown; Package?: unknown };
     try {
-      event = JSON.parse(trimmed) as { Action?: unknown; Test?: unknown; Package?: unknown };
+      event = JSON.parse(line);
     } catch {
       continue;
     }
-    const testName = typeof event.Test === 'string' ? event.Test : '';
     const pkg = typeof event.Package === 'string' ? event.Package : '';
-    if (testName) {
-      if (event.Action === 'pass') next.passed += 1;
-      else if (event.Action === 'fail') next.failed += 1;
-      else if (event.Action === 'skip') next.skipped += 1;
-      else continue;
-      if (event.Action === 'fail' && pkg) failedPkg.add(pkg);
-      saw = true;
-      continue;
-    }
-    // Package result follows its tests. Skip when a test in that package already
-    // failed; still count a package with no Test (build, TestMain, panic).
-    if (event.Action === 'fail' && !(pkg && failedPkg.has(pkg))) {
-      next.failed += 1;
-      if (pkg) next.failures.push({ name: pkg, message: 'package failed' });
-      saw = true;
+    if (typeof event.Test === 'string' && event.Test) {
+      if (event.Action === 'pass') json.passed++;
+      else if (event.Action === 'skip') json.skipped++;
+      else if (event.Action === 'fail') {
+        json.failed++;
+        if (pkg) failedPkg.add(pkg);
+      }
+    } else if (event.Action === 'fail' && !failedPkg.has(pkg)) {
+      // Package failures without a failing test include build errors and panics.
+      json.failed++;
+      if (pkg) json.failures.push({ name: pkg, message: 'package failed' });
     }
   }
-  if (saw) {
-    next.total = next.passed + next.failed + next.skipped;
-    return take(result, next);
-  }
-  return parseGoPlain(output, result);
+  json.total = json.passed + json.failed + json.skipped;
+  if (json.total) return json;
+  plain.failed ||= tests.length;
+  plain.total = plain.passed + plain.failed;
+  if (!plain.total && !/\[no test files\]/.test(output)) return;
+  for (const name of tests) plain.failures.push({ name, message: 'failed' });
+  return plain;
 }
 
-/** `go test` without `-json`: `ok` / `FAIL` package lines, plus `--- FAIL` names. */
-function parseGoPlain(output: string, result: TestResult): boolean {
-  const next = blank(output);
-  const tests: string[] = [];
-  let saw = false;
-  for (const raw of output.split('\n')) {
-    const line = raw.trim();
-    const named = line.match(/^--- FAIL:\s+(\S+)/);
-    if (named?.[1]) {
-      tests.push(named[1]);
-      saw = true;
-      continue;
-    }
-    const pkg = line.match(/^(ok|FAIL)\s+(\S+)/);
-    if (!pkg?.[2]) continue;
-    saw = true;
-    if (pkg[1] === 'ok') next.passed += 1;
-    else {
-      next.failed += 1;
-      next.failures.push({ name: pkg[2], message: 'package failed' });
-    }
-  }
-  if (!saw) return /\[no test files\]/.test(output) ? take(result, next) : false;
-  if (next.failed === 0 && tests.length > 0) next.failed = tests.length;
-  for (const name of tests) next.failures.push({ name, message: 'failed' });
-  next.total = next.passed + next.failed + next.skipped;
-  return take(result, next);
-}
-
-function parseCargo(output: string, result: TestResult): boolean {
+function parseCargo(output: string): TestResult | undefined {
   const matches = [
     ...output.matchAll(/test result:.*?(\d+)\s+passed;\s*(\d+)\s+failed;\s*(\d+)\s+ignored/g),
   ];
-  if (matches.length === 0) return false;
-  const next = blank(output);
+  if (matches.length === 0) return;
+  const next = counts(output);
   for (const match of matches) {
     next.passed += Number(match[1]);
     next.failed += Number(match[2]);
     next.skipped += Number(match[3]);
   }
   next.total = next.passed + next.failed + next.skipped;
-  return take(result, next);
+  return next;
 }
 
-function unittestCommand(root: string): string {
-  return `${pythonBin()} -m unittest discover ${unittestDiscoverArgs(root)}`;
-}
-
-function pytestMissing(text: string): boolean {
-  return (
-    /No module named ['"]?pytest\b/i.test(text) ||
-    /\bpytest\b[^\n]{0,48}\b(?:command not found|not found|not recognized)\b/i.test(text) ||
-    /\b(?:command not found|not found|not recognized)\b[^\n]{0,48}\bpytest\b/i.test(text)
-  );
-}
-
-function programName(command: string): string {
-  const token = command.trim().split(/\s+/)[0] ?? 'command';
-  const base = token.split(/[/\\]/).pop() ?? token;
-  return base || 'command';
-}
-
-/** Name of a runner binary the shell or spawn could not find. */
-function missingBinaryName(text: string): string | null {
-  const patterns = [
-    /(?:^|[\n])[^\n]*?:\s*([A-Za-z0-9_.+-]+):\s*(?:command )?not found\b/,
-    /'([A-Za-z0-9_.+-]+)' is not recognized as an internal or external command/i,
-    /\bspawn(?:Sync)?\s+([A-Za-z0-9_.+-]+)\s+ENOENT\b/,
-  ];
-  for (const pattern of patterns) {
-    const name = pattern.exec(text)?.[1];
-    if (!name || name === 'sh' || name === 'bash' || name === 'dash') continue;
-    return name;
-  }
-  return null;
-}
-
-/**
- * Missing runner binaries are not a failed suite. Exit 127, spawn ENOENT, and
- * the Windows "not recognized" line are the same outcome pytest already
- * reports: `not run`, with `<program> not installed`.
- */
+/** Missing runners are not failed suites. Spawn and Windows diagnostics can
+ * appear on any exit. Only infer a missing executable from the shell on 127. */
 function missingRunnerHint(command: string, exitCode: number, text: string): string | null {
-  if (/\bpytest\b/.test(command) && pytestMissing(text)) return 'pytest not installed';
-  const enoent = /\bspawn(?:Sync)?\s+([A-Za-z0-9_.+-]+)\s+ENOENT\b/.exec(text)?.[1];
-  if (enoent) return `${enoent} not installed`;
-  const unrecognized =
+  if (
+    /\bpytest\b/.test(command) &&
+    /No module named ['"]?pytest\b|\bpytest\b[^\n]{0,48}\b(?:command not found|not found|not recognized)\b|\b(?:command not found|not found|not recognized)\b[^\n]{0,48}\bpytest\b/i.test(
+      text
+    )
+  )
+    return 'pytest not installed';
+  const missing =
+    /\bspawn(?:Sync)?\s+([A-Za-z0-9_.+-]+)\s+ENOENT\b/.exec(text)?.[1] ??
     /'([A-Za-z0-9_.+-]+)' is not recognized as an internal or external command/i.exec(text)?.[1];
-  if (unrecognized) return `${unrecognized} not installed`;
+  if (missing) return `${missing} not installed`;
   if (exitCode !== 127) return null;
-  return `${missingBinaryName(text) ?? programName(command)} not installed`;
+  const binary = /(?:^|\n)[^\n]*?:\s*([A-Za-z0-9_.+-]+):\s*(?:command )?not found\b/.exec(
+    text
+  )?.[1];
+  const program = command.trim().split(/\s+/)[0]?.split(/[/\\]/).pop() || 'command';
+  const name = binary && !['sh', 'bash', 'dash'].includes(binary) ? binary : program;
+  return `${name} not installed`;
 }
 
 function notRunText(command: string, hint: string): string {
   return `Test Results: not run\nCommand: ${command}\n${hint}\ntests_pass=false`;
 }
 
-async function exitsZero(
-  ctx: ToolContext,
-  cmd: string,
-  args: string[],
-  timeout: number
-): Promise<boolean> {
+/** Check the interpreter actually used by the suite, inside its call budget. */
+async function pytestImportable(ctx: ToolContext, deadline: number): Promise<boolean> {
+  const timeout = Math.min(deadline - Date.now(), 1500);
   if (timeout <= 0 || ctx.abortSignal?.aborted) return false;
+  const { executionAdapter, workspaceDir, abortSignal: signal } = ctx;
   try {
-    if (ctx.executionAdapter) {
-      const result = await ctx.executionAdapter.execute({
+    if (executionAdapter) {
+      const result = await executionAdapter.execute({
         purpose: 'test-discovery',
-        command: [cmd, ...args].join(' '),
-        workspaceDir: ctx.workspaceDir,
+        command: `${pytestCommand()} --version`,
+        workspaceDir,
         timeoutMs: timeout,
-        signal: ctx.abortSignal,
+        signal,
       });
       return result.exitCode === 0 && !result.timedOut;
     }
-    const result = await runProcess(cmd, {
-      args,
+    const result = await runProcess(pythonBin(), {
+      args: ['-m', 'pytest', '--version'],
       timeout,
-      signal: ctx.abortSignal,
+      signal,
       env: childEnv(),
-      cwd: ctx.workspaceDir,
+      cwd: workspaceDir,
       maxBuffer: 1024 * 1024,
     });
-    return (result.exitCode ?? 1) === 0;
+    return result.exitCode === 0;
   } catch (err) {
-    if (ctx.abortSignal?.aborted || (isMossError(err) && err.code === ErrorCode.TOOL_NOT_ALLOWED))
-      throw err;
+    if (signal?.aborted || (isMossError(err) && err.code === ErrorCode.TOOL_NOT_ALLOWED)) throw err;
     return false;
   }
 }
-
-/** `python -m pytest --version` inside the call budget. A pytest binary on PATH is not enough. */
-async function pytestImportable(ctx: ToolContext, deadline: number): Promise<boolean> {
-  const left = deadline - Date.now();
-  if (left <= 0 || ctx.abortSignal?.aborted) return false;
-  return exitsZero(ctx, pythonBin(), ['-m', 'pytest', '--version'], Math.min(left, 1500));
-}
-
-const RUNNERS: readonly Runner[] = [
-  { cmd: () => pytestCommand(), detect: () => false, emptyNone: true, parse: parsePytest },
-  {
-    cmd: () => 'npm test --silent',
-    detect: async (root) => Boolean((await readPackageScripts(root))?.test),
-    parse: parseNpm,
-  },
-  {
-    cmd: () => 'go test -json ./...',
-    detect: (root) => pathExists(path.join(root, 'go.mod')),
-    emptyNone: true,
-    parse: parseGo,
-  },
-  {
-    cmd: () => 'cargo test',
-    detect: (root) => pathExists(path.join(root, 'Cargo.toml')),
-    emptyNone: true,
-    parse: parseCargo,
-  },
-  {
-    cmd: () => 'make test',
-    detect: async (root) => /^test\s*:/m.test((await readText(path.join(root, 'Makefile'))) ?? ''),
-    alone: true,
-    parse: () => false,
-  },
-];
 
 export async function planTestRunners(
   root: string,
@@ -456,45 +340,43 @@ export async function planTestRunners(
   const skipped: string[] = [];
   const pytestCmd = pytestCommand();
   const layout = pythonTestLayout(root);
-  if (layout === 'pytest' || layout === 'loose' || layout === 'unittest') {
-    const pytestReady =
-      layout === 'pytest' || (confirmLoosePytest ? await confirmLoosePytest() : false);
-    if (layout === 'pytest' || pytestReady) run.push(pytestCmd);
-    else if (layout === 'unittest') run.push(unittestCommand(root));
+  if (layout !== 'none') {
+    if (layout === 'pytest' || (await confirmLoosePytest?.())) run.push(pytestCmd);
+    else if (layout === 'unittest')
+      run.push(`${pythonBin()} -m unittest discover ${unittestDiscoverArgs(root)}`);
     else skipped.push(`${pytestCmd} (pytest not installed)`);
   }
-  let make: string | null = null;
-  for (const row of RUNNERS) {
-    if (!(await row.detect(root))) continue;
-    const command = row.cmd();
-    if (row.alone) make = command;
-    else run.push(command);
+  if ((await readPackageScripts(root))?.test) run.push('npm test --silent');
+  if (pathExists(path.join(root, 'go.mod'))) run.push('go test -json ./...');
+  if (pathExists(path.join(root, 'Cargo.toml'))) run.push('cargo test');
+  if (/^test\s*:/m.test((await readText(path.join(root, 'Makefile'))) ?? '')) {
+    if (run.length) skipped.push('make test');
+    else run.push('make test');
   }
-  if (make && run.length === 0) return { run: [make], skipped };
-  if (make) skipped.push(make);
   return { run, skipped };
 }
 
-function matchOutput(
-  command: string,
-  output: string
-): { emptyNone: boolean; result: TestResult } | null {
-  const result = blank(output);
+const REPORTERS: [RegExp, typeof parseNpm][] = [
+  [/\bunittest\b/, parseUnittest],
+  [/\bpytest\b/, parsePytest],
+  [/\bgo\s+test\b/, parseGo],
+  [/\bcargo\s+test\b/, parseCargo],
+  [/^npm\b/, parseNpm],
+];
+
+function matchOutput(command: string, output: string) {
   const trimmed = command.trim();
-  const hit = (parse: Runner['parse'], emptyNone = false) =>
-    parse(output, result) ? { emptyNone, result } : null;
-  if (/\bunittest\b/.test(trimmed)) return hit(parseUnittest, true);
-  if (/\bpytest\b/.test(trimmed)) return hit(parsePytest, true);
-  if (/\bgo\s+test\b/.test(trimmed)) return hit(parseGo, true);
-  if (/\bcargo\s+test\b/.test(trimmed)) return hit(parseCargo, true);
-  if (/^npm\b/.test(trimmed)) return hit(parseNpm);
-  return (
-    hit(parseUnittest, true) ??
-    hit(parsePytest, true) ??
-    hit(parseNpm) ??
-    hit(parseGo, true) ??
-    hit(parseCargo, true)
-  );
+  const explicit = REPORTERS.find(([pattern]) => pattern.test(trimmed))?.[1];
+  // An explicit runner owns its report. For a wrapper, try each known format.
+  const parsers = explicit
+    ? [explicit]
+    : [parseUnittest, parsePytest, parseNpm, parseGo, parseCargo];
+  for (const parse of parsers) {
+    const result = parse(output);
+    // npm reporters keep their normal diagnostic even for an empty suite.
+    if (result) return { result, emptyNone: parse !== parseNpm };
+  }
+  return null;
 }
 
 export function formatFailures(failures: TestResult['failures'], limit: number): string {
@@ -560,11 +442,151 @@ function reportPassed(result: TestResult) {
   return result.failed === 0 && result.passed > 0;
 }
 
+// A printed failure can contradict a report, but a printed zero cannot stand
+// in for a process exit. Only examine reports from recognized check commands.
+const EXIT_FAILURE =
+  /(?:\[exit code\]|\[?exit[_ ](?:code|status)\s*[:=]?|command failed \(exit|(?:\w+_)?exit(?:_code)?\s*[:=])\s*(?:-?0*[1-9]\d*|\$\?)|\[(?:timeout|aborted)\]/i;
+
+/** Project scripts have no common reporter. Reject incomplete and contradictory
+ * tallies before considering a success marker. Unknown output remains unmeasured. */
+function projectReport(text: string): 'passed' | 'failed' | undefined {
+  text = text.replace(/(\d),(?=\d{3}\b)/g, '$1');
+  if (
+    EXIT_FAILURE.test(text) ||
+    /\b(?:result|verdict|summary)\s*[:=]\s*(?:fail(?:ed)?|error|blocked|unavailable|incomplete|pending|partial|aborted|cancelled|canceled|skip(?:ped)?|not[ _-]?(?:run|executed)|no[ _-]?(?:tests?|checks?))\b/i.test(
+      text
+    ) ||
+    /\b(?:not ok|segmentation fault|failures?_present|all (?:tests?|checks?|assertions?) (?:were )?skipped|no (?:tests?|checks?|assertions?) (?:were |have been )?(?:ran|run|collected|executed|found|performed|completed))\b/i.test(
+      text
+    ) ||
+    /^\s*(?:verification|validation|self[ _-]?check|audit|tests?|checks?)\s*(?:were|was)?\s*[:=]?\s*(?:blocked|incomplete|unavailable|pending|partial|aborted|cancelled|canceled|error|not (?:run|executed|performed)|could not (?:run|execute|complete))\b/im.test(
+      text
+    )
+  )
+    return 'failed';
+  let failed = false;
+  let zeroFailures = false;
+  // Consume counted labels once, so "0 failed" is not a standalone FAILED marker.
+  const remaining = text.replace(
+    /\b(\d+)[ \t]+(?:[a-z][\w-]*[ \t]+){0,2}(fail\w*|error\w*|mismatch\w*|skip(?:ped|s)?)\b|\b(fail\w*|error\w*|mismatch\w*|skip(?:ped|s)?)(?:\((?:s|es)\))?[ \t]*[:=]?[ \t]*(\d+)\b/gi,
+    (_, left, label, rightLabel, right) => {
+      if (Number(left ?? right) > 0) failed = true;
+      else if (!/^skip/i.test(label ?? rightLabel)) zeroFailures = true;
+      return ' ';
+    }
+  );
+  if (
+    failed ||
+    /\bFAIL(?:ED)?\b/.test(remaining) ||
+    /\b(?:(?:tests?|checks?|assertions?) failed|skipped|did(?:n't| not) pass|not pass(?:ed|ing)?)\b/i.test(
+      remaining
+    )
+  )
+    return 'failed';
+  if (
+    /\b0+[ \t]+(?:(?:checks?|tests?|assertions?)[ \t]+)?(?:pass(?:ed|ing)?|executed|collected|ran|run|performed|completed)\b|\b(?:pass(?:ed|ing)?|executed|collected|ran|tests?|checks?|assertions?)\s*[:=]?\s*0+\b/i.test(
+      text
+    )
+  )
+    return 'failed';
+  let pass = false;
+  for (const pattern of [
+    /\b(\d+)\s*(?:\/|of)\s*(\d+)\s+(?:(?:checks?|tests?|assertions?)\s+)?(?:pass(?:ed)?|ok)\b/gi,
+    /\bpass(?:ed)?[ \t]*[:=]?[ \t]*(\d+)[ \t]*(?:\/|of)[ \t]*(\d+)\b/gi,
+    /\b(\d+)\s+(?:(?:checks?|tests?|assertions?)\s+)?pass(?:ed)?\s*(?:(?:out\s+)?of|\/)\s*(\d+)\b/gi,
+    /\b(\d+)\s+pass(?:ed)?\s*,\s*(\d+)\s+total\b/gi,
+  ]) {
+    for (const [, n, total] of text.matchAll(pattern)) {
+      if (!Number(total) || Number(n) !== Number(total)) return 'failed';
+      pass = true;
+    }
+  }
+  if (
+    pass ||
+    /\b(?:result|verdict|summary)\s*[:=]\s*(?:all[ _-]?checks?[ _-]?pass|pass(?:ed)?|ok|success)\b|\b\d+[ \t]+(?:(?:checks?|tests?|assertions?)[ \t]+)?pass(?:ed|ing)?\b|\bpass(?:ed|ing)?[ \t]*[:=][ \t]*\d+/i.test(
+      text
+    )
+  )
+    return 'passed';
+  if (zeroFailures)
+    return /\b(?:\d+\s+(?:tests?|checks?|assertions?)\s+(?:run|ran|executed|performed|completed)|(?:ran|executed|performed|completed)\s+\d+\s+(?:tests?|checks?|assertions?))\b/i.test(
+      text
+    )
+      ? 'passed'
+      : 'failed';
+}
+
 /** Interpret a reporter summary only. Callers must still verify command identity and exit. */
 export function testReportStatus(command: string, output: string): 'passed' | 'failed' | undefined {
+  return reportStatus(
+    command,
+    stripVTControlCharacters(output),
+    analyzeVerificationCommand(command)
+  );
+}
+
+function reportStatus(
+  command: string,
+  output: string,
+  analysis: ReturnType<typeof analyzeVerificationCommand>
+) {
   if (emptyReport(output)) return 'failed';
+  if (analysis.checks.includes('test') && EXIT_FAILURE.test(output)) return 'failed';
+  const project = analysis.selfCheck && projectReport(output);
+  if (project === 'failed') return project;
   const matched = matchOutput(command, output);
   if (matched) return reportPassed(matched.result) ? 'passed' : 'failed';
+  return project;
+}
+
+/** Evaluate a host-authored assertion before truncating the output. A recognized
+ * test runner can falsify a zero exit, but arbitrary assertions own their exit. */
+export function assessCommandVerification({
+  command,
+  exitCode,
+  output,
+  timedOut,
+}: {
+  command: string;
+  exitCode: number | null;
+  output: string;
+  timedOut?: boolean;
+}): {
+  status: 'passed' | 'failed' | 'no-evidence';
+  verification?: 'passed' | 'failed' | 'blocked';
+} {
+  if (timedOut || !Number.isSafeInteger(exitCode) || !command.trim())
+    return { status: 'no-evidence' };
+  const analysis = analyzeVerificationCommand(command.trim());
+  if (analysis.maskedChecks?.length) return { status: 'no-evidence' };
+  const test = analysis.checks.includes('test');
+  if (!analysis.selfCheck && (!test || exitCode !== 0))
+    return { status: exitCode === 0 ? 'passed' : 'failed' };
+  const text = stripVTControlCharacters(output);
+  const report = reportStatus(command, text, analysis);
+  // Only a process-only failure can be resolved by a later successful exit
+  // without a test report. Preserve explicit project failures on any exit.
+  if (exitCode !== 0 && report !== 'failed') return { status: 'failed' };
+  if (report) return { status: report, verification: report };
+  if (missingRunnerHint(command, 0, text))
+    return { status: 'no-evidence', verification: 'blocked' };
+  // Standard runners can use a custom reporter; arbitrary project checks need a verdict.
+  return test ? { status: 'passed', verification: 'passed' } : { status: 'no-evidence' };
+}
+
+/** Both adapters see the complete report before display truncation or redaction. */
+export function reportTestVerification(
+  ctx: ToolContext,
+  command: string,
+  result: CommandExecutionResult
+) {
+  if (result.exitCode === null || result.timedOut || !ctx.reportVerification) return;
+  const { verification } = assessCommandVerification({
+    command,
+    exitCode: result.exitCode,
+    output: result.stdout + '\n' + result.stderr,
+  });
+  if (verification) ctx.reportVerification(undefined, verification);
 }
 
 export function judgeTestRun(
@@ -574,88 +596,64 @@ export function judgeTestRun(
   timedOut = false,
   spawnError?: string
 ): SuiteOutcome {
-  const blob = `${output}\n${spawnError ?? ''}`;
-  if (exitCode === 0 && emptyReport(output)) {
-    return { status: 'failed', unmeasured: true, text: notRunText(command, 'no tests ran') };
-  }
-  if (!timedOut && (exitCode === 126 || exitCode === 127)) {
-    return {
-      status: 'blocked',
-      text: notRunText(command, missingRunnerHint(command, exitCode, blob) || `exit ${exitCode}`),
-    };
-  }
-  if (!timedOut) {
-    const hint = missingRunnerHint(command, exitCode, blob);
-    const parsed = hint ? matchOutput(command, output) : null;
-    if (hint && !parsed) return { status: 'blocked', text: notRunText(command, hint) };
-  }
-  const matched = matchOutput(command, output);
-  if (!matched) {
-    if (timedOut) {
-      const body = output.trim();
-      const shown = body ? `\n\nOutput:\n${body.slice(0, 2000)}\n` : '\n';
-      return {
-        status: 'failed',
-        unmeasured: true,
-        text: `Test Results: ❌ timed out\nCommand: ${command}${shown}tests_pass=false`,
-      };
-    }
-    if (exitCode === 0) {
-      // Custom reporters still have an exit status. Keep a short output tail
-      // so verification does not require running the same command twice.
-      return {
-        status: 'passed',
-        text: [
-          'Test Results: ✅ exit 0 (pass/fail counts could not be parsed)',
-          `Command: ${command}`,
-          'tests_pass=true',
-          'The command exited 0, so this is recorded as a passing run.',
-          output
-            ? `Output:\n${output.length > 500 ? '…' : ''}${output.slice(-500)}`
-            : '(no output)',
-        ].join('\n'),
-      };
-    }
-    const why = spawnError ?? `exit ${exitCode}`;
-    const body = output.trim();
-    if (!spawnError) {
-      // The command ran and failed; "failed to run" sent the model off to
-      // debug the invocation instead of the failing test.
-      return {
-        status: 'failed',
-        text:
-          `Test Results: ❌ exit ${exitCode}\nCommand: ${command}\n` +
-          (body ? `\nOutput:\n${body.slice(0, 2000)}\n` : '(no output)\n') +
-          'tests_pass=false',
-      };
-    }
-    // `why` already carries the reason when the process never started, so
-    // repeating it under "Output" only doubled the same sentence.
-    const detail = body && body !== why ? `\n\nOutput:\n${body.slice(0, 2000)}` : '';
-    return {
-      status: 'failed',
-      unmeasured: true,
-      text: `Test command failed to run: ${why}${detail}\nCommand: ${command}\ntests_pass=false`,
-    };
-  }
+  const unmeasured = (text: string): SuiteOutcome => ({ status: 'failed', unmeasured: true, text });
+  if (exitCode === 0 && emptyReport(output)) return unmeasured(notRunText(command, 'no tests ran'));
   if (
+    exitCode === 0 &&
     !timedOut &&
-    matched.emptyNone &&
-    matched.result.passed === 0 &&
-    matched.result.failed === 0
-  ) {
+    analyzeVerificationCommand(command).selfCheck &&
+    projectReport(stripVTControlCharacters(output)) === 'failed'
+  )
     return {
       status: 'failed',
-      unmeasured: true,
-      text: `Test Results:\nCommand: ${command}\nno tests\ntests_pass=false`,
+      text: [
+        'Test Results: project check did not pass',
+        command,
+        output.slice(-2000),
+        'tests_pass=false',
+      ].join('\n'),
+    };
+  const unavailable = !timedOut && (exitCode === 126 || exitCode === 127);
+  const matched = unavailable ? null : matchOutput(command, output);
+  if (matched) {
+    const { result, emptyNone } = matched;
+    if (!timedOut && emptyNone && result.passed === 0 && result.failed === 0)
+      return unmeasured(`Test Results:\nCommand: ${command}\nno tests\ntests_pass=false`);
+    const pass = !timedOut && exitCode === 0 && reportPassed(result);
+    return {
+      status: pass ? 'passed' : 'failed',
+      unmeasured: timedOut || !!spawnError || noExecuted(result),
+      text: formatCounts(result, command, pass, timedOut, exitCode),
     };
   }
-  const pass = !timedOut && exitCode === 0 && reportPassed(matched.result);
-  return {
-    status: pass ? 'passed' : 'failed',
-    unmeasured: timedOut || !!spawnError || noExecuted(matched.result),
-    text: formatCounts(matched.result, command, pass, timedOut, exitCode),
-  };
+  const hint = !timedOut && missingRunnerHint(command, exitCode, `${output}\n${spawnError ?? ''}`);
+  if (unavailable || hint) return blocked(notRunText(command, hint || `exit ${exitCode}`));
+  if (exitCode === 0 && !timedOut) {
+    // Custom reporters still have an exit status. Keep a short output tail
+    // so verification does not require running the same command twice.
+    return {
+      status: 'passed',
+      text: [
+        'Test Results: ✅ exit 0 (pass/fail counts could not be parsed)',
+        `Command: ${command}`,
+        'tests_pass=true',
+        'The command exited 0, so this is recorded as a passing run.',
+        output ? `Output:\n${output.length > 500 ? '…' : ''}${output.slice(-500)}` : '(no output)',
+      ].join('\n'),
+    };
+  }
+  const body = output.trim();
+  const detail = body ? `\n\nOutput:\n${body.slice(0, 2000)}` : '';
+  // Distinguish a command that failed from one that never started. The spawn
+  // error often repeats the only line of output.
+  if (spawnError && !timedOut) {
+    const why = spawnError + (body === spawnError ? '' : detail);
+    return unmeasured(`Test command failed to run: ${why}\nCommand: ${command}\ntests_pass=false`);
+  }
+  const why = timedOut ? 'timed out' : `exit ${exitCode}`;
+  const shown = detail || (timedOut ? '' : '\n(no output)');
+  const text = `Test Results: ❌ ${why}\nCommand: ${command}${shown}\ntests_pass=false`;
+  return timedOut ? unmeasured(text) : { status: 'failed', text };
 }
 
 function collectFailures(output: string, result: TestResult): void {
@@ -687,27 +685,55 @@ function collectFailures(output: string, result: TestResult): void {
   }
 }
 
-const shellOf = (): string =>
-  process.platform === 'win32' ? process.env.COMSPEC || 'cmd.exe' : '/bin/sh';
+function shellInvocation(command: string): LocalCommandInvocation {
+  return process.platform === 'win32'
+    ? {
+        cmd: process.env.COMSPEC || 'cmd.exe',
+        args: ['/d', '/s', '/c', `"${command}"`],
+        windowsVerbatimArguments: true,
+      }
+    : { cmd: '/bin/sh', args: ['-c', command] };
+}
 
 async function spawnOne(
   ctx: ToolContext,
+  adapter: CommandExecutionAdapter,
   command: string,
-  timeoutMs: number,
-  env: Record<string, string>,
-  direct: DirectSpawn | null
-) {
-  function report(...args: Parameters<typeof judgeTestRun>) {
-    const outcome = judgeTestRun(...args);
-    const raw = args[2];
-    if (
-      outcome.status !== 'failed' ||
-      raw.length <= 2000 ||
-      Buffer.byteLength(raw) > SPILL_MAX_BYTES ||
-      outcome.text.includes(raw)
-    )
-      return outcome;
-    const workspaceDir = ctx.workspaceDir;
+  timeoutMs: number
+): Promise<SuiteOutcome> {
+  const { workspaceDir, abortSignal: signal } = ctx;
+  const unavailable = (hint: string) => ({
+    ...blocked(notRunText(command, hint)),
+    unmeasured: true,
+  });
+  let result: CommandExecutionResult;
+  let spawnError: string | undefined;
+  try {
+    result = await adapter.execute({ purpose: 'test', command, workspaceDir, timeoutMs, signal });
+    ctx.reportProcessExit?.(result.exitCode, 'timedOut' in result && result.timedOut);
+    if (result.exitCode === null && !result.timedOut)
+      return unavailable('Execution adapter did not confirm an exit.');
+  } catch (err) {
+    if (isMossError(err) && err.code === ErrorCode.TOOL_NOT_ALLOWED) throw err;
+    if (err instanceof ProcessError) {
+      result = err;
+      ctx.reportProcessExit?.(err.exitCode, err.timedOut);
+      if (!err.timedOut && (err.exitCode === null || signal?.aborted))
+        spawnError = errorMessage(err);
+    } else {
+      if (ctx.executionAdapter) return unavailable(errorMessage(err));
+      spawnError = errorMessage(err);
+      result = { exitCode: null, stdout: '', stderr: '', timedOut: false };
+    }
+  }
+  const raw = [result.stdout, result.stderr].join('\n').trim() || spawnError || '';
+  const outcome = judgeTestRun(command, result.exitCode ?? 1, raw, result.timedOut, spawnError);
+  if (
+    outcome.status === 'failed' &&
+    raw.length > 2000 &&
+    Buffer.byteLength(raw) <= SPILL_MAX_BYTES &&
+    !outcome.text.includes(raw)
+  ) {
     const text = presentToolOutput({
       toolName: 'exec',
       input: { command },
@@ -716,87 +742,28 @@ async function spawnOne(
     });
     const file = spillToolOutput({ workspaceDir, toolName: 'run_tests', text });
     if (file) outcome.text = outcome.text.replace('\n', `\nFailure log: ${file}\n`);
-    return outcome;
   }
-  const args = direct
-    ? direct.args
-    : process.platform === 'win32'
-      ? ['/d', '/s', '/c', `"${command}"`]
-      : ['-c', command];
-  try {
-    const result = ctx.executionAdapter
-      ? await ctx.executionAdapter.execute({
-          purpose: 'test',
-          command,
-          workspaceDir: ctx.workspaceDir,
-          timeoutMs,
-          signal: ctx.abortSignal,
-        })
-      : await runProcess(direct ? direct.cmd : shellOf(), {
-          args,
-          timeout: timeoutMs,
-          maxBuffer: 10 * 1024 * 1024,
-          signal: ctx.abortSignal,
-          env,
-          cwd: ctx.workspaceDir,
-          windowsVerbatimArguments: !direct && process.platform === 'win32',
-        });
-    const timedOut = 'timedOut' in result && result.timedOut;
-    ctx.reportProcessExit?.(result.exitCode, timedOut);
-    if (result.exitCode === null && !timedOut)
-      return {
-        status: 'blocked' as const,
-        unmeasured: true,
-        text: notRunText(command, 'Execution adapter did not confirm an exit.'),
-      };
-    return report(
-      command,
-      result.exitCode ?? 1,
-      `${result.stdout || ''}\n${result.stderr || ''}`.trim(),
-      timedOut
-    );
-  } catch (err) {
-    if (isMossError(err) && err.code === ErrorCode.TOOL_NOT_ALLOWED) throw err;
-    const failed = err instanceof ProcessError ? err : null;
-    if (failed) ctx.reportProcessExit?.(failed.exitCode, failed.timedOut);
-    else if (ctx.executionAdapter)
-      return {
-        status: 'blocked' as const,
-        unmeasured: true,
-        text: notRunText(command, errorMessage(err)),
-      };
-    const timedOut = failed?.timedOut === true;
-    const raw = failed ? `${failed.stdout}\n${failed.stderr}`.trim() : '';
-    const neverStarted =
-      failed === null || failed.exitCode === null || ctx.abortSignal?.aborted === true;
-    return report(
-      command,
-      failed?.exitCode ?? 1,
-      timedOut ? raw : raw || (neverStarted ? errorMessage(err) : ''),
-      timedOut,
-      timedOut || !neverStarted ? undefined : errorMessage(err)
-    );
-  }
+  return outcome;
 }
 
 async function executePlan(
   ctx: ToolContext,
   plan: RunPlan,
-  timeoutMs: number
+  deadline: number
 ): Promise<SuiteOutcome> {
-  const deadline = Date.now() + timeoutMs;
+  const adapter =
+    ctx.executionAdapter ??
+    createLocalExecutionAdapter({
+      env: plan.env,
+      invocation: (command) => plan.direct ?? shellInvocation(command),
+    });
   const views: SuiteOutcome[] = [];
-  const held: string[] = [];
-  for (let i = 0; i < plan.commands.length; i++) {
+  for (const command of plan.run) {
     const remaining = deadline - Date.now();
-    if (remaining <= 0) {
-      held.push(...plan.commands.slice(i));
-      break;
-    }
-    views.push(
-      await spawnOne(ctx, plan.commands[i] ?? '', remaining, plan.env, i === 0 ? plan.direct : null)
-    );
+    if (remaining <= 0) break;
+    views.push(await spawnOne(ctx, adapter, command, remaining));
   }
+  const held = plan.run.slice(views.length);
   const displayNote = [
     plan.skipped.length > 0 ? `skipped: ${plan.skipped.join(', ')}` : '',
     held.length > 0 ? `not run (timeout budget): ${held.join(', ')}` : '',
@@ -842,114 +809,99 @@ async function planFromInput(
   ctx: ToolContext,
   input: Record<string, unknown> | undefined,
   deadline: number
-): Promise<Plan> {
+): Promise<RunPlan | ReturnType<typeof blocked>> {
   if (ctx.requireExecutionAdapter && !ctx.executionAdapter)
-    return { message: notRunText('', 'A host execution adapter is required.') };
+    return blocked(notRunText('', 'A host execution adapter is required.'));
   const env = ctx.executionAdapter ? {} : childEnv();
-  {
-    const fileRaw = input?.file ? String(input.file).trim() : '';
-    const command = typeof input?.command === 'string' ? input.command.trim() : '';
-    if ([fileRaw, command, input?.suite === true].filter(Boolean).length > 1) {
+  const fileRaw = input?.file ? String(input.file).trim() : '';
+  const command = typeof input?.command === 'string' ? input.command.trim() : '';
+  if ([fileRaw, command, input?.suite === true].filter(Boolean).length > 1) {
+    return blocked(
+      'Test Results: not run\nChoose one target per call (command, file or suite).\ntests_pass=false'
+    );
+  }
+  const root = fileRaw && path.resolve(ctx.workspaceDir);
+  const abs = fileRaw && path.resolve(root, fileRaw);
+  if (abs && abs !== root && !abs.startsWith(root + path.sep)) {
+    return blocked(`Test file path escapes workspace: ${fileRaw}`);
+  }
+  if ((fileRaw || input?.suite === true) && ctx.executionAdapter?.discoverTests) {
+    const plan = await ctx.executionAdapter.discoverTests({
+      workspaceDir: ctx.workspaceDir,
+      signal: ctx.abortSignal,
+      timeoutMs: Math.max(0, deadline - Date.now()),
+      ...(fileRaw && { file: fileRaw }),
+    });
+    if (!plan.run.length || plan.run.some((command) => !command.trim()))
+      return blocked(noRunnerMessage());
+    return { run: [...plan.run], skipped: [...(plan.skipped ?? [])], env };
+  }
+  if (fileRaw) {
+    if (ctx.executionAdapter && (!/^[a-zA-Z0-9_./\\-]+$/.test(fileRaw) || fileRaw.startsWith('-')))
+      return blocked(
+        notRunText(
+          '',
+          'Use adapter.discoverTests for file names requiring target-specific quoting.'
+        )
+      );
+    // A mistyped spec path used to reach node as a test file: node printed
+    // "Could not find ..." and the caller read it as a failing suite. Stat
+    // first, so a wrong path is not mistaken for a red test.
+    const isFile = await fs
+      .stat(abs)
+      .then((s) => s.isFile())
+      .catch(() => false);
+    if (!isFile) {
+      return blocked(
+        [
+          'Test Results: not run',
+          'tests_pass=false',
+          `No such test file: ${fileRaw}. Nothing was executed.`,
+          'Find the spec with search_files (or list_directory), then pass its path.',
+        ].join('\n')
+      );
+    }
+    // Direct spawn avoids shell quoting. node --test must not inherit its IPC env.
+    if (fileRaw.endsWith('.py')) {
+      const bin = pythonBin();
+      const pytestOk = await pytestImportable(ctx, deadline);
+      const source = pytestOk ? null : await readText(abs);
+      const flag = !pytestOk && source && UNITTEST_IMPORT.test(source) ? 'unittest' : 'pytest';
       return {
-        message:
-          'Test Results: not run\nChoose one target per call (command, file or suite).\ntests_pass=false',
-      };
-    }
-    if (fileRaw) {
-      const root = path.resolve(ctx.workspaceDir);
-      const abs = path.resolve(root, fileRaw);
-      if (abs !== root && !abs.startsWith(root + path.sep)) {
-        return { message: `Test file path escapes workspace: ${fileRaw}` };
-      }
-    }
-    if ((fileRaw || input?.suite === true) && ctx.executionAdapter?.discoverTests) {
-      const plan = await ctx.executionAdapter.discoverTests({
-        workspaceDir: ctx.workspaceDir,
-        signal: ctx.abortSignal,
-        timeoutMs: Math.max(0, deadline - Date.now()),
-        ...(fileRaw && { file: fileRaw }),
-      });
-      if (!plan.run.length || plan.run.some((command) => !command.trim()))
-        return { message: noRunnerMessage() };
-      return { commands: [...plan.run], skipped: [...(plan.skipped ?? [])], env, direct: null };
-    }
-    if (fileRaw) {
-      const abs = path.resolve(ctx.workspaceDir, fileRaw);
-      if (
-        ctx.executionAdapter &&
-        (!/^[a-zA-Z0-9_./\\-]+$/.test(fileRaw) || fileRaw.startsWith('-'))
-      )
-        return {
-          message: notRunText(
-            '',
-            'Use adapter.discoverTests for file names requiring target-specific quoting.'
-          ),
-        };
-      // A mistyped spec path used to reach node as a test file: node printed
-      // "Could not find ..." and the caller read it as a failing suite. Stat
-      // first, so a wrong path is not mistaken for a red test.
-      const isFile = await fs
-        .stat(abs)
-        .then((s) => s.isFile())
-        .catch(() => false);
-      if (!isFile) {
-        return {
-          message: [
-            'Test Results: not run',
-            'tests_pass=false',
-            `No such test file: ${fileRaw}. Nothing was executed.`,
-            'Find the spec with search_files (or list_directory), then pass its path.',
-          ].join('\n'),
-        };
-      }
-      // Direct spawn avoids shell quoting. node --test must not inherit its IPC env.
-      if (fileRaw.endsWith('.py')) {
-        const bin = pythonBin();
-        const pytestOk = await pytestImportable(ctx, deadline);
-        const source = pytestOk ? null : await readText(abs);
-        const flag = !pytestOk && source && UNITTEST_IMPORT.test(source) ? 'unittest' : 'pytest';
-        return {
-          commands: [`${bin} -m ${flag} ${fileRaw}`],
-          skipped: [],
-          env,
-          direct: { cmd: bin, args: ['-m', flag, fileRaw] },
-        };
-      }
-      delete env.NODE_TEST_CONTEXT;
-      delete env.NODE_TEST_WORKER_ID;
-      return {
-        commands: [`node --test ${fileRaw}`],
+        run: [`${bin} -m ${flag} ${fileRaw}`],
         skipped: [],
         env,
-        direct: { cmd: process.execPath, args: ['--test', abs] },
+        direct: { cmd: bin, args: ['-m', flag, fileRaw] },
       };
     }
-    if (command) {
-      const steps = verificationCommands(command);
-      if (
-        !steps.length ||
-        steps.every(
-          ({ text }) =>
-            !text || /^(?:echo|printf|true|:|cd)(?:\s|$)/i.test(text) || informationalCommand(text)
-        )
-      ) {
-        return {
-          message:
-            'Test Results: not run\nUse the direct test command without pipes, backgrounding or status masking.\ntests_pass=false',
-        };
-      }
-      return { commands: [command], skipped: [], env, direct: null };
-    }
-    if (input?.suite !== true) return { message: suiteNotStartedMessage() };
+    delete env.NODE_TEST_CONTEXT;
+    delete env.NODE_TEST_WORKER_ID;
+    return {
+      run: [`node --test ${fileRaw}`],
+      skipped: [],
+      env,
+      direct: { cmd: process.execPath, args: ['--test', abs] },
+    };
   }
+  if (command) {
+    const { parts, masked } = verificationSteps(command);
+    if (
+      masked ||
+      parts.every(
+        ({ text }) =>
+          !text || /^(?:echo|printf|true|:|cd)(?:\s|$)/i.test(text) || informationalCommand(text)
+      )
+    ) {
+      return blocked(
+        'Test Results: not run\nUse the direct test command without pipes, backgrounding or status masking.\ntests_pass=false'
+      );
+    }
+    return { run: [command], skipped: [], env };
+  }
+  if (input?.suite !== true) return blocked(suiteNotStartedMessage());
   const detected = await planTestRunners(ctx.workspaceDir, () => pytestImportable(ctx, deadline));
-  if (detected.run.length === 0) {
-    if (detected.skipped.some((line) => line.includes('pytest not installed'))) {
-      return { commands: [], skipped: detected.skipped, env, direct: null };
-    }
-    return { message: noRunnerMessage() };
-  }
-  return { commands: detected.run, skipped: detected.skipped, env, direct: null };
+  if (!detected.run.length && !detected.skipped.length) return blocked(noRunnerMessage());
+  return { ...detected, env };
 }
 
 export async function runWorkspaceTests(
@@ -957,41 +909,34 @@ export async function runWorkspaceTests(
   input: Record<string, unknown> | undefined,
   timeoutMs: number
 ): Promise<SuiteOutcome> {
-  return withCommandPolicy(ctx, () => executeWorkspaceTests(ctx, input, timeoutMs));
-}
-async function executeWorkspaceTests(
-  ctx: ToolContext,
-  input: Record<string, unknown> | undefined,
-  timeoutMs: number
-): Promise<SuiteOutcome> {
-  const deadline = Date.now() + timeoutMs;
-  const plan = await planFromInput(ctx, input, deadline);
-  const target = typeof input?.file === 'string' ? input.file : undefined;
-  let outcome: SuiteOutcome;
-  if ('message' in plan) {
-    outcome = { text: plan.message, status: 'blocked' };
-  } else {
-    const unchanged = await captureAcceptanceInputs(
-      ctx.workspaceDir,
-      ctx.abortSignal,
-      !!ctx.taskId
-    );
-    outcome = await executePlan(ctx, plan, Math.max(0, deadline - Date.now()));
-    if (!outcome.unmeasured && !(await unchanged())) {
-      // Preserve a repairable failure, but do not certify a negative criterion on stale inputs.
-      outcome =
-        outcome.status === 'failed'
-          ? { ...outcome, unmeasured: true }
-          : { text: UNSTABLE_INPUTS, status: 'blocked' };
-    } else if (!outcome.unmeasured) {
-      outcome.testInputVersion = unchanged.version;
-      ctx.reportExecutionFacts?.({
-        target: ctx.executionAdapter ? (ctx.executionAdapter.target ?? 'adapter') : 'local',
-        version: unchanged.version,
-      });
+  return withCommandPolicy(ctx, async () => {
+    const deadline = Date.now() + timeoutMs;
+    const plan = await planFromInput(ctx, input, deadline);
+    const target = typeof input?.file === 'string' ? input.file : undefined;
+    let outcome: SuiteOutcome;
+    if ('status' in plan) {
+      outcome = plan;
+    } else {
+      const unchanged = await captureAcceptanceInputs(
+        ctx.workspaceDir,
+        ctx.abortSignal,
+        !!ctx.taskId
+      );
+      outcome = await executePlan(ctx, plan, deadline);
+      if (!outcome.unmeasured && !(await unchanged())) {
+        // Preserve a repairable failure, but do not certify a negative criterion on stale inputs.
+        outcome =
+          outcome.status === 'failed' ? { ...outcome, unmeasured: true } : blocked(UNSTABLE_INPUTS);
+      } else if (!outcome.unmeasured) {
+        outcome.testInputVersion = unchanged.version;
+        ctx.reportExecutionFacts?.({
+          target: ctx.executionAdapter ? (ctx.executionAdapter.target ?? 'adapter') : 'local',
+          version: unchanged.version,
+        });
+      }
     }
-  }
-  ctx.reportVerification?.(target, outcome.status);
-  if (outcome.status !== 'passed') ctx.markResultError?.();
-  return outcome;
+    ctx.reportVerification?.(target, outcome.status);
+    if (outcome.status !== 'passed') ctx.markResultError?.();
+    return outcome;
+  });
 }

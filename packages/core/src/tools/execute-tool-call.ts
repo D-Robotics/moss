@@ -1,6 +1,7 @@
 // The outcome protocol is pure and lives with the other message converters, so
 // the turn engine can use it without loading this executor.
 import type { ExecuteToolCallOutcome, ObservedToolFacts } from './message-convert.js';
+import { toolInvocationId } from '@rdk-moss/contracts/messages.js';
 import type { RuntimeJudgeRun } from '../agent/runtime-judge.js';
 import type {
   ProcessExit,
@@ -13,7 +14,8 @@ import type { MiniAgentEvent } from '../loop/agent-events.js';
 import { abortable, combineAbortSignals } from '@rdk-moss/foundation/utils/abort-signals.js';
 import { describeError, isTimeoutError, isTransientError } from '@rdk-moss/ai/provider/errors.js';
 import { getRootLogger } from '@rdk-moss/foundation/logger.js';
-import { validateToolInputObject } from './tool-pipeline.js';
+import { commandBinding, validateToolInputObject, type editReview } from './tool-pipeline.js';
+import type { ToolApprovalRequest, EditSequence } from '../agent/agent-hooks.js';
 import { runPreToolHookChain, type ToolHookRegistry } from './tool-hooks.js';
 import {
   MossError,
@@ -261,6 +263,21 @@ function refused(reason: string | undefined, denialClass?: DenialClass, kind?: D
   };
 }
 
+const changedSequence = {
+  approved: false,
+  decision: 'deny',
+  denialClass: 'policy' as const,
+  reason: 'The reviewed edit sequence changed or stopped. Review the remaining edits again.',
+};
+
+function invalidInput(text: string, message = text): ExecuteToolCallOutcome {
+  return {
+    kind: 'pre-blocked',
+    text,
+    error: new MossError({ code: ErrorCode.USER_INPUT_INVALID, message }),
+  };
+}
+
 function classifyThrownToolFailure(
   err: unknown,
   rawMessage: string,
@@ -358,17 +375,26 @@ export interface ExecuteToolCallDeps {
   toolStartGuard?: ToolStartGuard;
   runtimeJudge?: RuntimeJudgeRun;
 
-  checkToolApproval?: (call: {
-    id: string;
-    name: string;
-    input: unknown;
-    abortSignal: AbortSignal;
-    fileChanges?: import('../agent/agent-hooks.js').ToolApprovalRequest['fileChanges'];
-    prepareFileChanges?: import('../agent/agent-hooks.js').ToolApprovalRequest['prepareFileChanges'];
-    /** Set when the executor already resolved the tool, including a late MCP tool. */
-    tool?: Tool;
-  }) => Promise<{
+  review?: ReturnType<typeof editReview>;
+  groupIndex?: number;
+  checkToolApproval?: (
+    call: Pick<
+      ToolApprovalRequest,
+      | 'abortSignal'
+      | 'fileChanges'
+      | 'prepareFileChanges'
+      | 'prepareEditSequence'
+      | 'approvedEditSequence'
+    > & {
+      id: string;
+      name: string;
+      input: unknown;
+      /** Set when the executor already resolved the tool, including a late MCP tool. */
+      tool?: Tool;
+    }
+  ) => Promise<{
     approved: boolean;
+    editSequence?: EditSequence;
     decision: string;
     reason?: string;
     denialClass?: DenialClass;
@@ -454,9 +480,12 @@ async function executeOneToolCallInner(
       return {
         kind: 'pre-blocked',
         text: schemaCheck.message,
+        commandBinding:
+          schemaCheck.missing && commandBinding(tool, deps.toolCtx, schemaCheck.missing),
         error: new MossError({
           code: ErrorCode.USER_INPUT_INVALID,
           message: schemaCheck.message,
+          ...(schemaCheck.filePreflight && { context: { filePreflight: true } }),
         }),
       };
     }
@@ -470,16 +499,7 @@ async function executeOneToolCallInner(
       };
     }
     const globallyHookedSchemaCheck = validateToolInputObject(tool, hooked.input);
-    if (!globallyHookedSchemaCheck.ok) {
-      return {
-        kind: 'pre-blocked',
-        text: globallyHookedSchemaCheck.message,
-        error: new MossError({
-          code: ErrorCode.USER_INPUT_INVALID,
-          message: globallyHookedSchemaCheck.message,
-        }),
-      };
-    }
+    if (!globallyHookedSchemaCheck.ok) return invalidInput(globallyHookedSchemaCheck.message);
     call.input = globallyHookedSchemaCheck.value;
 
     const perToolAbortSignal = deps.toolAbortSignalFor?.(call.id);
@@ -487,6 +507,7 @@ async function executeOneToolCallInner(
       combineAbortSignals(deps.abortSignal, perToolAbortSignal) ?? deps.abortSignal;
     let callToolCtx: ToolContext = {
       ...deps.toolCtx,
+      approvedEditSequence: undefined,
       abortSignal: effectiveAbortSignal,
       toolCallId: call.id,
       toolCallTurn: deps.turnIndex,
@@ -519,16 +540,7 @@ async function executeOneToolCallInner(
     // hook and before approval. This ensures the user approves exactly the
     // validated action that can reach the tool implementation.
     const finalSchemaCheck = validateToolInputObject(tool, call.input);
-    if (!finalSchemaCheck.ok) {
-      return {
-        kind: 'pre-blocked',
-        text: finalSchemaCheck.message,
-        error: new MossError({
-          code: ErrorCode.USER_INPUT_INVALID,
-          message: finalSchemaCheck.message,
-        }),
-      };
-    }
+    if (!finalSchemaCheck.ok) return invalidInput(finalSchemaCheck.message);
     call.input = finalSchemaCheck.value;
 
     if (
@@ -592,16 +604,43 @@ async function executeOneToolCallInner(
       const fileChanges = await prepareFileChanges?.(call.input);
       effectiveAbortSignal.throwIfAborted();
       if (prepareFileChanges) checkMutation(call.input);
-      const approval = await abortable(
-        deps.checkToolApproval({
-          ...call,
-          abortSignal: effectiveAbortSignal,
-          tool,
-          ...(fileChanges ? { fileChanges, prepareFileChanges } : {}),
-        }),
-        effectiveAbortSignal
-      );
+      const { review, groupIndex = 0, checkToolApproval } = deps;
+      const prior = review?.sequence;
+      const match = () => review?.match(groupIndex, call, tool, callToolCtx, approvedFileChanges);
+      const decide = (prepareEditSequence?: ToolApprovalRequest['prepareEditSequence']) =>
+        abortable(
+          checkToolApproval({
+            ...call,
+            tool,
+            abortSignal: effectiveAbortSignal,
+            ...(fileChanges ? { fileChanges, prepareFileChanges } : {}),
+            ...(prior && { approvedEditSequence: prior }),
+            ...(prepareEditSequence && { prepareEditSequence }),
+          }),
+          effectiveAbortSignal
+        );
+      let approval: Awaited<ReturnType<typeof checkToolApproval>>;
+      if (prior && !match()) approval = changedSequence;
+      else if (review && groupIndex === 0)
+        approval = await review.offer(tool, callToolCtx, fileChanges, decide);
+      else approval = await decide();
       if (approvedFileChanges) callToolCtx = { ...callToolCtx, approvedFileChanges };
+      if (approval?.approved !== false && (prior || approval?.editSequence)) {
+        // A host wrapper can still require consent at dispatch.
+        const item = match();
+        if (
+          !item ||
+          !approval ||
+          approval.editSequence !== review?.sequence ||
+          approval.updatedInput
+        )
+          approval = changedSequence;
+        else {
+          call.input = item.input;
+          callToolCtx.approvedEditSequence = approval.editSequence;
+          approval = null;
+        }
+      }
       if (approval !== null) {
         approvalTriggered = true;
         const decision = approval.decision as 'allow-once' | 'allow-always' | 'deny';
@@ -625,16 +664,11 @@ async function executeOneToolCallInner(
         // again and a rewrite that does not fit the schema is refused.
         if (approval.updatedInput) {
           const rewritten = validateToolInputObject(tool, approval.updatedInput);
-          if (!rewritten.ok) {
-            return {
-              kind: 'pre-blocked',
-              text: rewritten.message,
-              error: new MossError({
-                code: ErrorCode.USER_INPUT_INVALID,
-                message: `hook updatedInput rejected: ${rewritten.message}`,
-              }),
-            };
-          }
+          if (!rewritten.ok)
+            return invalidInput(
+              rewritten.message,
+              `hook updatedInput rejected: ${rewritten.message}`
+            );
           call.input = rewritten.value;
         }
       }
@@ -860,6 +894,7 @@ async function executeOneToolCallInner(
           structuralError = false;
           let exit: ProcessExit | undefined;
           const observed: ObservedToolFacts = {};
+          const binding = commandBinding(tool, rpcCtx);
           facts = observed;
           rpcCtx.reportExecutionFacts = (value) => {
             if (value.backgroundId) observed.backgroundId = value.backgroundId;
@@ -879,6 +914,9 @@ async function executeOneToolCallInner(
           let unknownMutation = false;
           rpcCtx.reportProcessExit = (exitCode, timedOut) => {
             exit = { exitCode, timedOut };
+            // A planned environment alone is not a dispatch fact. The host
+            // can still veto the call before starting a process.
+            if (binding) observed.commandBinding = binding;
             if (timedOut || exitCode === null) unknownMutation = true;
           };
           rpcSignal.throwIfAborted();
@@ -903,7 +941,7 @@ async function executeOneToolCallInner(
             assertTaskExecutionCurrent();
             mutates = willMutate(validation.value);
             settle = deps.registerToolInvocation?.(
-              JSON.stringify([deps.runId, deps.turnIndex, call.id, attempt, invocationIndex++]),
+              toolInvocationId(deps.runId, deps.turnIndex, call.id, attempt, invocationIndex++),
               call.name,
               mutates,
               tool.mutationScope

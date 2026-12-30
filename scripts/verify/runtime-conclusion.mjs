@@ -152,6 +152,7 @@ const local = async (...rows) =>
         outcome: ok ? 'ok' : 'error',
         receipt: {
           ...receipt(rows[i].name, String(i)),
+          turn: i + 1,
           status: ok ? 'succeeded' : 'failed',
           changes,
         },
@@ -223,6 +224,20 @@ const assess = (results, calls = [call]) =>
   batch[0].input.edits.push({ file_path: 'b.py' });
   const other = edit('other', 2, 'b.py');
   assert.equal((await evaluate(batch, repaired, other, check)).status, 'accepted');
+  const mixed = structuredClone(rejected);
+  mixed[0].input = {
+    path: 'a.py',
+    old_string: 'original',
+    new_string: 'corrected',
+    edits: [{ path: 'b.py', old_string: 'before', new_string: 'after' }],
+  };
+  assert.equal((await evaluate(mixed, other, check)).status, 'blocked');
+  assert.equal((await evaluate(mixed, repaired, other, check)).status, 'accepted');
+  const older = structuredClone(rejected);
+  const newer = structuredClone(repaired);
+  older[1].receipt.taskRevision = 1;
+  newer[1].receipt.taskRevision = 2;
+  assert.equal((await evaluate(older, newer, check)).status, 'blocked');
   const replay = structuredClone(repaired);
   replay[1].receipt.status = 'replayed';
   const denied = structuredClone(rejected);
@@ -288,7 +303,7 @@ const assess = (results, calls = [call]) =>
   const after = board('retest', 'device_exec', 0);
   const run = (...steps) =>
     assess(
-      steps.map((s) => s[1]),
+      steps.map((s, i) => ({ ...s[1], receipt: { ...s[1].receipt, turn: i + 1 } })),
       steps.map((s) => s[0])
     );
   const fixed = await run(before, edit, after);
@@ -332,6 +347,7 @@ const assess = (results, calls = [call]) =>
       outcome: ok ? 'ok' : 'error',
       receipt: {
         ...receipt('diagnostics', id),
+        turn: id === 'first' ? 1 : 2,
         status: ok ? 'succeeded' : 'failed',
         target,
         exitCode: ok ? 0 : 2,
@@ -405,7 +421,14 @@ for (const override of [
 }
 assert.equal(sdk.verificationMetrics.test, 'tests_pass');
 assert.deepEqual(sdk.verifiedToolEvidence(accepted, paired), [
-  { metric: 'tests_pass', id: call.id, name: call.name },
+  {
+    metric: 'tests_pass',
+    id: call.id,
+    name: call.name,
+    turn: 1,
+    receiptId: call.id,
+    evidenceId: 'test-result',
+  },
 ]);
 for (const mismatch of [
   { runId: 'other' },
@@ -612,6 +635,10 @@ try {
   assert.equal(ok.verdict.status, 'accepted');
   assert.equal(ok.verdict.criteria[0].metric, 'edited_script_exit_ok');
   assert.deepEqual(ok.verdict.evidenceIds, ['e']);
+  const scoped = await script({ write: { taskRevision: 3 }, exec: { taskRevision: 3 } });
+  assert.equal(scoped.verdict.criteria[0].metric, 'edited_script_exit_ok');
+  const stale = await script({ write: { taskRevision: 2 }, exec: { taskRevision: 3 } });
+  assert.ok(!stale.verdict.criteria?.some((c) => c.metric === 'edited_script_exit_ok'));
   assert.notEqual(
     (
       await script({

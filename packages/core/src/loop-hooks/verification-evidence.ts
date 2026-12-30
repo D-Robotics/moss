@@ -1,9 +1,8 @@
 import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import {
-  blockedVerificationCommands,
   informationalCommand,
   isPythonTestRunner,
-  verificationCommands,
+  verificationSteps,
 } from '@rdk-moss/foundation/utils/verification-commands.js';
 import { detectShellWriteTargets } from '@rdk-moss/foundation/safety/shell-write-detect.js';
 import { isFileMutationTool } from '../tools/tool-classes.js';
@@ -16,6 +15,8 @@ export type VerificationCheck =
   | 'check'
   | 'build'
   | 'script';
+
+const SHELL_TOOLS = new Set(['exec', 'device_exec', 'shell']);
 
 export interface VerificationCall {
   id?: string;
@@ -32,8 +33,40 @@ export function executed(outcome?: ContentBlock['outcome']): boolean {
   return outcome === undefined || outcome === 'ok' || outcome === 'error';
 }
 
+export function successfulReceipt(receipt: VerificationCall['receipt']) {
+  return (
+    !receipt ||
+    (receipt.status === 'succeeded' &&
+      receipt.dispatched &&
+      !receipt.denial &&
+      !receipt.mutationOutcome &&
+      (!receipt.verification || receipt.verification === 'passed') &&
+      (receipt.exitCode === 0 ||
+        (receipt.exitCode === undefined && !SHELL_TOOLS.has(receipt.toolName))))
+  );
+}
+
 export interface RecordedCall extends VerificationCall {
   resultText: string;
+}
+
+/** Legacy runs have no revision at all. Once stamped, unbound results cannot
+ * be promoted to the current decision just because their run id matches. */
+export function verificationScope(
+  rows: Iterable<Pick<VerificationCall, 'receipt'> | undefined>,
+  required?: number
+) {
+  let latest: number | undefined;
+  for (const row of rows) {
+    const revision = row?.receipt?.taskRevision;
+    if (revision !== undefined && (latest === undefined || revision > latest)) latest = revision;
+  }
+  const revision = required ?? latest ?? 0;
+  return {
+    revision,
+    matches: (receipt: VerificationCall['receipt']) =>
+      latest === undefined || receipt?.taskRevision === revision,
+  };
 }
 
 export function toolResultText(block: { content?: unknown }): string {
@@ -61,7 +94,11 @@ export function collectCalls({
 }): RecordedCall[] {
   if (totalToolCalls === 0) return [];
   const calls: RecordedCall[] = [];
-  for (const [index, { role, content }] of messages.entries()) {
+  // Only the active tail is relevant. Finish a whole batch even when the
+  // boundary falls inside it, so a duplicate ID cannot become unambiguous.
+  const limit = totalToolCalls && totalToolCalls >= 1 ? totalToolCalls : Infinity;
+  for (let index = messages.length - 1; index >= 0 && calls.length < limit; index--) {
+    const { role, content } = messages[index]!;
     if (role !== 'assistant' || !Array.isArray(content)) continue;
     // Parallel tools may finish out of order or in separate result messages.
     // undefined awaits a receipt. null marks an ambiguous ID for the whole batch.
@@ -80,7 +117,8 @@ export function collectCalls({
         results.set(id, results.get(id) === undefined ? part : null);
       }
     }
-    for (const block of content) {
+    for (let i = content.length - 1; i >= 0; i--) {
+      const block = content[i]!;
       if (block.type !== 'tool_use' || !block.name) continue;
       const result = block.id ? results.get(block.id) : undefined;
       calls.push({
@@ -92,29 +130,26 @@ export function collectCalls({
           !result ||
           !!result.is_error ||
           ('isError' in result && result.isError === true) ||
-          !executed(result.outcome) ||
+          (result.outcome !== undefined && result.outcome !== 'ok') ||
           !!result.aborted ||
-          !!result._synthetic ||
-          result.outcome === 'error',
+          !!result._synthetic,
         ...(result?.outcome ? { outcome: result.outcome } : {}),
         ...(result?.verification ? { verification: result.verification } : {}),
         ...(result?.receipt ? { receipt: result.receipt } : {}),
       });
     }
   }
-  return totalToolCalls === undefined ? calls : calls.slice(-totalToolCalls);
+  calls.reverse();
+  return totalToolCalls === undefined || calls.length <= totalToolCalls
+    ? calls
+    : calls.slice(-totalToolCalls);
 }
 
 export function isMutation({ name, input, receipt }: VerificationCall): boolean {
   if (receipt?.changes?.length) return true;
   if (isFileMutationTool(name) || name === 'device_file_write' || name === 'delete_file')
     return true;
-  if (
-    (name !== 'exec' && name !== 'shell' && name !== 'device_exec') ||
-    typeof input.command !== 'string'
-  )
-    return false;
-  return writes(input.command);
+  return SHELL_TOOLS.has(name) && typeof input.command === 'string' && writes(input.command);
 }
 
 function writes(command: string): boolean {
@@ -126,8 +161,43 @@ function writes(command: string): boolean {
   );
 }
 
-function checkKinds(cmd: string): VerificationCheck[] {
-  if (informationalCommand(cmd)) return [];
+// Only the program or the interpreter's script operand can declare a check.
+// Never search arbitrary arguments, command strings (-c/-e) or printed text.
+function projectScript(words: string[]) {
+  const [program, ...args] = words;
+  if (!program || words.some((word) => /[$\x60\r\n]/.test(word))) return false;
+  const tool = program.split('/').at(-1)!;
+  const named = (file: string) =>
+    /^(?:verify|validate|check|audit|self[-_]?check)[a-z0-9_. -]*\.(?:py|sh|mjs|cjs|js)$/i.test(
+      file
+    );
+  if (!/^(?:python3?|node|sh|bash)$/.test(tool)) return program.includes('/') && named(tool);
+  for (const word of args) {
+    if (!word.startsWith('-')) return named(word.split('/').at(-1)!);
+    if (tool.startsWith('python') && /^-[BIuOEsS]+$/.test(word)) continue;
+    if ((tool === 'sh' || tool === 'bash') && /^-[eux]+$/.test(word)) continue;
+    if (tool === 'node' && ['--no-warnings', '--enable-source-maps'].includes(word)) continue;
+    return false;
+  }
+  return false;
+}
+
+function verificationPlan(command: string) {
+  const { parts: steps, masked } = verificationSteps(command);
+  const parts = steps.map((step) => {
+    const informational = informationalCommand(step.text);
+    const project = !informational && projectScript(step.words);
+    const kinds = informational ? [] : checkKinds(step.text, project);
+    return { ...step, informational, project, kinds };
+  });
+  const selfCheck = parts.some((part) => part.project);
+  const single =
+    parts.length === 1 ||
+    (parts.length === 2 && parts[0]!.words[0] === 'cd' && parts[0]!.words.length === 2);
+  return { parts, selfCheck, masked: masked || (!single && selfCheck) };
+}
+
+function checkKinds(cmd: string, project: boolean): VerificationCheck[] {
   cmd = cmd.replace(/^(?:\.\/)?node_modules\/\.bin\//, '');
   if (/^npm\s+run\s+verify(?:\s|$)/.test(cmd))
     return ['check', 'format', 'lint', 'typecheck', 'test'];
@@ -161,15 +231,18 @@ function checkKinds(cmd: string): VerificationCheck[] {
     )
   )
     return ['test'];
-  return [];
+  return project ? ['check'] : [];
 }
 
 /** Classification only. Never reconstruct a command from the decoded words. */
 export function analyzeVerificationCommand(command: string) {
-  const parts = verificationCommands(command);
+  const { parts, masked, selfCheck } = verificationPlan(command);
+  const checks = [...new Set(parts.flatMap((part) => part.kinds))];
   return {
-    steps: parts.map((part) => part.words),
-    checks: [...new Set(parts.flatMap(({ text }) => checkKinds(text)))],
+    steps: masked ? [] : parts.map((part) => part.words),
+    checks: masked ? [] : checks,
+    ...(!masked && selfCheck && { selfCheck: true as const }),
+    ...(masked && checks.length && { maskedChecks: checks }),
   };
 }
 
@@ -182,6 +255,17 @@ function normalizedWords(words: string[]) {
   if ((words[0] === 'node' || words[0] === 'cd') && words.length === index + 1)
     return [...words.slice(0, index), words[index]!.replace(/^\.\/(?=[^/-])/, '')];
   return words;
+}
+
+type PendingCheck = {
+  ordinal: number;
+  kinds: VerificationCheck[];
+  turn?: number;
+  processOnly?: true;
+};
+
+function laterThan(prior: PendingCheck, turn?: number) {
+  return prior.turn === undefined || (turn !== undefined && turn > prior.turn);
 }
 
 /** Per-run semantics shared by the completion gate and the CLI. A write expires
@@ -241,6 +325,7 @@ export class VerificationEvidence {
       r.runId !== edit.runId ||
       r.sessionKey !== edit.sessionKey ||
       r.taskId !== edit.taskId ||
+      r.taskRevision !== edit.taskRevision ||
       !(r.turn > edit.turn) ||
       !['succeeded', 'failed'].includes(r.status) ||
       !Number.isInteger(r.exitCode)
@@ -261,16 +346,34 @@ export class VerificationEvidence {
     return edit.changes?.[0]?.path === file.replace(/^\.\//, '');
   }
 
-  readonly checks = new Map<VerificationCheck, boolean>();
-  /** Index into this run's structured tool results, including a still-open failure. */
-  readonly sources = new Map<VerificationCheck, number>();
+  /** Keep the status and its source index together, including a still-open failure. */
+  readonly checks = new Map<VerificationCheck, { passed: boolean; ordinal: number }>();
   maskedExit = false;
   /** A masked check calls for a direct retry, not a fabricated test failure. */
-  readonly maskedChecks = new Set<VerificationCheck>();
-  private readonly openFailures = new Map<
-    string,
-    { ordinal: number; kinds: VerificationCheck[] }
-  >();
+  readonly gaps = new Map<string, PendingCheck>();
+  private readonly openFailures = new Map<string, PendingCheck>();
+
+  get maskedChecks() {
+    return new Set([...this.gaps.values()].flatMap(({ kinds }) => kinds));
+  }
+
+  private expire(kinds: Iterable<VerificationCheck>) {
+    for (const kind of kinds) if (this.checks.get(kind)?.passed) this.checks.delete(kind);
+  }
+
+  private record(check: PendingCheck, passed: boolean, key?: string, standalone = true) {
+    if (passed && key) {
+      // Completion order within one parallel batch cannot prove a retry.
+      for (const pending of standalone ? [this.openFailures, this.gaps] : [this.openFailures]) {
+        const prior = pending.get(key);
+        if (prior && laterThan(prior, check.turn)) pending.delete(key);
+      }
+    } else if (key) this.openFailures.set(key, check);
+    const masked = passed && this.gaps.size ? this.maskedChecks : undefined;
+    for (const kind of check.kinds) {
+      if (!masked?.has(kind)) this.checks.set(kind, { passed, ordinal: check.ordinal });
+    }
+  }
 
   get pendingCalls(): number[] {
     return [...new Set([...this.openFailures.values()].map(({ ordinal }) => ordinal))];
@@ -278,48 +381,41 @@ export class VerificationEvidence {
 
   /** A green check on B cannot supply the evidence for a still-failing A. */
   get results() {
-    const results = new Map<VerificationCheck, { ordinal: number; passed: boolean }>();
-    for (const [kind, passed] of this.checks)
-      results.set(kind, { ordinal: this.sources.get(kind)!, passed });
+    const results = new Map(this.checks);
     for (const { ordinal, kinds } of this.openFailures.values())
       for (const kind of kinds) results.set(kind, { ordinal, passed: false });
     return results;
   }
 
   get failed(): boolean {
-    return this.openFailures.size > 0 || [...this.checks.values()].includes(false);
+    return this.openFailures.size > 0 || [...this.checks.values()].some((check) => !check.passed);
   }
 
-  observe(call: VerificationCall, ordinal = 0): boolean {
-    const { name, input, outcome, verification } = call;
+  observe(call: VerificationCall, ordinal = 0, changed = isMutation(call)): boolean {
+    const { name, input, outcome, receipt } = call;
+    const verification = call.verification ?? receipt?.verification;
     if (!executed(outcome)) return false;
-    const remote = name === 'device_exec' ? call.receipt : undefined;
+    if (
+      receipt &&
+      (!receipt.dispatched ||
+        receipt.backgroundId ||
+        (receipt.status !== 'succeeded' && receipt.status !== 'failed'))
+    )
+      return false;
+    const { turn, taskId, taskRevision, target } = receipt ?? {};
     const passed =
-      (!remote || (remote.status === 'succeeded' && remote.exitCode === 0)) &&
+      successfulReceipt(receipt) &&
       !call.isError &&
       outcome !== 'error' &&
       (!verification || verification === 'passed');
-    const changed = isMutation(call);
     if (changed) {
       this.rememberEdit(call, passed);
       this.maskedExit = false;
       // Even a failed shell chain may already have modified the workspace.
-      for (const [key, ok] of this.checks)
-        if (ok) {
-          this.checks.delete(key);
-          this.sources.delete(key);
-        }
+      this.expire(this.checks.keys());
     }
-    if (
-      remote &&
-      (!remote.dispatched ||
-        remote.backgroundId ||
-        (remote.status !== 'succeeded' && remote.status !== 'failed'))
-    )
-      return false;
     if (name === 'diagnostics') {
-      const receipt = call.receipt;
-      if (!receipt?.dispatched || receipt.status === 'replayed') return false;
+      if (!receipt) return false;
       let checked = false;
       for (const { kind, status, exitCode } of receipt.diagnosticChecks ?? []) {
         if (status === 'unknown') continue;
@@ -327,60 +423,61 @@ export class VerificationEvidence {
         if (
           ok &&
           (!passed ||
-            receipt.status !== 'succeeded' ||
             receipt.verification !== 'passed' ||
             receipt.exitCode !== 0 ||
             (Array.isArray(input.paths) && input.paths.length))
         )
           continue;
-        const key = JSON.stringify([name, receipt.target, kind]);
-        if (ok) this.openFailures.delete(key);
-        else this.openFailures.set(key, { ordinal, kinds: [kind] });
-        this.checks.set(kind, ok);
-        if (ok) this.maskedChecks.delete(kind);
-        this.sources.set(kind, ordinal);
+        const key = JSON.stringify([name, taskId, taskRevision, target, kind]);
+        this.record({ ordinal, turn, kinds: [kind] }, ok, key);
         checked = true;
       }
       return checked && passed;
     }
-    if (name !== 'run_tests' && name !== 'exec' && name !== 'shell' && name !== 'device_exec')
-      return false;
-    if (input.run_in_background === true) return false;
-    const command = typeof input.command === 'string' ? input.command.trim() : '';
     const runner = name === 'run_tests';
-    const parts = runner && input.file ? [] : verificationCommands(command);
+    if (!runner && !SHELL_TOOLS.has(name)) return false;
+    if (input.run_in_background === true || input.background === true) return false;
+    const command = typeof input.command === 'string' ? input.command.trim() : '';
+    const { parts, masked: obscured } = verificationPlan(runner && input.file ? '' : command);
     // A masked exit cannot clear a failure.
-    if (command && !parts.length && !(runner && input.file)) {
+    if (obscured) {
       this.maskedExit = true;
-      const masked = blockedVerificationCommands(command).flatMap(checkKinds);
-      for (const kind of masked) this.maskedChecks.add(kind);
       if (runner && !passed) {
         // A rejected command never ran. Require its check category on retry,
         // without recording a failed test for e.g. a piped typecheck.
-        const kinds = verification === 'blocked' ? masked : [];
+        const kinds = verification === 'blocked' ? parts.flatMap((part) => part.kinds) : [];
         if (!kinds.length) kinds.push('test');
-        for (const kind of kinds) {
-          this.checks.set(kind, false);
-          this.sources.set(kind, ordinal);
-        }
+        this.record({ ordinal, turn, kinds }, false);
+        return false;
       }
-      return false;
     }
-    let lastWrite = changed ? parts.length - 1 : -1;
+    let lastWrite = changed && !obscured ? parts.length - 1 : -1;
     while (lastWrite >= 0 && !writes(parts[lastWrite]!.text)) lastWrite--;
-    if (changed && lastWrite < 0) return false;
-    const scope: string[][] = [];
-    const keyFor = (target: unknown) =>
-      JSON.stringify([name === 'device_exec', remote?.target, input.cwd, scope, target]);
+    if (changed && !obscured && lastWrite < 0) return false;
+    const scope: (string[] | string[][])[] = [];
+    const keyFor = (commandTarget: unknown) =>
+      JSON.stringify([
+        receipt?.sessionKey,
+        receipt?.runId,
+        taskId,
+        taskRevision,
+        name === 'device_exec',
+        target,
+        input.cwd,
+        scope,
+        commandTarget,
+      ]);
     const checks: { key: string; kinds: VerificationCheck[] }[] = [];
     let inspected = false;
-    for (const [index, { text, words }] of parts.entries()) {
+    let commands = 0;
+    for (const [index, part] of parts.entries()) {
+      const { text, words, identity, kinds, project } = part;
       if (!text || /^(?:cd|pushd|popd|export|unset|source|set)(?:\s|$)/.test(text)) {
         // A direct retry starts in the same local workspace. Only elide a
         // literal leading cd, never a device path, expansion or nested scope.
         if (
           index === 0 &&
-          parts.length === 2 &&
+          (parts.length === 2 || obscured) &&
           name !== 'device_exec' &&
           input.cwd === undefined &&
           words.length === 2 &&
@@ -389,10 +486,11 @@ export class VerificationEvidence {
           /^\/[\p{L}\p{N}_./ -]*$/u.test(words[1])
         )
           continue;
-        scope.push(normalizedWords(words));
+        scope.push(identity ?? normalizedWords(words));
         continue;
       }
-      if (index <= lastWrite || informationalCommand(text)) continue;
+      commands++;
+      if (index <= lastWrite || part.informational) continue;
       if (
         /^(?:cat|head|tail|less|ls|stat|diff|git\s+(?:diff|status|show)|moss\s+(?:verify|check|bench))\b/.test(
           text
@@ -401,43 +499,60 @@ export class VerificationEvidence {
         inspected = true;
         continue;
       }
-      const kinds = checkKinds(text);
+      // A project script's outer zero alone does not measure its assertions.
+      // Existing test runners keep their own exit and reporter semantics.
+      if (!obscured && !runner && project && !verification && kinds.includes('check')) {
+        const key = keyFor(identity ?? normalizedWords(words));
+        const prior = this.openFailures.get(key);
+        if (passed) {
+          this.expire(kinds);
+          if (receipt?.exitCode === 0 && prior?.processOnly && laterThan(prior, turn)) {
+            this.openFailures.delete(key);
+            if (this.checks.get('check')?.ordinal === prior.ordinal) this.checks.delete('check');
+          }
+          return false;
+        }
+        if (receipt?.exitCode != null && receipt.exitCode !== 0) {
+          if (!prior || prior.processOnly)
+            this.record({ ordinal, turn, kinds, processOnly: true }, false, key);
+          return false;
+        }
+      }
       if (
         runner &&
+        !obscured &&
         !kinds.length &&
         !/^(?:echo|printf|pwd|true|:)(?:\s|$)/.test(text) &&
         !writes(text)
       )
         kinds.push('test');
-      if (kinds.length) checks.push({ key: keyFor(normalizedWords(words)), kinds });
+      if (!kinds.length && !obscured && parts.length === 1 && this.runsEditedScript(call, words))
+        kinds.push('script');
+      if (kinds.length) checks.push({ key: keyFor(identity ?? normalizedWords(words)), kinds });
+    }
+    if (obscured) {
+      for (const { key, kinds } of checks) {
+        this.gaps.set(key, { kinds, ordinal, turn });
+        this.expire(kinds);
+      }
+      return false;
     }
     // A host test runner can use an arbitrary reporter, a single file, or a suite.
     if (runner && !checks.length) {
       const file = typeof input.file === 'string' ? input.file.trim().replace(/^\.\//, '') : '';
-      const target = file && !file.endsWith('.py') ? ['node', '--test', file] : { file, command };
-      checks.push({ key: keyFor(target), kinds: ['test'] });
-    }
-    if (!checks.length && parts.length === 1 && this.runsEditedScript(call, parts[0]!.words)) {
-      const ok = passed && call.receipt?.exitCode === 0 && call.receipt.status === 'succeeded';
-      this.checks.set('script', ok);
-      this.sources.set('script', ordinal);
-      const key = keyFor(parts[0]!.words);
-      if (ok) this.openFailures.delete(key);
-      else this.openFailures.set(key, { ordinal, kinds: ['script'] });
-      return ok;
+      const suite = file && !file.endsWith('.py') ? ['node', '--test', file] : { file, command };
+      checks.push({ key: keyFor(suite), kinds: ['test'] });
     }
     if (!checks.length) return passed && inspected;
 
     // A failed && chain requires proof of each check, never replay of a mutation.
-    for (const { key, kinds } of checks) {
-      for (const kind of kinds) {
-        this.checks.set(kind, passed);
-        if (passed) this.maskedChecks.delete(kind);
-        this.sources.set(kind, ordinal);
-      }
-      if (passed) this.openFailures.delete(key);
-      else if (verification !== 'blocked') this.openFailures.set(key, { ordinal, kinds });
-    }
+    for (const { key, kinds } of checks)
+      this.record(
+        { ordinal, turn, kinds },
+        passed,
+        verification === 'blocked' ? undefined : key,
+        commands <= 1
+      );
     return passed;
   }
 }

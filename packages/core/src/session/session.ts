@@ -41,39 +41,69 @@ export interface SessionReplaceOptions {
   parentMessageIds?: readonly (string | null)[];
 }
 
-export function sessionMessageIdsForReplacement(
-  messages: readonly LLMMessage[],
-  supplied?: readonly string[]
-): string[] {
-  if (supplied === undefined) return messages.map(() => `message-${randomUUID()}`);
-  if (
-    supplied.length !== messages.length ||
-    supplied.some((id) => typeof id !== 'string' || !id.trim()) ||
-    new Set(supplied).size !== supplied.length
-  ) {
-    throw new Error('Replacement messageIds must be non-empty, unique, and aligned with messages');
-  }
-  return [...supplied];
+const messageId = (id: unknown) => typeof id === 'string' && !!id.trim();
+const parentId = (id: unknown) => id === null || messageId(id);
+
+function validIds(ids: unknown, count: number): ids is readonly string[] {
+  return (
+    Array.isArray(ids) &&
+    ids.length === count &&
+    ids.every(messageId) &&
+    new Set(ids).size === count
+  );
 }
 
-/**
- * Validate replacement parentage. Omitted parentage means "derive the linear
- * chain from the message IDs", which is what every non-fork replacement wants.
- */
+/** Preserve the store's deterministic fallback IDs when an old snapshot lacks
+ * identity. Missing parentage stays unknown until the store chooses its fallback. */
+export function replayMessageIdentity(
+  snapshot: Omit<SessionDeliverySnapshot, 'deliveryIds'>,
+  fallback: (message: LLMMessage, index: number) => string
+) {
+  const { messages, messageIds, parentMessageIds } = snapshot;
+  return {
+    messageIds: validIds(messageIds, messages.length) ? [...messageIds] : messages.map(fallback),
+    parentMessageIds:
+      Array.isArray(parentMessageIds) &&
+      parentMessageIds.length === messages.length &&
+      parentMessageIds.every(parentId)
+        ? [...parentMessageIds]
+        : undefined,
+  };
+}
+
+export function sessionMessageIdsForReplacement(
+  messages: readonly LLMMessage[],
+  messageIds?: readonly string[]
+): string[] {
+  if (messageIds !== undefined && !validIds(messageIds, messages.length)) {
+    throw new Error('Replacement messageIds must be non-empty, unique, and aligned with messages');
+  }
+  return messageIds ? [...messageIds] : messages.map(() => `message-${randomUUID()}`);
+}
+
 export function sessionMessageParentsForReplacement(
   messages: readonly LLMMessage[],
-  supplied: readonly (string | null)[] | undefined
-): (string | null)[] | undefined {
-  if (supplied === undefined) return undefined;
-  if (supplied.length !== messages.length) {
+  parentMessageIds: readonly (string | null)[] | undefined
+) {
+  if (parentMessageIds === undefined) return;
+  if (parentMessageIds.length !== messages.length) {
     throw new Error('Replacement parentMessageIds must be aligned with messages');
   }
-  for (const parent of supplied) {
-    if (parent !== null && (typeof parent !== 'string' || !parent.trim())) {
-      throw new Error('Replacement parentMessageIds must be null or a non-empty message ID');
-    }
+  const parents = [...parentMessageIds];
+  if (!parents.every(parentId)) {
+    throw new Error('Replacement parentMessageIds must be null or a non-empty message ID');
   }
-  return [...supplied];
+  return parents;
+}
+
+/** Replacements validate IDs before mutation and default to a linear chain. */
+export function replacementIdentity(
+  messages: readonly LLMMessage[],
+  options?: SessionReplaceOptions
+) {
+  const messageIds = sessionMessageIdsForReplacement(messages, options?.messageIds);
+  const parents = sessionMessageParentsForReplacement(messages, options?.parentMessageIds);
+  return { messageIds, parentMessageIds: parents ?? linearMessageParents(messageIds) };
 }
 
 /** Linear parent chain for a message list whose parentage is not recorded. */
@@ -135,12 +165,12 @@ interface InMemorySession {
   messages: LLMMessage[];
   messageIds: string[];
   messageParents: (string | null)[];
+  deliveries: Set<string>;
   meta: SessionMeta;
 }
 
 export class InMemorySessionStore implements SessionStore {
   private sessions = new Map<string, InMemorySession>();
-  private readonly deliveries = new Map<string, Set<string>>();
 
   async loadMessages(sessionKey: string): Promise<LLMMessage[]> {
     return [...(this.sessions.get(sessionKey)?.messages ?? [])];
@@ -162,7 +192,7 @@ export class InMemorySessionStore implements SessionStore {
       messages: [...(session?.messages ?? [])],
       messageIds: [...(session?.messageIds ?? [])],
       parentMessageIds: [...(session?.messageParents ?? [])],
-      deliveryIds: [...(this.deliveries.get(sessionKey) ?? [])],
+      deliveryIds: [...(session?.deliveries ?? [])],
     };
   }
 
@@ -170,23 +200,32 @@ export class InMemorySessionStore implements SessionStore {
     this.appendToSession(sessionKey, message);
   }
 
-  private appendToSession(sessionKey: string, message: LLMMessage, messageId?: string): void {
+  private getOrCreate(sessionKey: string): InMemorySession {
     let session = this.sessions.get(sessionKey);
     if (!session) {
       session = {
         messages: [],
         messageIds: [],
         messageParents: [],
+        deliveries: new Set(),
         meta: { sessionKey, createdAt: Date.now(), updatedAt: Date.now(), messageCount: 0 },
       };
       this.sessions.set(sessionKey, session);
     }
-    const previousId = session.messageIds[session.messageIds.length - 1] ?? null;
+    return session;
+  }
+
+  private appendToSession(sessionKey: string, message: LLMMessage, deliveryId?: string): boolean {
+    const session = this.getOrCreate(sessionKey);
+    if (deliveryId && session.deliveries.has(deliveryId)) return false;
+    const previousId = session.messageIds.at(-1) ?? null;
     session.messages.push(message);
-    session.messageIds.push(messageId ?? `message-${randomUUID()}`);
+    session.messageIds.push(deliveryId ?? `message-${randomUUID()}`);
     session.messageParents.push(previousId);
     session.meta.updatedAt = Date.now();
     session.meta.messageCount = session.messages.length;
+    if (deliveryId) session.deliveries.add(deliveryId);
+    return true;
   }
 
   async appendMessageOnce(
@@ -195,12 +234,7 @@ export class InMemorySessionStore implements SessionStore {
     message: LLMMessage
   ): Promise<boolean> {
     if (!deliveryId) throw new Error('A non-empty deliveryId is required');
-    const deliveries = this.deliveries.get(sessionKey) ?? new Set<string>();
-    if (deliveries.has(deliveryId)) return false;
-    this.appendToSession(sessionKey, message, deliveryId);
-    deliveries.add(deliveryId);
-    this.deliveries.set(sessionKey, deliveries);
-    return true;
+    return this.appendToSession(sessionKey, message, deliveryId);
   }
 
   async replaceMessages(
@@ -211,31 +245,14 @@ export class InMemorySessionStore implements SessionStore {
     if (options?.deliveryIds?.some((id) => typeof id !== 'string' || !id)) {
       throw new Error('Delivery snapshot contains an invalid deliveryId');
     }
-    const messageIds = sessionMessageIdsForReplacement(messages, options?.messageIds);
-    const messageParents =
-      sessionMessageParentsForReplacement(messages, options?.parentMessageIds) ??
-      linearMessageParents(messageIds);
-    let session = this.sessions.get(sessionKey);
-    if (!session) {
-      session = {
-        messages: [],
-        messageIds: [],
-        messageParents: [],
-        meta: { sessionKey, createdAt: Date.now(), updatedAt: Date.now(), messageCount: 0 },
-      };
-      this.sessions.set(sessionKey, session);
-    }
+    const { messageIds, parentMessageIds } = replacementIdentity(messages, options);
+    const session = this.getOrCreate(sessionKey);
     session.messages = [...messages];
     session.messageIds = messageIds;
-    session.messageParents = messageParents;
+    session.messageParents = parentMessageIds;
     session.meta.updatedAt = Date.now();
     session.meta.messageCount = messages.length;
-    if (options?.deliveryIds) {
-      this.deliveries.set(
-        sessionKey,
-        new Set([...(this.deliveries.get(sessionKey) ?? []), ...options.deliveryIds])
-      );
-    }
+    for (const id of options?.deliveryIds ?? []) session.deliveries.add(id);
   }
 
   async listSessions(): Promise<SessionMeta[]> {
@@ -244,7 +261,6 @@ export class InMemorySessionStore implements SessionStore {
 
   async deleteSession(sessionKey: string): Promise<void> {
     this.sessions.delete(sessionKey);
-    this.deliveries.delete(sessionKey);
   }
 
   async exists(sessionKey: string): Promise<boolean> {

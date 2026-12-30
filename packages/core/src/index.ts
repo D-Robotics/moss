@@ -4,7 +4,7 @@ export {
   projectContextHandoff,
   readContextToolEvidence,
 } from './session/versioned-context.js';
-export type { ContextToolEvidenceQuery } from './session/versioned-context.js';
+export type { ContextToolEvidenceQuery, OriginalToolCall } from './session/versioned-context.js';
 export type {
   ContextCorrection,
   ContextSourceMessage,

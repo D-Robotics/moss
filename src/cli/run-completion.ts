@@ -382,8 +382,9 @@ export function noteRunCompletionEvent(tracker: RunCompletionTracker, event: Mos
         else (tracker.unresolvedTasks ??= new Map()).set(verdict.taskId, verdict.outcome);
       }
     }
-    tracker.verification.observe(call);
-    if (!failed && isMutation(call)) tracker.wroteFiles = true;
+    const changed = isMutation(call);
+    tracker.verification.observe(call, 0, changed);
+    if (!failed && changed) tracker.wroteFiles = true;
   }
 
   // O152 F9b: structured L3 result from the tool (never truncated). The text
@@ -474,7 +475,8 @@ export function noteGoalVerifyResult(
   if (!result.passed) tracker.lastFailedStep = step;
   const kinds = checksForCommand(result.command);
   if (!kinds.length) kinds.push('check');
-  for (const check of kinds) tracker.verification.checks.set(check, result.passed);
+  for (const check of kinds)
+    tracker.verification.checks.set(check, { passed: result.passed, ordinal: 0 });
 }
 
 const CLAIM_PATTERNS: Array<{ re: RegExp; requires: VerificationCheck[] }> = [
@@ -522,7 +524,7 @@ export function findUnverifiedCheckClaims(
       // Questions / explanations / conditionals are not claims that checks passed.
       if (CLAIM_NON_ASSERTIVE.test(sentence)) continue;
       for (const check of requires) {
-        if (!tracker.verification.checks.get(check)) missing.add(check);
+        if (!tracker.verification.checks.get(check)?.passed) missing.add(check);
       }
     }
   }

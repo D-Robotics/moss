@@ -14,6 +14,7 @@ import {
   executed,
   isMutation,
   collectCalls,
+  verificationScope,
   type RecordedCall,
 } from './verification-evidence.js';
 
@@ -100,14 +101,12 @@ export interface VerificationGateDecision {
   kind?: 'unverified-change' | 'review-fail' | 'missing-review';
 }
 
-function findUnresolvedReviewFailure(calls: readonly RecordedCall[]): RecordedCall | undefined {
-  let failure: RecordedCall | undefined;
-  for (const call of calls) {
-    if (!REVIEW_TOOLS.has(call.name) || !executed(call.outcome)) continue;
-    if (REVIEW_FAIL_RE.test(call.resultText)) failure = call;
-    else if (REVIEW_PASS_RE.test(call.resultText)) failure = undefined;
-  }
-  return failure;
+function hold(
+  kind: NonNullable<VerificationGateDecision['kind']>,
+  reason: string,
+  correction: string
+): VerificationGateDecision {
+  return { ok: false, gate: 'verification', kind, reason, correction };
 }
 
 /**
@@ -120,87 +119,103 @@ export function evaluateAutoReviewRequirement(
   mode: 'off' | 'manual' | 'auto' | undefined
 ): VerificationGateDecision {
   if (mode !== 'auto') return { ok: true, reason: 'auto review is not enabled' };
-  const calls = collectCalls(request);
+  return autoReview(collectCalls(request));
+}
+
+function autoReview(calls: RecordedCall[]): VerificationGateDecision {
   if (!calls.some((call) => !call.isError && isMutation(call))) {
     return { ok: true, reason: 'no file mutations in this run' };
   }
-  if (
-    calls.some((call) => call.name === 'review_changes' && executed(call.outcome) && !call.isError)
-  ) {
+  if (calls.some((call) => call.name === 'review_changes' && !call.isError)) {
     return { ok: true, reason: 'the change was reviewed' };
   }
-  return {
-    ok: false,
-    gate: 'verification',
-    kind: 'missing-review',
-    reason: 'files were changed but the change was never reviewed',
-    correction:
-      'This session has review.mode=auto: before finishing, call review_changes on the working-tree diff ' +
+  return hold(
+    'missing-review',
+    'files were changed but the change was never reviewed',
+    'This session has review.mode=auto: before finishing, call review_changes on the working-tree diff ' +
       '(pass the acceptance criteria when you have them) and address a failing verdict. If a review really ' +
-      'cannot run here, say so explicitly in the final answer.',
-  };
+      'cannot run here, say so explicitly in the final answer.'
+  );
 }
 
-/** Only trust a review record when this run invoked the reviewer. */
-function reviewInThisRun(
-  calls: readonly RecordedCall[],
-  latestReview: ReviewLedgerSummary | undefined,
-  messages: readonly Message[]
-): ReviewLedgerSummary | undefined {
-  if (!latestReview) return undefined;
-  if (!calls.some((call) => REVIEW_TOOLS.has(call.name))) return undefined;
-  const runStart = messages.find((message) => typeof message.timestamp === 'number')?.timestamp;
-  if (typeof runStart !== 'number') return latestReview;
-  // The reviewer writes the record during the run; allow a little clock slack.
-  return latestReview.createdAtMs >= runStart - 5_000 ? latestReview : undefined;
-}
-
-export function evaluateVerificationCompletionGate(request: {
+interface GateRequest {
   response: string;
+  taskIntentBinding?: { revision: number };
   taskId?: string;
   messages: readonly Message[];
   workspaceDir?: string;
   totalToolCalls?: number;
   /** Latest `.moss/review.jsonl` record, when the host can provide it. */
   latestReview?: ReviewLedgerSummary;
-}): VerificationGateDecision {
-  const calls = collectCalls(request);
-  const structured = reviewInThisRun(calls, request.latestReview, request.messages);
-  // Structured verdict wins when available: it is computed from the findings in
-  // `review-tools.ts`, the same record `moss review check` exits on. The prose
-  // scan stays for reviews that produced no ledger record (sub-agent reviews).
-  const proseFailure = structured ? undefined : findUnresolvedReviewFailure(calls);
-  const structuredFailure = structured?.verdict === 'fail' ? structured : undefined;
-  if ((proseFailure || structuredFailure) && !FINDINGS_ACK_RE.test(request.response)) {
-    if (structuredFailure) {
-      const counts = structuredFailure.findings;
-      return {
-        ok: false,
-        gate: 'verification',
-        kind: 'review-fail',
-        reason: `the latest review record is FAIL (${String(counts.critical)} critical, ${String(counts.important)} important) and the answer does not address it`,
-        correction:
-          `The independent reviewer returned FAIL: ${String(counts.critical)} critical, ` +
+}
+
+/** Only trust a review record when this run invoked the reviewer. */
+function reviewFailure(
+  calls: readonly RecordedCall[],
+  request: GateRequest,
+  options?: GateOptions
+): ReviewLedgerSummary | 'prose' | undefined {
+  const reviews = calls.filter((call) => REVIEW_TOOLS.has(call.name));
+  if (!reviews.length) return;
+  // Structured verdict wins when available. Allow clock slack for the
+  // record written during this run, never trust an older review.
+  const review = options
+    ? options.workspaceDir && readLatestReviewSummary(options.workspaceDir)
+    : request.latestReview;
+  if (review) {
+    const start = request.messages.find(
+      (message) => typeof message.timestamp === 'number'
+    )?.timestamp;
+    if (start === undefined || review.createdAtMs >= start - 5_000)
+      return review.verdict === 'fail' ? review : undefined;
+  }
+  // Sub-agent reviews may have only prose. The newest explicit verdict wins.
+  for (let i = reviews.length - 1; i >= 0; i--) {
+    const call = reviews[i]!;
+    if (!executed(call.outcome)) continue;
+    if (REVIEW_FAIL_RE.test(call.resultText)) return 'prose';
+    if (REVIEW_PASS_RE.test(call.resultText)) return;
+  }
+}
+
+export function evaluateVerificationCompletionGate(request: GateRequest): VerificationGateDecision {
+  return evaluateGate(request);
+}
+
+function evaluateGate(request: GateRequest, options?: GateOptions): VerificationGateDecision {
+  const recorded = collectCalls(request);
+  if (options?.reviewMode === 'auto') {
+    const decision = autoReview(recorded);
+    if (!decision.ok) return decision;
+  }
+  const scope = verificationScope(recorded, request.taskIntentBinding?.revision);
+  const calls = recorded.filter((call) => scope.matches(call.receipt));
+  const failure = reviewFailure(calls, request, options);
+  if (failure && !FINDINGS_ACK_RE.test(request.response)) {
+    if (failure !== 'prose') {
+      const counts = failure.findings;
+      return hold(
+        'review-fail',
+        `the latest review record is FAIL (${String(counts.critical)} critical, ${String(counts.important)} important) and the answer does not address it`,
+        `The independent reviewer returned FAIL: ${String(counts.critical)} critical, ` +
           `${String(counts.important)} important, ${String(counts.suggestion)} suggestion finding(s) ` +
-          `(record ${structuredFailure.id}; \`moss review check\` exits 1 on it). Fix the blocking ` +
+          `(record ${failure.id}; \`moss review check\` exits 1 on it). Fix the blocking ` +
           'findings and call review_changes again so a new record passes, or report exactly which ' +
           'findings are still open and why — do not present the change as done while a critical ' +
-          'finding is open.',
-      };
+          'finding is open.'
+      );
     }
-    return {
-      ok: false,
-      gate: 'verification',
-      kind: 'review-fail',
-      reason: 'an independent review returned FAIL and the answer does not address it',
-      correction:
-        'The independent reviewer returned FAIL. Fix the findings and re-review, or report the ' +
+    return hold(
+      'review-fail',
+      'an independent review returned FAIL and the answer does not address it',
+      'The independent reviewer returned FAIL. Fix the findings and re-review, or report the ' +
         'unresolved findings honestly (what is still broken and why) — do not present the change ' +
-        'as done while a critical finding is open.',
-    };
+        'as done while a critical finding is open.'
+    );
   }
   // Verification on a board cannot recover a masked local exit (or vice versa).
-  const local = new VerificationEvidence(request.workspaceDir);
+  const { workspaceDir, taskId } = options ?? request;
+  const local = new VerificationEvidence(workspaceDir);
   const devices = new Map<string | undefined, VerificationEvidence>();
   let changed = false;
   let checkedAfter = false;
@@ -212,43 +227,41 @@ export function evaluateVerificationCompletionGate(request: {
       evidence = devices.get(target) ?? new VerificationEvidence();
       devices.set(target, evidence);
     }
-    if (isMutation(call)) {
+    const mutation = isMutation(call);
+    if (mutation) {
       changed = true;
       checkedAfter = false;
     }
     if (
-      evidence.observe(call, index + 1) ||
+      evidence.observe(call, index + 1, mutation) ||
       (!call.isError && (isFileReadTool(call.name) || CHECK_TOOLS.has(call.name)))
     )
       checkedAfter = true;
   }
-  if (!changed) return { ok: true, reason: 'no file mutations in this run' };
   const ledgers = [local, ...devices.values()];
+  const missing = ledgers.filter((entry) => entry.gaps.size);
+  if (!changed && !missing.length) return { ok: true, reason: 'no file mutations in this run' };
   const maskedExit = ledgers.some((entry) => entry.maskedExit);
   const status = maskedExit
     ? 'The compound shell result does not prove the check’s exit status. Run just the check in the original working directory, with no redirection, pipe, echo, tail, semicolon or || true. The tool captures output and exit status itself. '
     : '';
+  const unverified = (reason: string, correction: string) =>
+    hold('unverified-change', reason, status + correction);
   if (ledgers.some((entry) => entry.failed)) {
     const pending = ledgers
       .flatMap((entry) => entry.pendingCalls)
       .map((n) => 'call #' + n)
       .join(', ');
-    return {
-      ok: false,
-      gate: 'verification',
-      kind: 'unverified-change',
-      reason: 'a verification failed and has not passed since',
-      correction:
-        status +
-        'A verification failed and has not passed since.' +
+    return unverified(
+      'a verification failed and has not passed since',
+      'A verification failed and has not passed since.' +
         (pending ? ' Unresolved checks: ' + pending + '.' : '') +
-        ' After fixing the cause, rerun the failing check on the same target as a standalone command. Do not replay setup or mutations. Reading files or running a different test does not resolve that failure.',
-    };
+        ' After fixing the cause, rerun the failing check on the same target as a standalone command. Do not replay setup or mutations. Reading files or running a different test does not resolve that failure.'
+    );
   }
-  const missing = ledgers.filter((entry) => entry.maskedChecks.size);
   if (checkedAfter && !missing.length)
     return { ok: true, reason: 'the change was inspected after the last edit' };
-  if (!maskedExit && !missing.length && pendingCommandCheck(request.workspaceDir, request.taskId))
+  if (!maskedExit && !missing.length && pendingCommandCheck(workspaceDir, taskId))
     return { ok: true, reason: 'the task runtime will verify this edit' };
   if (UNVERIFIED_DISCLOSURE_RE.test(request.response)) {
     return { ok: true, reason: 'the answer states it is unverified' };
@@ -261,41 +274,33 @@ export function evaluateVerificationCompletionGate(request: {
       (entry) =>
         (entry === local ? 'local workspace' : 'device') + ': ' + [...entry.maskedChecks].join(', ')
     );
-    return {
-      ok: false,
-      gate: 'verification',
-      kind: 'unverified-change',
-      reason: 'a check has no independent exit status',
-      correction:
-        status +
-        'Missing direct checks (' +
+    return unverified(
+      'a check has no independent exit status',
+      'Missing direct checks (' +
         checks.join('; ') +
-        '). Rerun only those checks on their original targets as standalone commands. Do not repeat setup, writes or transfers.',
-    };
+        '). Reading logs with read_file cannot recover a process exit. Rerun only those checks on their original targets as standalone commands. Do not repeat setup, writes or transfers.'
+    );
   }
-  return {
-    ok: false,
-    gate: 'verification',
-    kind: 'unverified-change',
-    reason: 'files were changed but the result was never checked',
-    correction:
-      status +
-      'The last edit has no verification. Use read_file on the changed file or run a standalone test command. Do not repeat writes or transfers. If verification is impossible, report what is unverified and why.',
-  };
+  return unverified(
+    'files were changed but the result was never checked',
+    'The last edit has no verification. Use read_file on the changed file or run a standalone test command. Do not repeat writes or transfers. If verification is impossible, report what is unverified and why.'
+  );
 }
 
 /** Review-repair cycles allowed per run (Bugbot's autofix cap is 3). */
 const REVIEW_REPAIR_LIMIT = 3;
 
+interface GateOptions {
+  reviewMode?: 'off' | 'manual' | 'auto';
+  enabled?: boolean;
+  taskId?: string;
+  /** Enables the structured `.moss/review.jsonl` verdict; absent = prose only. */
+  workspaceDir?: string;
+}
+
 /** Exhausting the retry budget cannot clear an outstanding verification. */
 export function createVerificationCompletionGate(
-  options: {
-    reviewMode?: 'off' | 'manual' | 'auto';
-    enabled?: boolean;
-    taskId?: string;
-    /** Enables the structured `.moss/review.jsonl` verdict; absent = prose only. */
-    workspaceDir?: string;
-  } = {}
+  options: GateOptions = {}
 ): NonNullable<AgentLoopExtensions['completionGate']> {
   if (options.enabled === false) {
     // P0-b escape valve: a host that turns the gate off gets a no-op, not a
@@ -308,17 +313,7 @@ export function createVerificationCompletionGate(
     'unverified-change': 1,
   };
   return async (request) => {
-    const autoReview = evaluateAutoReviewRequirement(request, options.reviewMode);
-    const decision = autoReview.ok
-      ? evaluateVerificationCompletionGate({
-          ...request,
-          taskId: options.taskId,
-          workspaceDir: options.workspaceDir,
-          latestReview: options.workspaceDir
-            ? readLatestReviewSummary(options.workspaceDir)
-            : undefined,
-        })
-      : autoReview;
+    const decision = evaluateGate(request, options);
     if (decision.ok) return { ok: true as const };
     const kind = decision.kind ?? 'unverified-change';
     // The loop counts attempts across rules. Each rule owns its own bound.

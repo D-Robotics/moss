@@ -17,13 +17,20 @@ import { pathToFileURL } from 'node:url';
 const root = path.resolve(import.meta.dirname, '../..');
 const load = (rel) => import(pathToFileURL(path.join(root, rel)).href);
 
-const { createCliToolApprovalHook, describeCliToolApproval, isReadonlyExecCommand } =
-  await load('dist/cli/approval.js');
+const {
+  createCliToolApprovalHook,
+  describeCliToolApproval,
+  describeApprovalDialog,
+  isReadonlyExecCommand,
+} = await load('dist/cli/approval.js');
 const { parsePermissionRuleSpec } = await load('packages/core/dist/agent/permission-rules.js');
-const { writeFileTool } = await load('packages/tools/dist/file-tools.js');
+const { editFileTool, multiEditTool, writeFileTool } = await load(
+  'packages/tools/dist/file-tools.js'
+);
 const { execTool } = await load('packages/tools/dist/builtin.js');
 const { deviceExecTool, deviceFileWriteTool } = await load('packages/tools/dist/device-tools.js');
 const { todoWriteTool } = await load('packages/tools/dist/todo-tool.js');
+const { applyPatchTool } = await load('packages/tools/dist/patch-tool.js');
 
 let checks = 0;
 function ok(name) {
@@ -293,6 +300,91 @@ try {
   assert.equal(allowRule.decision.approved, true);
   assert.equal(allowRule.prompts(), 0);
   ok('rule ordering is unchanged');
+
+  // Check policy only. Never invoke the tools or grant a session permission.
+  for (const tool of [editFileTool, multiEditTool]) {
+    const change = { old_string: 'before', new_string: 'after' };
+    const edits = [
+      { ...change, path: 'a.txt' },
+      { ...change, path: 'b.txt' },
+    ];
+    const review = (input, options) =>
+      decide({ tool, input, answer: 'n', options: { workspaceDir: workspace, ...options } });
+    const rule = (path, level) => () => ({
+      rules: [parsePermissionRuleSpec(`${tool.name}(${path})`, 'policy', level)],
+      sources: {},
+    });
+    const readOnly = await review({ edits }, { readOnlyCeiling: true });
+    expectDenied('read-only batch', readOnly, 'mode');
+    assert.equal(readOnly.prompts(), 0);
+    const blocked = await review({ edits }, { permissionRules: rule('b.txt', 'deny') });
+    expectDenied('deny on one target blocks the batch', blocked, 'policy');
+    assert.equal(blocked.prompts(), 0);
+    const required = await review(
+      { edits },
+      {
+        interactionMode: () => 'full',
+        permissionRules: rule('b.txt', 'ask'),
+      }
+    );
+    expectDenied('review applies to every target', required, 'user');
+    assert.equal(required.prompts(), 1);
+    const mixed = await review(
+      { path: 'a.txt', edits: [change, edits[1]] },
+      {
+        interactionMode: () => 'manual',
+        permissionRules: rule('a.txt', 'allow'),
+      }
+    );
+    expectDenied('one file grant does not cover another', mixed, 'user');
+    assert.equal(mixed.prompts(), 1);
+    const protectedBatch = await review(
+      { edits: [edits[0], { ...change, file_path: '.env' }] },
+      { printMode: true }
+    );
+    expectDenied('protected batch without a terminal', protectedBatch, 'headless');
+    assert.equal(protectedBatch.decision.denialKind, 'protected-headless');
+    const batch = { edits: [edits[0], { ...edits[0], old_string: 'other' }] };
+    const ordinary = await review(batch);
+    expectDenied('decline a single-file batch', ordinary, 'user');
+    assert.equal(ordinary.prompts(), 1);
+    const preview = describeCliToolApproval(request(tool, batch), 'workspace-write', localEnv);
+    assert.equal(describeApprovalDialog(preview, batch).subject, 'a.txt');
+    assert.equal(describeApprovalDialog(preview, { edits }).subject, 'a.txt, b.txt');
+  }
+  ok('batch targets honor file rules, read-only ceilings and protected paths');
+  {
+    const input = {
+      patch: '*** Begin Patch\n*** Add File: a.txt\n+one\n*** Add File: b.txt\n+two\n*** End Patch',
+    };
+    const check = (file, level) =>
+      decide({
+        tool: applyPatchTool,
+        input,
+        answer: 'n',
+        options: {
+          workspaceDir: workspace,
+          interactionMode: () => 'manual',
+          permissionRules: () => ({
+            rules: [parsePermissionRuleSpec(`apply_patch(${file})`, 'policy', level)],
+            sources: {},
+          }),
+        },
+      });
+    const denied = await check('b.txt', 'deny');
+    expectDenied('deny on the second file blocks the whole patch', denied, 'policy');
+    assert.equal(denied.prompts(), 0);
+    const partial = await check('a.txt', 'allow');
+    expectDenied('allow on one path cannot authorize a sibling', partial, 'user');
+    assert.equal(partial.prompts(), 1);
+    const preview = describeCliToolApproval(
+      request(applyPatchTool, input),
+      'workspace-write',
+      localEnv
+    );
+    assert.equal(describeApprovalDialog(preview, input).subject, 'a.txt, b.txt');
+    ok('one explicit patch requires authority over every file');
+  }
 
   // ── protected paths confirm once in every mode, session grant is sticky ──
   const protectedYes = await decide({

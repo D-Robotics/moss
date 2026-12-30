@@ -31,6 +31,7 @@ import {
 } from './ui-copy.js';
 import {
   createRunProgressTracker,
+  firstEditTarget,
   formatProgressOutcomeLine,
   formatToolRunningLine,
   unfinishedReasonFromStop,
@@ -55,21 +56,19 @@ interface CliRunRendererOptions extends Partial<CliOutputStreams> {
 }
 
 interface RendererState {
-  answerOpen: boolean;
-
-  answerStarted: boolean;
+  answer: 'empty' | 'open' | 'interrupted';
   thinkingOpen: boolean;
   thinkingNoted: boolean;
-  toolStartTimes: Map<string, number>;
-  toolInputs: Map<string, Record<string, unknown>>;
-  /** Lines printed for in-progress tools — so we can overwrite them on tool_end. */
-  toolLineIds: Map<string, number>;
+  tools: Map<
+    string,
+    {
+      startedAt: number;
+      input: Record<string, unknown>;
+      inline: boolean;
+    }
+  >;
   /** O114: last surfaced error text, so the footer can name an upstream stall. */
   lastErrorText?: string;
-  /** Buffer for the current answer segment — flushed on segment end. */
-  answerBuffer: string;
-  /** True when deltas were already written live (avoid double-print on flush). */
-  answerLive: boolean;
   /** Esc already printed its one calm line for this renderer. */
   notedInterrupt: boolean;
 }
@@ -191,11 +190,8 @@ export function summarizeForCli(value: unknown, maxChars = 280): string {
   return `${oneLine.slice(0, Math.max(0, maxChars - 1)).trimEnd()}…`;
 }
 
-function extractToolCommand(_toolName: string, input: unknown): string | undefined {
-  if (!input || typeof input !== 'object') return undefined;
-  const obj = input as Record<string, unknown>;
-  if (typeof obj.command === 'string') return obj.command;
-  return undefined;
+function toolCommand(input?: Record<string, unknown>): string | undefined {
+  return typeof input?.command === 'string' ? input.command : undefined;
 }
 
 function extractExecExitCode(toolName: string, result: string | undefined): number | undefined {
@@ -221,54 +217,76 @@ function formatErrorResult(result: unknown): string {
   return summarizeForCli(result, 200);
 }
 
+function truncate(value: unknown, max = 60): string {
+  if (typeof value !== 'string') return '';
+  return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
+}
+
 function extractToolTarget(toolName: string, input: unknown): string {
   if (!input || typeof input !== 'object') return '';
   const obj = input as Record<string, unknown>;
-  const truncate = (s: string, max = 60): string =>
-    s.length <= max ? s : `${s.slice(0, max - 1)}…`;
-
+  switch (toolName) {
+    case 'read_file':
+    case 'write_file':
+    case 'edit_file':
+    case 'move_file':
+    case 'apply_patch': {
+      // Prefer relative paths over basenames so monorepo edits are locatable.
+      let file = obj.path ?? obj.filePath;
+      if (toolName !== 'apply_patch') file ??= obj.source ?? obj.destination;
+      else if (typeof file !== 'string' && typeof obj.patch === 'string') {
+        file = obj.patch.match(/\*\*\*\s+(?:Update|Add|Delete)\s+File:\s*(\S+)/i)?.[1];
+      }
+      return typeof file === 'string' ? truncate(file.replace(/\\/g, '/'), 72) : '';
+    }
+    case 'multi_edit':
+      return Array.isArray(obj.edits) ? truncate(firstEditTarget(obj.edits), 72) : '';
+    case 'search_code':
+    case 'search_files':
+      return truncate(obj.pattern ?? obj.query, 40);
+    case 'list_directory': {
+      const dir = obj.path ?? obj.dir;
+      return typeof dir === 'string' ? truncate(path.basename(dir) || dir) : '';
+    }
+    case 'exec':
+    case 'exec_background':
+      return truncate(obj.command);
+    case 'exec_logs':
+    case 'exec_stop':
+    case 'exec_input':
+      return truncate(typeof obj.id === 'number' ? String(obj.id) : obj.id, 30);
+    case 'vision_analyze': {
+      const image = obj.image ?? obj.imagePath;
+      return typeof image === 'string' ? truncate(path.basename(image), 40) : '';
+    }
+    case 'screenshot_capture':
+      return truncate(obj.target ?? obj.window, 40);
+    case 'run_tests': {
+      const cmd = obj.command ?? obj.test_command ?? obj.build_command;
+      return typeof cmd === 'string' && cmd.trim() ? truncate(cmd, 40) : 'npm test';
+    }
+    case 'plan':
+    case 'eval':
+      return truncate(
+        typeof obj.action === 'string' ? obj.action : toolName === 'plan' ? obj.goal : obj.suite,
+        40
+      );
+    case 'plan_step':
+      return typeof obj.stepIndex === 'number' ? `step ${obj.stepIndex}` : truncate(obj.status, 30);
+    case 'generate_structured':
+      return truncate(obj.schema, 40);
+    case 'install_skill':
+      return truncate(obj.skill ?? obj.skillName, 40);
+  }
+  if (toolName.startsWith('web_search')) return truncate(obj.query ?? obj.question, 40);
+  if (toolName.startsWith('web_fetch')) return truncate(obj.url);
   if (
-    toolName === 'read_file' ||
-    toolName === 'write_file' ||
-    toolName === 'edit_file' ||
-    toolName === 'move_file'
-  ) {
-    const p = obj.path ?? obj.filePath ?? obj.source ?? obj.destination;
-    if (typeof p === 'string') {
-      // Prefer relative path over basename so monorepo edits are locatable.
-      return truncate(p.replace(/\\/g, '/'), 72);
-    }
-    return '';
-  }
-  if (toolName === 'multi_edit' && Array.isArray(obj.edits)) {
-    const paths = (obj.edits as Array<Record<string, unknown>>)
-      .map((e) => (typeof e.path === 'string' ? e.path : ''))
-      .filter(Boolean);
-    if (paths.length === 1) return truncate(paths[0]!.replace(/\\/g, '/'), 72);
-    if (paths.length > 1) {
-      return truncate(`${paths[0]} +${paths.length - 1} more`.replace(/\\/g, '/'), 72);
-    }
-    return '';
-  }
-  if (toolName === 'apply_patch') {
-    const p = obj.path ?? obj.filePath;
-    if (typeof p === 'string') return truncate(String(p).replace(/\\/g, '/'), 72);
-    const patch = typeof obj.patch === 'string' ? obj.patch : '';
-    const m = patch.match(/\*\*\*\s+(?:Update|Add|Delete)\s+File:\s*(\S+)/i);
-    if (m?.[1]) return truncate(m[1].replace(/\\/g, '/'), 72);
-    return '';
-  }
-
-  if (toolName === 'search_code' || toolName === 'search_files') {
-    const pattern = obj.pattern ?? obj.query;
-    if (typeof pattern === 'string') return truncate(pattern, 40);
-    return '';
-  }
-  if (toolName === 'list_directory') {
-    const p = obj.path ?? obj.dir;
-    if (typeof p === 'string') return truncate(path.basename(p) || p);
-    return '';
-  }
+    toolName.startsWith('browser_') ||
+    ['web_browser_agent', 'web_browser_control', 'web_browser_fetch'].includes(toolName)
+  )
+    return truncate(obj.url ?? obj.action, 50);
+  if (toolName.startsWith('memory_read') || toolName.startsWith('memory_write'))
+    return truncate(obj.key ?? obj.query, 40);
 
   if (toolName === 'todo_write') {
     const todos = obj.todos;
@@ -289,119 +307,6 @@ function extractToolTarget(toolName: string, input: unknown): string {
     return '';
   }
 
-  if (toolName === 'multi_edit') {
-    const edits = obj.edits;
-    if (Array.isArray(edits)) {
-      const paths = new Set<string>();
-      for (const e of edits) {
-        if (e && typeof e === 'object') {
-          const p =
-            (e as { path?: string; filePath?: string }).path ??
-            (e as { filePath?: string }).filePath;
-          if (typeof p === 'string' && p) paths.add(path.basename(p));
-        }
-      }
-      if (paths.size === 1) return `${[...paths][0]} ×${edits.length}`;
-      if (paths.size > 1) return `${paths.size} files ×${edits.length}`;
-      return `${edits.length} edits`;
-    }
-    return '';
-  }
-
-  if (toolName === 'exec' || toolName === 'exec_background') {
-    const cmd = obj.command;
-    if (typeof cmd === 'string') return truncate(cmd);
-    return '';
-  }
-
-  if (toolName === 'exec_logs') {
-    const id = obj.id;
-    if (typeof id === 'string' || typeof id === 'number') return truncate(String(id), 30);
-    return '';
-  }
-
-  if (toolName === 'exec_stop' || toolName === 'exec_input') {
-    const id = obj.id;
-    if (typeof id === 'string' || typeof id === 'number') return truncate(String(id), 30);
-    return '';
-  }
-
-  if (toolName.startsWith('web_search')) {
-    const q = obj.query ?? obj.question;
-    if (typeof q === 'string') return truncate(q, 40);
-    return '';
-  }
-
-  if (toolName.startsWith('web_fetch')) {
-    const url = obj.url;
-    if (typeof url === 'string') return truncate(url, 60);
-    return '';
-  }
-
-  if (
-    toolName === 'web_browser_agent' ||
-    toolName === 'web_browser_control' ||
-    toolName === 'web_browser_fetch'
-  ) {
-    const url = obj.url ?? obj.action;
-    if (typeof url === 'string') return truncate(url, 50);
-    return '';
-  }
-
-  if (toolName === 'vision_analyze') {
-    const image = obj.image ?? obj.imagePath;
-    if (typeof image === 'string') return truncate(path.basename(image), 40);
-    return '';
-  }
-
-  if (toolName === 'screenshot_capture') {
-    const target = obj.target ?? obj.window;
-    if (typeof target === 'string') return truncate(target, 40);
-    return '';
-  }
-
-  if (toolName === 'run_tests') {
-    const cmd = obj.command ?? obj.test_command ?? obj.build_command;
-    if (typeof cmd === 'string' && cmd.trim()) return truncate(cmd, 40);
-    return 'npm test';
-  }
-
-  if (toolName === 'plan') {
-    const action = obj.action;
-    const goal = obj.goal;
-    if (typeof action === 'string') return truncate(action, 40);
-    if (typeof goal === 'string') return truncate(goal, 40);
-    return '';
-  }
-
-  if (toolName === 'plan_step') {
-    const stepIndex = obj.stepIndex;
-    const status = obj.status;
-    if (typeof stepIndex === 'number') return `step ${stepIndex}`;
-    if (typeof status === 'string') return truncate(status, 30);
-    return '';
-  }
-
-  if (toolName === 'eval') {
-    const action = obj.action;
-    const suite = obj.suite;
-    if (typeof action === 'string') return truncate(action, 40);
-    if (typeof suite === 'string') return truncate(suite, 40);
-    return '';
-  }
-
-  if (toolName === 'generate_structured') {
-    const schema = obj.schema;
-    if (typeof schema === 'string') return truncate(schema, 40);
-    return '';
-  }
-
-  if (toolName === 'install_skill') {
-    const skill = obj.skill ?? obj.skillName;
-    if (typeof skill === 'string') return truncate(skill, 40);
-    return '';
-  }
-
   if (toolName === 'fleet_batch') {
     const action = obj.action;
     const deviceCount =
@@ -415,17 +320,6 @@ function extractToolTarget(toolName: string, input: unknown): string {
     return actionStr + countStr;
   }
 
-  if (toolName.startsWith('memory_read') || toolName.startsWith('memory_write')) {
-    const key = obj.key ?? obj.query;
-    if (typeof key === 'string') return truncate(key, 40);
-    return '';
-  }
-
-  if (toolName.startsWith('browser_')) {
-    const url = obj.url ?? obj.action;
-    if (typeof url === 'string') return truncate(url, 50);
-    return '';
-  }
   return '';
 }
 
@@ -439,16 +333,10 @@ export function createCliRunRenderer(options: CliRunRendererOptions = {}) {
   // renderer so we do not double-print; empty "working…" slogans are not used.
   let progress: RunProgressTracker | undefined;
   const state: RendererState = {
-    answerOpen: false,
-    answerStarted: false,
+    answer: 'empty',
     thinkingOpen: false,
     thinkingNoted: false,
-    toolStartTimes: new Map(),
-    toolInputs: new Map(),
-    toolLineIds: new Map(),
-    answerBuffer: '',
-    /** True when answer text was already written live (token streaming). */
-    answerLive: false,
+    tools: new Map(),
     notedInterrupt: false,
   };
 
@@ -480,41 +368,37 @@ export function createCliRunRenderer(options: CliRunRendererOptions = {}) {
     stderr.write(`${line}\n`);
   }
 
-  /**
-   * Flush the accumulated answer buffer to stdout as plain text. Markdown
-   * source is readable as-is; the marked/marked-terminal/highlight.js render
-   * pipeline was removed to keep the CLI dependency surface minimal.
-   */
+  const previewCap = isVerbose ? MAX_DETAIL_LINES : DIFF_PREVIEW_LINES;
+  function previewLines(label: string, lines: string[], format = (line: string) => line): void {
+    if (!lines.length) return;
+    stderrLine(`  ${ui.dim(label)}`);
+    for (const line of lines.slice(0, previewCap)) stderrLine(`    ${format(line)}`);
+    if (lines.length > previewCap)
+      stderrLine(`    ${ui.dim(`... ${lines.length - previewCap} more lines ...`)}`);
+  }
+
+  function diffLine(line: string): string {
+    if (line.startsWith('- ')) return ui.red(line);
+    if (line.startsWith('+ ')) return ui.green(line);
+    return ui.dim(line);
+  }
+
+  // Only the streaming redactor can hold unwritten text. Every emitted
+  // delta has already gone to stdout, including the final redacted tail.
   const answerRedactor = createStreamingTextRedactor();
 
   function flushHeldAnswer(): void {
     const tail = answerRedactor.flush();
     if (!tail) return;
-    state.answerBuffer += tail;
-    state.answerOpen = true;
-    state.answerStarted = true;
+    state.answer = 'open';
     stdout.write(tail);
-    state.answerLive = true;
-  }
-
-  function flushAnswerBuffer(): void {
-    flushHeldAnswer();
-    if (!state.answerBuffer) return;
-    const raw = state.answerBuffer;
-    state.answerBuffer = '';
-    // Live token streaming already printed plain text; do not double-write.
-    if (state.answerLive) {
-      state.answerLive = false;
-      return;
-    }
-    stdout.write(raw);
   }
 
   function breakAnswerForStatus(): void {
-    if (state.answerOpen) {
-      flushAnswerBuffer();
+    if (state.answer === 'open') {
+      flushHeldAnswer();
       stderr.write('\n');
-      state.answerOpen = false;
+      state.answer = 'interrupted';
     }
     if (state.thinkingOpen) {
       stderr.write('\n');
@@ -606,60 +490,40 @@ export function createCliRunRenderer(options: CliRunRendererOptions = {}) {
           stderr.write('\n');
           state.thinkingOpen = false;
         }
-        // Stream tokens to the terminal as they arrive (TTFT). Markdown
-        // re-render of the whole answer was buffering until paragraph end or
-        // turn end, which made even true SSE look non-streaming for short
-        // replies like "PONG". Live-write plain deltas; skip double-print on flush.
-        if (!state.answerOpen && state.answerStarted) {
-          flushAnswerBuffer();
+        if (state.answer === 'interrupted') {
+          flushHeldAnswer();
           stdout.write('\n\n');
         }
         {
           const delta = answerRedactor.push(String(event.delta ?? ''));
-          state.answerOpen = true;
-          state.answerStarted = true;
-          if (delta) {
-            state.answerBuffer += delta;
-            stdout.write(delta);
-            state.answerLive = true;
-          }
+          state.answer = 'open';
+          if (delta) stdout.write(delta);
         }
         break;
       case 'tool_start': {
         spinner?.stop();
-        state.toolStartTimes.set(event.toolCallId, Date.now());
-        state.toolInputs.set(event.toolCallId, event.input);
-        if (!isQuiet && interactive) {
-          const target = extractToolTarget(event.toolName, event.input);
+        if (isQuiet) break;
+        const startedAt = Date.now();
+        const target = extractToolTarget(event.toolName, event.input);
+        if (interactive) {
           const label = target ? `${event.toolName}(${target})` : event.toolName;
           spinner?.start(isZhLocale() ? `正在调用 ${label}` : `Calling ${label}`);
         }
-        if (!isQuiet) {
-          breakAnswerForStatus();
-          // CC-style: ⏺ tool_name (target) — yellow dot while in progress
-          const target = extractToolTarget(event.toolName, event.input);
-          const targetStr = target ? ` ${ui.dim(`(${target})`)}` : '';
-          const fullCommand = extractToolCommand(event.toolName, event.input);
-          if (isVerbose && fullCommand) {
-            stderrLine(`${mark()} ${ui.bold(event.toolName)}${targetStr}`);
-            stderrLine(`  ${ui.dim(fullCommand)}`);
-            state.toolLineIds.set(event.toolCallId, 0); // multi-line: can't overwrite
-          } else {
-            // Single-line: write without newline so tool_end can overwrite it.
-            if (interactive) {
-              stderr.write(`${mark()} ${ui.bold(event.toolName)}${targetStr}`);
-              state.toolLineIds.set(event.toolCallId, 1); // single-line in-progress
-            } else {
-              stderrLine(`${mark()} ${ui.bold(event.toolName)}${targetStr}`);
-              state.toolLineIds.set(event.toolCallId, 0);
-            }
-          }
-        }
+        breakAnswerForStatus();
+        const targetStr = target ? ` ${ui.dim(`(${target})`)}` : '';
+        const line = `${mark()} ${ui.bold(event.toolName)}${targetStr}`;
+        const fullCommand = isVerbose && toolCommand(event.input);
+        // A single interactive line can be overwritten with the completed result.
+        const inline = interactive && !fullCommand;
+        state.tools.set(event.toolCallId, { startedAt, input: event.input, inline });
+        if (inline) stderr.write(line);
+        else stderrLine(line);
+        if (fullCommand) stderrLine(`  ${ui.dim(fullCommand)}`);
         break;
       }
       case 'tool_progress': {
         if (!isQuiet && interactive) {
-          const input = state.toolInputs.get(event.toolCallId) ?? {};
+          const input = state.tools.get(event.toolCallId)?.input ?? {};
           const line = formatToolRunningLine(event.toolName, input, event.elapsedSec, isZhLocale());
           spinner?.stop();
           spinner?.start(line);
@@ -668,12 +532,8 @@ export function createCliRunRenderer(options: CliRunRendererOptions = {}) {
       }
       case 'tool_end': {
         if (!isQuiet) {
-          const startedAt = state.toolStartTimes.get(event.toolCallId);
-          state.toolStartTimes.delete(event.toolCallId);
-          const toolInput = state.toolInputs.get(event.toolCallId);
-          state.toolInputs.delete(event.toolCallId);
-          const lineMode = state.toolLineIds.get(event.toolCallId) ?? 0;
-          state.toolLineIds.delete(event.toolCallId);
+          const { startedAt, input: toolInput, inline } = state.tools.get(event.toolCallId) ?? {};
+          state.tools.delete(event.toolCallId);
           const msElapsed = startedAt ? Date.now() - startedAt : 0;
           // Highlight slow tools (>3s) in yellow — a signal of potential hangs/slow network
           const elapsed = msElapsed
@@ -708,13 +568,7 @@ export function createCliRunRenderer(options: CliRunRendererOptions = {}) {
           } else if (typeof event.result === 'string' && isExecLikeTool(event.toolName)) {
             if (statusKind === 'fail') {
               const tail = extractCommandFailurePreview(event.result, 1)[0];
-              if (tail) {
-                // Keep command target if present, append failure hint.
-                const hint = tail.length > 48 ? `${tail.slice(0, 47)}…` : tail;
-                targetStr = target
-                  ? ` ${ui.dim(`(${target})`)} ${ui.red(hint)}`
-                  : ` ${ui.red(hint)}`;
-              }
+              if (tail) targetStr += ` ${ui.red(truncate(tail, 48))}`;
             } else if (statusKind === 'ok' && !isVerbose) {
               // Successful long commands: one-line tail so build/verify conclusions
               // are visible without --verbose (TUI parity, quieter than multi-line).
@@ -726,41 +580,20 @@ export function createCliRunRenderer(options: CliRunRendererOptions = {}) {
               // extractCommandOutputPreview may prefix an "earlier lines" marker when
               // maxLines>1; with maxLines=1 it returns only the final line(s).
               const tail = tailLines.filter((l) => !l.startsWith('…')).at(-1) ?? tailLines.at(-1);
-              if (tail) {
-                const hint = tail.length > 56 ? `${tail.slice(0, 55)}…` : tail;
-                targetStr = target
-                  ? ` ${ui.dim(`(${target})`)} ${ui.dim(hint)}`
-                  : ` ${ui.dim(hint)}`;
-              }
+              if (tail) targetStr += ` ${ui.dim(truncate(tail, 56))}`;
             }
           }
 
-          if (lineMode === 1 && interactive) {
-            // Overwrite the in-progress line with the completed result.
-            // \r resets to line start, \x1b[K clears rest of line.
-            stderr.write(
-              `\r\x1b[K${mark(statusKind)} ${ui.bold(event.toolName)}${targetStr}${elapsed}${statusNote}\n`
-            );
+          const line = `${mark(statusKind)} ${ui.bold(event.toolName)}${targetStr}${elapsed}${statusNote}`;
+          if (inline) {
+            stderrLine(`\r\x1b[K${line}`);
           } else if (!isVerbose) {
-            // Non-interactive or multi-line start: print the completion line.
-            stderrLine(
-              `${mark(statusKind)} ${ui.bold(event.toolName)}${targetStr}${elapsed}${statusNote}`
-            );
+            stderrLine(line);
           } else {
-            // Verbose: include result summary and extra details.
-            const resultSummary = summarizeForCli(event.result);
-            // Color the result summary: red on error (most useful debug info), dim on success
-            const summaryColored = resultSummary
-              ? statusKind === 'fail'
-                ? ui.red(resultSummary)
-                : ui.dim(resultSummary)
-              : '';
-            stderrLine(
-              summaryColored
-                ? `${mark(statusKind)} ${ui.bold(event.toolName)}${targetStr}${elapsed}${statusNote}: ${summaryColored}`
-                : `${mark(statusKind)} ${ui.bold(event.toolName)}${targetStr}${elapsed}${statusNote}`
-            );
-            const fullCommand = extractToolCommand(event.toolName, toolInput);
+            const summary = summarizeForCli(event.result);
+            const tone = statusKind === 'fail' ? ui.red : ui.dim;
+            stderrLine(summary ? `${line}: ${tone(summary)}` : line);
+            const fullCommand = toolCommand(toolInput);
             if (fullCommand) stderrLine(`  ${ui.dim(fullCommand)}`);
             const exitCode = extractExecExitCode(event.toolName, event.result);
             // Non-zero exit code = failure; highlight in red
@@ -781,80 +614,38 @@ export function createCliRunRenderer(options: CliRunRendererOptions = {}) {
             toolInput &&
             typeof toolInput === 'object'
           ) {
-            const ti = toolInput as Record<string, unknown>;
-            const previewCap = isVerbose ? MAX_DETAIL_LINES : DIFF_PREVIEW_LINES;
+            const ti = toolInput;
             if (
               event.toolName === 'edit_file' &&
               typeof ti.old_string === 'string' &&
               typeof ti.new_string === 'string'
             ) {
               const diff = diffLinesForApproval(ti.old_string, ti.new_string);
-              if (diff && diff.length > 0) {
-                stderrLine(`  ${ui.dim('diff:')}`);
-                for (let i = 0; i < Math.min(diff.length, previewCap); i += 1) {
-                  const line = diff[i]!;
-                  const tone = line.startsWith('- ')
-                    ? ui.red
-                    : line.startsWith('+ ')
-                      ? ui.green
-                      : ui.dim;
-                  stderrLine(`    ${tone(line)}`);
-                }
-                if (diff.length > previewCap) {
-                  stderrLine(`    ${ui.dim(`... ${diff.length - previewCap} more lines ...`)}`);
-                }
-              }
+              if (diff) previewLines('diff:', diff, diffLine);
             } else if (event.toolName === 'write_file' && typeof ti.content === 'string') {
-              const lines = ti.content.split('\n');
-              stderrLine(`  ${ui.dim('content:')}`);
-              for (let i = 0; i < Math.min(lines.length, previewCap); i += 1) {
-                stderrLine(`    ${ui.green(`+ ${lines[i]}`)}`);
-              }
-              if (lines.length > previewCap) {
-                stderrLine(`    ${ui.dim(`... ${lines.length - previewCap} more lines ...`)}`);
-              }
+              previewLines('content:', ti.content.split('\n'), (line) => ui.green(`+ ${line}`));
             } else if (event.toolName === 'apply_patch' && typeof ti.patch === 'string') {
-              const lines = ti.patch.split('\n');
-              stderrLine(`  ${ui.dim('patch:')}`);
-              for (let i = 0; i < Math.min(lines.length, previewCap); i += 1) {
-                const line = lines[i]!;
-                const tone =
-                  line.startsWith('+') && !line.startsWith('+++')
-                    ? ui.green
-                    : line.startsWith('-') && !line.startsWith('---')
-                      ? ui.red
-                      : ui.dim;
-                stderrLine(`    ${tone(line)}`);
-              }
-              if (lines.length > previewCap) {
-                stderrLine(`    ${ui.dim(`... ${lines.length - previewCap} more lines ...`)}`);
-              }
+              previewLines('patch:', ti.patch.split('\n'), (line) => {
+                if (line.startsWith('+') && !line.startsWith('+++')) return ui.green(line);
+                if (line.startsWith('-') && !line.startsWith('---')) return ui.red(line);
+                return ui.dim(line);
+              });
             } else if (event.toolName === 'multi_edit' && Array.isArray(ti.edits)) {
               const edits = ti.edits as Array<Record<string, unknown>>;
+              const maxFiles = isVerbose ? 12 : 6;
               stderrLine(`  ${ui.dim(`edits (${edits.length} file(s)):`)}`);
-              for (let i = 0; i < Math.min(edits.length, isVerbose ? 12 : 6); i += 1) {
+              for (let i = 0; i < Math.min(edits.length, maxFiles); i += 1) {
                 const e = edits[i] ?? {};
                 const p = typeof e.path === 'string' ? e.path : `edit[${i}]`;
                 stderrLine(`    ${ui.bold(p)}`);
                 if (typeof e.old_string === 'string' && typeof e.new_string === 'string') {
                   const diff = diffLinesForApproval(e.old_string, e.new_string);
-                  if (diff) {
-                    for (const line of diff.slice(0, isVerbose ? 16 : 8)) {
-                      const tone = line.startsWith('- ')
-                        ? ui.red
-                        : line.startsWith('+ ')
-                          ? ui.green
-                          : ui.dim;
-                      stderrLine(`      ${tone(line)}`);
-                    }
-                  }
+                  for (const line of diff?.slice(0, isVerbose ? 16 : 8) ?? [])
+                    stderrLine(`      ${diffLine(line)}`);
                 }
               }
-              if (edits.length > (isVerbose ? 12 : 6)) {
-                stderrLine(
-                  `    ${ui.dim(`... ${edits.length - (isVerbose ? 12 : 6)} more file(s) ...`)}`
-                );
-              }
+              if (edits.length > maxFiles)
+                stderrLine(`    ${ui.dim(`... ${edits.length - maxFiles} more file(s) ...`)}`);
             } else if (
               event.toolName === 'move_file' &&
               typeof ti.source === 'string' &&
@@ -864,20 +655,7 @@ export function createCliRunRenderer(options: CliRunRendererOptions = {}) {
             }
           }
 
-          if (isVerbose && event.result) {
-            const lines = String(event.result).split('\n');
-            if (lines.length > 0) {
-              stderrLine(`  ${ui.dim('output:')}`);
-              for (let i = 0; i < Math.min(lines.length, MAX_DETAIL_LINES); i += 1) {
-                stderrLine(`    ${lines[i]}`);
-              }
-              if (lines.length > MAX_DETAIL_LINES) {
-                stderrLine(
-                  `    ${ui.dim(`... ${lines.length - MAX_DETAIL_LINES} more lines ...`)}`
-                );
-              }
-            }
-          }
+          if (isVerbose && event.result) previewLines('output:', String(event.result).split('\n'));
           // Artifact hint: when write_file/edit_file creates an HTML/SVG file,
           // surface a "open in browser" hint so headless/oneshot users know they
           // can view the rendered artifact (parity with the TUI artifact hint).
@@ -945,14 +723,9 @@ export function createCliRunRenderer(options: CliRunRendererOptions = {}) {
         }
         break;
       case 'retry': {
-        // Clear partial buffered answer text from the failed attempt so the
-        // new attempt's deltas don't append to garbled/duplicate output.
-        // (Parity with TUI's retry handler which resets the transcript entry.)
+        // A retry starts a fresh answer. Never emit a redactor tail from a failed attempt.
         answerRedactor.reset();
-        state.answerBuffer = '';
-        state.answerLive = false;
-        state.answerOpen = false;
-        state.answerStarted = false;
+        state.answer = 'empty';
         if (!isQuiet) {
           spinner?.stop();
           stderrLine(
@@ -995,15 +768,11 @@ export function createCliRunRenderer(options: CliRunRendererOptions = {}) {
           stderr.write('\n');
           state.thinkingOpen = false;
         }
-        if (state.answerOpen) {
-          // Flush buffered answer text with full markdown rendering before closing.
-          flushAnswerBuffer();
+        if (state.answer === 'open') {
+          flushHeldAnswer();
           stdout.write('\n');
-          state.answerOpen = false;
         }
-        // Reset answerStarted so a renderer reused across runs doesn't insert
-        // a spurious blank line before the first text of the next run.
-        state.answerStarted = false;
+        state.answer = 'empty';
 
         const stopReason = event.result?.stopReason;
         const unfinished = unfinishedReasonFromStop(stopReason, isZhLocale());

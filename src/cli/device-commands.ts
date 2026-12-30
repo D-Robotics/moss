@@ -79,171 +79,6 @@ export function renderDeviceUsage(zh: boolean = isZhLocale()): string {
   ].join('\n');
 }
 
-/**
- * Read-only fleet probes exposed on the CLI. Each returns a formatted string so
- * `moss device fleet <probe>` prints one uniform block per device. Names are
- * the short probe names; a leading `device_` is stripped before lookup so the
- * tool names (`device_info`, …) also work.
- */
-interface FleetCliProbe {
-  /** One-line summary printed in errors/usage. */
-  summary: string;
-  /** True when the probe needs a remote path argument. */
-  needsPath: boolean;
-  run: (
-    conn: import('@rdk-moss/contracts/device.js').DeviceConnection,
-    target: DeviceTarget,
-    signal: AbortSignal | undefined,
-    pathArg: string | undefined
-  ) => Promise<string>;
-}
-
-function fleetProbes(): Record<string, FleetCliProbe> {
-  return {
-    info: {
-      summary: 'identity: os / cpu / memory / uptime',
-      needsPath: false,
-      async run(conn, target, signal) {
-        const { INFO_PROBE_SCRIPT, parseInfoProbe, formatInfoSnapshot } =
-          await import('@rdk-moss/device/observation.js');
-        const { formatDeviceTarget } = await import('@rdk-moss/device/device-target.js');
-        const res = await conn.exec(INFO_PROBE_SCRIPT, {
-          timeoutMs: 15_000,
-          ...(signal ? { signal } : {}),
-        });
-        return formatInfoSnapshot(parseInfoProbe(res.stdout, target), formatDeviceTarget(target));
-      },
-    },
-    processes: {
-      summary: 'top processes by cpu',
-      needsPath: false,
-      async run(conn, target, signal) {
-        const { PROCESSES_PROBE_SCRIPT, parseProcessesProbe, formatProcessList } =
-          await import('@rdk-moss/device/observation.js');
-        const { formatDeviceTarget } = await import('@rdk-moss/device/device-target.js');
-        const res = await conn.exec(PROCESSES_PROBE_SCRIPT, {
-          timeoutMs: 15_000,
-          ...(signal ? { signal } : {}),
-        });
-        return formatProcessList(
-          parseProcessesProbe(res.stdout, target.deviceId),
-          formatDeviceTarget(target)
-        );
-      },
-    },
-    resources: {
-      summary: 'memory / load / disk usage',
-      needsPath: false,
-      async run(conn, target, signal) {
-        const { RESOURCES_PROBE_SCRIPT, parseResourcesProbe, formatResourceSnapshot } =
-          await import('@rdk-moss/device/observation.js');
-        const { formatDeviceTarget } = await import('@rdk-moss/device/device-target.js');
-        const res = await conn.exec(RESOURCES_PROBE_SCRIPT, {
-          timeoutMs: 15_000,
-          ...(signal ? { signal } : {}),
-        });
-        return formatResourceSnapshot(
-          parseResourcesProbe(res.stdout, target.deviceId),
-          formatDeviceTarget(target)
-        );
-      },
-    },
-    temperature: {
-      summary: 'thermal zones',
-      needsPath: false,
-      async run(conn, target, signal) {
-        const { TEMPERATURE_PROBE_SCRIPT, parseTemperatureProbe, formatTemperatureSnapshot } =
-          await import('@rdk-moss/device/observation.js');
-        const res = await conn.exec(TEMPERATURE_PROBE_SCRIPT, {
-          timeoutMs: 15_000,
-          ...(signal ? { signal } : {}),
-        });
-        return formatTemperatureSnapshot(parseTemperatureProbe(res.stdout, target.deviceId));
-      },
-    },
-    robotics: {
-      summary: 'ROS/TROS installation status',
-      needsPath: false,
-      async run(conn, target, signal) {
-        const { ROBOTICS_PROBE_SCRIPT, parseRoboticsProbe, formatRoboticsSnapshot } =
-          await import('@rdk-moss/device/observation.js');
-        const { formatDeviceTarget } = await import('@rdk-moss/device/device-target.js');
-        const res = await conn.exec(ROBOTICS_PROBE_SCRIPT, {
-          timeoutMs: 15_000,
-          ...(signal ? { signal } : {}),
-        });
-        return formatRoboticsSnapshot(
-          parseRoboticsProbe(res.stdout, target.deviceId),
-          formatDeviceTarget(target)
-        );
-      },
-    },
-    network: {
-      summary: 'global addresses, links, default route',
-      needsPath: false,
-      async run(conn, target, signal) {
-        const { NETWORK_PROBE_SCRIPT, parseNetworkProbe, formatNetworkSnapshot } =
-          await import('@rdk-moss/device/observation.js');
-        const { formatDeviceTarget } = await import('@rdk-moss/device/device-target.js');
-        const res = await conn.exec(NETWORK_PROBE_SCRIPT, {
-          timeoutMs: 15_000,
-          ...(signal ? { signal } : {}),
-        });
-        return formatNetworkSnapshot(
-          parseNetworkProbe(res.stdout, target.deviceId),
-          formatDeviceTarget(target)
-        );
-      },
-    },
-    cameras: {
-      summary: 'v4l2 camera devices',
-      needsPath: false,
-      async run(conn, target, signal) {
-        const { CAMERAS_PROBE_SCRIPT, parseCamerasProbe, formatCamerasSnapshot } =
-          await import('@rdk-moss/device/observation.js');
-        const { formatDeviceTarget } = await import('@rdk-moss/device/device-target.js');
-        const res = await conn.exec(CAMERAS_PROBE_SCRIPT, {
-          timeoutMs: 15_000,
-          ...(signal ? { signal } : {}),
-        });
-        return formatCamerasSnapshot(
-          parseCamerasProbe(res.stdout, target.deviceId),
-          formatDeviceTarget(target)
-        );
-      },
-    },
-    file_read: {
-      summary: 'read a remote file (needs <path>)',
-      needsPath: true,
-      async run(conn, target, signal, pathArg) {
-        if (!pathArg) throw new Error('file_read needs a remote <path>');
-        const content = await conn.readFile(pathArg, {
-          maxBytes: 64 * 1024,
-          ...(signal ? { signal } : {}),
-        });
-        return `file ${pathArg} on ${target.deviceId}:\n${content}`;
-      },
-    },
-    file_list: {
-      summary: 'list a remote directory (needs <path>)',
-      needsPath: true,
-      async run(conn, target, signal, pathArg) {
-        if (!pathArg) throw new Error('file_list needs a remote <path>');
-        if (signal?.aborted) throw new Error('aborted');
-        const entries = await conn.listDir(pathArg);
-        const rows = entries
-          .slice(0, 200)
-          .map(
-            (entry) =>
-              `  ${entry.type === 'dir' ? 'd' : entry.type === 'symlink' ? 'l' : '-'} ${entry.name}` +
-              (entry.sizeBytes !== undefined ? ` (${entry.sizeBytes}B)` : '')
-          );
-        return `dir ${pathArg} on ${target.deviceId}: ${entries.length} entr${entries.length === 1 ? 'y' : 'ies'}\n${rows.join('\n')}`;
-      },
-    },
-  };
-}
-
 /** Normalize a CLI probe token to a probe-table key (`device_info` → `info`). */
 function normalizeProbeName(raw: string): string {
   const lower = raw.trim().toLowerCase();
@@ -543,7 +378,6 @@ export async function runDeviceCommand(argv: string[], ctx: DeviceCommandContext
   }
 
   if (sub === 'fleet') {
-    const probes = fleetProbes();
     const probeArg = argv[1];
     if (!probeArg) {
       err(
@@ -555,12 +389,17 @@ export async function runDeviceCommand(argv: string[], ctx: DeviceCommandContext
       return 2;
     }
     const probeKey = normalizeProbeName(probeArg);
-    const probeDef = probes[probeKey];
-    if (!probeDef) {
+    const { deviceObservations } = await import('@rdk-moss/device/observation.js');
+    const probes = new Map(Object.entries(deviceObservations));
+    const probe = probes.get(probeKey);
+    const pathProbes = ['file_read', 'file_list'];
+    const needsPath = pathProbes.includes(probeKey);
+    if (!probe && !needsPath) {
+      const choices = [...probes.keys(), ...pathProbes].join(', ');
       err(
         zh
-          ? `moss device fleet: 未知 probe "${probeArg}"（可选：${Object.keys(probes).join(', ')}）`
-          : `moss device fleet: unknown probe "${probeArg}" (choose from: ${Object.keys(probes).join(', ')})`
+          ? `moss device fleet: 未知 probe "${probeArg}"（可选：${choices}）`
+          : `moss device fleet: unknown probe "${probeArg}" (choose from: ${choices})`
       );
       return 2;
     }
@@ -605,7 +444,7 @@ export async function runDeviceCommand(argv: string[], ctx: DeviceCommandContext
         continue;
       }
       if (!token.startsWith('-')) {
-        if (pathArg === undefined && probeDef.needsPath) {
+        if (pathArg === undefined && needsPath) {
           pathArg = token;
           i += 1;
           continue;
@@ -625,7 +464,7 @@ export async function runDeviceCommand(argv: string[], ctx: DeviceCommandContext
       return 2;
     }
 
-    if (probeDef.needsPath && pathArg === undefined) {
+    if (needsPath && pathArg === undefined) {
       err(
         zh
           ? `moss device fleet: ${probeKey} 需要远端 <path>`
@@ -642,7 +481,8 @@ export async function runDeviceCommand(argv: string[], ctx: DeviceCommandContext
       return 2;
     }
 
-    const { resolveDeviceTargets } = await import('@rdk-moss/device/device-target.js');
+    const { resolveDeviceTargets, formatDeviceTarget } =
+      await import('@rdk-moss/device/device-target.js');
     const selection = resolveDeviceTargets(deviceIds, { workspaceDir: ctx.workspaceDir });
     if (selection.missing.length > 0) {
       err(
@@ -656,7 +496,33 @@ export async function runDeviceCommand(argv: string[], ctx: DeviceCommandContext
     const { runFleetReadonly } = await import('@rdk-moss/device/fleet-readonly.js');
     const result = await runFleetReadonly(
       selection.targets,
-      (conn, target, signal) => probeDef.run(conn, target, signal, pathArg),
+      async (conn, target, signal) => {
+        if (probe) {
+          const result = await conn.exec(probe.script, {
+            timeoutMs: 15_000,
+            ...(signal ? { signal } : {}),
+          });
+          return probe.render(result.stdout, target, formatDeviceTarget(target));
+        }
+        if (!pathArg) throw new Error(`${probeKey} needs a remote <path>`);
+        if (probeKey === 'file_read') {
+          const content = await conn.readFile(pathArg, {
+            maxBytes: 64 * 1024,
+            ...(signal ? { signal } : {}),
+          });
+          return `file ${pathArg} on ${target.deviceId}:\n${content}`;
+        }
+        if (signal?.aborted) throw new Error('aborted');
+        const entries = await conn.listDir(pathArg);
+        const rows = entries
+          .slice(0, 200)
+          .map(
+            (entry) =>
+              `  ${entry.type === 'dir' ? 'd' : entry.type === 'symlink' ? 'l' : '-'} ${entry.name}` +
+              (entry.sizeBytes !== undefined ? ` (${entry.sizeBytes}B)` : '')
+          );
+        return `dir ${pathArg} on ${target.deviceId}: ${entries.length} entr${entries.length === 1 ? 'y' : 'ies'}\n${rows.join('\n')}`;
+      },
       concurrency !== undefined ? { concurrency } : {}
     );
     out(formatFleetReport(probeKey, result, zh));

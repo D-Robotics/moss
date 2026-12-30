@@ -119,6 +119,12 @@ const plan = planProjectTransfer({ source, destination, previous });
 
 按需恢复被截断的证据时，已有会话快照可直接调用 `readContextToolEvidence(snapshot, query)`。使用 `VersionedSessionStore` 的宿主可直接调用 `store.readToolEvidence(sessionKey, { sourceId, match, offset, block })`，无需为单个来源加载所有历史。除 `sourceId` 外的查询条件均可省略。先按账号和工作区选定会话库。切换项目、撤回记录及内部工具调用仍受可见性检查。旧回执缺少工具名时可能需要读取完整历史以确认调用归属。
 
+恢复中断任务或只读核对上一次操作时，宿主可用同步方法 `store.originalToolCalls(sessionKey)`。它按结果顺序返回当前上下文范围内的 `OriginalToolCall[]`。每项包含 `invocationId`、`receipt`、`input`、`sourceId` 和 `block`。调用编号可以跨轮复用。只关联同一原始助手批次和同一上下文代际的工具消息，缺少有效回执、归属不明、重复或导入的记录不参与关联。旧记录仍可按原有可见性规则查阅文本。读取原结果时用返回的 `sourceId` 和 `block`，不要手算并行批次中的下标。`context_source_read` 自身的调用可计入历史，但不能把摘录再次当成原始证据。
+
+将 `invocationId` 与 `unsettledInvocations(sessionKey)` 中的原始派发 ID 精确比对，并核实工具名。不要用终态回执猜测其他重试或观察的结果。原请求参数只说明请求内容，缺少关联记录也不能解除写入保护。读取不会重放工具、确认审批或结清未决写入。宿主仍须按账号、会话、项目、运行和目标授权，跨端只发布经过筛选和脱敏的字段。
+
+同一批次中，若原请求唯一，唯一的结构化回执明确为未下发的拒绝，额外的无回执副本不会抹去这次拒绝和原请求路径。未下发记录只能用于展示，不可给未决写入贴标签。重复提议、重复回执和归属不明的结果均不能提供执行或验收依据。
+
 需要让模型自主取回原文时，将 `store.contextSourceReadTool(sessionKey)` 加入本轮可用工具。宿主只决定是否开放。SDK 校验执行会话和查询参数，返回当前有效的证据片段。切换会话时重新绑定工具，子任务不能沿用父会话的读取权限。首次打开已有数据库会为内部调用建立索引。
 
 宿主若需按名字注册多处编辑或用户提问，可直接导入 `multiEditTool` 和 `askUserQuestionTool`。请使用既有审批和挂起协议。
@@ -161,19 +167,44 @@ const reply = await runtime.chat('提高质量评分', {
 
 用 `pairToolResults(calls, results, { runId, sessionKey })` 替换宿主的编号配对逻辑。请保留 `ToolCall.turn`，这样即使模型在不同回合复用了编号，复测也能对应到正确的调用。缺少回执、同一回合编号重复、工具名或运行身份不符时，配对行的 `result` 为 `undefined`。旧记录缺少回合时，按单个回合分别配对，省略第三个参数时允许旧记录缺少回执。`evaluateChatConclusion` 需要完整回执。挂起工具恢复后直接读取返回的 `conclusion`，由运行时验证原调用身份，保留原回执的 `runId`。
 
+小窗口和精简工具声明只裁剪可选参数。宿主扩展工具时，在 `inputSchema.properties` 和 `required` 中同时声明必填项。对绑定工作区执行适配器的 shell 工具，可在受信元数据中用 `approvalOnlyParameters: ['effect']` 标注只参与准入的必填字段。不得列入会改变命令、目录、目标或执行方式的字段。适配器需要稳定的非敏感 `target`。
+
+首次参数校验因缺少这些字段而失败时，回执的 `commandBinding` 保留原目标、工作区摘要和缺失字段。此时 `dispatched` 仍为 `false`。后续回合中，同一会话、运行、任务及修订下，仅补齐缺项、通过正常审批并在原环境前台成功执行的命令可以解除该预检阻塞。原回执仍在历史中，失败的测试仍须独立复测。没有绑定的旧记录、钩子改写后的失败、拒绝、取消、超时、未决写入和重放均不能据此恢复。
+
 输入准入和网关预估可直接使用 `estimateTokensForText(text)` 和每张图片的 `IMAGE_TOKEN_ESTIMATE`。完整历史使用 `estimateMessagesTokens`。这些估值用于分配上下文，实际用量以模型服务返回的 usage 为准。
 
 `diagnostics` 的 `receipt.diagnosticChecks` 逐项记录 `kind`（`typecheck`、`lint` 或 `test`）、`exitCode` 和 `status`。完整检查通过才产生项目级通过证据。过滤视图中的零错误记为 `unknown`，启动失败或未收集到测试记为 `blocked`。历史记录缺少这些字段时应重新验证，不能用摘要补造证据。
 
-`analyzeVerificationCommand(command)` 返回已识别的命令步骤 `steps` 和检查类别 `checks`（`VerificationCheck[]`），可供宿主展示检查范围。它不授予执行权限，也不能证明命令已运行。不要执行解码出的参数。前台 `exec` 在格式化输出前复用 `run_tests` 的测试报告判定，已识别的空套件即使退出码为 0 也不会通过验收。
+`analyzeVerificationCommand(command)` 返回已识别的命令步骤 `steps` 和检查类别 `checks`。管道、尾命令或重定向可能遮蔽检查结果，此时 `maskedChecks` 列出缺少独立结果的类别。解析结果只供分类，不授予执行权限，也不能证明命令已运行。不要执行解码出的参数。
 
-`hasSuccessfulToolOutcome(result)` 核对执行状态、退出码和验证结果，排除重放。先按宿主权限和任务修订筛选配对行，再用 `verifiedToolEvidence(conclusion, rows)` 读取已通过条件对应的 `metric`、调用 `id` 和工具 `name`。它只返回能追溯到成功工具回执的条件。外部测量仍按 `evidenceId` 读取。`verificationMetrics.test` 等常量给出内置检查对应的指标名。
+对于宿主自行执行的断言，调用 `assessCommandVerification({ command, exitCode, output, timedOut })`，传入截断前的标准输出和标准错误。返回的 `status` 为 `passed`、`failed` 或 `no-evidence`。缺少退出码、超时或测试退出码被遮蔽时保留未确认状态。普通管道断言按整体退出码判断。已识别的测试报告即使进程退出 0 也可能失败。单独的 stderr 警告不会导致失败。前台 `exec` 和 `device_exec` 复用相同的报告判断。
+
+直接运行命名明确的项目自检脚本时，`analyzeVerificationCommand` 会标注 `selfCheck: true`。已有测试类别保持不变，新识别的脚本归入 `check`。例如 `python3 "check project.py"` 报告 `42/43 checks passed`，即使整体退出 0 也未通过。缺少结构化退出码的历史记录可用 `testReportStatus(command, output)` 解读报告，无法辨认时返回 `undefined`。仅凭报告不能补造退出码。使用 `steps` 比对解码后的参数时保留路径大小写、目录和执行目标。
+
+项目自检的进程失败与报告失败分别记录。例如 `node check.mjs` 非零退出，仅输出 `failed`，后续同目标独立运行退出 0、仅输出 `ok`，可以解除进程错误，仍没有自检通过证据。若前次有明确的 `FAIL` 或失败计数，则须在相同目标上重新获得明确的通过报告。非零退出时也保留已观测到的 `verification: 'failed'`。
+
+任务决策提交后，工具回执的 `taskRevision` 记录派发时的 `TaskIntentSnapshot.revision`。用 `acceptance.revision` 指定当前修订，省略时取配对回执中的最新修订。只要存在带修订的回执，其他修订和无修订的回执都不能为当前检查背书。全部缺少修订的旧记录仍由宿主先按账号、项目、决策和目标筛选。
+
+`TaskConclusion.verificationGaps` 仅在存在被遮蔽的检查时返回。每项包含 `metric`、`scope`、`reason: 'masked_exit'`、`turn` 和 `receiptId`。例如 `npm test` 通过后再次运行 `npm test | tail`，旧通过证据失效。只有后续回合在原环境独立复测同一目标成功才能解除缺口。缺证据对应 `no-evidence`，明确失败仍保留失败证据。拒绝、取消或未知写入不会变成成功。展示中断前的进度时也须读取最新结论。
+
+`hasSuccessfulToolOutcome(result)` 核对执行状态、退出码和验证结果，排除重放。先按宿主权限和任务修订筛选配对行，再用 `verifiedToolEvidence(conclusion, rows)` 读取已通过条件对应的 `metric`、调用 `id`、工具 `name`、`turn`、`receiptId` 和 `evidenceId`。工具可以提供独立的证据编号，因此后两个字段可能不同。跨端关联时采用相同的脱敏映射，避免暴露原始会话标识。外部测量仍按 `evidenceId` 读取。`verificationMetrics.test` 等常量给出内置检查对应的指标名。
 
 1. 文件预检查会验证读取、内容和目标版本，成功后才进审批。`fileChanges` 列出路径、操作类型、前后版本及可展示的 `diff`。移动、大文本或需脱敏的内容可能返回 `diff: null`，此时宿主可以拒绝或提供受控查看。修改工具输入时先调用 `await request.prepareFileChanges?.(updatedInput)`，展示新预览后再返回 `{ approved: true, updatedInput }`。
 2. 明确拒绝返回 `{ approved: false, denialClass: 'user', reason }`。Moss 停止后续派发。已派发的并行操作仍需核对。若由策略拒绝，返回 `denialClass: 'policy'`。工厂将未指定类别的拒绝视为用户拒绝。没有审批回调时默认只放行只读和运行时记账操作。重新授权后用新请求继续。对拒绝的长任务需重新执行时传 `resumeTask(id, { replan: true })`，默认恢复先验证。
 3. 写入前重新校验目标，写后读回。用 `await runtime.readFile(change.path, change.afterVersion)` 获取完整文本和版本。读取限制为可无损解码、无需脱敏的普通文本，最多 50 MiB。默认读取状态按实例、工作区和会话隔离，直接使用 `readWorkspaceFile` 时用同一个 `fileReadScope` 对象衔接宿主读取与 Agent。跨进程写入仍需宿主的文件锁或沙箱。预览范围是内置结构化文件操作，任意 Shell 命令不能预先推导完整补丁。
 4. `executionAdapter.execute(spec)` 接收 `purpose`、工作区、命令、超时、取消信号和可选输出回调，返回 `{ exitCode, stdout, stderr, timedOut }`。远端发现用 `discoverTests` 返回 `{ run, skipped }`。`requireExecutionAdapter: true` 禁止 Moss 本地进程回退。自有命令工具声明 `metadata.usesCommandExecution: true` 并实际调用执行端。宿主必须逐次授权真实命令，包括自动复测，并响应 `AbortSignal` 终止实际作业。后台适配器不提供本机 PID 或标准输入。
 5. 专用 `acceptanceExecutor` 优先于通用适配器。`acceptanceLocation: 'board'` 要求专用执行器。设备连接、MCP 服务与宿主自行执行的代码由各自端口保护。普通文件工具仍需本地或挂载目录。执行适配器无法代替操作系统隔离。
+
+### 同文件的多处替换
+
+一次 `edit_file` 可以使用单次替换字段，或把所有替换放入 `edits[]`，批量形式允许顶层 `path`。混用两种实际替换会在审批前退回。修改请求需完整重提。
+
+同轮相邻的多个独立 `edit_file` 仍是独立调用。首项进入 `onBeforeToolExec` 后，宿主可以调用 `await request.prepareEditSequence?.()`。只对同一路径、同一作用域、原文唯一、不重叠且正反顺序预演一致的单次替换提供 `EditSequence`，最多 40 项。无法预演、权限或审核要求不同，沿用逐项审批。
+
+1. 核对 `items[]` 的调用 ID、有序输入和各次 `fileChanges`，向用户展示整组 `fileChanges` 及每一项。用户明确同意整个范围后，返回 `{ approved: true, editSequence: sequence }`。普通同意只适用于本次调用。
+2. 后续各项仍经过同一回调。复核政策、调用与版本后，回传 `request.approvedEditSequence` 原对象。副本、跨轮复用、改写输入或缺少确认都不能继续使用整组授权。对象仅在本轮内存中有效，不能作为持久权限。
+3. 若人工审批在 `dispatchBoundary: 'host'` 包装器中，回调回传原对象只绑定预览。包装器用 `ctx.approvedEditSequence` 核对同一对象，在首项取得用户对整组的决定。缺少真实授权不得派发。每一项分别复核后，才在执行前调用 `ctx.beginToolDispatch()`。
+4. 任一项失败、拒绝、取消或版本漂移，停止余项。每个文件操作各自提交，已完成的步骤不会回滚。仅以每次实际回执的 `status`、`dispatched`、`mutationOutcome` 和 `changes[]` 说明进度。未决写入仍需核对。
 
 ## 恢复、能力装配与编排
 

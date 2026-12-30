@@ -87,43 +87,31 @@ export function syncAssistantToolUseInput(
 }
 
 export function groupToolCallsForExecution(
-  calls: { id: string; name: string; input: Record<string, unknown> }[],
+  calls: ToolExecGroup['calls'],
   parallelSafeTools: Set<string>,
   loadToolsMetaName?: string
 ): ToolExecGroup[] {
-  const ordered = partitionLoadToolsFirst(calls, loadToolsMetaName);
-  if (ordered.length <= 1) return [{ calls: ordered, parallel: false }];
+  if (calls.length <= 1) return [{ calls, parallel: false }];
+  const loads: ToolExecGroup[] = [];
   const groups: ToolExecGroup[] = [];
-  let pending: typeof ordered = [];
-  for (const call of ordered) {
+  let uniqueIds: boolean | undefined;
+  for (const [index, call] of calls.entries()) {
     if (loadToolsMetaName && call.name === loadToolsMetaName) {
-      if (pending.length > 0) {
-        groups.push({ calls: pending, parallel: true });
-        pending = [];
-      }
-      groups.push({ calls: [call], parallel: false });
+      loads.push({ calls: [call], parallel: false });
       continue;
     }
-    if (parallelSafeTools.has(call.name)) {
-      pending.push(call);
-    } else {
-      if (pending.length > 0) {
-        groups.push({ calls: pending, parallel: true });
-        pending = [];
-      }
-      groups.push({ calls: [call], parallel: false });
-    }
+    const parallel = parallelSafeTools.has(call.name);
+    const last = groups.at(-1);
+    const prior = calls[index - 1];
+    // Preserve adjacency in the proposal, even when load_tools runs first.
+    const sameFile =
+      !parallel &&
+      call.name === 'edit_file' &&
+      prior?.name === call.name &&
+      prior.input?.path === call.input?.path &&
+      (uniqueIds ??= new Set(calls.map((c) => c.id)).size === calls.length);
+    if (last && ((parallel && last.parallel) || sameFile)) last.calls.push(call);
+    else groups.push({ calls: [call], parallel });
   }
-  if (pending.length > 0) groups.push({ calls: pending, parallel: true });
-  return groups;
-}
-
-export function partitionLoadToolsFirst(
-  calls: { id: string; name: string; input: Record<string, unknown> }[],
-  loadToolsMetaName?: string
-): typeof calls {
-  if (!loadToolsMetaName) return calls;
-  const loads = calls.filter((c) => c.name === loadToolsMetaName);
-  const rest = calls.filter((c) => c.name !== loadToolsMetaName);
-  return [...loads, ...rest];
+  return loads.length ? loads.concat(groups) : groups;
 }

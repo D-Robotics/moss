@@ -5,6 +5,7 @@ export type {
   OutputGuardrailRequest,
   OutputGuardrailDecision,
   ToolApprovalRequest,
+  EditSequence,
   ToolBatchPreparation,
   ToolApprovalDecision,
 } from './agent-hooks.js';

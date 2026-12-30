@@ -5,6 +5,32 @@ import { MossError, ErrorCode } from '../errors.js';
 
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
+/** Use exactly the same path for staging, permission rules and the approval dialog.
+ * Preserve the single-file shorthand and the legacy nested file_path alias. */
+export function editEntryPath(entry: unknown, fallback: unknown): string | undefined {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return;
+  const item = entry as Record<string, unknown>;
+  if (typeof item.path === 'string' && item.path.trim()) return item.path;
+  if (typeof fallback === 'string' && fallback.trim()) return fallback.trim();
+  if (item.path === undefined && typeof item.file_path === 'string' && item.file_path.trim())
+    return item.file_path;
+}
+
+export function batchEditPaths(toolName: string, input: Record<string, unknown>) {
+  if (toolName === 'apply_patch' && typeof input.patch === 'string') {
+    const files = input.patch.matchAll(/^\*\*\* (?:Update|Add|Delete) File: (.+)$/gm);
+    return [...new Set(Array.from(files, (match) => match[1]!.trim()).filter(Boolean))];
+  }
+  if ((toolName !== 'edit_file' && toolName !== 'multi_edit') || !Array.isArray(input.edits))
+    return;
+  const paths = new Set<string>();
+  for (const entry of input.edits) {
+    const target = editEntryPath(entry, input.path);
+    if (target) paths.add(target);
+  }
+  return [...paths];
+}
+
 function normalizeUnicodeSpaces(value: string): string {
   return value.replace(UNICODE_SPACES, ' ');
 }

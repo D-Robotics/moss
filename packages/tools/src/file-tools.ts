@@ -1,9 +1,15 @@
 import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileMutation, stageTextFile, stageMove, type FileMutation } from './file-mutation.js';
+import {
+  fileMutation,
+  stageTextFile,
+  stageMove,
+  previewChange,
+  type FileMutation,
+} from './file-mutation.js';
 import { FULL_FILE_HEADER } from '@rdk-moss/contracts/file-read-observation.js';
-import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
+import type { Tool, ToolContext, FileChangePreview } from '@rdk-moss/core/tools/tool-types.js';
 import { ErrorCode, wrapAsMoss } from '@rdk-moss/foundation/errors.js';
 import { atomicWriteBytes } from '@rdk-moss/foundation/utils/atomic-write.js';
 import {
@@ -30,6 +36,8 @@ import {
   redactedPlaceholderWriteError,
 } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import { isMossCredentialPath, resolveReadPath } from '@rdk-moss/foundation/safety/read-scope.js';
+import { editEntryPath } from '@rdk-moss/foundation/safety/sandbox-paths.js';
+import { normalizeEditBatch } from '@rdk-moss/core/tools/tool-pipeline.js';
 
 /**
  * Lines of a text file where a trailing newline ends the last line instead of
@@ -49,11 +57,10 @@ export function stripLineNumberPrefixes(s: string): string {
 }
 
 export function stripTrailingWhitespacePerLine(s: string): string {
-  return s
-    .split('\n')
-    .map((line) => line.replace(/[ \t]+$/g, ''))
-    .join('\n');
+  return s.split('\n').map(stripEnd).join('\n');
 }
+
+const stripEnd = (line: string) => line.replace(/[ \t]+$/g, '');
 
 export function normalizeEditQuotes(s: string): string {
   return s.replace(/[\u2018\u2019\u201A\u201B]/g, "'").replace(/[\u201C\u201D\u201E\u201F]/g, '"');
@@ -70,26 +77,39 @@ export function formatCompactEditPreview(
   newString: string,
   maxLines = 12
 ): string {
-  const oldLines = String(oldString ?? '').split('\n');
-  const newLines = String(newString ?? '').split('\n');
-  if (oldLines.length === 1 && newLines.length === 1 && oldLines[0] === newLines[0]) {
-    return '';
-  }
+  const before = String(oldString ?? '');
+  const after = String(newString ?? '');
+  if (before === after && !before.includes('\n')) return '';
   const lines: string[] = ['--- change preview ---'];
   const half = Math.max(1, Math.ceil(maxLines / 2));
-  for (const line of oldLines.slice(0, half)) {
-    lines.push(`- ${line}`);
-  }
-  if (oldLines.length > half) {
-    lines.push(`- \u2026 (${oldLines.length - half} more removed lines)`);
-  }
-  for (const line of newLines.slice(0, half)) {
-    lines.push(`+ ${line}`);
-  }
-  if (newLines.length > half) {
-    lines.push(`+ \u2026 (${newLines.length - half} more added lines)`);
+  for (const [sign, label, text] of [
+    ['-', 'removed', before],
+    ['+', 'added', after],
+  ] as const) {
+    const parts = text.split('\n');
+    for (const line of parts.slice(0, half)) lines.push(`${sign} ${line}`);
+    if (parts.length > half) lines.push(`${sign} … (${parts.length - half} more ${label} lines)`);
   }
   return lines.join('\n');
+}
+
+function matchingLines(
+  content: string,
+  needle: string[],
+  multiple: boolean,
+  normalize: (line: string) => string
+) {
+  const lines = content.split('\n');
+  const offsets = [0];
+  for (const line of lines) offsets.push(offsets.at(-1)! + line.length + 1);
+  const matches = [];
+  for (let i = 0; i <= lines.length - needle.length; i++) {
+    if (needle.every((line, j) => normalize(lines[i + j]!) === line)) {
+      matches.push({ start: offsets[i]!, end: offsets[i + needle.length]! - 1 });
+      if (!multiple && matches.length === 2) break;
+    }
+  }
+  return matches;
 }
 
 /**
@@ -101,35 +121,7 @@ export function findTrailingWsMatches(
   needle: string,
   allowMultiple: boolean
 ): Array<{ start: number; end: number }> {
-  const contentLines = content.split('\n');
-  const needleLines = stripTrailingWhitespacePerLine(needle).split('\n');
-  if (needleLines.length === 0) return [];
-  const matches: Array<{ start: number; end: number }> = [];
-
-  const lineStarts: number[] = new Array(contentLines.length);
-  let offset = 0;
-  for (let i = 0; i < contentLines.length; i++) {
-    lineStarts[i] = offset;
-    offset += contentLines[i]!.length + (i < contentLines.length - 1 ? 1 : 0);
-  }
-
-  for (let i = 0; i <= contentLines.length - needleLines.length; i++) {
-    let ok = true;
-    for (let j = 0; j < needleLines.length; j++) {
-      const fileLine = contentLines[i + j]!.replace(/[ \t]+$/g, '');
-      if (fileLine !== needleLines[j]) {
-        ok = false;
-        break;
-      }
-    }
-    if (!ok) continue;
-    const start = lineStarts[i]!;
-    const last = i + needleLines.length - 1;
-    const end = lineStarts[last]! + contentLines[last]!.length;
-    matches.push({ start, end });
-    if (!allowMultiple && matches.length > 1) return matches;
-  }
-  return matches;
+  return matchingLines(content, needle.split('\n').map(stripEnd), allowMultiple, stripEnd);
 }
 
 /**
@@ -146,38 +138,16 @@ export function findIndentMatches(
   needle: string,
   allowMultiple: boolean
 ): Array<{ start: number; end: number; indent: string }> {
-  const contentLines = content.split('\n');
-  const needleLines = needle
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l, idx, all) => idx < all.length - 1 || l.length > 0);
-  if (needleLines.length === 0 || needleLines.every((l) => l.length === 0)) return [];
-  const matches: Array<{ start: number; end: number; indent: string }> = [];
-
-  const lineStarts: number[] = new Array(contentLines.length);
-  let offset = 0;
-  for (let i = 0; i < contentLines.length; i++) {
-    lineStarts[i] = offset;
-    offset += contentLines[i]!.length + (i < contentLines.length - 1 ? 1 : 0);
-  }
-
-  for (let i = 0; i <= contentLines.length - needleLines.length; i++) {
-    let ok = true;
-    for (let j = 0; j < needleLines.length; j++) {
-      if (contentLines[i + j]!.trim() !== needleLines[j]) {
-        ok = false;
-        break;
-      }
-    }
-    if (!ok) continue;
-    const start = lineStarts[i]!;
-    const last = i + needleLines.length - 1;
-    const end = lineStarts[last]! + contentLines[last]!.length;
-    const indent = /^[ \t]*/.exec(contentLines[i]!)?.[0] ?? '';
-    matches.push({ start, end, indent });
-    if (!allowMultiple && matches.length > 1) return matches;
-  }
-  return matches;
+  const lines = needle.split('\n').map((line) => line.trim());
+  if (!lines.at(-1)) lines.pop();
+  if (!lines.some(Boolean)) return [];
+  return matchingLines(content, lines, allowMultiple, (line) => line.trim()).map(
+    ({ start, end }) => ({
+      start,
+      end,
+      indent: /^[ \t]*/.exec(content.slice(start))?.[0] ?? '',
+    })
+  );
 }
 
 /**
@@ -469,12 +439,15 @@ export const readFileTool: Tool = {
   },
 };
 
+const relatedFiles = 'Prefer one apply_patch for related files.';
+
 export const writeFileTool: Tool = {
   name: 'write_file',
   description:
-    'Create or overwrite a workspace file (parent directories are created). Not for a targeted change in an existing file — edit_file or multi_edit replaces just that region and keeps the rest. If the path exists, read_file it once this session first.',
+    'Create or overwrite one complete workspace file, creating parent directories. Read an existing target first. Use edit_file for a local replacement. ' +
+    relatedFiles,
   metadata: {
-    leanDescription: 'Write a file. Read existing files first. Prefer edit_file for changes.',
+    leanDescription: 'Write one whole file. Read before overwriting. ' + relatedFiles,
     promptGuidelines: [
       'After a successful file write or edit, do not re-read merely to confirm the write. Run the changed behavior.',
     ],
@@ -637,7 +610,6 @@ export function applyPreciseEditToContent(
   // A numeric column followed by a tab can be real data. Strip gutters
   // for diagnostic hints only, never from the match or replacement.
   let matchMode: PreciseEditMatchMode = 'exact';
-  let ranges: Array<{ start: number; end: number }> = [];
 
   const collectSubstringRanges = (
     haystack: string,
@@ -657,61 +629,30 @@ export function applyPreciseEditToContent(
     return out;
   };
 
-  ranges = collectSubstringRanges(content, oldStr);
-
-  if (ranges.length === 0) {
-    const normContent = normalizeEditQuotes(content);
-    const normOld = normalizeEditQuotes(oldStr);
-    if (normContent !== content || normOld !== oldStr) {
-      const normRanges = collectSubstringRanges(normContent, normOld);
-      if (normRanges.length > 0) {
-        ranges = normRanges;
+  function findRanges(text: string, needle: string) {
+    const exact = collectSubstringRanges(text, needle);
+    if (exact.length) return exact;
+    const normalized = normalizeEditQuotes(text);
+    const quoted = normalizeEditQuotes(needle);
+    if (normalized !== text || quoted !== needle) {
+      const matches = collectSubstringRanges(normalized, quoted);
+      if (matches.length) {
         matchMode = 'quotes';
+        return matches;
       }
     }
+    const matches = findTrailingWsMatches(text, needle, Boolean(request.replaceAll));
+    if (matches.length) matchMode = 'trailing-ws';
+    return matches;
   }
+  let ranges = findRanges(content, oldStr);
 
-  if (ranges.length === 0) {
-    const tw = findTrailingWsMatches(content, oldStr, Boolean(request.replaceAll));
-    if (tw.length > 0) {
-      ranges = tw;
-      matchMode = 'trailing-ws';
-    }
-  }
-
-  // No hit on the original bytes. Match an LF view (so `\n` in old_string
-  // finds `\r\n` in the file) and splice only that original span.
-  if (ranges.length === 0 && (content.includes('\r\n') || oldStr.includes('\r\n'))) {
+  // Match an LF view only after all three modes miss the original bytes.
+  if (!ranges.length && (content.includes('\r\n') || oldStr.includes('\r\n'))) {
     const view = projectCrLf(content);
-    const oldLf = oldStr.replace(/\r\n/g, '\n');
-    if (view.lf !== content || oldLf !== oldStr) {
-      let lfRanges = collectSubstringRanges(view.lf, oldLf);
-      let lfMode: PreciseEditMatchMode = 'exact';
-      if (lfRanges.length === 0) {
-        const normContent = normalizeEditQuotes(view.lf);
-        const normOld = normalizeEditQuotes(oldLf);
-        if (normContent !== view.lf || normOld !== oldLf) {
-          const normRanges = collectSubstringRanges(normContent, normOld);
-          if (normRanges.length > 0) {
-            lfRanges = normRanges;
-            lfMode = 'quotes';
-          }
-        }
-      }
-      if (lfRanges.length === 0) {
-        const tw = findTrailingWsMatches(view.lf, oldLf, Boolean(request.replaceAll));
-        if (tw.length > 0) {
-          lfRanges = tw;
-          lfMode = 'trailing-ws';
-        }
-      }
-      if (lfRanges.length > 0) {
-        ranges = lfRanges.map((range) =>
-          originalRange(view.starts, content.length, range.start, range.end)
-        );
-        matchMode = lfMode;
-      }
-    }
+    ranges = findRanges(view.lf, oldStr.replace(/\r\n/g, '\n')).map(({ start, end }) =>
+      originalRange(view.starts, content.length, start, end)
+    );
   }
 
   // Indentation-tolerant fallback: the text exists but at a different depth.
@@ -864,106 +805,97 @@ const EDIT_ENTRY_SCHEMA = {
   required: ['path', 'old_string', 'new_string'],
 };
 
-/**
- * `edits[]` entries declare their own path, but a single-file batch naturally
- * arrives as `{path, edits: [{old_string, new_string}]}` (Claude Code's Edit
- * shape). Inherit the top-level path for entries that omit it instead of
- * rejecting the call with `edits[0].path is required`.
- */
-function inheritBatchPath(raw: unknown[], fallbackPath: unknown): unknown[] {
-  const fallback = typeof fallbackPath === 'string' ? fallbackPath.trim() : '';
-  if (!fallback) return raw;
-  return raw.map((entry) => {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
-    const record = entry as Record<string, unknown>;
-    if (typeof record.path === 'string' && record.path.trim()) return entry;
-    return { ...record, path: fallback };
-  });
+async function loadEditableFile(
+  filePath: string,
+  displayPath: string,
+  ctx: ToolContext,
+  toolName: string,
+  index?: number
+) {
+  const prefix = index === undefined ? 'Error: ' : `Error: edits[${index}] `;
+  try {
+    const { text: content, encoding } = decodeTextBytes(await fs.readFile(filePath));
+    const state = fileState(ctx);
+    const error =
+      (await state.staleWriteError(filePath, displayPath)) ||
+      (await state.requirePriorReadError(filePath, displayPath, {
+        toolName,
+        workspaceDir: ctx.workspaceDir,
+      }));
+    return error ? prefix + error : { filePath, displayPath, content, original: content, encoding };
+  } catch (err) {
+    switch ((err as NodeJS.ErrnoException).code) {
+      case 'ENOENT':
+        return (
+          prefix +
+          `file does not exist: ${displayPath}. Use write_file ${index === undefined ? 'to create it' : 'first'}.`
+        );
+      case 'EISDIR':
+        return (
+          prefix +
+          `${displayPath} is a directory, not a file. Nothing was changed.` +
+          (index === undefined ? ' Use list_directory to see what is in it.' : '')
+        );
+      default:
+        throw err;
+    }
+  }
 }
-
 /**
- * `edits[]` entries sit below the parameter-alias snap, which only rewrites
- * top-level keys. Accept the same cross-harness names there rather than
- * failing the batch on `edits[0].path is required` for a call that named one.
- */
-function snapEditEntryAliases(entry: unknown): unknown {
-  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
-  const record = entry as Record<string, unknown>;
-  const { file_path, old_str, new_str, ...rest } = record;
-  return {
-    ...rest,
-    ...(rest.path === undefined && typeof file_path === 'string' ? { path: file_path } : {}),
-    ...(rest.old_string === undefined && typeof old_str === 'string'
-      ? { old_string: old_str }
-      : {}),
-    ...(rest.new_string === undefined && typeof new_str === 'string'
-      ? { new_string: new_str }
-      : {}),
-  };
-}
-
-/**
- * Apply an ordered list of replacements across files, all-or-nothing: every
- * edit is matched in memory first and files are written only when all of them
- * succeeded. Backs `edit_file`'s `edits[]` form and the `multi_edit` alias.
+ * Stage every replacement in memory before writing any file. The final
+ * atomic rename is per file. Both edit_file and multi_edit use this path.
  */
 async function applyEditBatch(
-  raw: unknown[],
+  input: Record<string, unknown>,
   ctx: ToolContext,
-  toolName: string
+  toolName: string,
+  steps?: FileChangePreview[]
 ): Promise<string | FileMutation> {
   try {
+    const raw: unknown[] = Array.isArray(input.edits) ? input.edits : [];
     if (raw.length === 0) return 'Error: edits array is empty.';
+    // Direct SDK calls can bypass the loop's input validation.
+    const batch = normalizeEditBatch(input);
+    if (typeof batch === 'string') return `Error: ${batch}`;
     if (raw.length > 40)
       return `Error: too many edits (max 40). Split into smaller ${toolName} batches.`;
 
     // Load each unique file once; apply edits in order into memory.
-    type FileBuf = {
-      displayPath: string;
-      filePath: string;
-      content: string;
-      original: string;
-      encoding: TextEncoding;
-    };
+    type FileBuf = Exclude<Awaited<ReturnType<typeof loadEditableFile>>, string>;
     const buffers = new Map<string, FileBuf>();
+    let previous: FileBuf | undefined;
     const summaries: string[] = [];
+    const spans: (PreciseEditRequest & { start: number; end: number; delta: number })[] = [];
 
     for (let i = 0; i < raw.length; i++) {
-      const item = snapEditEntryAliases(raw[i]) as Record<string, unknown>;
-      const displayPath = String(item?.path ?? '');
+      const item = raw[i] as Record<string, unknown>;
+      const displayPath = editEntryPath(item, input.path);
       if (!displayPath) return `Error: edits[${i}].path is required.`;
-      const oldStr = String(item?.old_string ?? '');
-      const newStr = String(item?.new_string ?? '');
-      const replaceAll = item?.replace_all === true;
+      // The parameter alias pass only rewrites top-level keys. Honor the
+      // equivalent nested names without coercing missing values to deletions.
+      const {
+        old_string: oldStr = item.old_str,
+        new_string: newStr = item.new_str,
+        replace_all: replaceAll = false,
+      } = item;
+      // Only an explicit empty string requests deletion. A missing replacement
+      // must stop the whole proposal before it reaches the approval boundary.
+      if (typeof oldStr !== 'string' || typeof newStr !== 'string')
+        return `Error: edits[${i}] requires string old_string and new_string.`;
+      if (typeof replaceAll !== 'boolean') return `Error: edits[${i}].replace_all must be boolean.`;
 
-      const filePath = await safePath(displayPath, ctx.workspaceDir, ctx.fileWriteRoots);
+      const filePath =
+        steps && previous?.displayPath === displayPath
+          ? previous.filePath
+          : await safePath(displayPath, ctx.workspaceDir, ctx.fileWriteRoots);
       let buf = buffers.get(filePath);
       if (!buf) {
-        let content: string;
-        let encoding: TextEncoding = 'utf8';
-        try {
-          const decoded = decodeTextBytes(await fs.readFile(filePath));
-          content = decoded.text;
-          encoding = decoded.encoding;
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-            return `Error: edits[${i}] file does not exist: ${displayPath}. Use write_file first.`;
-          }
-          if ((err as NodeJS.ErrnoException).code === 'EISDIR') {
-            return `Error: edits[${i}] ${displayPath} is a directory, not a file. Nothing was changed.`;
-          }
-          throw err;
-        }
-        const stale = await fileState(ctx).staleWriteError(filePath, displayPath);
-        if (stale) return `Error: edits[${i}] ${stale}`;
-        const unread = await fileState(ctx).requirePriorReadError(filePath, displayPath, {
-          toolName,
-          workspaceDir: ctx.workspaceDir,
-        });
-        if (unread) return `Error: edits[${i}] ${unread}`;
-        buf = { displayPath, filePath, content, original: content, encoding };
+        const loaded = await loadEditableFile(filePath, displayPath, ctx, toolName, i);
+        if (typeof loaded === 'string') return loaded;
+        buf = loaded;
         buffers.set(filePath, buf);
       }
+      previous = buf;
 
       const result = applyPreciseEditToContent(buf.content, {
         oldString: oldStr,
@@ -971,6 +903,7 @@ async function applyEditBatch(
         replaceAll,
       });
       if (!result.ok) {
+        if (steps) return result.error; // A speculative preview cannot revoke read credit.
         if (result.reason === 'not-found' || result.reason === 'ambiguous') {
           fileState(ctx).markReadContextDropped(filePath);
           if (buf.content !== buf.original) {
@@ -998,6 +931,44 @@ async function applyEditBatch(
           'No files were written (all-or-nothing).'
         );
       }
+      if (steps) {
+        // An ordered batch may edit newly inserted text. Separate calls can
+        // share a review only when each has its own exact original span.
+        const start = buf.original.indexOf(oldStr);
+        const end = start + oldStr.length;
+        if (
+          replaceAll ||
+          result.matchMode !== 'exact' ||
+          start < 0 ||
+          start !== buf.original.lastIndexOf(oldStr) ||
+          spans.some((s) => s.start < end && start < s.end)
+        )
+          return 'Dependent edits';
+        const offset = spans.reduce((pos, s) => (s.end <= start ? pos + s.delta : pos), start);
+        if (
+          buf.content.indexOf(oldStr) !== offset ||
+          result.content !==
+            buf.content.slice(0, offset) + newStr + buf.content.slice(offset + oldStr.length)
+        )
+          return 'Dependent edits';
+        spans.push({
+          start,
+          end,
+          delta: newStr.length - oldStr.length,
+          oldString: oldStr,
+          newString: newStr,
+        });
+        // Do not retain a closure over every intermediate file version.
+        const step = previewChange(
+          stageTextFile(displayPath, buf.content, result.content, buf.encoding),
+          ctx,
+          true
+        );
+        if (!step.diff) return 'Incomplete preview';
+        steps.push(step);
+        buf.content = result.content;
+        continue;
+      }
       buf.content = result.content;
       const preview = formatCompactEditPreview(oldStr, newStr, 6);
       summaries.push(
@@ -1008,6 +979,17 @@ async function applyEditBatch(
 
     // Commit all files only after every edit succeeded.
     const changed = [...buffers.values()].filter((buf) => buf.content !== buf.original);
+    if (steps && changed.length === 1) {
+      // Also reject changes whose replacement creates another edit's anchor.
+      const file = changed[0]!;
+      let reversed = file.original;
+      for (const span of spans.reverse()) {
+        const result = applyPreciseEditToContent(reversed, span);
+        if (!result.ok || result.matchMode !== 'exact') return 'Order-dependent edits';
+        reversed = result.content;
+      }
+      if (reversed !== file.content) return 'Order-dependent edits';
+    }
     return {
       files: changed.map((buf) =>
         stageTextFile(buf.displayPath, buf.original, buf.content, buf.encoding)
@@ -1018,7 +1000,7 @@ async function applyEditBatch(
         }
 
         return (
-          `Applied ${raw.length} edit(s) across ${buffers.size} file(s) (all-or-nothing commit).\n` +
+          `Applied ${raw.length} edit(s) across ${buffers.size} file(s) (atomic per file).\n` +
           summaries.join('\n') +
           '\nVerify with tests instead of re-reading every file.'
         );
@@ -1031,14 +1013,20 @@ async function applyEditBatch(
 
 export const editFileTool: Tool = {
   name: 'edit_file',
+  async previewEdits(inputs, ctx) {
+    const steps: FileChangePreview[] = [];
+    const staged = await applyEditBatch({ edits: inputs }, ctx, 'edit_file', steps);
+    if (typeof staged === 'string' || staged.files.length !== 1) return;
+    const combined = previewChange(staged.files[0]!, ctx, true);
+    return combined.diff ? { combined, steps } : undefined;
+  },
   description:
-    'Replace exact strings in existing files. read_file first. ' +
-    'old_string must match whitespace exactly and be unique unless replace_all. Do not include read_file line-number prefixes. ' +
-    'Empty new_string deletes the match. Pass edits[] for 2+ replacements: ordered, all-or-nothing, one call. ' +
-    'Not for creating a file (write_file) or for a patch spanning files with context hunks (apply_patch). ' +
-    'Use write_file for new files and apply_patch for cross-file patches with context hunks.',
+    'Read the file first. Match old_string exactly, including whitespace, without line numbers. Use replace_all for repeated matches. Empty new_string deletes the match. ' +
+    'For several replacements in one file use edits[] without top-level replacement fields. ' +
+    relatedFiles,
   metadata: {
-    leanDescription: 'Read first. Replace exact unique text. Prefer edits[] for batches.',
+    leanDescription:
+      'Read first. Match unique text. Never mix edits[] and top-level edits. ' + relatedFiles,
     promptGuidelines: [
       'After a successful file write or edit, do not re-read merely to confirm the write. Run the changed behavior.',
     ],
@@ -1066,14 +1054,13 @@ export const editFileTool: Tool = {
       edits: {
         type: 'array',
         description:
-          'Batch form: ordered replacements across one or more files, applied all-or-nothing. When set, path/old_string/new_string are ignored.',
+          'Ordered replacements. Each entry names its file. All matches are checked before writing.',
         items: EDIT_ENTRY_SCHEMA,
       },
     },
   },
   ...fileMutation(async (input, ctx) => {
-    if (Array.isArray(input.edits))
-      return applyEditBatch(inheritBatchPath(input.edits, input.path), ctx, 'edit_file');
+    if (Array.isArray(input.edits)) return applyEditBatch(input, ctx, 'edit_file');
     try {
       const displayPath = String(input.path ?? '');
       if (!displayPath) {
@@ -1085,28 +1072,9 @@ export const editFileTool: Tool = {
       const oldStr = input.old_string;
       const newStr = input.new_string;
       const filePath = await safePath(displayPath, ctx.workspaceDir, ctx.fileWriteRoots);
-      let content: string;
-      let encoding: TextEncoding = 'utf8';
-      try {
-        const decoded = decodeTextBytes(await fs.readFile(filePath));
-        content = decoded.text;
-        encoding = decoded.encoding;
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-          return `Error: file does not exist: ${displayPath}. Use write_file to create it.`;
-        }
-        if ((err as NodeJS.ErrnoException).code === 'EISDIR') {
-          return `Error: ${displayPath} is a directory, not a file. Nothing was changed. Use list_directory to see what is in it.`;
-        }
-        throw err;
-      }
-      const stale = await fileState(ctx).staleWriteError(filePath, displayPath);
-      if (stale) return `Error: ${stale}`;
-      const unread = await fileState(ctx).requirePriorReadError(filePath, displayPath, {
-        toolName: 'edit_file',
-        workspaceDir: ctx.workspaceDir,
-      });
-      if (unread) return `Error: ${unread}`;
+      const loaded = await loadEditableFile(filePath, displayPath, ctx, 'edit_file');
+      if (typeof loaded === 'string') return loaded;
+      const { content, encoding } = loaded;
 
       const result = applyPreciseEditToContent(content, {
         oldString: oldStr,
@@ -1162,10 +1130,10 @@ export const editFileTool: Tool = {
 export const multiEditTool: Tool = {
   name: 'multi_edit',
   description:
-    'Apply several edit_file replacements in one call (same match rules, in order, all-or-nothing). Prefer this for 2+ edits. Not for creating files (write_file) or for changes in different files that need separate review (one edit_file per file).',
+    'Apply ordered replacements. All matches are checked before writing. Use one edit_file per file for separate review. Not for creating files (write_file).',
   metadata: {
     leanDescription:
-      'Apply several edit_file replacements in one all-or-nothing call; prefer for 2+ edits. Not for new files.',
+      'Apply ordered replacements. Prefer one edit_file per file for separate review.',
     hiddenFromModel: true,
     classification: { surgicalEdit: true, fileMutation: true },
     maxResultTokens: 10_000,
@@ -1187,13 +1155,7 @@ export const multiEditTool: Tool = {
     },
     required: ['edits'],
   },
-  ...fileMutation(async (input, ctx) => {
-    return applyEditBatch(
-      inheritBatchPath(Array.isArray(input.edits) ? input.edits : [], input.path),
-      ctx,
-      'multi_edit'
-    );
-  }),
+  ...fileMutation((input, ctx) => applyEditBatch(input, ctx, 'multi_edit')),
 };
 
 export const moveFileTool: Tool = {

@@ -26,7 +26,7 @@ assert.ok(
 // B77: 32k windows get lean declarations (terse descriptions + pruned schemas).
 assert.ok(!leanDoctor.includes('context profile'), 'doctor must not show the tiny profile at 32k');
 assert.ok(
-  leanDoctor.includes('lean surface') && leanDoctor.includes('pruned to one-step parameters'),
+  leanDoctor.includes('lean surface') && leanDoctor.includes('edit_file: single or batch'),
   `doctor must explain the lean surface at 32k, got: ${leanDoctor.slice(0, 400)}`
 );
 // B77 boundary: above the lean threshold neither profile applies.

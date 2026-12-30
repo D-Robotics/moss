@@ -35,6 +35,7 @@ export const embeddedRuntimeStage = probes(
   'Public runtime, external evidence, lifecycle, capabilities and orchestration',
   [
     'scripts/verify/runtime-conclusion',
+    'scripts/verify/scoped-verification',
     'scripts/verify/host-evidence',
     'scripts/verify/embedded-lifecycle',
     'scripts/verify/host-execution',
@@ -49,6 +50,7 @@ export const embeddingParityStage = probes(
   [
     'scripts/verify/tool-receipts',
     'scripts/verify/file-preflight',
+    'scripts/verify/edit-sequence',
     'scripts/verify/embedding-parity',
   ]
 );

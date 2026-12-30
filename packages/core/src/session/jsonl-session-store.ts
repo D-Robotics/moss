@@ -9,11 +9,7 @@ import type {
   SessionMessage,
   SessionReplaceOptions,
 } from './session.js';
-import {
-  linearMessageParents,
-  sessionMessageIdsForReplacement,
-  sessionMessageParentsForReplacement,
-} from './session.js';
+import { replacementIdentity, replayMessageIdentity } from './session.js';
 import { WriteChain } from '@rdk-moss/foundation/utils/write-chain.js';
 import { ensureMossRuntimeGitignore } from '@rdk-moss/foundation/utils/workspace-paths.js';
 import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
@@ -261,21 +257,6 @@ function legacyMessageId(message: LLMMessage, index: number): string {
   return `legacy-message-${index + 1}-${digest}`;
 }
 
-function validReplacementIds(
-  messages: LLMMessage[],
-  supplied: string[] | undefined
-): string[] | undefined {
-  if (
-    !supplied ||
-    supplied.length !== messages.length ||
-    supplied.some((id) => typeof id !== 'string' || !id.trim()) ||
-    new Set(supplied).size !== supplied.length
-  ) {
-    return undefined;
-  }
-  return [...supplied];
-}
-
 export class JsonlSessionStore implements SessionStore {
   private readonly dir: string;
   private readonly maxSessions: number;
@@ -435,18 +416,17 @@ export class JsonlSessionStore implements SessionStore {
           }
           if (typeof entry.deliveryId === 'string') deliveryIds.add(entry.deliveryId);
         } else if (entry.type === 'state_replace' && Array.isArray(entry.messages)) {
-          const replacementIds = validReplacementIds(entry.messages, entry.messageIds);
-          messageIds = entry.messages.map(
-            (message, index) => replacementIds?.[index] ?? legacyMessageId(message, index)
-          );
-          parentMessageIds =
-            Array.isArray(entry.parentMessageIds) &&
-            entry.parentMessageIds.length === entry.messages.length &&
-            entry.parentMessageIds.every(
-              (parent) => parent === null || (typeof parent === 'string' && parent.trim())
-            )
-              ? [...entry.parentMessageIds]
-              : undefined;
+          // Keep a malformed replacement from superseding the last intact
+          // history. Missing or misaligned IDs still use the legacy fallback.
+          if (
+            entry.messageIds?.length === entry.messages.length &&
+            !Array.isArray(entry.messageIds) &&
+            entry.messageIds
+          ) {
+            malformedCount++;
+            continue;
+          }
+          ({ messageIds, parentMessageIds } = replayMessageIdentity(entry, legacyMessageId));
           messages.splice(0, messages.length, ...entry.messages);
           for (const id of entry.deliveryIds ?? []) {
             if (typeof id === 'string') deliveryIds.add(id);
@@ -608,10 +588,7 @@ export class JsonlSessionStore implements SessionStore {
     if (options?.deliveryIds?.some((id) => typeof id !== 'string' || !id)) {
       throw new Error('Delivery snapshot contains an invalid deliveryId');
     }
-    const messageIds = sessionMessageIdsForReplacement(messages, options?.messageIds);
-    const parentMessageIds =
-      sessionMessageParentsForReplacement(messages, options?.parentMessageIds) ??
-      linearMessageParents(messageIds);
+    const { messageIds, parentMessageIds } = replacementIdentity(messages, options);
     const filePath = this.sessionPath(sessionKey);
     const mutate = async () => {
       let isNewSession = false;

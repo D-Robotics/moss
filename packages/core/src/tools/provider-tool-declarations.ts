@@ -86,30 +86,27 @@ const TINY_WINDOW_TOOL_PROPERTIES: Readonly<Record<string, readonly string[]>> =
 
 export function compactToolSchema(
   name: string,
-  schema: Record<string, unknown> | undefined
+  schema: Record<string, unknown> | undefined,
+  tiny = true
 ): Record<string, unknown> | undefined {
   const keep = TINY_WINDOW_TOOL_PROPERTIES[name];
   if (!keep || !schema || typeof schema !== 'object') return schema;
   const properties = schema.properties;
   if (!properties || typeof properties !== 'object') return schema;
-  const pruned: Record<string, unknown> = {};
-  for (const key of keep) {
-    const value = (properties as Record<string, unknown>)[key];
-    if (value !== undefined) pruned[key] = value;
-  }
-  const required = Array.isArray(schema.required)
-    ? schema.required.filter((key) => typeof key === 'string' && key in pruned)
-    : undefined;
-  return {
-    ...schema,
-    properties: pruned,
-    ...(required && required.length > 0 ? { required } : { required: undefined }),
-  };
+  // A host can extend the schema. Pruning is only for optional modes.
+  const fields = new Set(keep);
+  // Only the tiny surface limits edits to one replacement. Lean requests
+  // still need the native batch shape, even after reserving output tokens.
+  if (name === 'edit_file' && !tiny) fields.add('edits');
+  if (Array.isArray(schema.required))
+    for (const key of schema.required) if (typeof key === 'string') fields.add(key);
+  const pruned = Object.fromEntries(Object.entries(properties).filter(([key]) => fields.has(key)));
+  return { ...schema, properties: pruned };
 }
 
 /**
- * B76: the lean surface (<=64k windows) makes the same trade, so one helper
- * serves both tiers. Cursor's reduced-prompt tier and Claude's ToolSearch are
+ * B76: the lean and tiny surfaces share the same required-field rules.
+ * Cursor's reduced-prompt tier and Claude's ToolSearch are
  * the observed precedents for spending fewer declaration bytes on constrained
  * surfaces; the per-window schema prune itself is Moss's extension.
  */
@@ -149,7 +146,7 @@ function compactSchemaNode(node: unknown): unknown {
 export const LEAN_TOOL_AUTO_CONTEXT_TOKENS = 64_000;
 
 /** Short descriptions are useful at any window size. Only small windows
- * should give up optional parameters (e.g. a second edit in one call). */
+ * should give up optional parameters (e.g. background execution). */
 export function shouldPruneToolSchemas(params: {
   contextWindowTokens?: number;
   env?: NodeJS.ProcessEnv;
@@ -175,17 +172,23 @@ export function buildProviderToolDeclarations(
   toolsForRun: Tool[],
   options: { contextWindowTokens?: number } = {}
 ): ProviderToolDeclaration[] {
-  const compact = shouldPruneToolSchemas(options);
+  const tiny = tinyWindowToolSurfaceEnabled({
+    effectiveContextTokens: options.contextWindowTokens,
+  });
+  const compact = tiny || shouldPruneToolSchemas(options);
   const brief = envFlag(process.env.MOSS_LEAN_TOOLS) !== false;
   return [...toolsForRun].sort(compareToolName).map((tool) => {
-    const schema = tool.inputSchema && typeof tool.inputSchema === 'object' ? tool.inputSchema : {};
-    // B76: a lean window also drops the one-step-only parameters from the wire
-    // declaration (the tool still accepts them). The tiny tier already pruned
-    // the Tool object, so this is idempotent there.
-    const pruned = compact ? (compactToolSchema(tool.name, schema) ?? schema) : schema;
+    const schema: Record<string, unknown> =
+      tool.inputSchema && typeof tool.inputSchema === 'object' ? tool.inputSchema : {};
+    const pruned = compact ? (compactToolSchema(tool.name, schema, tiny) ?? schema) : schema;
+    const singleEdit =
+      tool.name === 'edit_file' && !Object.hasOwn(pruned.properties ?? {}, 'edits');
     return {
       name: tool.name,
-      description: toolDescriptionForModel(tool, brief && tool.name !== TURN_DECISION_TOOL),
+      description:
+        singleEdit || (tiny && tool.name === 'write_file')
+          ? tinyWindowToolDescription(tool.name, tool.description)
+          : toolDescriptionForModel(tool, brief && tool.name !== TURN_DECISION_TOOL),
       // Decision field guidance defines whether the run continues or ends. It is
       // protocol, not optional tool prose, even in a small context window.
       parameters:

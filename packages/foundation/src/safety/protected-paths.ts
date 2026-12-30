@@ -26,6 +26,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { batchEditPaths } from './sandbox-paths.js';
 
 import {
   detectShellWriteTargets,
@@ -1538,6 +1539,8 @@ export function fileToolProtectedTargets(
     }
     return out;
   }
+  const targets = batchEditPaths(toolName, input);
+  if (targets) return targets.map((raw) => ({ raw, operation: 'write' }));
   const p = input.path ?? input.file_path;
   return typeof p === 'string' ? [{ raw: p, operation: 'write' }] : [];
 }

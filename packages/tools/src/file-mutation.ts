@@ -69,6 +69,25 @@ export async function stageMove(
 const writes = new WriteChain();
 type Plan = (input: Record<string, unknown>, ctx: ToolContext) => Promise<FileMutation | string>;
 
+export function previewChange(
+  { change, diff }: StagedFile,
+  ctx: ToolContext,
+  complete = false
+): FileChangePreview {
+  const resolved = resolve(ctx.workspaceDir, change.path);
+  const text = isCredentialLikePath(resolved) || isMossCredentialPath(resolved) ? null : diff();
+  const visible =
+    text === null
+      ? null
+      : presentToolOutput({
+          toolName: 'read_file',
+          input: { path: change.path },
+          text,
+          workspaceDir: ctx.workspaceDir,
+        });
+  return { ...change, diff: complete && visible !== text ? null : visible };
+}
+
 // Use the same matcher for the prompt and the actual tool. Re-plan under the
 // current execution context so host wrappers and sandbox checks still run.
 export function fileMutation(plan: Plan) {
@@ -79,23 +98,7 @@ export function fileMutation(plan: Plan) {
     async prepareFileChanges(input: Record<string, unknown>, ctx: ToolContext) {
       const staged = await plan(input, ctx);
       if (typeof staged === 'string') return staged;
-      return staged.files.map(({ change, diff }) => {
-        const resolved = resolve(ctx.workspaceDir, change.path);
-        const text =
-          isCredentialLikePath(resolved) || isMossCredentialPath(resolved) ? null : diff();
-        return {
-          ...change,
-          diff:
-            text === null
-              ? null
-              : presentToolOutput({
-                  toolName: 'read_file',
-                  input: { path: change.path },
-                  text,
-                  workspaceDir: ctx.workspaceDir,
-                }),
-        };
-      });
+      return staged.files.map((file) => previewChange(file, ctx));
     },
     async execute(input: Record<string, unknown>, ctx: ToolContext) {
       const staged = await plan(input, ctx);

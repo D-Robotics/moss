@@ -28,8 +28,7 @@ import { createWebSearchTool } from './web-search/index.js';
 import { backgroundExecTools } from './background-exec.js';
 import { createExecEventCollector, formatExecEventResult } from './exec-events.js';
 import { harnessTools } from './harness-tools.js';
-import { judgeTestRun } from './test-runners.js';
-import { checksForCommand } from '@rdk-moss/core/loop-hooks/verification-evidence.js';
+import { reportTestVerification } from './test-runners.js';
 import { diagnosticsTool } from './diagnostics.js';
 import { deviceTools } from './device-tools.js';
 import { evidenceTools } from './evidence-tools.js';
@@ -426,15 +425,7 @@ export const execTool: Tool = {
           : {}),
       });
       ctx.reportProcessExit?.(result.exitCode, result.timedOut);
-      // Use the full process output before formatting, truncation or host redaction.
-      if (
-        result.exitCode === 0 &&
-        !result.timedOut &&
-        checksForCommand(commandText).includes('test')
-      ) {
-        const { status } = judgeTestRun(commandText, 0, result.stdout + '\n' + result.stderr);
-        ctx.reportVerification?.(undefined, status);
-      }
+      reportTestVerification(ctx, commandText, result);
       if (result.timedOut || result.exitCode !== 0) ctx.markResultError?.();
       if (eventCollector) {
         eventCollector.push(result.stderr, 'stderr');
@@ -494,6 +485,7 @@ export const execTool: Tool = {
       );
       if (err instanceof ProcessError) {
         ctx.reportProcessExit?.(err.exitCode, err.timedOut);
+        reportTestVerification(ctx, commandText, err);
         ctx.markResultError?.();
         const output = [err.stdout.trim(), err.stderr.trim()].filter(Boolean).join('\n');
         if (err.timedOut) {

@@ -7,7 +7,10 @@ import os from 'node:os';
 import path from 'node:path';
 import type { DeviceConnection, DeviceTarget } from '@rdk-moss/contracts/device.js';
 import { errorMessage, MossError } from '@rdk-moss/foundation/errors.js';
-import { classifyDeviceOperation } from '@rdk-moss/foundation/safety/device-risk.js';
+import {
+  classifyDeviceOperation,
+  type DeviceOperationInput,
+} from '@rdk-moss/foundation/safety/device-risk.js';
 import { permitDeviceOperation } from '@rdk-moss/foundation/safety/device-trust.js';
 import { tokenize } from '@rdk-moss/foundation/safety/shell-write-detect.js';
 import type { Tool, ToolContext } from '@rdk-moss/core/tools/tool-types.js';
@@ -36,31 +39,10 @@ import {
   planWorkspaceSync,
   shellQuote as syncShellQuote,
 } from '@rdk-moss/device/workspace-sync.js';
-import {
-  INFO_PROBE_SCRIPT,
-  PROCESSES_PROBE_SCRIPT,
-  RESOURCES_PROBE_SCRIPT,
-  ROBOTICS_PROBE_SCRIPT,
-  TEMPERATURE_PROBE_SCRIPT,
-  NETWORK_PROBE_SCRIPT,
-  CAMERAS_PROBE_SCRIPT,
-  formatInfoSnapshot,
-  formatProcessList,
-  formatResourceSnapshot,
-  formatRoboticsSnapshot,
-  formatTemperatureSnapshot,
-  formatNetworkSnapshot,
-  formatCamerasSnapshot,
-  parseInfoProbe,
-  parseProcessesProbe,
-  parseResourcesProbe,
-  parseRoboticsProbe,
-  parseTemperatureProbe,
-  parseNetworkProbe,
-  parseCamerasProbe,
-} from '@rdk-moss/device/observation.js';
+import { deviceObservations } from '@rdk-moss/device/observation.js';
 import { EXEC_DEFAULT_TIMEOUT_MS, looksBinary, safePath } from './tool-helpers.js';
 import { createDeviceExecutionAdapter, formatCommandResult } from './execution-adapter.js';
+import { reportTestVerification } from './test-runners.js';
 import { tryAppendTaskEvent } from '@rdk-moss/core/task/task-store.js';
 import { evidenceTask, recordDeviceMeasurement } from './evidence-tools.js';
 
@@ -107,6 +89,7 @@ function mutationConnection(conn: DeviceConnection, ctx: ToolContext): DeviceCon
 }
 
 interface ResolvedDevice {
+  toolName: string;
   conn: DeviceConnection;
   target: DeviceTarget;
   endpoint: string;
@@ -143,9 +126,23 @@ async function connectDefaultDevice(
     )
       return 'Error: connection does not match the requested device.';
     ctx.reportExecutionFacts?.({ target: target.deviceId });
-    return { conn, target, endpoint: formatDeviceTarget(target) };
+    return { toolName, conn, target, endpoint: formatDeviceTarget(target) };
   } catch (err) {
     return `Error: ${toolName}: ${errorMessage(err)}`;
+  }
+}
+
+function deviceBlockReason(
+  ctx: ToolContext,
+  { toolName, target }: ResolvedDevice,
+  operation: Omit<DeviceOperationInput, 'toolName' | 'remoteUser'>
+): string | undefined {
+  const risk = classifyDeviceOperation({ toolName, ...operation, remoteUser: target.user });
+  if (
+    risk &&
+    !permitDeviceOperation(risk, toolName, process.env, ctx.toolCallId, ctx.deviceApprovalPolicy)
+  ) {
+    return `Command blocked: ${risk.reason}`;
   }
 }
 
@@ -163,24 +160,8 @@ export const deviceExec: Tool['execute'] = async (input, ctx) => {
   if (!command.trim()) {
     return 'Error: device_exec needs a command. Nothing ran on the device — pass the shell command to execute.';
   }
-  const classification = classifyDeviceOperation({
-    toolName: 'device_exec',
-    sideEffect: 'device_mutation',
-    command,
-    remoteUser: resolved.target.user,
-  });
-  if (
-    classification &&
-    !permitDeviceOperation(
-      classification,
-      'device_exec',
-      process.env,
-      ctx.toolCallId,
-      ctx.deviceApprovalPolicy
-    )
-  ) {
-    return `Command blocked: ${classification.reason}`;
-  }
+  const blocked = deviceBlockReason(ctx, resolved, { sideEffect: 'device_mutation', command });
+  if (blocked) return blocked;
   // A non-positive SSH timeout means no deadline.
   let timeoutMs = Number(input.timeout_ms);
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) timeoutMs = EXEC_DEFAULT_TIMEOUT_MS;
@@ -235,6 +216,7 @@ export const deviceExec: Tool['execute'] = async (input, ctx) => {
       return 'Error: device_exec: device changed during measurement.';
     }
     if (deployment) ctx.reportExecutionFacts?.({ version: deployment.deploymentId });
+    reportTestVerification(ctx, command, measured);
     result = measured;
     return formatCommandResult(result, {
       command,
@@ -271,23 +253,8 @@ export const deviceFileRead: Tool['execute'] = async (input, ctx) => {
   const resolved = await connectDefaultDevice('device_file_read', ctx);
   if (typeof resolved === 'string') return resolved;
   const path = String(input.path ?? '');
-  const readRisk = classifyDeviceOperation({
-    toolName: 'device_file_read',
-    path,
-    remoteUser: resolved.target.user,
-  });
-  if (
-    readRisk &&
-    !permitDeviceOperation(
-      readRisk,
-      'device_file_read',
-      process.env,
-      ctx.toolCallId,
-      ctx.deviceApprovalPolicy
-    )
-  ) {
-    return `Command blocked: ${readRisk.reason}`;
-  }
+  const blocked = deviceBlockReason(ctx, resolved, { path });
+  if (blocked) return blocked;
   try {
     const content = await resolved.conn.readFile(String(input.path ?? ''), {
       maxBytes: Number(input.max_bytes) || undefined,
@@ -324,24 +291,11 @@ export const deviceFileWrite: Tool['execute'] = async (input, ctx) => {
   const resolved = await connectDefaultDevice('device_file_write', ctx);
   if (typeof resolved === 'string') return resolved;
   const remotePath = String(input.path ?? '');
-  const writeRisk = classifyDeviceOperation({
-    toolName: 'device_file_write',
+  const blocked = deviceBlockReason(ctx, resolved, {
     sideEffect: 'device_mutation',
     path: remotePath,
-    remoteUser: resolved.target.user,
   });
-  if (
-    writeRisk &&
-    !permitDeviceOperation(
-      writeRisk,
-      'device_file_write',
-      process.env,
-      ctx.toolCallId,
-      ctx.deviceApprovalPolicy
-    )
-  ) {
-    return `Command blocked: ${writeRisk.reason}`;
-  }
+  if (blocked) return blocked;
   let localAbs: string | undefined;
   if (input.content === undefined) {
     if (!input.local_path) {
@@ -406,26 +360,13 @@ export const deviceDeploy: Tool['execute'] = async (input, ctx) => {
     return `Error: device_deploy artifact_path ${input.artifact_path}: ${errorMessage(err)}`;
   }
   const remotePath = String(input.remote_path ?? '');
-  const deployRisk = classifyDeviceOperation({
-    toolName: 'device_deploy',
+  const blocked = deviceBlockReason(ctx, resolved, {
     sideEffect: 'device_mutation',
     remotePath,
     startCommand: input.start_command ? String(input.start_command) : undefined,
     healthCommand: input.health_command ? String(input.health_command) : undefined,
-    remoteUser: resolved.target.user,
   });
-  if (
-    deployRisk &&
-    !permitDeviceOperation(
-      deployRisk,
-      'device_deploy',
-      process.env,
-      ctx.toolCallId,
-      ctx.deviceApprovalPolicy
-    )
-  ) {
-    return `Command blocked: ${deployRisk.reason}`;
-  }
+  if (blocked) return blocked;
   const task = await evidenceTask(ctx, input.task_id, resolved.conn.target.deviceId);
   if (typeof task === 'string') return task;
   const record = await runDeployment(
@@ -506,24 +447,11 @@ export const deviceSync: Tool['execute'] = async (input, ctx) => {
     return `Error: device_sync local_dir ${input.local_dir}: ${errorMessage(err)}`;
   }
   const deleteRemoved = input.delete_removed === true;
-  const risk = classifyDeviceOperation({
-    toolName: 'device_sync',
+  const blocked = deviceBlockReason(ctx, resolved, {
     sideEffect: 'device_mutation',
     remotePath: remoteDir,
-    remoteUser: resolved.target.user,
   });
-  if (
-    risk &&
-    !permitDeviceOperation(
-      risk,
-      'device_sync',
-      process.env,
-      ctx.toolCallId,
-      ctx.deviceApprovalPolicy
-    )
-  ) {
-    return `Command blocked: ${risk.reason}`;
-  }
+  if (blocked) return blocked;
   const excludes =
     Array.isArray(input.excludes) && input.excludes.length > 0
       ? (input.excludes as unknown[]).map((e) => String(e).trim()).filter(Boolean)
@@ -685,11 +613,9 @@ function describeSyncChanges(
   return lines.join('\n');
 }
 
-function observation(
-  name: string,
-  script: string,
-  render: (stdout: string, target: DeviceTarget, endpoint: string) => string
-): Tool['execute'] {
+function observation(key: keyof typeof deviceObservations): Tool['execute'] {
+  const { script, render } = deviceObservations[key];
+  const name = key === 'robotics' ? 'device_robotics_status' : `device_${key}`;
   return async (_input, ctx) => {
     const resolved = await connectDefaultDevice(name, ctx);
     if (typeof resolved === 'string') return resolved;
@@ -707,43 +633,10 @@ function observation(
     }
   };
 }
-export const deviceInfo = observation(
-  'device_info',
-  INFO_PROBE_SCRIPT,
-  (stdout, target, endpoint) => formatInfoSnapshot(parseInfoProbe(stdout, target), endpoint)
-);
-export const deviceProcesses = observation(
-  'device_processes',
-  PROCESSES_PROBE_SCRIPT,
-  (stdout, target, endpoint) =>
-    formatProcessList(parseProcessesProbe(stdout, target.deviceId), endpoint)
-);
-export const deviceResources = observation(
-  'device_resources',
-  RESOURCES_PROBE_SCRIPT,
-  (stdout, target, endpoint) =>
-    formatResourceSnapshot(parseResourcesProbe(stdout, target.deviceId), endpoint)
-);
-export const deviceTemperature = observation(
-  'device_temperature',
-  TEMPERATURE_PROBE_SCRIPT,
-  (stdout, target) => formatTemperatureSnapshot(parseTemperatureProbe(stdout, target.deviceId))
-);
-export const deviceRoboticsStatus = observation(
-  'device_robotics_status',
-  ROBOTICS_PROBE_SCRIPT,
-  (stdout, target, endpoint) =>
-    formatRoboticsSnapshot(parseRoboticsProbe(stdout, target.deviceId), endpoint)
-);
-export const deviceNetwork = observation(
-  'device_network',
-  NETWORK_PROBE_SCRIPT,
-  (stdout, target, endpoint) =>
-    formatNetworkSnapshot(parseNetworkProbe(stdout, target.deviceId), endpoint)
-);
-export const deviceCameras = observation(
-  'device_cameras',
-  CAMERAS_PROBE_SCRIPT,
-  (stdout, target, endpoint) =>
-    formatCamerasSnapshot(parseCamerasProbe(stdout, target.deviceId), endpoint)
-);
+export const deviceInfo = observation('info');
+export const deviceProcesses = observation('processes');
+export const deviceResources = observation('resources');
+export const deviceTemperature = observation('temperature');
+export const deviceRoboticsStatus = observation('robotics');
+export const deviceNetwork = observation('network');
+export const deviceCameras = observation('cameras');
