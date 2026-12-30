@@ -79,7 +79,8 @@ export interface ToolExecutionReceipt extends ToolExecutionFacts {
   durationMs: number;
   exitCode?: number | null;
   mutationOutcome?: 'unknown';
-  verification?: 'passed' | 'failed' | 'blocked';
+  /** Unknown means the command ran but its required report was unavailable. */
+  verification?: 'passed' | 'failed' | 'blocked' | 'unknown';
   verificationTarget?: string;
   denial?: ToolDenial;
   errorCode?: string;
@@ -146,7 +147,7 @@ export interface ContentBlock {
   receipt?: ToolExecutionReceipt;
 
   /** A runner's result, independent of log text or presentation. */
-  verification?: 'passed' | 'failed' | 'blocked';
+  verification?: ToolExecutionReceipt['verification'];
 
   durationMs?: number;
 

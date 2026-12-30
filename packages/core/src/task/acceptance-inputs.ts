@@ -26,17 +26,44 @@ async function mayUseGit(root: string, signal?: AbortSignal) {
   }
 }
 
+/** A CTest binary directory owns its generated report files, never tracked inputs. */
+function withoutGeneratedReports(files: string[], tracked?: Set<string>) {
+  const dirs = tracked ? path.posix : path;
+  const outputs = new Set(
+    files.flatMap((file) =>
+      dirs.basename(file) === 'CTestTestfile.cmake'
+        ? [dirs.join(dirs.dirname(file), 'Testing', 'Temporary')]
+        : []
+    )
+  );
+  if (!outputs.size) return files;
+  return files.filter(
+    (file) =>
+      tracked?.has(file) ||
+      !outputs.has(dirs.dirname(file)) ||
+      !(file.endsWith('.log') || dirs.basename(file) === 'CTestCostData.txt')
+  );
+}
+
 async function inputPaths(root: string, signal?: AbortSignal): Promise<string[]> {
   const useGit = await mayUseGit(root, signal).catch(() => true);
   signal?.throwIfAborted();
   if (useGit) {
     const git = await runGit(
-      ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '.'],
+      ['ls-files', '-t', '-z', '--cached', '--others', '--exclude-standard', '--', '.'],
       { cwd: root, signal, timeout: 10000, maxBuffer: 16 * 1024 * 1024 }
     ).catch(() => undefined);
     signal?.throwIfAborted();
     if (git?.exitCode === 0 && !git.stdoutOverflow && !git.stdout.includes('\uFFFD')) {
-      return git.stdout.split('\0').filter((name) => name && !name.startsWith('.moss/'));
+      const files: string[] = [];
+      const tracked = new Set<string>();
+      for (const row of git.stdout.split('\0')) {
+        const name = row.slice(2);
+        if (!name || name.startsWith('.moss/')) continue;
+        if (row[0] !== '?' && name.includes('Testing/Temporary/')) tracked.add(name);
+        files.push(name);
+      }
+      return withoutGeneratedReports(files, tracked);
     }
   }
   // Plain directories and hosts without Git. Avoid runtime state, dependency
@@ -54,7 +81,7 @@ async function inputPaths(root: string, signal?: AbortSignal): Promise<string[]>
       else files.push(name);
     }
   }
-  return files;
+  return withoutGeneratedReports(files);
 }
 
 // Metadata only. ctime catches equal-size rewrites, inode catches atomic replacement.
@@ -80,8 +107,12 @@ export async function workspaceInputVersion(root: string, signal?: AbortSignal, 
 }
 
 /** Capture before an asynchronous host measurement and pass back as hostInputVersion. */
-export function hostEvidenceInputVersion(workspaceDir: string, signal?: AbortSignal) {
-  return workspaceInputVersion(workspaceDir, signal);
+export function hostEvidenceInputVersion(
+  workspaceDir: string,
+  signal?: AbortSignal,
+  paths?: string[]
+) {
+  return workspaceInputVersion(workspaceDir, signal, paths);
 }
 
 export async function captureAcceptanceInputs(root: string, signal?: AbortSignal, durable = false) {

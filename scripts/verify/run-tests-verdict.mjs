@@ -85,9 +85,20 @@ if (!Object.keys(process.env).some((key) => /^GIT_(DIR|WORK_TREE|COMMON_DIR)$/i.
     const before = await version();
     hook.disable();
     assert.ok(before);
+    const { hostEvidenceInputVersion } = await import(
+      pathToFileURL(path.join(root, 'packages/core/dist/task/acceptance-inputs.js')).href
+    );
+    const selected = () => hostEvidenceInputVersion(nested, undefined, ['value']);
+    const missing = await selected();
     if (!plain) assert.equal(children, 0, 'a plain input scan must not spawn a process');
     fs.writeFileSync(path.join(nested, 'value'), 'a');
     assert.notEqual(await version(), before);
+    const first = await selected();
+    assert.notEqual(first, missing);
+    fs.writeFileSync(path.join(nested, 'ignored-by-explicit-selection'), 'new');
+    assert.equal(await selected(), first);
+    fs.writeFileSync(path.join(nested, 'value'), 'b');
+    assert.notEqual(await selected(), first);
     const init = await runGit(['init', '-q', '--separate-git-dir=metadata'], {
       cwd: dir,
       readOnly: false,
@@ -100,6 +111,18 @@ if (!Object.keys(process.env).some((key) => /^GIT_(DIR|WORK_TREE|COMMON_DIR)$/i.
     assert.equal(await version(), tracked, 'honor a gitfile above the workspace');
     fs.writeFileSync(path.join(nested, 'new.source'), 'new');
     assert.notEqual(await version(), tracked);
+    fs.writeFileSync(path.join(nested, 'CTestTestfile.cmake'), '');
+    const logs = path.join(nested, 'Testing', 'Temporary');
+    fs.mkdirSync(logs, { recursive: true });
+    const report = path.join(logs, 'LastTest.log');
+    const baseline = await version();
+    fs.writeFileSync(report, 'generated');
+    assert.equal(await version(), baseline);
+    fs.writeFileSync(path.join(logs, 'source.cc'), 'changed');
+    assert.notEqual(await version(), baseline);
+    const prior = await version();
+    await runGit(['add', 'Testing/Temporary/LastTest.log'], { cwd: nested, readOnly: false });
+    assert.notEqual(await version(), prior, 'a tracked report must always count as an input');
     ok('plain checks avoid Git and re-discover parent gitfiles on each scan');
 
     // Cancel at the first Git child of the planning preflight, after a real

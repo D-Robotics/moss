@@ -26,6 +26,7 @@ import {
 } from '@rdk-moss/foundation/utils/python-test-layout.js';
 import {
   informationalCommand,
+  requiredReporter,
   verificationSteps,
 } from '@rdk-moss/foundation/utils/verification-commands.js';
 import { pathExists } from '@rdk-moss/foundation/utils/workspace-paths.js';
@@ -53,7 +54,7 @@ interface SuiteOutcome {
   /** A tool error without an observed test failure cannot prove tests_pass == false. */
   unmeasured?: boolean;
   text: string;
-  status: 'passed' | 'failed' | 'blocked';
+  status: 'passed' | 'failed' | 'blocked' | 'unknown';
 }
 
 interface RunPlan extends PlannedTestRun {
@@ -391,14 +392,10 @@ type Reporter = keyof typeof REPORTERS | 'auto';
 
 function reporterFor(command: string): Reporter {
   const trimmed = command.trim();
-  // A CTest filter may name another runner, and vice versa.
-  if (
-    /\bctest\b/i.test(trimmed) &&
-    verificationSteps(trimmed).parts.some(({ text }) => /^ctest(?: |$)/.test(text))
-  )
-    return 'ctest';
-  if (/\bunittest\b/.test(trimmed)) return 'unittest';
-  if (PYTEST.test(trimmed)) return 'pytest';
+  for (const { text } of verificationSteps(trimmed).parts) {
+    const reporter = requiredReporter(text);
+    if (reporter) return reporter;
+  }
   if (/\bgo\s+test\b/.test(trimmed)) return 'go';
   if (/\bcargo\s+test\b/.test(trimmed)) return 'cargo';
   return /^npm\b/.test(trimmed) ? 'npm' : 'auto';
@@ -659,23 +656,28 @@ export function assessCommandReceipt({
   if (report) return { status: report, verification: report };
   if (runnerDiagnostic(profile.pytest, text))
     return { status: 'no-evidence', verification: 'blocked' };
-  // Standard runners can use a custom reporter; arbitrary project checks need a verdict.
+  if (['ctest', 'unittest', 'pytest'].includes(profile.reporter)) return { status: 'no-evidence' };
+  // Custom scripts may have no standardized reporter.
   return profile.test ? { status: 'passed', verification: 'passed' } : { status: 'no-evidence' };
 }
 
-/** Both adapters see the complete report before display truncation or redaction. */
+/** Measure the adapter's capture before display truncation or redaction. */
 export function reportTestVerification(
   ctx: ToolContext,
   command: string,
   result: CommandExecutionResult
 ) {
   if (result.exitCode === null || result.timedOut || !ctx.reportVerification) return;
-  const { verification } = assessCommandVerification({
-    command,
+  const profile = describeCommandVerification(command);
+  if (profile.kind !== 'report') return;
+  const { status, verification } = assessCommandReceipt({
+    profile,
     exitCode: result.exitCode,
+    truncated: result.truncated,
     output: result.stdout + '\n' + result.stderr,
   });
   if (verification) ctx.reportVerification(undefined, verification);
+  else if (status === 'no-evidence') ctx.reportVerification(undefined, 'unknown');
 }
 
 export function judgeTestRun(
@@ -683,15 +685,34 @@ export function judgeTestRun(
   exitCode: number,
   output: string,
   timedOut = false,
-  spawnError?: string
+  spawnError?: string,
+  truncated?: boolean
 ): SuiteOutcome {
   const unmeasured = (text: string): SuiteOutcome => ({ status: 'failed', unmeasured: true, text });
   if (exitCode === 0 && emptyReport(output)) return unmeasured(notRunText(command, 'no tests ran'));
+  const profile = describeCommandVerification(command);
+  const assessment = assessCommandReceipt({ profile, exitCode, output, timedOut, truncated });
   if (
     exitCode === 0 &&
-    !timedOut &&
-    analyzeVerificationCommand(command).selfCheck &&
-    projectReport(stripVTControlCharacters(output)) === 'failed'
+    assessment.status === 'no-evidence' &&
+    !assessment.verification &&
+    !timedOut
+  )
+    return {
+      status: 'unknown',
+      unmeasured: true,
+      text: [
+        'Test Results: missing or incomplete report',
+        command,
+        output.slice(-500),
+        'tests_pass=unknown',
+      ].join('\n'),
+    };
+  if (
+    exitCode === 0 &&
+    profile.kind === 'report' &&
+    profile.selfCheck &&
+    assessment.status === 'failed'
   )
     return {
       status: 'failed',
@@ -703,12 +724,17 @@ export function judgeTestRun(
       ].join('\n'),
     };
   const unavailable = !timedOut && (exitCode === 126 || exitCode === 127);
-  const matched = unavailable ? null : matchOutput(reporterFor(command), output);
+  const matched = unavailable
+    ? null
+    : matchOutput(
+        profile.kind === 'report' ? profile.reporter : reporterFor(command),
+        stripVTControlCharacters(output)
+      );
   if (matched) {
     const { result, emptyNone } = matched;
     if (!timedOut && emptyNone && result.passed === 0 && result.failed === 0)
       return unmeasured(`Test Results:\nCommand: ${command}\nno tests\ntests_pass=false`);
-    const pass = !timedOut && exitCode === 0 && reportPassed(result);
+    const pass = assessment.status === 'passed' && reportPassed(result);
     return {
       status: pass ? 'passed' : 'failed',
       unmeasured: timedOut || !!spawnError || noExecuted(result),
@@ -816,7 +842,14 @@ async function spawnOne(
     }
   }
   const raw = [result.stdout, result.stderr].join('\n').trim() || spawnError || '';
-  const outcome = judgeTestRun(command, result.exitCode ?? 1, raw, result.timedOut, spawnError);
+  const outcome = judgeTestRun(
+    command,
+    result.exitCode ?? 1,
+    raw,
+    result.timedOut,
+    spawnError,
+    result.truncated
+  );
   if (
     outcome.status === 'failed' &&
     raw.length > 2000 &&
@@ -869,7 +902,13 @@ async function executePlan(
   const observedFailure = views.some((view) => view.status === 'failed' && !view.unmeasured);
   return {
     text,
-    status: passed ? 'passed' : failed ? 'failed' : 'blocked',
+    status: passed
+      ? 'passed'
+      : failed
+        ? 'failed'
+        : views.some((v) => v.status === 'blocked')
+          ? 'blocked'
+          : 'unknown',
     unmeasured: !passed && !observedFailure,
   };
 }

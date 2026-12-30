@@ -20,6 +20,6 @@ export type LLMContentBlock =
       /** Session metadata. Not sent to model providers. */
       receipt?: ToolExecutionReceipt;
       outcome?: import('./messages.js').ToolResultOutcome;
-      verification?: 'passed' | 'failed' | 'blocked';
+      verification?: ToolExecutionReceipt['verification'];
       structuredContent?: ToolContentBlock[];
     };

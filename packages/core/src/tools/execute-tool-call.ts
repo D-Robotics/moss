@@ -863,7 +863,7 @@ async function executeOneToolCallInner(
           let reportedVerification: typeof verification;
           rpcCtx.reportVerification = (target, status) => {
             if (target) observed.verificationTarget = target;
-            reportedVerification = status === 'unknown' ? undefined : status;
+            reportedVerification = status;
             judge?.noteVerification(call.id, target, status);
           };
           let unknownMutation = false;

@@ -1,7 +1,7 @@
 import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import {
   informationalCommand,
-  isPythonTestRunner,
+  requiredReporter,
   verificationSteps,
 } from '@rdk-moss/foundation/utils/verification-commands.js';
 import { detectShellWriteTargets } from '@rdk-moss/foundation/safety/shell-write-detect.js';
@@ -218,8 +218,7 @@ function checkKinds(cmd: string, project: boolean): VerificationCheck[] {
   )
     return ['build'];
   if (
-    isPythonTestRunner(cmd) ||
-    /^ctest(?:\s|$)/.test(cmd) ||
+    requiredReporter(cmd) ||
     /^python(?:3(?:\.\d+)?)?(?:\s+-[BEIus]+)*\s+(?!-)[^\s$|;&`]+\.py\s+(?:--)?self-?test(?:\s|$)/.test(
       cmd
     ) ||
@@ -264,6 +263,7 @@ type PendingCheck = {
   turn?: number;
   processOnly?: true;
 };
+type CheckGap = PendingCheck & { reason: 'masked_exit' | 'missing_report' };
 
 function laterThan(prior: PendingCheck, turn?: number) {
   return prior.turn === undefined || (turn !== undefined && turn > prior.turn);
@@ -350,11 +350,11 @@ export class VerificationEvidence {
   /** Keep the status and its source index together, including a still-open failure. */
   readonly checks = new Map<VerificationCheck, { passed: boolean; ordinal: number }>();
   maskedExit = false;
-  /** A masked check calls for a direct retry, not a fabricated test failure. */
-  readonly gaps = new Map<string, PendingCheck>();
+  /** A missing exit or report calls for a direct retry without recording a failure. */
+  readonly gaps = new Map<string, CheckGap>();
   private readonly openFailures = new Map<string, PendingCheck>();
 
-  get maskedChecks() {
+  get missingChecks() {
     return new Set([...this.gaps.values()].flatMap(({ kinds }) => kinds));
   }
 
@@ -370,9 +370,9 @@ export class VerificationEvidence {
         if (prior && laterThan(prior, check.turn)) pending.delete(key);
       }
     } else if (key) this.openFailures.set(key, check);
-    const masked = passed && this.gaps.size ? this.maskedChecks : undefined;
+    const missing = passed && this.gaps.size ? this.missingChecks : undefined;
     for (const kind of check.kinds) {
-      if (!masked?.has(kind)) this.checks.set(kind, { passed, ordinal: check.ordinal });
+      if (!missing?.has(kind)) this.checks.set(kind, { passed, ordinal: check.ordinal });
     }
   }
 
@@ -531,18 +531,29 @@ export class VerificationEvidence {
         kinds.push('script');
       if (kinds.length) checks.push({ key: keyFor(identity ?? normalizedWords(words)), kinds });
     }
-    if (obscured) {
-      for (const { key, kinds } of checks) {
-        this.gaps.set(key, { kinds, ordinal, turn });
-        this.expire(kinds);
-      }
-      return false;
-    }
     // A host test runner can use an arbitrary reporter, a single file, or a suite.
     if (runner && !checks.length) {
       const file = typeof input.file === 'string' ? input.file.trim().replace(/^\.\//, '') : '';
       const suite = file && !file.endsWith('.py') ? ['node', '--test', file] : { file, command };
       checks.push({ key: keyFor(suite), kinds: ['test'] });
+    }
+    const missingReport =
+      verification === 'unknown' ||
+      (receipt &&
+        passed &&
+        !verification &&
+        parts.some((part) => !part.informational && requiredReporter(part.text)));
+    if (obscured || missingReport) {
+      for (const { key, kinds } of checks) {
+        this.gaps.set(key, {
+          kinds,
+          ordinal,
+          turn,
+          reason: obscured ? 'masked_exit' : 'missing_report',
+        });
+        this.expire(kinds);
+      }
+      return false;
     }
     if (!checks.length) return passed && inspected;
 

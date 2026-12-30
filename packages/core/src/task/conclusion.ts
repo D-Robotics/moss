@@ -41,7 +41,7 @@ export interface TaskConclusion {
   verificationGaps?: {
     metric: string;
     scope: 'device' | 'local';
-    reason: 'masked_exit';
+    reason: 'masked_exit' | 'missing_report';
     turn: number;
     receiptId: string;
   }[];
@@ -572,13 +572,13 @@ export async function evaluateAgentConclusion(
         }),
       });
     }
-    for (const { ordinal, kinds } of ledger.gaps.values()) {
+    for (const { ordinal, kinds, reason } of ledger.gaps.values()) {
       const receipt = rows[ordinal]?.receipt;
       if (!receipt) continue;
       const { turn, receiptId } = receipt;
       for (const kind of kinds) {
         const metric = verificationMetrics[kind];
-        verificationGaps.push({ metric, scope, reason: 'masked_exit', turn, receiptId });
+        verificationGaps.push({ metric, scope, reason, turn, receiptId });
         requireCheck(metric, true);
         if (device) unresolvedDevice.add(metric);
       }

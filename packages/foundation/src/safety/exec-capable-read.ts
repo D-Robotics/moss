@@ -610,6 +610,14 @@ function commandSubstitutions(command: string): string[] {
   return out.filter((s) => s.trim());
 }
 
+/** Offset of the child program for transparent foreground launchers. */
+export function foregroundCommandOffset(words: readonly string[], i: number): number {
+  const head = headOf(words[i]);
+  if (!Object.hasOwn(WRAPPERS, head) || ['exec', 'xargs', 'setsid'].includes(head)) return i;
+  if (head === 'command' && /^-[vV]/.test(words[i + 1] ?? '')) return i;
+  return skipWrapper(words, i + 1, WRAPPERS[head]!, new Set());
+}
+
 /** Skip a wrapper's options / positional words; returns the next index. */
 function skipWrapper(
   words: readonly string[],

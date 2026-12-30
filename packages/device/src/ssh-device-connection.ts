@@ -45,10 +45,19 @@ const DEFAULT_EXEC_TIMEOUT_MS = 120_000;
 const STREAM_CAP_BYTES = 2 * 1024 * 1024;
 const DEFAULT_READ_MAX_BYTES = 256 * 1024;
 
-function capBuffer(chunks: Buffer[], cap = STREAM_CAP_BYTES): Buffer {
-  const total = chunks.reduce((n, c) => n + c.length, 0);
-  if (total <= cap) return Buffer.concat(chunks);
-  return Buffer.concat(chunks, cap);
+function captureStream() {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  return {
+    append(chunk: Buffer) {
+      if (size < STREAM_CAP_BYTES) chunks.push(chunk.subarray(0, STREAM_CAP_BYTES - size));
+      size += chunk.length;
+    },
+    text: () => Buffer.concat(chunks).toString('utf8'),
+    get truncated() {
+      return size > STREAM_CAP_BYTES;
+    },
+  };
 }
 
 class Semaphore {
@@ -154,6 +163,7 @@ const SHELL_OUTPUT_CAP_BYTES = STREAM_CAP_BYTES;
 type ShellStream = import('ssh2').ClientChannel;
 
 interface PendingFrame {
+  truncated?: boolean;
   sentinel: string;
   resolve: (result: DeviceCommandResult) => void;
   reject: (err: Error) => void;
@@ -280,6 +290,7 @@ export class PersistentDeviceShell {
     this.buffer += chunk.toString('utf8');
     if (this.buffer.length > SHELL_OUTPUT_CAP_BYTES) {
       // Keep the tail: the sentinel is always at the end.
+      if (this.pending) this.pending.truncated = true;
       this.buffer = this.buffer.slice(-Math.floor(SHELL_OUTPUT_CAP_BYTES / 2));
     }
     this.trySettle();
@@ -300,6 +311,7 @@ export class PersistentDeviceShell {
       exitCode: pending.timedOut ? null : frame.exitCode,
       stdout: frame.stdout,
       stderr: '',
+      truncated: !!pending.truncated,
       timedOut: pending.timedOut,
       durationMs: Date.now() - pending.startedAt,
     });
@@ -640,12 +652,12 @@ export class SshDeviceConnection implements DeviceConnection {
               );
               return;
             }
-            const stdoutChunks: Buffer[] = [];
-            const stderrChunks: Buffer[] = [];
+            const stdout = captureStream();
+            const stderr = captureStream();
             let settled = false;
             let timedOut = false;
-            stream.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
-            stream.stderr.on('data', (chunk: Buffer) => stderrChunks.push(chunk));
+            stream.on('data', stdout.append);
+            stream.stderr.on('data', stderr.append);
             const onAbort = () => {
               if (settled) return;
               timedOut = true;
@@ -664,8 +676,9 @@ export class SshDeviceConnection implements DeviceConnection {
               resolve({
                 command,
                 exitCode: timedOut ? null : (code ?? null),
-                stdout: capBuffer(stdoutChunks).toString('utf8'),
-                stderr: capBuffer(stderrChunks).toString('utf8'),
+                stdout: stdout.text(),
+                stderr: stderr.text(),
+                truncated: stdout.truncated || stderr.truncated,
                 timedOut,
                 durationMs: Date.now() - startedAt,
               });

@@ -116,11 +116,25 @@ for (const kind of ['linux', 'rdk']) {
   stream.write = (frame) => {
     calls.push(frame);
     const marker = frame.match(/__MOSS_\w+__/)[0];
-    const output = frame.includes('READY') ? 'READY' : '';
+    const output = frame.includes('READY')
+      ? 'READY'
+      : frame.includes('verbose')
+        ? 'x'.repeat(3 * 1024 * 1024)
+        : '';
     stream.emit('data', Buffer.from(`${output}\n${marker}0\n`));
   };
   const connection = new SshDeviceConnection({ deviceId: 'fixture', host: 'offline', kind });
-  const client = { shell: (_, done) => done(null, stream) };
+  const client = {
+    shell: (_, done) => done(null, stream),
+    exec: (_, done) => {
+      const channel = new EventEmitter();
+      channel.stderr = new EventEmitter();
+      done(null, channel);
+      channel.emit('data', Buffer.from('done'));
+      channel.stderr.emit('data', Buffer.alloc(3 * 1024 * 1024));
+      channel.emit('close', 0);
+    },
+  };
   connection.connect = async () => client;
   try {
     await connection.execPersistent('pwd');
@@ -130,6 +144,12 @@ for (const kind of ['linux', 'rdk']) {
       kind === 'rdk' ? 1 : 0
     );
     assert.equal(calls.filter((frame) => frame.includes('pwd')).length, 2);
+    assert.equal((await connection.execPersistent('verbose')).truncated, true);
+    assert.equal((await connection.execPersistent('quiet')).truncated, false);
+    const capture = await connection.exec('verbose');
+    assert.equal(capture.truncated, true);
+    assert.equal(capture.stdout, 'done');
+    assert.equal(capture.stderr.length, 2 * 1024 * 1024);
   } finally {
     await connection.disconnect();
   }

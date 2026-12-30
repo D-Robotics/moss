@@ -457,7 +457,7 @@ for (const seq of [
 for (const seq of [
   [a, masked, a],
   [masked, b, a],
-  [ctestPipeline, ctest],
+  [ctestPipeline, { command: ctest, facts: { verification: 'passed' } }],
   ['npm test > result.log; tail result.log', 'npm test'],
   ["bash -lc 'npm test | tail'", "bash -lc 'npm test'"],
   [a, 'printf "ready" | grep -q ready'],

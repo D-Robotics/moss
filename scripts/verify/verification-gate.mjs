@@ -686,6 +686,7 @@ check('a mixed run must recover masked test exits on the execution target that l
       dispatched: true,
       exitCode: 0,
       status: 'succeeded',
+      ...(command === remote && { verification: 'passed' }),
     };
     return pair;
   };

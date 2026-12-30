@@ -272,13 +272,15 @@ function evaluateGate(request: GateRequest, options?: GateOptions): Verification
   if (missing.length) {
     const checks = missing.map(
       (entry) =>
-        (entry === local ? 'local workspace' : 'device') + ': ' + [...entry.maskedChecks].join(', ')
+        (entry === local ? 'local workspace' : 'device') +
+        ': ' +
+        [...entry.missingChecks].join(', ')
     );
     return unverified(
-      'a check has no independent exit status',
+      'a check lacks an independent exit status or a complete report',
       'Missing direct checks (' +
         checks.join('; ') +
-        '). Reading logs with read_file cannot recover a process exit. Rerun only those checks on their original targets as standalone commands. Do not repeat setup, writes or transfers.'
+        '). Reading logs with read_file cannot recover a process exit. Rerun only those checks on their original targets as standalone commands with complete reports. Do not repeat setup, writes or transfers.'
     );
   }
   return unverified(

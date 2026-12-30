@@ -26,6 +26,8 @@ export interface CommandExecutionResult {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+  /** The capture discarded output before verification. UI clipping does not set this. */
+  truncated?: boolean;
 }
 
 /**

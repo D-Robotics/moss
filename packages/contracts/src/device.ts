@@ -9,6 +9,8 @@
  *   a serialized DeviceTarget never contains a secret.
  */
 
+import type { CommandExecutionResult } from './execution.js';
+
 /** Device family. `rdk` targets get RDK-specific behavior later; both speak SSH today. */
 export type DeviceKind = 'rdk' | 'linux';
 
@@ -106,12 +108,8 @@ export type DeviceApprovalPolicy = boolean | ((request: DeviceApprovalRequest) =
 export type DeviceConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
 
 /** Result of one command executed on a device. */
-export interface DeviceCommandResult {
+export interface DeviceCommandResult extends CommandExecutionResult {
   command: string;
-  exitCode: number | null;
-  stdout: string;
-  stderr: string;
-  timedOut: boolean;
   durationMs: number;
 }
 

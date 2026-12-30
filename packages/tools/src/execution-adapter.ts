@@ -38,6 +38,7 @@ export function createLocalExecutionAdapter(options: {
         exitCode: result.exitCode,
         stdout: result.stdout,
         stderr: result.stderr,
+        truncated: !!(result.stdoutOverflow || result.stderrOverflow),
         timedOut: false,
       };
     },

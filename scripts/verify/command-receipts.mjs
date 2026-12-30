@@ -45,7 +45,7 @@ async function executeChecks(replies) {
                 { type: 'tool_use', id: 'step-' + turn, name: 'exec', input: { command: step[0] } },
               ],
             }
-          : { stopReason: 'end_turn', content: [{ type: 'text', text: 'Checked.' }] };
+          : { stopReason: 'end_turn', content: [{ type: 'text', text: 'Tests unverified.' }] };
       },
     },
   });

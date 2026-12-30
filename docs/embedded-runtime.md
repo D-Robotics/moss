@@ -199,7 +199,9 @@ const reply = await runtime.chat('提高质量评分', {
 
 后台任务无需保存命令原文。宿主在下发时调用 `describeCommandVerification(command)`，把返回的 `CommandVerificationProfile` 绑定到自己的运行记录。该描述只包含固定类型、版本号和布尔值，可用 JSON 保存，不含脚本名、路径或参数。恢复时先核对运行和目标，再调用 `assessCommandReceipt({ profile, exitCode, output, timedOut })`，传入同一执行的完整输出。它与直接验收使用同一判断逻辑。缺失、损坏或无法识别版本的描述返回 `no-evidence`，保留原始进程回执。描述本身无法证明身份或授权，请勿采用客户端提供的描述。
 
-两个接口都接受可选的 `truncated`。仅有输出片段时传入 `true`。测试与自检报告中明确的失败仍然有效，片段中的通过信息返回 `no-evidence`。普通自定义断言继续按退出码判定。
+两个接口和命令适配器的 `CommandExecutionResult`、`DeviceCommandResult` 都接受可选的 `truncated`。采集时丢失输出就传入 `true`，完整报告验收后再缩短界面显示无需设置。测试与自检报告中明确的失败仍然有效，片段中的通过信息返回 `no-evidence`。直接调用 CTest、unittest 或 pytest 时，零退出码还需要完整报告才能证明执行过测试。普通自定义断言继续按退出码判定。
+
+宿主用 `hostEvidenceInputVersion(workspaceDir, signal, paths)` 核对显式输入时，传入已授权的相对路径列表，两次保持同样的路径和顺序。传入列表只核对所列文件。省略列表时，Moss 扫描工作区并排除 CTest 工程在 `Testing/Temporary` 下生成的未跟踪日志和耗时数据。已纳入 Git 的文件仍参与核对。
 
 直接运行命名明确的项目自检脚本时，`analyzeVerificationCommand` 会标注 `selfCheck: true`。已有测试类别保持不变，新识别的脚本归入 `check`。例如 `python3 "check project.py"` 报告 `42/43 checks passed`，即使整体退出 0 也未通过。缺少结构化退出码的历史记录可用 `testReportStatus(command, output)` 解读报告，无法辨认时返回 `undefined`。仅凭报告不能补造退出码。使用 `steps` 比对解码后的参数时保留路径大小写、目录和执行目标。
 
@@ -207,7 +209,7 @@ const reply = await runtime.chat('提高质量评分', {
 
 任务决策提交后，工具回执的 `taskRevision` 记录派发时的 `TaskIntentSnapshot.revision`。用 `acceptance.revision` 指定当前修订，省略时取配对回执中的最新修订。只要存在带修订的回执，其他修订和无修订的回执都不能为当前检查背书。全部缺少修订的旧记录仍由宿主先按账号、项目、决策和目标筛选。
 
-`TaskConclusion.verificationGaps` 仅在存在被遮蔽的检查时返回。每项包含 `metric`、`scope`、`reason: 'masked_exit'`、`turn` 和 `receiptId`。例如 `npm test` 通过后再次运行 `npm test | tail`，旧通过证据失效。只有后续回合在原环境独立复测同一目标成功才能解除缺口。缺证据对应 `no-evidence`，明确失败仍保留失败证据。拒绝、取消或未知写入不会变成成功。展示中断前的进度时也须读取最新结论。
+`TaskConclusion.verificationGaps` 在检查缺证时返回。每项包含 `metric`、`scope`、`reason`、`turn` 和 `receiptId`。管道遮蔽退出码时原因为 `masked_exit`。命令已执行但缺少完整报告时，工具回执保留 `verification: 'unknown'`，缺证原因为 `missing_report`。例如 `npm test` 通过后再次运行 `npm test | tail`，旧通过证据失效。只有后续回合在原环境独立复测同一目标成功才能解除缺口。缺证据对应 `no-evidence`，明确失败仍保留失败证据。拒绝、取消或未知写入不会变成成功。展示中断前的进度时也须读取最新结论。
 
 `hasSuccessfulToolOutcome(result)` 核对执行状态、退出码和验证结果，排除重放。先按宿主权限和任务修订筛选配对行，再用 `verifiedToolEvidence(conclusion, rows)` 读取已通过条件对应的 `metric`、调用 `id`、工具 `name`、`turn`、`receiptId` 和 `evidenceId`。工具可以提供独立的证据编号，因此后两个字段可能不同。跨端关联时采用相同的脱敏映射，避免暴露原始会话标识。外部测量仍按 `evidenceId` 读取。`verificationMetrics.test` 等常量给出内置检查对应的指标名。
 

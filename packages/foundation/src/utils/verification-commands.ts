@@ -1,4 +1,5 @@
 import { tokenize } from '../safety/shell-write-detect.js';
+import { foregroundCommandOffset } from '../safety/exec-capable-read.js';
 
 /**
  * Only simple foreground commands can prove every step ran. Parse the steps
@@ -40,7 +41,21 @@ function parseSteps(command: string, status: { masked: boolean }, depth = 0): St
   for (const words of commands) {
     if (!words.length) continue;
     let start = 0;
-    while (/^\w+=|(?:^|[\\/])env(?:\.exe)?$/i.test(words[start] ?? '')) start++;
+    while (start < words.length) {
+      const head = words[start]!;
+      if (/^\w+=|(?:^|[\\/])env(?:\.exe)?$/i.test(head)) start++;
+      else if (
+        /(?:^|[\\/])cmake(?:\.exe)?$/i.test(head) &&
+        words[start + 1] === '-E' &&
+        ['env', 'time', 'chdir'].includes(words[start + 2] ?? '')
+      )
+        start += words[start + 2] === 'chdir' ? 4 : 3;
+      else {
+        const child = foregroundCommandOffset(words, start);
+        if (child === start) break;
+        start = child;
+      }
+    }
     if (words[start] === 'npx') start += words[start + 1] === '--no-install' ? 2 : 1;
     const args = words.slice(start);
     const executable = args[0] ?? '';
@@ -82,8 +97,11 @@ function parseSteps(command: string, status: { masked: boolean }, depth = 0): St
   return steps;
 }
 
-export function isPythonTestRunner(step: string): boolean {
-  return /^(?:python3?(?: -B)? -m (?:unittest|pytest)|pytest)(?:\s|$)/.test(step);
+/** Native runners whose successful exits can include zero executed tests. */
+export function requiredReporter(step: string): 'ctest' | 'unittest' | 'pytest' | undefined {
+  if (/^ctest(?:\s|$)/.test(step)) return 'ctest';
+  if (/^python3?(?: -B)? -m unittest(?:\s|$)/.test(step)) return 'unittest';
+  if (/^(?:python3?(?: -B)? -m )?pytest(?:\s|$)/.test(step)) return 'pytest';
 }
 
 export function informationalCommand(step: string): boolean {
@@ -103,6 +121,6 @@ export function informationalCommand(step: string): boolean {
   // Only these test runners use -v for verbosity here. Keep version probes
   // (e.g. tsc -v, vitest -v) out of the evidence ledger.
   return (
-    /(?:^|\s)-v(?:\s|$)/.test(step) && !isPythonTestRunner(step) && !/^go test(?:\s|$)/.test(step)
+    /(?:^|\s)-v(?:\s|$)/.test(step) && !requiredReporter(step) && !/^go test(?:\s|$)/.test(step)
   );
 }
