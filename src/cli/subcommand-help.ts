@@ -42,305 +42,6 @@ export function superagentHelp(zh = isZhLocale()): string {
       : 'Uses moss setup model configuration. Default observe; this version has no code-hosting or messaging connectors.',
   ].join('\n');
 }
-function removed(command: string, zh: boolean, detail: { en: string; zh: string }): string {
-  if (zh) {
-    return [
-      '用法：',
-      `  moss ${command}`,
-      '',
-      detail.zh,
-      '',
-      '选项：',
-      '  （无）  不接受其它参数。直接运行会非零退出，并说明尚未实现。',
-      '',
-      '示例：',
-      `  moss ${command}`,
-      '  moss --help',
-    ].join('\n');
-  }
-  return [
-    'Usage:',
-    `  moss ${command}`,
-    '',
-    detail.en,
-    '',
-    'Options:',
-    '  (none)  no flags. Running it exits non-zero and reports that it is not implemented.',
-    '',
-    'Examples:',
-    `  moss ${command}`,
-    '  moss --help',
-  ].join('\n');
-}
-
-function authHelp(zh: boolean): string {
-  if (zh) {
-    return [
-      '用法：',
-      '  moss auth status [--json]',
-      '  moss auth logout',
-      '',
-      '查看是否存了 API 密钥，或删掉它。',
-      '',
-      '选项：',
-      '  status    打印服务商、模型，以及是否存了密钥（--json 输出 moss_auth_status.v1）',
-      '  --json    给脚本的机器可读输出（不泄漏密钥）',
-      '  logout    确认 [y/N] 后删除已存的 API 密钥',
-      '',
-      '示例：',
-      '  moss auth status',
-      '  moss auth logout',
-    ].join('\n');
-  }
-  return [
-    'Usage:',
-    '  moss auth status [--json]',
-    '  moss auth logout',
-    '',
-    'Show whether an API key is stored, or remove it.',
-    '',
-    'Options:',
-    '  status    print provider, model, and whether a key is stored',
-    '  --json    machine-readable moss_auth_status.v1 (never the key itself)',
-    '  logout    delete the stored API key after a [y/N] confirm',
-    '',
-    'Examples:',
-    '  moss auth status',
-    '  moss auth logout',
-  ].join('\n');
-}
-
-function doctorHelp(zh: boolean): string {
-  if (zh) {
-    return [
-      '用法：',
-      '  moss doctor [--json]',
-      '  moss doctor -C <dir>',
-      '',
-      '检查配置、凭据、工作区、运行时和搜索后端。',
-      'MOSS_RDK_DOCS_PIN_CHECK=1 时向 npm 查询 rdk-docs-mcp@0.3.0 的最新版，若比内置钉的版本新就记一笔。默认关闭，启动时不查询。',
-      '',
-      '选项：',
-      '  -C, --cd <dir>       检查另一个工作区',
-      '  --verbose            把报告的详细程度设为详细',
-      '  --quiet              把报告的详细程度设为安静',
-      '  --config-file <path> 只加载这个配置文件',
-      '  --json               以 moss_doctor.v1 输出结构化检查结果',
-      '',
-      '示例：',
-      '  moss doctor',
-      '  moss doctor -C ~/robot --verbose',
-    ].join('\n');
-  }
-  return [
-    'Usage:',
-    '  moss doctor',
-    '  moss doctor -C <dir>',
-    '',
-    'Check config, credentials, workspace, runtime, and the search backend.',
-    'MOSS_RDK_DOCS_PIN_CHECK=1 asks npm whether rdk-docs-mcp latest is newer than the pin. Off by default, and startup does not query npm.',
-    '',
-    'Options:',
-    '  -C, --cd <dir>       inspect a different workspace',
-    '  --verbose            record detail mode verbose on the report',
-    '  --quiet              record detail mode quiet on the report',
-    '  --config-file <path> load only this config file',
-    '  --json               print moss_doctor.v1 instead of the text report',
-    '',
-    'Examples:',
-    '  moss doctor',
-    '  moss doctor -C ~/robot --verbose',
-  ].join('\n');
-}
-
-function resumeHelp(zh: boolean): string {
-  if (zh) {
-    return [
-      '用法：',
-      '  moss resume',
-      '  moss resume --last',
-      '  moss resume <会话>',
-      '  moss resume --session <key>',
-      '',
-      '继续一个已保存的会话。TTY 上不带密钥时，界面会打开会话选择器。',
-      '',
-      '选项：',
-      '  --last            继续最近一次会话',
-      '  --session <key>   继续这个会话密钥',
-      '  <会话>            与 --session 相同的位置参数',
-      '',
-      '示例：',
-      '  moss resume --last',
-      '  moss resume 01hxyz',
-    ].join('\n');
-  }
-  return [
-    'Usage:',
-    '  moss resume',
-    '  moss resume --last',
-    '  moss resume <session>',
-    '  moss resume --session <key>',
-    '',
-    'Continue a saved session. With no key on a TTY, the shell opens the session picker.',
-    '',
-    'Options:',
-    '  --last            continue the latest saved session',
-    '  --session <key>   continue this session key',
-    '  <session>         positional form of --session',
-    '',
-    'Examples:',
-    '  moss resume --last',
-    '  moss resume 01hxyz',
-  ].join('\n');
-}
-
-function forkHelp(zh: boolean): string {
-  if (zh) {
-    return [
-      '用法：',
-      '  moss fork <会话>',
-      '  moss fork --fork-from <key>',
-      '',
-      '从一个已保存的会话分叉出新会话。',
-      '',
-      '选项：',
-      '  --fork-from <key>   源会话',
-      '  <会话>              与 --fork-from 相同的位置参数',
-      '',
-      '示例：',
-      '  moss fork --fork-from 01hxyz',
-      '  moss fork 01hxyz',
-    ].join('\n');
-  }
-  return [
-    'Usage:',
-    '  moss fork <session>',
-    '  moss fork --fork-from <key>',
-    '',
-    'Start a new session from a saved one.',
-    '',
-    'Options:',
-    '  --fork-from <key>   source session',
-    '  <session>           positional form of --fork-from',
-    '',
-    'Examples:',
-    '  moss fork --fork-from 01hxyz',
-    '  moss fork 01hxyz',
-  ].join('\n');
-}
-
-function sessionsHelp(zh: boolean): string {
-  if (zh) {
-    return [
-      '用法：',
-      '  moss sessions',
-      '  moss sessions list [--limit=<n>] [--no-limit]',
-      '  moss sessions delete <key>',
-      '  moss sessions search <text>',
-      '  moss sessions export <key|--last> [--out=<file>] [--json]',
-      '',
-      '列出、删除、搜索或导出当前工作区的会话。',
-      '',
-      '选项：',
-      '  --limit=<n>    最多列出 n 条（默认 20）',
-      '  --no-limit     列出全部会话',
-      '  --out=<file>   把导出写到文件（--out=- 写到 stdout）',
-      '  --json         导出 moss_sessions_export.v1（含 thinking，去 harness 前缀）',
-      '',
-      '示例：',
-      '  moss sessions list --limit=5',
-      '  moss sessions export 01hxyz --out=session.md',
-    ].join('\n');
-  }
-  return [
-    'Usage:',
-    '  moss sessions',
-    '  moss sessions list [--limit=<n>] [--no-limit]',
-    '  moss sessions delete <key>',
-    '  moss sessions search <text>',
-    '  moss sessions export <key|--last> [--out=<file>]',
-    '',
-    'List, delete, search, or export sessions in the current workspace.',
-    '',
-    'Options:',
-    '  --limit=<n>    list at most n sessions (default 20)',
-    '  --no-limit     list every session',
-    '  --out=<file>   write the export to a file (--out=- writes stdout)',
-    '  --json         export moss_sessions_export.v1 (thinking kept, harness preambles stripped)',
-    '',
-    'Examples:',
-    '  moss sessions list --limit=5',
-    '  moss sessions export 01hxyz --out=session.md',
-  ].join('\n');
-}
-
-function trustHelp(zh: boolean): string {
-  if (zh) {
-    return [
-      '用法：',
-      '  moss trust list [--json]',
-      '  moss trust remove [path]',
-      '',
-      '列出或取消已记住的文件夹信任。信任存在用户配置目录，不在项目里。',
-      '',
-      '选项：',
-      '  list           打印已信任的文件夹（--json 输出 moss_trust_list.v1）',
-      '  remove [path]  取消该路径（或当前文件夹）的信任',
-      '',
-      '示例：',
-      '  moss trust list',
-      '  moss trust remove',
-    ].join('\n');
-  }
-  return [
-    'Usage:',
-    '  moss trust list [--json]',
-    '  moss trust remove [path]',
-    '',
-    'List or forget remembered folder trust. The store is in the user config directory, not the project.',
-    '',
-    'Options:',
-    '  list           print trusted folders (--json emits moss_trust_list.v1)',
-    '  remove [path]  forget trust for that path, or for the current folder',
-    '',
-    'Examples:',
-    '  moss trust list',
-    '  moss trust remove',
-  ].join('\n');
-}
-
-function uninstallHelp(zh: boolean): string {
-  if (zh) {
-    return [
-      '用法：',
-      '  moss uninstall [--json]',
-      '',
-      '打印全局包和 ~/.moss 路径。只在终端里确认后删除配置目录，并先列出将删除的文件。',
-      '不会删除主目录、主目录的上级目录、/、当前目录、当前目录的上级目录，也不会删除不像 Moss 配置目录的路径或工作区 .moss/。',
-      '',
-      '选项：',
-      '  --json        以 moss_uninstall.v1 打印计划，且绝不删除任何东西',
-      '',
-      '示例：',
-      '  moss uninstall',
-      '  moss uninstall --json',
-    ].join('\n');
-  }
-  return [
-    'Usage:',
-    '  moss uninstall [--json]',
-    '',
-    'Print the global package and ~/.moss paths. The config directory is deleted only after a [y/N] confirm in a terminal, and the files are listed first.',
-    'Refuses when the config directory is HOME, a parent of HOME, /, the current directory, a parent of the current directory, or not a Moss config directory. Does not delete a workspace .moss/.',
-    '',
-    'Options:',
-    '  --json  print the plan as moss_uninstall.v1 and never delete anything',
-    '',
-    'Examples:',
-    '  moss uninstall',
-    '  moss uninstall --json',
-  ].join('\n');
-}
 
 async function updateHelp(zh: boolean): Promise<string> {
   const { findMossPackageRoot, readMossPackage, renderUpdateHelp } =
@@ -349,15 +50,6 @@ async function updateHelp(zh: boolean): Promise<string> {
   return renderUpdateHelp(zh, readMossPackage(root));
 }
 
-/**
- * Help for a registered subcommand, or null when `command` is not one.
- *
- * B18: each command's usage renderer is imported on demand. Ten command modules
- * (and their tool registries: review-tools, task-run, device-commands, …) used
- * to be pulled into every `moss` process just because the help table mentioned
- * them; `-p` runs pay none of that now, and `moss <cmd> --help` still pays one
- * module.
- */
 function runHelp(zh: boolean): string {
   if (zh) {
     return [
@@ -413,113 +105,195 @@ function runHelp(zh: boolean): string {
   ].join('\n');
 }
 
+// Keep command modules and their tool registries off the startup path.
+// Only load the renderer for the requested command.
+const helpRenderers: Record<string, (zh: boolean) => string | Promise<string>> = {
+  goal: runHelp,
+  run: runHelp,
+  update: updateHelp,
+  superagent: superagentHelp,
+  setup: async (zh) => (await import('./setup-wizard.js')).renderSetupHelp(zh),
+  config: async (zh) => (await import('./config-help.js')).renderConfigHelp(zh),
+  mcp: async (zh) => (await import('./mcp-commands.js')).renderMcpUsage(zh),
+  device: async (zh) => (await import('./device-commands.js')).renderDeviceUsage(zh),
+  skill: async (zh) => (await import('./skill-commands.js')).renderSkillUsage(zh),
+  review: async (zh) => (await import('./review-commands.js')).renderReviewUsage(zh),
+  workflow: async (zh) => (await import('./workflow-command.js')).renderWorkflowUsage(zh),
+  rules: async (zh) => (await import('./rules-commands.js')).renderRulesUsage(zh),
+  // renderRememberUsage resolves the locale internally via uiText.
+  remember: async () => (await import('./remember-command.js')).renderRememberUsage(),
+  loop: async (zh) => (await import('./loop-command.js')).renderLoopUsage(zh),
+  plugins: async (zh) => (await import('./plugin-commands.js')).renderPluginsUsage(zh),
+  task: async (zh) => (await import('./task-run.js')).renderTaskCliUsage(zh),
+  init: async (zh) => (await import('./init-command.js')).renderInitUsage(zh),
+  capabilities: async (zh) =>
+    (await import('./capabilities-command.js')).renderCapabilitiesUsage(zh),
+  artifacts: async (zh) => (await import('./artifacts-command.js')).renderArtifactsUsage(zh),
+  runs: async (zh) => (await import('./runs-command.js')).renderRunsUsage(zh),
+};
+
 export async function renderSubcommandHelp(
   command: string,
   zh: boolean = isZhLocale()
 ): Promise<string | null> {
+  if (Object.hasOwn(helpRenderers, command)) return helpRenderers[command](zh);
+
+  function page(usage: string[], description: string, options: string, examples: string[]): string {
+    const section = (title: string, lines: string[]) => [title, ...lines].join('\n  ');
+    return [
+      section(zh ? '用法：' : 'Usage:', usage),
+      description,
+      section(zh ? '选项：' : 'Options:', options.split('\n')),
+      section(zh ? '示例：' : 'Examples:', examples),
+    ].join('\n\n');
+  }
+
+  function removed(en: string, chinese: string): string {
+    const name = `moss ${command}`;
+    return page(
+      [name],
+      zh ? chinese : en,
+      zh
+        ? '（无）  不接受其它参数。直接运行会非零退出，并说明尚未实现。'
+        : '(none)  no flags. Running it exits non-zero and reports that it is not implemented.',
+      [name, 'moss --help']
+    );
+  }
+
   switch (command) {
-    case 'setup': {
-      const { renderSetupHelp } = await import('./setup-wizard.js');
-      return renderSetupHelp(zh);
-    }
     case 'auth':
-      return authHelp(zh);
-    case 'config': {
-      const { renderConfigHelp } = await import('./config-help.js');
-      return renderConfigHelp(zh);
-    }
+      return page(
+        ['moss auth status [--json]', 'moss auth logout'],
+        zh
+          ? '查看是否存了 API 密钥，或删掉它。'
+          : 'Show whether an API key is stored, or remove it.',
+        zh
+          ? `status    打印服务商、模型，以及是否存了密钥（--json 输出 moss_auth_status.v1）
+--json    给脚本的机器可读输出（不泄漏密钥）
+logout    确认 [y/N] 后删除已存的 API 密钥`
+          : `status    print provider, model, and whether a key is stored
+--json    machine-readable moss_auth_status.v1 (never the key itself)
+logout    delete the stored API key after a [y/N] confirm`,
+        ['moss auth status', 'moss auth logout']
+      );
     case 'doctor':
-      return doctorHelp(zh);
-    case 'update':
-      return updateHelp(zh);
+      return page(
+        [zh ? 'moss doctor [--json]' : 'moss doctor', 'moss doctor -C <dir>'],
+        zh
+          ? `检查配置、凭据、工作区、运行时和搜索后端。
+MOSS_RDK_DOCS_PIN_CHECK=1 时向 npm 查询 rdk-docs-mcp@0.3.0 的最新版，若比内置钉的版本新就记一笔。默认关闭，启动时不查询。`
+          : `Check config, credentials, workspace, runtime, and the search backend.
+MOSS_RDK_DOCS_PIN_CHECK=1 asks npm whether rdk-docs-mcp latest is newer than the pin. Off by default, and startup does not query npm.`,
+        zh
+          ? `-C, --cd <dir>       检查另一个工作区
+--verbose            把报告的详细程度设为详细
+--quiet              把报告的详细程度设为安静
+--config-file <path> 只加载这个配置文件
+--json               以 moss_doctor.v1 输出结构化检查结果`
+          : `-C, --cd <dir>       inspect a different workspace
+--verbose            record detail mode verbose on the report
+--quiet              record detail mode quiet on the report
+--config-file <path> load only this config file
+--json               print moss_doctor.v1 instead of the text report`,
+        ['moss doctor', 'moss doctor -C ~/robot --verbose']
+      );
     case 'trust':
-      return trustHelp(zh);
+      return page(
+        ['moss trust list [--json]', 'moss trust remove [path]'],
+        zh
+          ? '列出或取消已记住的文件夹信任。信任存在用户配置目录，不在项目里。'
+          : 'List or forget remembered folder trust. The store is in the user config directory, not the project.',
+        zh
+          ? `list           打印已信任的文件夹（--json 输出 moss_trust_list.v1）
+remove [path]  取消该路径（或当前文件夹）的信任`
+          : `list           print trusted folders (--json emits moss_trust_list.v1)
+remove [path]  forget trust for that path, or for the current folder`,
+        ['moss trust list', 'moss trust remove']
+      );
     case 'uninstall':
-      return uninstallHelp(zh);
+      return page(
+        ['moss uninstall [--json]'],
+        zh
+          ? `打印全局包和 ~/.moss 路径。只在终端里确认后删除配置目录，并先列出将删除的文件。
+不会删除主目录、主目录的上级目录、/、当前目录、当前目录的上级目录，也不会删除不像 Moss 配置目录的路径或工作区 .moss/。`
+          : `Print the global package and ~/.moss paths. The config directory is deleted only after a [y/N] confirm in a terminal, and the files are listed first.
+Refuses when the config directory is HOME, a parent of HOME, /, the current directory, a parent of the current directory, or not a Moss config directory. Does not delete a workspace .moss/.`,
+        zh
+          ? '--json        以 moss_uninstall.v1 打印计划，且绝不删除任何东西'
+          : '--json  print the plan as moss_uninstall.v1 and never delete anything',
+        ['moss uninstall', 'moss uninstall --json']
+      );
     case 'resume':
-      return resumeHelp(zh);
+      return page(
+        [
+          'moss resume',
+          'moss resume --last',
+          zh ? 'moss resume <会话>' : 'moss resume <session>',
+          'moss resume --session <key>',
+        ],
+        zh
+          ? '继续一个已保存的会话。TTY 上不带密钥时，界面会打开会话选择器。'
+          : 'Continue a saved session. With no key on a TTY, the shell opens the session picker.',
+        zh
+          ? `--last            继续最近一次会话
+--session <key>   继续这个会话密钥
+<会话>            与 --session 相同的位置参数`
+          : `--last            continue the latest saved session
+--session <key>   continue this session key
+<session>         positional form of --session`,
+        ['moss resume --last', 'moss resume 01hxyz']
+      );
     case 'fork':
-      return forkHelp(zh);
-    case 'mcp': {
-      const { renderMcpUsage } = await import('./mcp-commands.js');
-      return renderMcpUsage(zh);
-    }
-    case 'device': {
-      const { renderDeviceUsage } = await import('./device-commands.js');
-      return renderDeviceUsage(zh);
-    }
-    case 'skill': {
-      const { renderSkillUsage } = await import('./skill-commands.js');
-      return renderSkillUsage(zh);
-    }
-    case 'review': {
-      const { renderReviewUsage } = await import('./review-commands.js');
-      return renderReviewUsage(zh);
-    }
-    case 'workflow': {
-      const { renderWorkflowUsage } = await import('./workflow-command.js');
-      return renderWorkflowUsage(zh);
-    }
-    case 'rules': {
-      const { renderRulesUsage } = await import('./rules-commands.js');
-      return renderRulesUsage(zh);
-    }
-    case 'remember': {
-      // The usage renderer is bilingual already (uiText); keep passing zh only
-      // when the module grows a parameter.
-      const { renderRememberUsage } = await import('./remember-command.js');
-      return renderRememberUsage();
-    }
-    case 'loop': {
-      const { renderLoopUsage } = await import('./loop-command.js');
-      return renderLoopUsage(zh);
-    }
-    case 'plugins': {
-      const { renderPluginsUsage } = await import('./plugin-commands.js');
-      return renderPluginsUsage(zh);
-    }
+      return page(
+        [zh ? 'moss fork <会话>' : 'moss fork <session>', 'moss fork --fork-from <key>'],
+        zh ? '从一个已保存的会话分叉出新会话。' : 'Start a new session from a saved one.',
+        zh
+          ? `--fork-from <key>   源会话
+<会话>              与 --fork-from 相同的位置参数`
+          : `--fork-from <key>   source session
+<session>           positional form of --fork-from`,
+        ['moss fork --fork-from 01hxyz', 'moss fork 01hxyz']
+      );
     case 'migrate':
-      return removed('migrate', zh, {
-        en: 'The migrate subsystem is not implemented in this build.',
-        zh: '这个构建没有迁移子系统。',
-      });
-    case 'superagent':
-      return superagentHelp(zh);
-    case 'task': {
-      const { renderTaskCliUsage } = await import('./task-run.js');
-      return renderTaskCliUsage(zh);
-    }
-    case 'goal':
-    case 'run':
-      return runHelp(zh);
-    case 'init': {
-      const { renderInitUsage } = await import('./init-command.js');
-      return renderInitUsage(zh);
-    }
-    case 'capabilities': {
-      const { renderCapabilitiesUsage } = await import('./capabilities-command.js');
-      return renderCapabilitiesUsage(zh);
-    }
-    case 'artifacts': {
-      const { renderArtifactsUsage } = await import('./artifacts-command.js');
-      return renderArtifactsUsage(zh);
-    }
-    case 'runs': {
-      const { renderRunsUsage } = await import('./runs-command.js');
-      return renderRunsUsage(zh);
-    }
+      return removed(
+        'The migrate subsystem is not implemented in this build.',
+        '这个构建没有迁移子系统。'
+      );
     case 'sessions':
-      return sessionsHelp(zh);
+      return page(
+        [
+          'moss sessions',
+          'moss sessions list [--limit=<n>] [--no-limit]',
+          'moss sessions delete <key>',
+          'moss sessions search <text>',
+          zh
+            ? 'moss sessions export <key|--last> [--out=<file>] [--json]'
+            : 'moss sessions export <key|--last> [--out=<file>]',
+        ],
+        zh
+          ? '列出、删除、搜索或导出当前工作区的会话。'
+          : 'List, delete, search, or export sessions in the current workspace.',
+        zh
+          ? `--limit=<n>    最多列出 n 条（默认 20）
+--no-limit     列出全部会话
+--out=<file>   把导出写到文件（--out=- 写到 stdout）
+--json         导出 moss_sessions_export.v1（含 thinking，去 harness 前缀）`
+          : `--limit=<n>    list at most n sessions (default 20)
+--no-limit     list every session
+--out=<file>   write the export to a file (--out=- writes stdout)
+--json         export moss_sessions_export.v1 (thinking kept, harness preambles stripped)`,
+        ['moss sessions list --limit=5', 'moss sessions export 01hxyz --out=session.md']
+      );
     case 'web':
-      return removed('web', zh, {
-        en: 'The web UI subsystem is not implemented in this build.',
-        zh: '这个构建没有网页界面子系统。',
-      });
+      return removed(
+        'The web UI subsystem is not implemented in this build.',
+        '这个构建没有网页界面子系统。'
+      );
     case 'agent':
-      return removed('agent', zh, {
-        en: 'moss agent is not implemented. Start a session with `moss` or `moss "<prompt>"`.',
-        zh: '这个构建没有 moss agent。用 `moss` 或 `moss "<prompt>"` 开始会话。',
-      });
+      return removed(
+        'moss agent is not implemented. Start a session with `moss` or `moss "<prompt>"`.',
+        '这个构建没有 moss agent。用 `moss` 或 `moss "<prompt>"` 开始会话。'
+      );
     default:
       return null;
   }

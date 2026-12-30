@@ -331,6 +331,37 @@ async function dispatchVerifiedRun(ctx: CommandContext, args: string[]): Promise
   if (code !== 0) process.exitCode = code;
 }
 
+function workspaceCommand(
+  name: string,
+  description: string,
+  run: (ctx: CommandContext, workspace: string, json: boolean) => Promise<number>
+): CommandConfig {
+  return {
+    name,
+    phase: CliPhase.WorkspaceReady,
+    handler: async (ctx) => {
+      if (!ctx.workspace) {
+        const { ExitCode } = await import('./exit-codes.js');
+        console.error(`[moss] ${name} could not resolve the workspace.`);
+        process.exitCode = ExitCode.USAGE;
+        return;
+      }
+      const code = await run(ctx, ctx.workspace, ctx.argv.includes('--json'));
+      if (code !== 0) process.exitCode = code;
+    },
+    description,
+  };
+}
+
+function workspaceOptions(workspace: string, json: boolean) {
+  return json ? { workspace, outputJson: true } : { workspace };
+}
+
+// The global parser consumes --json. These commands read it from their own argv.
+function withJsonFlag(args: string[], json: boolean): string[] {
+  return json && !args.includes('--json') ? [...args, '--json'] : args;
+}
+
 /**
  * Command routing table.
  * Maps command name to CommandConfig.
@@ -347,78 +378,35 @@ export const COMMANDS: Record<string, CommandConfig> = {
     description:
       'Optional Super-agent admission, durable tickets and isolated verified Moss workers',
   },
-  // First-run onboarding: workspace command, no model config.
-  init: {
-    name: 'init',
-    phase: CliPhase.WorkspaceReady,
-    handler: async (ctx) => {
+  init: workspaceCommand(
+    'init',
+    'First-run onboarding: detect commands, write AGENTS.md, print the next verified run',
+    async ({ commandArgs }, workspace, json) => {
       const { runInitCommand } = await import('./init-command.js');
-      const { ExitCode } = await import('./exit-codes.js');
-      const workspace = ctx.workspace as string | undefined;
-      if (!workspace) {
-        console.error('[moss] init could not resolve the workspace.');
-        process.exitCode = ExitCode.USAGE;
-        return;
-      }
-      const code = await runInitCommand(ctx.commandArgs, {
-        workspace,
-        ...(ctx.argv.includes('--json') ? { outputJson: true } : {}),
-      });
-      if (code !== 0) process.exitCode = code;
-    },
-    description:
-      'First-run onboarding: detect commands, write AGENTS.md, print the next verified run',
-  },
+      return runInitCommand(commandArgs, workspaceOptions(workspace, json));
+    }
+  ),
 
-  // One screen for the capability surface: workspace command, no model config.
-  capabilities: {
-    name: 'capabilities',
-    phase: CliPhase.WorkspaceReady,
-    handler: async (ctx) => {
+  capabilities: workspaceCommand(
+    'capabilities',
+    'One screen for what this install can do: tools, skills, commands, agents, hooks, MCP, devices',
+    async ({ commandArgs, configDir }, workspace, json) => {
       const { runCapabilitiesCommand } = await import('./capabilities-command.js');
-      const { ExitCode } = await import('./exit-codes.js');
-      const workspace = ctx.workspace as string | undefined;
-      if (!workspace) {
-        console.error('[moss] capabilities could not resolve the workspace.');
-        process.exitCode = ExitCode.USAGE;
-        return;
-      }
-      const code = await runCapabilitiesCommand(ctx.commandArgs, {
-        workspace,
-        ...(typeof ctx.configDir === 'string' ? { configDir: ctx.configDir } : {}),
-        ...(ctx.argv.includes('--json') ? { outputJson: true } : {}),
+      return runCapabilitiesCommand(commandArgs, {
+        ...workspaceOptions(workspace, json),
+        ...(typeof configDir === 'string' ? { configDir } : {}),
       });
-      if (code !== 0) process.exitCode = code;
-    },
-    description:
-      'One screen for what this install can do: tools, skills, commands, agents, hooks, MCP, devices',
-  },
+    }
+  ),
 
-  // Read-only closed-loop inspection: workspace command, no model config needed.
-  artifacts: {
-    name: 'artifacts',
-    phase: CliPhase.WorkspaceReady,
-    handler: async (ctx) => {
+  artifacts: workspaceCommand(
+    'artifacts',
+    'Read-only closed-loop artifacts: contracts, evidence, deployments, acceptance, device, timeline',
+    async ({ commandArgs }, workspace, json) => {
       const { runArtifactsCommand } = await import('./artifacts-command.js');
-      const { ExitCode } = await import('./exit-codes.js');
-      const workspace = ctx.workspace as string | undefined;
-      if (!workspace) {
-        console.error('[moss] artifacts could not resolve the workspace.');
-        process.exitCode = ExitCode.USAGE;
-        return;
-      }
-      // B212: `--json` is a global flag and is stripped from commandArgs; the
-      // artifacts handler reads it from its own argv (same trap as review).
-      const argv =
-        ctx.commandArgs.includes('--json') || !ctx.argv.includes('--json')
-          ? ctx.commandArgs
-          : [...ctx.commandArgs, '--json'];
-      const code = await runArtifactsCommand(argv, { workspace });
-      if (code !== 0) process.exitCode = code;
-    },
-    description:
-      'Read-only closed-loop artifacts: contracts, evidence, deployments, acceptance, device, timeline',
-  },
+      return runArtifactsCommand(withJsonFlag(commandArgs, json), { workspace });
+    }
+  ),
 
   task: {
     name: 'task',
@@ -508,74 +496,33 @@ export const COMMANDS: Record<string, CommandConfig> = {
   },
 
   // B129: one read path over every autonomous run, whatever engine produced it.
-  runs: {
-    name: 'runs',
-    phase: CliPhase.WorkspaceReady,
-    handler: async (ctx) => {
+  runs: workspaceCommand(
+    'runs',
+    'Unified run ledger: list/show/prune every task, loop and workflow run',
+    async ({ commandArgs }, workspace, json) => {
       const { runRunsCommand } = await import('./runs-command.js');
-      const { ExitCode } = await import('./exit-codes.js');
-      const workspace = ctx.workspace as string | undefined;
-      if (!workspace) {
-        console.error('[moss] runs could not resolve the workspace.');
-        process.exitCode = ExitCode.USAGE;
-        return;
-      }
-      const code = await runRunsCommand(ctx.commandArgs, {
-        workspace,
-        ...(ctx.argv.includes('--json') ? { outputJson: true } : {}),
-      });
-      if (code !== 0) process.exitCode = code;
-    },
-    description: 'Unified run ledger: list/show/prune every task, loop and workflow run',
-  },
+      return runRunsCommand(commandArgs, workspaceOptions(workspace, json));
+    }
+  ),
 
-  skill: {
-    name: 'skill',
-    phase: CliPhase.WorkspaceReady,
-    handler: async (ctx) => {
+  skill: workspaceCommand(
+    'skill',
+    'Skills: create/list (.moss/skills scaffolding)',
+    async ({ commandArgs }, workspaceDir, json) => {
       const { runSkillCommand } = await import('./skill-commands.js');
-      const { ExitCode } = await import('./exit-codes.js');
       const { resolveConfigDir } = await import('./config-env.js');
-      const workspace = ctx.workspace;
-      if (!workspace) {
-        console.error('[moss] skill could not resolve the workspace.');
-        process.exitCode = ExitCode.USAGE;
-        return;
-      }
-      const code = await runSkillCommand(ctx.commandArgs, {
-        workspaceDir: workspace,
-        configDir: resolveConfigDir(),
-        json: ctx.argv.includes('--json'),
-      });
-      if (code !== 0) process.exitCode = code;
-    },
-    description: 'Skills: create/list (.moss/skills scaffolding)',
-  },
+      return runSkillCommand(commandArgs, { workspaceDir, configDir: resolveConfigDir(), json });
+    }
+  ),
 
-  review: {
-    name: 'review',
-    phase: CliPhase.WorkspaceReady,
-    handler: async (ctx) => {
+  review: workspaceCommand(
+    'review',
+    'Independent review records: list/check (.moss/review.jsonl, CI-ready exit codes)',
+    async ({ commandArgs }, workspaceDir, json) => {
       const { runReviewCommand } = await import('./review-commands.js');
-      const { ExitCode } = await import('./exit-codes.js');
-      const workspace = ctx.workspace;
-      if (!workspace) {
-        console.error('[moss] review could not resolve the workspace.');
-        process.exitCode = ExitCode.USAGE;
-        return;
-      }
-      // B211: `--json` is a global flag, so the top-level parser removes it from
-      // commandArgs; pass it down explicitly or `moss review list --json` printed text.
-      const argv = ctx.commandArgs.includes('--json')
-        ? ctx.commandArgs
-        : ctx.argv.includes('--json')
-          ? [...ctx.commandArgs, '--json']
-          : ctx.commandArgs;
-      const code = await runReviewCommand(argv, { workspaceDir: workspace });
-      if (code !== 0) process.exitCode = code;
-    },
-    description: 'Independent review records: list/check (.moss/review.jsonl, CI-ready exit codes)',
-  },
+      return runReviewCommand(withJsonFlag(commandArgs, json), { workspaceDir });
+    }
+  ),
 
   loop: {
     name: 'loop',
@@ -611,108 +558,55 @@ export const COMMANDS: Record<string, CommandConfig> = {
       'Closed loop: run the agent, check with your command, feed failures back (--until); `list|show|follow|prune` manage the ledger',
   },
 
-  plugins: {
-    name: 'plugins',
-    phase: CliPhase.WorkspaceReady,
-    handler: async (ctx) => {
+  plugins: workspaceCommand(
+    'plugins',
+    'Local capability packs: validate / install / list / remove',
+    async ({ commandArgs }, workspaceDir, json) => {
       const { runPluginsCommand } = await import('./plugin-commands.js');
-      const workspace = ctx.workspace;
-      if (!workspace) {
-        console.error('[moss] plugins could not resolve the workspace.');
-        process.exitCode = 2;
-        return;
-      }
-      const code = await runPluginsCommand(ctx.commandArgs, {
-        workspaceDir: workspace,
-        json: ctx.argv.includes('--json'),
-      });
-      if (code !== 0) process.exitCode = code;
-    },
-    description: 'Local capability packs: validate / install / list / remove',
-  },
+      return runPluginsCommand(commandArgs, { workspaceDir, json });
+    }
+  ),
 
-  workflow: {
-    name: 'workflow',
-    phase: CliPhase.WorkspaceReady,
-    handler: async (ctx) => {
+  workflow: workspaceCommand(
+    'workflow',
+    'Declarative orchestration: JSON plan of dependent headless steps (run/resume/status/list)',
+    async (ctx, workspaceDir, json) => {
       const { runWorkflowCommand } = await import('./workflow-command.js');
-      const workspace = ctx.workspace;
-      if (!workspace) {
-        console.error('[moss] workflow could not resolve the workspace.');
-        process.exitCode = 2;
-        return;
-      }
-      const code = await runWorkflowCommand(ctx.commandArgs, {
-        workspaceDir: workspace,
-        json: ctx.argv.includes('--json'),
+      return runWorkflowCommand(ctx.commandArgs, {
+        workspaceDir,
+        json,
         mock: ctx.argv.includes('--mock'),
       });
-      if (code !== 0) process.exitCode = code;
-    },
-    description:
-      'Declarative orchestration: JSON plan of dependent headless steps (run/resume/status/list)',
-  },
+    }
+  ),
 
-  rules: {
-    name: 'rules',
-    phase: CliPhase.WorkspaceReady,
-    handler: async (ctx) => {
+  rules: workspaceCommand(
+    'rules',
+    'Scoped instruction rules: list activation class, globs and size',
+    async ({ commandArgs }, workspaceDir, json) => {
       const { runRulesCommand } = await import('./rules-commands.js');
       const { resolveConfigDir } = await import('./config-env.js');
-      const { ExitCode } = await import('./exit-codes.js');
-      const workspace = ctx.workspace;
-      if (!workspace) {
-        console.error('[moss] rules could not resolve the workspace.');
-        process.exitCode = ExitCode.USAGE;
-        return;
-      }
-      const code = await runRulesCommand(ctx.commandArgs, {
-        workspaceDir: workspace,
-        userDir: resolveConfigDir(),
-        json: ctx.argv.includes('--json'),
-      });
-      if (code !== 0) process.exitCode = code;
-    },
-    description: 'Scoped instruction rules: list activation class, globs and size',
-  },
+      return runRulesCommand(commandArgs, { workspaceDir, userDir: resolveConfigDir(), json });
+    }
+  ),
 
-  remember: {
-    name: 'remember',
-    phase: CliPhase.WorkspaceReady,
-    handler: async (ctx) => {
+  remember: workspaceCommand(
+    'remember',
+    'Explicit memory: append one fact to AGENTS.md (--dry-run previews)',
+    async ({ commandArgs }, workspaceDir) => {
       const { runRememberCommand } = await import('./remember-command.js');
-      const { ExitCode } = await import('./exit-codes.js');
-      const workspace = ctx.workspace;
-      if (!workspace) {
-        console.error('[moss] remember could not resolve the workspace.');
-        process.exitCode = ExitCode.USAGE;
-        return;
-      }
-      const code = await runRememberCommand(ctx.commandArgs, { workspaceDir: workspace });
-      if (code !== 0) process.exitCode = code;
-    },
-    description: 'Explicit memory: append one fact to AGENTS.md (--dry-run previews)',
-  },
+      return runRememberCommand(commandArgs, { workspaceDir });
+    }
+  ),
 
-  device: {
-    name: 'device',
-    phase: CliPhase.WorkspaceReady,
-    handler: async (ctx) => {
+  device: workspaceCommand(
+    'device',
+    'Manage devices: add/list/remove/test (.moss/devices.json registry)',
+    async ({ commandArgs }, workspaceDir, json) => {
       const { runDeviceCommand } = await import('./device-commands.js');
-      const { ExitCode } = await import('./exit-codes.js');
-      const workspace = ctx.workspace;
-      if (!workspace) {
-        console.error('[moss] device could not resolve the workspace.');
-        process.exitCode = ExitCode.USAGE;
-        return;
-      }
       const { disconnectAllDevices } = await import('@rdk-moss/device/device-registry.js');
-      let code = 0;
       try {
-        code = await runDeviceCommand(ctx.commandArgs, {
-          workspaceDir: workspace,
-          json: ctx.argv.includes('--json'),
-        });
+        return await runDeviceCommand(commandArgs, { workspaceDir, json });
       } finally {
         // B368: a one-shot `moss device test/fleet` printed its result but the
         // cached SSH connection kept the event loop alive — the command hung
@@ -720,24 +614,15 @@ export const COMMANDS: Record<string, CommandConfig> = {
         // a CLI subcommand must release it before returning.
         await disconnectAllDevices();
       }
-      if (code !== 0) process.exitCode = code;
-    },
-    description: 'Manage devices: add/list/remove/test (.moss/devices.json registry)',
-  },
+    }
+  ),
 
-  mcp: {
-    name: 'mcp',
-    phase: CliPhase.WorkspaceReady,
-    handler: async (ctx) => {
+  mcp: workspaceCommand(
+    'mcp',
+    'Manage MCP servers: add/list/remove/test (project or user config)',
+    async (ctx, workspaceDir, json) => {
       const { runMcpCommand } = await import('./mcp-commands.js');
-      const { ExitCode } = await import('./exit-codes.js');
       const { resolveConfigDir } = await import('./config-env.js');
-      const workspace = ctx.workspace;
-      if (!workspace) {
-        console.error('[moss] mcp could not resolve the workspace.');
-        process.exitCode = ExitCode.USAGE;
-        return;
-      }
       const configDir = resolveConfigDir();
       const loaded = ctx.loadedConfig;
       const rdkDocsConfig =
@@ -749,16 +634,14 @@ export const COMMANDS: Record<string, CommandConfig> = {
         'rdkDocs' in loaded.config
           ? loaded.config.rdkDocs
           : undefined;
-      const code = await runMcpCommand(ctx.commandArgs, {
-        workspaceDir: workspace,
+      return runMcpCommand(ctx.commandArgs, {
+        workspaceDir,
         configDir,
-        json: ctx.argv.includes('--json'),
+        json,
         ...(rdkDocsConfig !== undefined ? { rdkDocs: rdkDocsConfig } : {}),
       });
-      if (code !== 0) process.exitCode = code;
-    },
-    description: 'Manage MCP servers: add/list/remove/test (project or user config)',
-  },
+    }
+  ),
 
   trust: {
     name: 'trust',
