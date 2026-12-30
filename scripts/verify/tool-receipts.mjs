@@ -47,7 +47,8 @@ let observations = 0;
 const hooks = [];
 const providerOutputs = new Map();
 const events = [];
-let done;
+let pauseAfter;
+const completed = [];
 const agent = new MossAgent({
   workspaceDir: dir,
   sessionStore: store,
@@ -65,6 +66,12 @@ const agent = new MossAgent({
         if (Array.isArray(message.content))
           for (const block of message.content)
             if (block.type === 'tool_result') providerOutputs.set(block.tool_use_id, block.content);
+      }
+      if (index === pauseAfter) {
+        return {
+          stopReason: 'end_turn',
+          content: [{ type: 'text', text: 'Awaiting inspection.' }],
+        };
       }
       const entry = calls[index++];
       if (!entry) return { stopReason: 'end_turn', content: [{ type: 'text', text: 'done' }] };
@@ -132,7 +139,10 @@ for (const name of ['refused', 'invalid', 'uncertain', 'observation', 'cancelled
     },
   });
 }
-try {
+
+async function runProbes(stopAfter) {
+  pauseAfter = stopAfter;
+  let done;
   for await (const event of agent.streamChat(session, 'Run probes', {
     maxTurns: 14,
     toolAbortSignalFor: (id) => (id === 'call-4' ? AbortSignal.abort() : undefined),
@@ -141,6 +151,31 @@ try {
     if (event.type === 'done') done = event.result;
     if (event.type === 'error') throw new Error(event.error);
   }
+  assert.ok(done);
+  completed.push(...done.toolResults);
+  return done;
+}
+
+function reconcileProbe(tool) {
+  const pending = agent.listUnsettledContextInvocations(session);
+  assert.deepEqual(
+    pending.map((entry) => entry.tool),
+    [tool]
+  );
+  assert.equal(
+    agent.reconcileContextInvocation(session, pending[0].id, 'The simulated target is unchanged.'),
+    true
+  );
+  assert.deepEqual(agent.listUnsettledContextInvocations(session), []);
+}
+
+try {
+  // Reconcile unknown writes between runs. Read-only observations can still run before reconciliation.
+  await runProbes(3);
+  reconcileProbe('exec');
+  await runProbes(8);
+  reconcileProbe('uncertain');
+  const done = await runProbes();
   const receipts = events.map((e) => e.receipt);
   assert.deepEqual(
     receipts.map((r) => r?.status),
@@ -151,7 +186,7 @@ try {
     receipts
   );
   assert.deepEqual(
-    done.toolResults.map((e) => e.receipt),
+    completed.map((e) => e.receipt),
     receipts
   );
   assert.deepEqual(hooks[1].execution, { exitCode: 17, timedOut: false });
@@ -164,7 +199,7 @@ try {
   assert.match(providerOutputs.get('call-1'), /^\[Process exit code: 0\]\n/);
   assert.match(providerOutputs.get('call-2'), /^\[Process exit code: 17\]\n/);
   assert.doesNotMatch(providerOutputs.get('call-3'), /\[Process exit code: 0\]/);
-  assert.doesNotMatch(done.toolResults[0].content, /\[Process exit code:/);
+  assert.doesNotMatch(completed[0].content, /\[Process exit code:/);
   assert.equal(receipts[8].dispatched, false);
   assert.equal(receipts[5].mutationOutcome, 'unknown');
   assert.equal(receipts[6].verification, 'passed');
@@ -190,6 +225,7 @@ try {
   );
   assert.equal(interrupted.toolResults[0].receipt.exitCode, null);
   assert.equal(interrupted.toolResults[1].receipt.exitCode, undefined);
+  assert.equal(interrupted.toolResults[1].receipt.dispatched, false);
   const reader = new VersionedSessionStore(db);
   try {
     const history = await reader.loadMessages(session);

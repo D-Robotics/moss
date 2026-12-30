@@ -274,7 +274,7 @@ async function loopRecovery(workspace, mode = 'repaired') {
           return response(
             ...(visibleClaim ? [{ type: 'text', text: 'claim fixture narration' }] : []),
             toolCall('context_claims', `invalid-${requests}`, {
-              claims: [claim(['not-a-source'])],
+              claims: [claim(mode === 'empty-sources' ? [] : ['not-a-source'])],
             }),
             ...(!claimOnly ? [toolCall('write_fixture', `blocked-${requests}`)] : [])
           );
@@ -297,6 +297,24 @@ async function loopRecovery(workspace, mode = 'repaired') {
             { claims: [] },
             'the provider sees pairing data, not the rejected declaration'
           );
+          if (mode === 'empty-sources') {
+            const rejected = results.find((block) => block.tool_use_id === 'invalid-3');
+            assert.equal(JSON.parse(rejected.content).reason, 'invalid_draft');
+            assert.equal(store.snapshot(key).claims.length, 0);
+            assert.match(JSON.stringify(request.messages), /AssertionError: 3 != 2/);
+            sourceId = store
+              .snapshot(key)
+              .messages.find(
+                (item) =>
+                  item.origin === 'tool' &&
+                  JSON.stringify(item.message).includes('AssertionError: 3 != 2')
+              ).id;
+            return response(
+              toolCall('context_claims', 'repaired', {
+                claims: [claim([sourceId], [], 'AssertionError: 3 != 2')],
+              })
+            );
+          }
           if (cancelledRecovery) {
             controller.abort();
             return response(toolCall('write_fixture', 'cancelled-action'));
@@ -364,6 +382,8 @@ async function loopRecovery(workspace, mode = 'repaired') {
             'resolved claim errors must leave the provider context'
           );
           assert.equal(store.snapshot(key).claims.length, 1);
+          if (mode === 'empty-sources')
+            return response({ type: 'text', text: 'AssertionError: 3 != 2' });
           return response(toolCall('write_fixture', 'authorized-action'));
         }
         if (repairedOnLastTry && requests === 6)
@@ -407,6 +427,7 @@ async function loopRecovery(workspace, mode = 'repaired') {
       async execute() {
         if (name !== 'write_fixture') {
           reads++;
+          if (mode === 'empty-sources') return 'AssertionError: 3 != 2';
           return 'fixture-observation';
         }
         writes++;
@@ -448,6 +469,15 @@ async function loopRecovery(workspace, mode = 'repaired') {
       mode === 'interleaved' || repairedOnLastTry ? 2 : 1,
       'completed tools must not replay'
     );
+    if (mode === 'empty-sources') {
+      assert.equal(requests, 5);
+      assert.equal(writes, 0);
+      assert.equal(result.response, 'AssertionError: 3 != 2');
+      assert.equal(result.stopReason, 'end_turn');
+      assert.deepEqual(store.snapshot(key).claims[0].sourceIds, [sourceId]);
+      console.log('PASS malformed claims preserve prior evidence and suppress all paired actions');
+      return;
+    }
     if (mode === 'steered') {
       assert.equal(requests, 5);
       assert.equal(writes, 0);
@@ -572,6 +602,7 @@ try {
   await correctedBatch(workspace);
   await guardBoundaries(workspace);
   await loopRecovery(workspace);
+  await loopRecovery(workspace, 'empty-sources');
   await loopRecovery(workspace, 'visible-claim');
   await loopRecovery(workspace, 'claim-only');
   for (const mode of [
