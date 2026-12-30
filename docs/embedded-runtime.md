@@ -122,6 +122,10 @@ const result = discoverProjectRunCommands({
 
 终态回执中的 `outputTruncated` 表示是否因长度限制或未能读完管道而丢失输出。旧记录缺少该字段时，采集是否完整未知。脱敏仍然独立生效。
 
+## 绑定工作位置
+
+`VersionedSessionStore.enterContextScope(key, scope, { binding, boundaryMessage })` 接受宿主生成的非敏感工作位置摘要。相同作用域首次登记摘要时保留已有消息和修订，返回 `false`。后续切换工作位置与切换作用域使用同一事务，待处理输入会阻止切换。切换成功时保留源历史并开启新修订，只有宿主选择的交接文字会进入新上下文。通过 `activeContextScope(key)` 读取当前 `id`、`revision` 和可选的 `binding`。省略摘要不会清除同一作用域已有的绑定。
+
 ## 如何判定完成
 
 普通对话中，对同一设备修改文件后，Moss 按执行目标和命令核对真实复测回执。新的写入会使旧的通过记录失效。缺失退出码、写入失败或改在另一台设备上测试都不能据此判定通过。显式验收条件仍按原契约检查。

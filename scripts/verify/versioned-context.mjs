@@ -529,6 +529,52 @@ async function testSameSessionToolEvidence(workspace) {
   );
 }
 
+async function testContextBinding(workspace) {
+  const database = path.join(workspace, 'context.sqlite');
+  const key = 'same-project';
+  const writer = new VersionedSessionStore(database);
+  const reader = new VersionedSessionStore(database);
+  try {
+    assert.equal(await writer.enterContextScope(key, 'project'), true);
+    await add(writer, key, 'assistant', 'OLD_DIRECTORY');
+    const original = writer.snapshot(key);
+    const legacy = writer.activeContextScope(key);
+    assert.equal(await writer.enterContextScope(key, 'project', { binding: 'first' }), false);
+    assert.deepEqual(reader.activeContextScope(key), { ...legacy, binding: 'first' });
+    assert.deepEqual(writer.snapshot(key), original);
+    assert.equal(await writer.enterContextScope(key, 'project'), false);
+    assert.equal(reader.activeContextScope(key).binding, 'first');
+    await assert.rejects(writer.enterContextScope(key, 'project', { binding: ' ' }), /Invalid/);
+    writer.updateInbox(key, (inbox) => inbox.admit({ id: 'pending', prompt: 'Pending' }));
+    const changed = { binding: 'second', boundaryMessage: 'Carry this visible note' };
+    await assert.rejects(
+      writer.enterContextScope(key, 'project', changed),
+      /Resolve pending input/
+    );
+    assert.equal(reader.activeContextScope(key).binding, 'first');
+    writer.updateInbox(key, (inbox) => inbox.promote('pending'));
+    const revision = writer.revision(key);
+    assert.equal(await writer.enterContextScope(key, 'project', changed), true);
+    writer.close();
+    assert.deepEqual(reader.activeContextScope(key), {
+      id: 'project',
+      revision: revision + 1,
+      binding: 'second',
+    });
+    assert.equal(await reader.enterContextScope(key, 'project', changed), false);
+    const visible = reader.snapshot(key).messages;
+    assert.equal(visible.length, 1);
+    assert.equal(visible[0].message.content, changed.boundaryMessage);
+    assert.match(JSON.stringify(await reader.sourceMessages(key)), /OLD_DIRECTORY/);
+    assert.equal(await reader.enterContextScope(key, 'another-project'), true);
+    assert.equal(reader.activeContextScope(key).binding, undefined);
+  } finally {
+    writer.close();
+    reader.close();
+  }
+  console.log('PASS a stable project can change its workspace without reusing execution context');
+}
+
 async function testContextScope(workspace) {
   const database = path.join(workspace, 'context.sqlite');
   const key = 'same-conversation';
@@ -2494,6 +2540,7 @@ try {
     ['request-archive', testRequestArchive],
     ['context-handoff', testContextHandoff],
     ['context-scope', testContextScope],
+    ['context-binding', testContextBinding],
     ['same-session-tool-evidence', testSameSessionToolEvidence],
     ['original-tool-calls', testOriginalCalls],
     ['progressive', testProgressiveStages],

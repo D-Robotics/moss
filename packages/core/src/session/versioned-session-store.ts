@@ -63,6 +63,10 @@ const SCHEMA = `
     session TEXT PRIMARY KEY REFERENCES sessions(key) ON DELETE CASCADE,
     scope TEXT NOT NULL, first_ordinal INTEGER NOT NULL, first_revision INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS context_bindings (
+    session TEXT PRIMARY KEY REFERENCES context_scopes(session) ON DELETE CASCADE,
+    binding TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS messages (
     session TEXT NOT NULL REFERENCES sessions(key) ON DELETE CASCADE,
     ordinal INTEGER NOT NULL, id TEXT NOT NULL, origin TEXT NOT NULL, body TEXT NOT NULL,
@@ -278,22 +282,31 @@ export class VersionedSessionStore implements SessionStore {
 
   private contextScope(
     key: string
-  ): { scope: string; firstOrdinal: number; firstRevision: number } | undefined {
+  ): { scope: string; firstOrdinal: number; firstRevision: number; binding?: string } | undefined {
     const row = this.db
-      .prepare('SELECT scope,first_ordinal,first_revision FROM context_scopes WHERE session=?')
+      .prepare(
+        'SELECT scope,first_ordinal,first_revision,binding FROM context_scopes LEFT JOIN context_bindings USING(session) WHERE session=?'
+      )
       .get(key);
     return row
       ? {
           scope: String(row.scope),
           firstOrdinal: Number(row.first_ordinal),
           firstRevision: Number(row.first_revision),
+          ...(typeof row.binding === 'string' && { binding: row.binding }),
         }
       : undefined;
   }
 
-  activeContextScope(key: string): { id: string; revision: number } | undefined {
+  activeContextScope(key: string): { id: string; revision: number; binding?: string } | undefined {
     const current = this.contextScope(key);
-    return current ? { id: current.scope, revision: current.firstRevision } : undefined;
+    return current
+      ? {
+          id: current.scope,
+          revision: current.firstRevision,
+          ...(current.binding && { binding: current.binding }),
+        }
+      : undefined;
   }
 
   private sourceRows(
@@ -336,14 +349,38 @@ export class VersionedSessionStore implements SessionStore {
   async enterContextScope(
     key: string,
     scope: string,
-    options: { adoptCurrent?: boolean; boundaryMessage?: string; legacyInboxPath?: string } = {}
+    options: {
+      adoptCurrent?: boolean;
+      boundaryMessage?: string;
+      legacyInboxPath?: string;
+      binding?: string;
+    } = {}
   ): Promise<boolean> {
     if (!scope.trim() || scope.length > 240)
       throw new MossError({ code: ErrorCode.USER_INPUT_INVALID, message: 'Invalid context scope' });
+    const { binding } = options;
+    if (
+      binding !== undefined &&
+      (typeof binding !== 'string' || !binding.trim() || binding.length > 240)
+    )
+      throw new MossError({
+        code: ErrorCode.USER_INPUT_INVALID,
+        message: 'Invalid context binding',
+      });
     await this.adopt(key);
     return this.transaction(() => {
       const previous = this.contextScope(key);
-      if (previous?.scope === scope) return false;
+      const recordBinding = () => {
+        if (binding) this.db.prepare('INSERT INTO context_bindings VALUES(?,?)').run(key, binding);
+      };
+      if (previous?.scope === scope) {
+        if (!binding || previous.binding === binding) return false;
+        if (!previous.binding) {
+          // Adopting the host identity on an older session is not a context switch.
+          recordBinding();
+          return false;
+        }
+      }
       const lastOrdinal = this.lastOrdinal(key);
       const inbox = this.readInbox(key, () =>
         options.legacyInboxPath ? loadSessionInbox(options.legacyInboxPath) : new SessionInbox()
@@ -358,6 +395,7 @@ export class VersionedSessionStore implements SessionStore {
       this.db
         .prepare('INSERT OR REPLACE INTO context_scopes VALUES(?,?,?,?)')
         .run(key, scope, startFresh ? lastOrdinal + 1 : 0, startFresh ? revision : 0);
+      recordBinding();
       if (startFresh) {
         this.db.prepare('UPDATE claims SET active=0 WHERE session=?').run(key);
         this.db.prepare('DELETE FROM overlays WHERE session=?').run(key);
@@ -629,7 +667,11 @@ export class VersionedSessionStore implements SessionStore {
         expected: ReturnType<VersionedSessionStore['activeContextScope']>
       ) => {
         const current = this.activeContextScope(key);
-        return current?.id === expected?.id && current?.revision === expected?.revision;
+        return (
+          current?.id === expected?.id &&
+          current?.revision === expected?.revision &&
+          current?.binding === expected?.binding
+        );
       };
       if (
         !this.has(sourceKey) ||
