@@ -596,7 +596,8 @@ function reportStatus(profile: ReportProfile, output: string) {
 
 /** Only fixed identifiers and flags can cross a job's persistence boundary. */
 export type CommandVerificationProfile =
-  | { version: 1; kind: 'unmeasured' | 'assertion' | 'optional' }
+  | { version: 1; kind: 'unmeasured' | 'assertion' }
+  | { version: 1; kind: 'optional' }
   | ({ version: 1; kind: 'report' } & ReportProfile);
 
 export function describeCommandVerification(command: string): CommandVerificationProfile {
