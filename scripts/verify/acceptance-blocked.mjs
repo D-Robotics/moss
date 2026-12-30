@@ -52,6 +52,7 @@ await fs.writeFile(path.join(ws, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf
       "const value = require('./dep.cjs');",
       "const fs = require('node:fs');",
       "if (fs.existsSync('change')) fs.writeFileSync('dep.cjs', 'module.exports = 2;');",
+      "console.log(value === 1 ? '1/1 checks passed' : '1 check failed');",
       'process.exitCode = value === 1 ? 0 : 1;',
     ].join('\n')
   );
