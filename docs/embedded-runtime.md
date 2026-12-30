@@ -201,6 +201,8 @@ const reply = await runtime.chat('提高质量评分', {
 
 两个接口和命令适配器的 `CommandExecutionResult`、`DeviceCommandResult` 都接受可选的 `truncated`。采集时丢失输出就传入 `true`，完整报告验收后再缩短界面显示无需设置。测试与自检报告中明确的失败仍然有效，片段中的通过信息返回 `no-evidence`。直接调用 CTest、unittest 或 pytest 时，零退出码还需要完整报告才能证明执行过测试。普通自定义断言继续按退出码判定。
 
+多个测试命令共用一份输出，且其中有测试要求独立报告时，描述中的 `sharedReport` 会标记无法区分的报告来源。此时即使进程退出码为零，一次成功的报告也无法证明其他检查已通过。请逐条独立运行检查，保留原目标和参数。
+
 宿主用 `hostEvidenceInputVersion(workspaceDir, signal, paths)` 核对显式输入时，传入已授权的相对路径列表，两次保持同样的路径和顺序。传入列表只核对所列文件。省略列表时，Moss 扫描工作区并排除 CTest 工程在 `Testing/Temporary` 下生成的未跟踪日志和耗时数据。已纳入 Git 的文件仍参与核对。
 
 直接运行命名明确的项目自检脚本时，`analyzeVerificationCommand` 会标注 `selfCheck: true`。已有测试类别保持不变，新识别的脚本归入 `check`。例如 `python3 "check project.py"` 报告 `42/43 checks passed`，即使整体退出 0 也未通过。缺少结构化退出码的历史记录可用 `testReportStatus(command, output)` 解读报告，无法辨认时返回 `undefined`。仅凭报告不能补造退出码。使用 `steps` 比对解码后的参数时保留路径大小写、目录和执行目标。

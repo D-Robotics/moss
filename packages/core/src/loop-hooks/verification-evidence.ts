@@ -191,10 +191,13 @@ function verificationPlan(command: string) {
     return { ...step, informational, project, kinds };
   });
   const selfCheck = parts.some((part) => part.project);
+  // A merged stream cannot assign one runner's report to another invocation.
+  const tests = parts.filter((part) => part.kinds.includes('test'));
+  const sharedReport = tests.length > 1 && tests.some((part) => requiredReporter(part.text));
   const single =
     parts.length === 1 ||
     (parts.length === 2 && parts[0]!.words[0] === 'cd' && parts[0]!.words.length === 2);
-  return { parts, selfCheck, masked: masked || (!single && selfCheck) };
+  return { parts, selfCheck, sharedReport, masked: masked || (!single && selfCheck) };
 }
 
 function checkKinds(cmd: string, project: boolean): VerificationCheck[] {
@@ -236,12 +239,13 @@ function checkKinds(cmd: string, project: boolean): VerificationCheck[] {
 
 /** Classification only. Never reconstruct a command from the decoded words. */
 export function analyzeVerificationCommand(command: string) {
-  const { parts, masked, selfCheck } = verificationPlan(command);
+  const { parts, masked, selfCheck, sharedReport } = verificationPlan(command);
   const checks = [...new Set(parts.flatMap((part) => part.kinds))];
   return {
     steps: masked ? [] : parts.map((part) => part.words),
     checks: masked ? [] : checks,
     ...(!masked && selfCheck && { selfCheck: true as const }),
+    ...(!masked && sharedReport && { sharedReport: true as const }),
     ...(masked && checks.length && { maskedChecks: checks }),
   };
 }
@@ -439,7 +443,11 @@ export class VerificationEvidence {
     if (!runner && !SHELL_TOOLS.has(name)) return false;
     if (input.run_in_background === true || input.background === true) return false;
     const command = typeof input.command === 'string' ? input.command.trim() : '';
-    const { parts, masked: obscured } = verificationPlan(runner && input.file ? '' : command);
+    const {
+      parts,
+      masked: obscured,
+      sharedReport,
+    } = verificationPlan(runner && input.file ? '' : command);
     // A masked exit cannot clear a failure.
     if (obscured) {
       this.maskedExit = true;
@@ -539,6 +547,7 @@ export class VerificationEvidence {
     }
     const missingReport =
       verification === 'unknown' ||
+      (passed && sharedReport) ||
       (receipt &&
         passed &&
         !verification &&

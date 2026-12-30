@@ -66,6 +66,9 @@ try {
     [command, result('1/2 Test #2: B ...***Skipped 0.1 sec\n' + success, true)],
     ['pytest -q', result('')],
     ['python3 -m unittest', result('warning on stderr')],
+    ['ctest -Q -R missing && ctest -R smoke', result(success)],
+    ['ctest -R smoke && ctest -Q -R missing', result(success)],
+    ['ctest -R smoke && python3 -B -m unittest', result(success)],
   ]) {
     const receipt = { exitCode: 0, output: output.stdout, truncated: output.truncated };
     const profile = JSON.parse(JSON.stringify(sdk.describeCommandVerification(cmd)));
@@ -86,7 +89,37 @@ try {
     assert.equal(measured.verification, 'unknown', cmd);
     assert.doesNotMatch(measured.content[0].text, /tests_pass=true/);
   }
+  for (const cmd of [
+    "/usr/bin/python3 -B -m unittest discover -s . -p 'no-such-*.py'",
+    'python3 -I -B -m unittest',
+    '"/path with spaces/python3.12" -W ignore -X dev -m unittest',
+  ]) {
+    for (const [n, expected] of [
+      [0, 'failed'],
+      [2, 'passed'],
+    ]) {
+      const output = 'Ran ' + n + ' tests in 0.02s\nOK';
+      const assessment = sdk.assessCommandVerification({ command: cmd, exitCode: 0, output });
+      assert.equal(assessment.status, expected, cmd);
+      const run = await executeChecks([[cmd, result(output)]]);
+      assert.equal(run.toolResults[0].receipt.verification, expected, cmd);
+    }
+  }
+  for (const cmd of ["python3 -c 'print(0)' -m unittest", 'python3 script.py -m unittest']) {
+    assert.equal(sdk.describeCommandVerification(cmd).kind, 'assertion', cmd);
+  }
   const truncated = [command, result(success, true)];
+  const pair = ['ctest -R first', 'ctest -R second'];
+  const partial = await executeChecks([
+    [pair.join(' && '), result(success)],
+    [pair[0], result(success)],
+  ]);
+  assert.equal(partial.conclusion.status, 'incomplete');
+  const separated = await executeChecks([
+    [pair.join(' && '), result(success)],
+    ...pair.map((cmd) => [cmd, result(success)]),
+  ]);
+  assert.equal(separated.conclusion.status, 'accepted');
   const repaired = await executeChecks([
     truncated,
     ['ctest -R other', result(success)],

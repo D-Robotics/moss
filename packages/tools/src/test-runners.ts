@@ -393,6 +393,7 @@ type Reporter = keyof typeof REPORTERS | 'auto';
 function reporterFor(command: string): Reporter {
   const trimmed = command.trim();
   for (const { text } of verificationSteps(trimmed).parts) {
+    if (informationalCommand(text)) continue;
     const reporter = requiredReporter(text);
     if (reporter) return reporter;
   }
@@ -562,6 +563,7 @@ export function testReportStatus(command: string, output: string): 'passed' | 'f
 
 function reportProfile(command: string, analysis: ReturnType<typeof analyzeVerificationCommand>) {
   return {
+    ...(analysis.sharedReport && { sharedReport: true as const }),
     reporter: reporterFor(command),
     test: analysis.checks.includes('test'),
     selfCheck: !!analysis.selfCheck,
@@ -577,7 +579,9 @@ function reportStatus(profile: ReportProfile, output: string) {
   const project = profile.selfCheck ? projectReport(output) : undefined;
   if (project === 'failed') return project;
   const matched = matchOutput(profile.reporter, output);
-  if (matched) return reportPassed(matched.result) ? 'passed' : 'failed';
+  if (matched && !reportPassed(matched.result)) return 'failed';
+  if (profile.sharedReport) return;
+  if (matched) return 'passed';
   return project;
 }
 
@@ -601,7 +605,7 @@ function knownProfile(value: unknown): value is CommandVerificationProfile {
   if (row.kind === 'assertion' || row.kind === 'unmeasured') return Object.keys(row).length === 2;
   return (
     row.kind === 'report' &&
-    Object.keys(row).length === 6 &&
+    Object.keys(row).length === (row.sharedReport === true ? 7 : 6) &&
     typeof row.reporter === 'string' &&
     (row.reporter === 'auto' || Object.hasOwn(REPORTERS, row.reporter)) &&
     typeof row.test === 'boolean' &&
@@ -656,7 +660,8 @@ export function assessCommandReceipt({
   if (report) return { status: report, verification: report };
   if (runnerDiagnostic(profile.pytest, text))
     return { status: 'no-evidence', verification: 'blocked' };
-  if (['ctest', 'unittest', 'pytest'].includes(profile.reporter)) return { status: 'no-evidence' };
+  if (profile.sharedReport || ['ctest', 'unittest', 'pytest'].includes(profile.reporter))
+    return { status: 'no-evidence' };
   // Custom scripts may have no standardized reporter.
   return profile.test ? { status: 'passed', verification: 'passed' } : { status: 'no-evidence' };
 }

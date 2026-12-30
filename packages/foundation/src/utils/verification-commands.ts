@@ -15,6 +15,17 @@ export function verificationSteps(command: string) {
 
 type Step = { text: string; words: string[]; identity?: string[][] };
 
+/** Strip interpreter options only for module invocation. Keep the original words for retries. */
+function pythonModule(args: readonly string[]) {
+  let index = 1;
+  while (index < args.length) {
+    const option = args[index++]!;
+    if (option === '-m') return ['python', '-m', ...args.slice(index)];
+    if (option === '-W' || option === '-X' || option === '--check-hash-based-pycs') index++;
+    else if (!/^-(?:[bBdEiIOPqRsStuvx]+|[WX].+)$/.test(option)) break;
+  }
+}
+
 function parseSteps(command: string, status: { masked: boolean }, depth = 0): Step[] {
   const { balanced, tokens } = tokenize(command);
   if (!balanced || depth > 4) return [];
@@ -66,6 +77,14 @@ function parseSteps(command: string, status: { masked: boolean }, depth = 0): St
     }
     if (/(?:^|[\\/])tsc(?:\.cmd|\.exe)?$/.test(executable)) args[0] = 'tsc';
     if (/(?:^|[\\/])ctest(?:\.exe)?$/i.test(executable)) args[0] = 'ctest';
+    if (/(?:^|[\\/])pytest(?:\.exe)?$/i.test(executable)) args[0] = 'pytest';
+    if (/(?:^|[\\/])python(?:3(?:\.\d+)?)?(?:\.exe)?$/i.test(executable)) {
+      const module = pythonModule(args);
+      if (module) {
+        steps.push({ text: module.join(' '), words });
+        continue;
+      }
+    }
     // Classify the script, but retries must still match the original launcher and arguments.
     let inline = false;
     let index = 1;
@@ -100,8 +119,8 @@ function parseSteps(command: string, status: { masked: boolean }, depth = 0): St
 /** Native runners whose successful exits can include zero executed tests. */
 export function requiredReporter(step: string): 'ctest' | 'unittest' | 'pytest' | undefined {
   if (/^ctest(?:\s|$)/.test(step)) return 'ctest';
-  if (/^python3?(?: -B)? -m unittest(?:\s|$)/.test(step)) return 'unittest';
-  if (/^(?:python3?(?: -B)? -m )?pytest(?:\s|$)/.test(step)) return 'pytest';
+  if (/^python -m unittest(?:\s|$)/.test(step)) return 'unittest';
+  if (/^(?:python -m )?pytest(?:\s|$)/.test(step)) return 'pytest';
 }
 
 export function informationalCommand(step: string): boolean {
