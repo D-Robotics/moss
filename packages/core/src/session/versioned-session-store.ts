@@ -24,6 +24,8 @@ import { TURN_DECISION_TOOL } from '@rdk-moss/contracts/task-intent.js';
 import {
   CONTEXT_TOOL_EVIDENCE_TOOL,
   hashContextSources,
+  sourceCorrected,
+  originalToolCalls,
   readContextToolEvidence,
   type ContextToolEvidenceQuery,
 } from './versioned-context.js';
@@ -34,8 +36,8 @@ import {
   type SessionReplaceOptions,
   type SessionStore,
   linearMessageParents,
-  sessionMessageIdsForReplacement,
-  sessionMessageParentsForReplacement,
+  replacementIdentity,
+  replayMessageIdentity,
 } from './session.js';
 import { SessionInbox, type SessionInboxEntry } from './session-inbox.js';
 import { loadSessionInbox } from './session-inbox-store.js';
@@ -135,62 +137,27 @@ function parse<T>(value: unknown): T {
   return JSON.parse(String(value)) as T;
 }
 
-function legacyOverlayMessageId(
-  key: string,
-  covered: number,
-  index: number,
-  message: LLMMessage
-): string {
-  const digest = createHash('sha256')
-    .update(JSON.stringify([key, covered, index, message]))
-    .digest('hex')
-    .slice(0, 16);
-  return `legacy-overlay-${index + 1}-${digest}`;
-}
-
 function readOverlay(
   key: string,
   covered: number,
   body: unknown
 ): { messages: LLMMessage[]; messageIds: string[]; parentMessageIds: (string | null)[] } {
-  const value = parse<unknown>(body);
-  const messages = Array.isArray(value)
-    ? (value as LLMMessage[])
-    : value &&
-        typeof value === 'object' &&
-        Array.isArray((value as { messages?: unknown }).messages)
-      ? (value as { messages: LLMMessage[] }).messages
-      : [];
-  const supplied =
-    !Array.isArray(value) && value && typeof value === 'object'
-      ? (value as { messageIds?: unknown }).messageIds
-      : undefined;
-  const valid =
-    Array.isArray(supplied) &&
-    supplied.length === messages.length &&
-    supplied.every((id) => typeof id === 'string' && id.trim()) &&
-    new Set(supplied).size === supplied.length;
-  const messageIds = messages.map((message, index) =>
-    valid && typeof supplied[index] === 'string'
-      ? supplied[index]
-      : legacyOverlayMessageId(key, covered, index, message)
-  );
-  const suppliedParents =
-    !Array.isArray(value) && value && typeof value === 'object'
-      ? (value as { parentMessageIds?: unknown }).parentMessageIds
-      : undefined;
-  const validParents =
-    Array.isArray(suppliedParents) &&
-    suppliedParents.length === messages.length &&
-    suppliedParents.every(
-      (parent) => parent === null || (typeof parent === 'string' && parent.trim())
-    );
+  const value = parse<LLMMessage[] | SessionDeliverySnapshot>(body);
+  const snapshot = Array.isArray(value)
+    ? { messages: value }
+    : Array.isArray(value?.messages)
+      ? value
+      : { messages: [] };
+  const { messageIds, parentMessageIds } = replayMessageIdentity(snapshot, (message, index) => {
+    const digest = createHash('sha256')
+      .update(JSON.stringify([key, covered, index, message]))
+      .digest('hex');
+    return `legacy-overlay-${index + 1}-${digest.slice(0, 16)}`;
+  });
   return {
-    messages,
+    messages: snapshot.messages,
     messageIds,
-    parentMessageIds: validParents
-      ? [...(suppliedParents as (string | null)[])]
-      : linearMessageParents(messageIds),
+    parentMessageIds: parentMessageIds ?? linearMessageParents(messageIds),
   };
 }
 
@@ -540,6 +507,12 @@ export class VersionedSessionStore implements SessionStore {
     }, false);
   }
 
+  /** Native requests and receipts only, inside this session's active scope.
+   * The caller retains ownership checks and must not expose raw arguments. */
+  originalToolCalls(key: string) {
+    return originalToolCalls(key, this.snapshot(key).messages);
+  }
+
   snapshot(key: string): VersionedContextSnapshot {
     return this.transaction(
       () => ({
@@ -702,10 +675,7 @@ export class VersionedSessionStore implements SessionStore {
     messages: LLMMessage[],
     options?: SessionReplaceOptions
   ): Promise<void> {
-    const messageIds = sessionMessageIdsForReplacement(messages, options?.messageIds);
-    const parentMessageIds =
-      sessionMessageParentsForReplacement(messages, options?.parentMessageIds) ??
-      linearMessageParents(messageIds);
+    const { messageIds, parentMessageIds } = replacementIdentity(messages, options);
     await this.adopt(key);
     this.transaction(() => {
       this.create(key);
@@ -822,9 +792,8 @@ export class VersionedSessionStore implements SessionStore {
         'SELECT ordinal,body FROM messages WHERE session=? AND id=? AND active=1 AND ordinal>=?'
       )
       .get(key, clean.targetId, this.contextScope(key)?.firstOrdinal ?? 0);
-    const claim = this.claimRows(key).find(
-      (item) => item.id === clean.targetId && item.status === 'active'
-    );
+    const claims = this.claimRows(key);
+    const claim = claims.find((item) => item.id === clean.targetId && item.status === 'active');
     if ((!target || parse<LLMMessage>(target.body).role !== 'assistant') && !claim) {
       throw new MossError({
         code: ErrorCode.USER_INPUT_INVALID,
@@ -840,7 +809,8 @@ export class VersionedSessionStore implements SessionStore {
     };
     this.invalidateClaims(
       key,
-      (item) => item.id === clean.targetId || item.sourceIds.includes(clean.targetId)
+      (item) => item.id === clean.targetId || item.sourceIds.includes(clean.targetId),
+      claims
     );
     this.db
       .prepare('INSERT INTO corrections VALUES(?,?,?,?)')
@@ -861,8 +831,11 @@ export class VersionedSessionStore implements SessionStore {
       }));
   }
 
-  private invalidateClaims(key: string, matches: (claim: ContextClaim) => boolean): void {
-    const claims = this.claimRows(key);
+  private invalidateClaims(
+    key: string,
+    matches: (claim: ContextClaim) => boolean,
+    claims = this.claimRows(key)
+  ): void {
     const invalid = new Set(
       claims.filter((claim) => claim.status === 'invalidated' || matches(claim)).map(({ id }) => id)
     );
@@ -901,13 +874,7 @@ export class VersionedSessionStore implements SessionStore {
         if (
           source.origin !== 'user' &&
           source.origin !== 'tool' &&
-          corrections.some(
-            (correction) =>
-              source.ordinal >= correction.fromOrdinal &&
-              (source.ordinal <= correction.throughOrdinal ||
-                (source.generatedRevision !== undefined &&
-                  source.generatedRevision < correction.revision))
-          )
+          sourceCorrected(source, corrections)
         )
           throw new ContextClaimRejection('invalidated_source', [id]);
       }

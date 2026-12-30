@@ -221,6 +221,192 @@ async function testRequestArchive(workspace) {
   console.log('PASS new requests keep metadata only, preserve old rows and reject stale revisions');
 }
 
+async function testOriginalCalls(workspace) {
+  const db = path.join(workspace, 'original.sqlite');
+  const key = 'scoped';
+  let store = new VersionedSessionStore(db);
+  const invoke = (name, id = 'same') => toolCall(name, id, { requested: name });
+  const result = (name, turn, id = 'same') => ({
+    type: 'tool_result',
+    name,
+    tool_use_id: id,
+    content: 'output ' + turn,
+    receipt: {
+      schemaVersion: 1,
+      sessionKey: key,
+      runId: 'run',
+      turn,
+      toolCallId: id,
+      toolName: name,
+      receiptId: 'r' + turn + id,
+      status: 'succeeded',
+      mutating: false,
+      dispatched: true,
+      durationMs: 1,
+    },
+  });
+  const use = async (calls, results) => {
+    await add(store, key, 'assistant', calls);
+    await add(store, key, 'user', results, 'tool');
+    return store.snapshot(key).messages.at(-1).id;
+  };
+  try {
+    await store.enterContextScope(key, 'project-a');
+    const sourceId = await use([invoke('exec')], [result('exec', 1)]);
+    const query = { sourceId, block: 0 };
+    const excerpt = store.readToolEvidence(key, query);
+    assert.equal(excerpt.text, 'output 1');
+    for (const [i, name] of [
+      'turn_decision',
+      'context_claims',
+      CONTEXT_TOOL_EVIDENCE_TOOL,
+    ].entries()) {
+      const own = await use([invoke(name)], [result(name, 2 + i)]);
+      assert.deepEqual(store.readToolEvidence(key, query), excerpt, name);
+      assert.deepEqual(readContextToolEvidence(store.snapshot(key), query), excerpt);
+      assert.equal(store.readToolEvidence(key, { sourceId: own }), null);
+    }
+    const uncertain = result('transfer', 5);
+    Object.assign(uncertain.receipt, {
+      status: 'cancelled',
+      mutating: true,
+      mutationOutcome: 'unknown',
+    });
+    const invocation = JSON.stringify(['run', 5, 'same', 0, 0]);
+    store.registerInvocation(
+      key,
+      invocation,
+      store.revision(key),
+      'transfer',
+      true,
+      () => {},
+      'device'
+    );
+    const mixed = await use(
+      [invoke('turn_decision', 'ctrl'), invoke('transfer'), invoke('exec', 'other')],
+      [result('turn_decision', 5, 'ctrl'), result('exec', 5, 'other'), uncertain]
+    );
+    const denied = result('write_file', 6);
+    Object.assign(denied.receipt, { status: 'denied', dispatched: false });
+    await use([invoke('write_file')], [denied]);
+    const replay = result('exec', 7);
+    Object.assign(replay.receipt, { status: 'replayed', dispatched: false });
+    await use([invoke('exec')], [replay]);
+    const before = store.snapshot(key);
+    let iterations = 0,
+      visits = 0;
+    const snapshot = store.snapshot.bind(store);
+    store.snapshot = (...args) => {
+      const current = snapshot(...args);
+      current.messages = new Proxy(current.messages, {
+        get(target, prop, receiver) {
+          if (prop === 'entries' || prop === Symbol.iterator) iterations++;
+          if (typeof prop === 'string' && /^(?:0|[1-9]\d*)$/.test(prop)) visits++;
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+      return current;
+    };
+    const calls = store.originalToolCalls(key);
+    delete store.snapshot;
+    assert.equal(iterations, 1);
+    assert.equal(visits, before.messages.length);
+    assert.deepEqual(
+      calls.map((row) => row.receipt.turn),
+      [1, 4, 5, 5, 6, 7]
+    );
+    assert.deepEqual(calls[3], {
+      invocationId: invocation,
+      sourceId: mixed,
+      block: 1,
+      receipt: uncertain.receipt,
+      input: { requested: 'transfer' },
+    });
+    assert.equal(store.readToolEvidence(key, calls[3]).text, 'output 5');
+    assert.deepEqual(
+      calls.slice(-2).map((row) => row.receipt.status),
+      ['denied', 'replayed']
+    );
+    assert.deepEqual(store.snapshot(key), before);
+    assert.deepEqual(store.originalToolCalls('different'), []);
+    store.close();
+    store = new VersionedSessionStore(db);
+    assert.deepEqual(store.originalToolCalls(key), calls);
+    assert.equal(store.unsettledInvocations(key)[0].id, invocation);
+    assert.throws(() => store.assertMutationAllowed(key, 'device'), /unknown outcome/);
+    assert.doesNotThrow(() => store.assertMutationAllowed(key, 'local'));
+    await store.enterContextScope(key, 'project-b');
+    assert.deepEqual(store.originalToolCalls(key), []);
+    assert.equal(store.readToolEvidence(key, query), null);
+    const call = invoke('exec');
+    const row = result('exec', 8);
+    await use([call, call], [row]);
+    await use([call], [row, { ...row, receipt: undefined }]);
+    await use([call], [{ ...row, receipt: { ...row.receipt, sessionKey: 'foreign' } }]);
+    await use([call], [{ ...row, receipt: { ...row.receipt, toolName: 'bad' } }]);
+    await use([call], [{ ...row, receipt: { ...row.receipt, status: 'invalid' } }]);
+    await use([call], [{ ...row, receipt: { ...row.receipt, turn: 0 } }]);
+    await add(store, key, 'assistant', [call], 'legacy');
+    await add(store, key, 'user', [row], 'tool');
+    await add(store, key, 'assistant', [call]);
+    await add(store, key, 'user', [row], 'user');
+    const revision = store.revision(key);
+    await store.appendMessage(key, { role: 'assistant', content: [call] }, 'assistant', revision);
+    await store.appendMessage(key, { role: 'user', content: [row] }, 'tool', revision + 1);
+    await use([call], [result('exec', 9)]);
+    await add(store, key, 'user', [result('exec', 9)], 'tool');
+    await use([call], [result('exec', 10)]);
+    await use([call], [result('exec', 10)]);
+    assert.deepEqual(store.originalToolCalls(key), []);
+    await add(store, key, 'assistant', [invoke('read_file', 'one'), invoke('exec', 'two')]);
+    await add(store, key, 'user', [result('exec', 11, 'two')], 'tool');
+    await add(store, key, 'user', [result('read_file', 11, 'one')], 'tool');
+    const split = store.originalToolCalls(key);
+    assert.deepEqual(
+      split.map((row) => [row.receipt.toolCallId, row.block]),
+      [
+        ['two', 0],
+        ['one', 0],
+      ]
+    );
+    assert.equal(new Set(split.map((row) => row.invocationId)).size, 2);
+    assert.equal(new Set(split.map((row) => row.receipt.receiptId)).size, 2);
+    await add(store, key, 'user', [result('exec', 11, 'two')], 'tool');
+    assert.deepEqual(
+      store.originalToolCalls(key).map((row) => row.receipt.toolCallId),
+      ['one']
+    );
+    const missing = {
+      type: 'tool_result',
+      tool_use_id: 'same',
+      name: 'write_file',
+      content: 'duplicate without receipt',
+    };
+    await use([invoke('write_file')], [denied, missing]);
+    let retained = store.originalToolCalls(key);
+    assert.deepEqual(
+      retained.map((row) => row.receipt.status),
+      ['succeeded', 'denied']
+    );
+    assert.equal(retained[1].receipt.dispatched, false);
+    assert.deepEqual(retained[1].input, { requested: 'write_file' });
+    await use([invoke('write_file')], [denied]);
+    assert.equal(store.originalToolCalls(key).length, 1);
+    const another = result('exec', 12);
+    another.receipt.receiptId = 'r11one';
+    await use([invoke('exec')], [another]);
+    assert.deepEqual(store.originalToolCalls(key), []);
+    await store.enterContextScope(key, 'project-a');
+    assert.deepEqual(store.originalToolCalls(key), []);
+    assert.throws(() => store.assertMutationAllowed(key, 'device'), /unknown outcome/);
+    console.log(
+      'PASS original receipts survive reused control IDs; scope changes and ambiguous batches never grant evidence or replay'
+    );
+  } finally {
+    store.close();
+  }
+}
+
 async function testSameSessionToolEvidence(workspace) {
   const filename = path.join(workspace, 'tool-evidence.sqlite');
   const key = 'authorized-session';
@@ -2309,6 +2495,7 @@ try {
     ['context-handoff', testContextHandoff],
     ['context-scope', testContextScope],
     ['same-session-tool-evidence', testSameSessionToolEvidence],
+    ['original-tool-calls', testOriginalCalls],
     ['progressive', testProgressiveStages],
     ['pressure-continuation', testPressureContinuation],
     ['active-tool-pressure', testActiveToolPressure],

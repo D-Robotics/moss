@@ -1,4 +1,6 @@
+import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { LLMMessage, LLMContentBlock } from '../llm/llm-provider.js';
+import type { AssistantMessage } from './pi-ai-types.js';
 import { shouldRoundTripAssistantThinking } from './reasoning-policy.js';
 
 export interface PiAiModelInfo {
@@ -30,44 +32,29 @@ export interface PiAiStreamEvent {
   thinking?: string;
 
   message?: {
-    content?: Array<{
-      type: string;
-      text?: string;
-      thinking?: string;
-      id?: string;
-      name?: string;
-      arguments?: Record<string, unknown>;
-    }>;
+    content?: PiAssistantBlock[];
     usage?: { input: number; output: number };
   };
 
   error?: {
     errorMessage?: string;
-
-    content?: Array<{
-      type: string;
-      text?: string;
-      thinking?: string;
-      id?: string;
-      name?: string;
-      arguments?: Record<string, unknown>;
-      partial?: boolean;
-      partialArgs?: string;
-    }>;
+    content?: Array<PiErrAssistantBlock & { type: string }>;
     usage?: { input: number; output: number };
     stopReason?: string;
     [key: string]: unknown;
   };
 }
 
-export type PiErrAssistantBlock = {
-  type?: string;
+type PiAssistantBlock = {
+  type: string;
   text?: string;
   thinking?: string;
   id?: string;
   name?: string;
   arguments?: Record<string, unknown>;
+};
 
+export type PiErrAssistantBlock = Partial<PiAssistantBlock> & {
   partial?: boolean;
   partialArgs?: string;
 };
@@ -258,13 +245,9 @@ export function hasThinkingModeConfigured(
   providerReasoning: string | null | undefined,
   requestReasoning: string | null | undefined
 ): boolean {
-  const modelReasoning = (model as { reasoning?: unknown }).reasoning;
-  const modelSupportsThinkingHistory =
-    modelReasoning !== undefined &&
-    modelReasoning !== null &&
-    modelReasoning !== false &&
-    modelReasoning !== '';
-  if (modelSupportsThinkingHistory) return true;
+  const { reasoning } = model;
+  if (reasoning !== undefined && reasoning !== null && reasoning !== false && reasoning !== '')
+    return true;
   if (requestReasoning === null || requestReasoning === '') return false;
   if (requestReasoning !== undefined) return true;
   return providerReasoning !== undefined && providerReasoning !== null && providerReasoning !== '';
@@ -308,6 +291,57 @@ function appendStructuredTextContent(
   return textContent ? `${textContent}\n${extraText}` : extraText;
 }
 
+/** The session reader repairs legacy fields. Direct provider input already
+ * follows the LLM schema and preserves even empty text blocks. */
+export function piAssistantMessage(
+  messages: readonly (Message | LLMMessage)[],
+  index: number,
+  model: Pick<PiAiModelInfo, 'api' | 'provider' | 'id'>,
+  thinkingMode: boolean,
+  source: 'session' | 'provider'
+) {
+  const message = messages[index];
+  const content: AssistantMessage['content'] = [];
+  if (shouldRoundTripAssistantThinking(messages, index, { thinkingMode })) {
+    const thinking = message.thinking?.filter(Boolean).join('\n\n').trim();
+    if (thinking)
+      content.push({ type: 'thinking', thinking, thinkingSignature: 'reasoning_content' });
+  }
+  if (typeof message.content === 'string') {
+    content.push({ type: 'text', text: message.content });
+  } else {
+    const session = source === 'session';
+    for (const block of message.content) {
+      if (block.type === 'text' && (!session || block.text)) {
+        content.push({ type: 'text', text: block.text! });
+      } else if (block.type === 'tool_use') {
+        content.push({
+          type: 'toolCall',
+          id: session ? (block.id ?? '') : block.id!,
+          name: session ? (block.name ?? '') : block.name!,
+          arguments: session ? (block.input ?? {}) : block.input!,
+        });
+      }
+    }
+  }
+  return {
+    role: 'assistant' as const,
+    content,
+    api: model.api,
+    provider: model.provider,
+    model: model.id,
+    usage: {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    stopReason: 'stop' as const,
+  };
+}
+
 export function convertMessages(
   messages: LLMMessage[],
   model: PiAiModelInfo,
@@ -347,75 +381,8 @@ export function convertMessages(
         flushUserContent();
       }
     } else if (msg.role === 'assistant') {
-      const includeThinking = shouldRoundTripAssistantThinking(messages, index, { thinkingMode });
-      const pushThinkingBlocks = (out: unknown[]) => {
-        if (!includeThinking) return;
-        const t = msg.thinking;
-        if (!Array.isArray(t) || t.length === 0) return;
-        const joined = t.filter(Boolean).join('\n\n').trim();
-        if (!joined) return;
-        out.push({
-          type: 'thinking',
-          thinking: joined,
-
-          thinkingSignature: 'reasoning_content',
-        });
-      };
-
-      if (typeof msg.content === 'string') {
-        const piContent: unknown[] = [];
-        pushThinkingBlocks(piContent);
-        piContent.push({ type: 'text', text: msg.content });
-        result.push({
-          role: 'assistant',
-          content: piContent,
-          api: model.api,
-          provider: model.provider,
-          model: model.id,
-          usage: {
-            input: 0,
-            output: 0,
-            cacheRead: 0,
-            cacheWrite: 0,
-            totalTokens: 0,
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-          },
-          stopReason: 'stop',
-        });
-      } else {
-        const piContent: unknown[] = [];
-        pushThinkingBlocks(piContent);
-        for (const block of msg.content) {
-          if (block.type === 'text') {
-            piContent.push({ type: 'text', text: block.text });
-          } else if (block.type === 'tool_use') {
-            piContent.push({
-              type: 'toolCall',
-              id: block.id,
-              name: block.name,
-              arguments: block.input,
-            });
-          }
-        }
-        result.push({
-          role: 'assistant',
-          content: piContent,
-          api: model.api,
-          provider: model.provider,
-          model: model.id,
-          usage: {
-            input: 0,
-            output: 0,
-            cacheRead: 0,
-            cacheWrite: 0,
-            totalTokens: 0,
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-          },
-          stopReason: 'stop',
-        });
-      }
+      result.push(piAssistantMessage(messages, index, model, thinkingMode, 'provider'));
     }
   }
-
   return result;
 }

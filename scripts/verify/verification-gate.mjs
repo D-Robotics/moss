@@ -581,7 +581,9 @@ check('an exit hidden by shell operators is explained, never trusted as a check'
     assert.match(gate.correction, /exit status/i);
     assert.match(gate.correction, /echo/i);
     assert.equal(assess(...steps, exec('tsc --noEmit')).gate.ok, before.length === 0);
-    assert.equal(assess(...steps, exec('npx tsc --noEmit')).gate.ok, true);
+    // npx can resolve a different compiler from the bare command on PATH.
+    assert.equal(assess(...steps, exec('npx tsc --noEmit')).gate.ok, false);
+    assert.equal(assess(...steps, exec('npx tsc --noEmit'), exec('tsc --noEmit')).gate.ok, true);
   }
 });
 check(

@@ -633,6 +633,7 @@ export async function processLlmResponse(
   }
   const toolExecution = await executeAgentLoopToolCalls({
     initialToolResults: intentResponse?.results,
+    taskRevision: params.taskIntentTurn?.bindingSnapshot()?.revision,
     assertMutationAllowed: params.assertMutationAllowed,
     registerToolInvocation: params.registerToolInvocation
       ? (id, name, mutates, scope) =>

@@ -1,4 +1,5 @@
 import type {
+  DeviceTarget,
   DeviceInfoSnapshot,
   DeviceKind,
   DeviceProcessListSnapshot,
@@ -488,3 +489,33 @@ export function formatCamerasSnapshot(snapshot: DeviceCameraSnapshot, endpoint: 
   const rows = snapshot.cameras.map((cam) => `  ${cam.device}${cam.name ? ` — ${cam.name}` : ''}`);
   return `cameras on ${snapshot.deviceId} (${endpoint}): ${snapshot.cameras.length} v4l2 device(s)\n${rows.join('\n')}`;
 }
+
+function probe<T>(
+  script: string,
+  parse: (stdout: string, deviceId: string) => T,
+  format: (snapshot: T, endpoint: string) => string
+) {
+  return Object.freeze({
+    script,
+    render(stdout: string, target: DeviceTarget, endpoint: string) {
+      return format(parse(stdout, target.deviceId), endpoint);
+    },
+  });
+}
+
+/** Both callers use the same observation protocol. Target selection, timeouts
+ * and how to handle incomplete output belong to the caller. */
+export const deviceObservations = Object.freeze({
+  info: Object.freeze({
+    script: INFO_PROBE_SCRIPT,
+    render(stdout: string, target: DeviceTarget, endpoint: string) {
+      return formatInfoSnapshot(parseInfoProbe(stdout, target), endpoint);
+    },
+  }),
+  processes: probe(PROCESSES_PROBE_SCRIPT, parseProcessesProbe, formatProcessList),
+  resources: probe(RESOURCES_PROBE_SCRIPT, parseResourcesProbe, formatResourceSnapshot),
+  temperature: probe(TEMPERATURE_PROBE_SCRIPT, parseTemperatureProbe, formatTemperatureSnapshot),
+  robotics: probe(ROBOTICS_PROBE_SCRIPT, parseRoboticsProbe, formatRoboticsSnapshot),
+  network: probe(NETWORK_PROBE_SCRIPT, parseNetworkProbe, formatNetworkSnapshot),
+  cameras: probe(CAMERAS_PROBE_SCRIPT, parseCamerasProbe, formatCamerasSnapshot),
+});

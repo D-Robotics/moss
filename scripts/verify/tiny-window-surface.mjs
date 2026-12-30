@@ -322,6 +322,86 @@ assert.deepEqual(Object.keys(tinyEditSchema.properties), [
   'replace_all',
 ]);
 assert.deepEqual(tinyExecSchema.required, ['command']);
+// Probe the actual provider request, including the early tiny tool projection.
+// The provider only proposes fields it can see. No network or shell is used.
+for (const contextTokens of [4096, 32000, 65536]) {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'moss-required-'));
+  const declarations = [];
+  const approvals = [];
+  const executed = [];
+  const required = ['command', 'effect', 'customMode'];
+  const properties = {
+    ...execTool.inputSchema.properties,
+    effect: { type: 'string', enum: ['inspect', 'change'] },
+    customMode: { type: 'boolean' },
+    optionalFlag: { type: 'boolean' },
+  };
+  const input = { command: 'node --version', effect: 'inspect', customMode: true };
+  const agent = new MossAgent({
+    contextTokens,
+    workspaceDir: directory,
+    sessionStore: new InMemorySessionStore(),
+    baseSystemPrompt: 'Offline.',
+    domainPrompt: false,
+    maxLLMRetries: 0,
+    hooks: {
+      onBeforeToolExec(request) {
+        approvals.push(request.input);
+        return { approved: true };
+      },
+    },
+    llmProvider: {
+      id: 'offline',
+      displayName: 'offline',
+      capabilities: { streaming: false },
+      async complete(request) {
+        const schema = request.tools.find((t) => t.name === 'exec')?.input_schema;
+        declarations.push(schema);
+        if (
+          declarations.length === 1 &&
+          required.every(
+            (key) => schema?.required.includes(key) && Object.hasOwn(schema.properties, key)
+          )
+        )
+          return {
+            stopReason: 'tool_use',
+            content: [{ type: 'tool_use', id: 'first', name: 'exec', input }],
+          };
+        return { stopReason: 'end_turn', content: [{ type: 'text', text: 'done' }] };
+      },
+    },
+    requireExecutionAdapter: true,
+    executionAdapter: {
+      target: 'fixture',
+      async execute(spec) {
+        executed.push(spec.command);
+        return { exitCode: 0, stdout: 'version', stderr: '', timedOut: false };
+      },
+    },
+  });
+  agent.tools.register({ ...execTool, inputSchema: { type: 'object', properties, required } });
+  try {
+    const run = await agent.chat('fixture', 'Check the runtime version', { maxTurns: 3 });
+    assert.deepEqual(declarations[0]?.required, required, String(contextTokens));
+    assert.deepEqual(declarations[0].properties.effect.enum, ['inspect', 'change']);
+    assert.equal(declarations[0].properties.customMode.type, 'boolean');
+    if (contextTokens <= 32000) assert.equal(declarations[0].properties.optionalFlag, undefined);
+    assert.deepEqual(approvals, [input]);
+    assert.deepEqual(executed, [input.command]);
+    assert.deepEqual(
+      run.toolResults.map((row) => row.receipt.status),
+      ['succeeded']
+    );
+    assert.equal(declarations.length, 2);
+    console.log(
+      '[tiny-window-surface] first approved proposal includes required fields',
+      contextTokens
+    );
+  } finally {
+    await agent.close();
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+}
 const prunedChars = JSON.stringify(tinyExecSchema).length + JSON.stringify(tinyEditSchema).length;
 const fullChars =
   JSON.stringify(execTool.inputSchema).length + JSON.stringify(editTool.inputSchema).length;
@@ -335,7 +415,194 @@ assert.equal(
   'tools without a tiny schema keep their own'
 );
 
-// ── Lean windows (<=64k) prune the wire schema too, not just descriptions. ────
+// Check the actual request after output reservation. Each fixture proposes
+// changes to one file only. Declining the first must not decide the second.
+{
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'moss-batch-offer-'));
+  const read = builtinTools.find((t) => t.name === 'read_file');
+  const alias = builtinTools.find((t) => t.name === 'multi_edit');
+  const write = builtinTools.find((t) => t.name === 'write_file');
+  const patch = builtinTools.find((t) => t.name === 'apply_patch');
+  const counts = [4, 2];
+  const requests = [];
+  const changes = counts.map((size, i) =>
+    Array.from({ length: size }, (_, j) => ({
+      path: i ? 'test.txt' : 'program.txt',
+      old_string: 'original-' + j,
+      new_string: 'updated-' + j,
+    }))
+  );
+  const paths = changes.map((items) => path.join(dir, items[0].path));
+  const initial = changes.map((items) => items.map((e) => e.old_string).join('\n') + '\n');
+  try {
+    for (const [i, file] of paths.entries()) await fs.writeFile(file, initial[i]);
+    const fixture = { workspaceDir: dir, sessionKey: 'edit-validation', fileReadScope: {} };
+    const [first, second] = changes[0];
+    await read.execute({ path: first.path }, fixture);
+    for (const invalid of [
+      { path: second.path, old_string: second.old_string },
+      { ...second, new_string: null },
+      { ...second, replace_all: 'true' },
+    ]) {
+      const rejected = await editTool.prepareFileChanges({ edits: [first, invalid] }, fixture);
+      assert.equal(
+        typeof rejected,
+        'string',
+        'missing or invalid replacement must not produce a deletion preview'
+      );
+      assert.match(rejected, /edits\[1\]/);
+    }
+    assert.ok(
+      Array.isArray(
+        await editTool.prepareFileChanges({ edits: [{ ...first, new_string: '' }] }, fixture)
+      )
+    );
+    assert.equal(await fs.readFile(paths[0], 'utf8'), initial[0]);
+    for (const [contextTokens, index, maxOutputTokens] of [
+      [6000, -1],
+      [32000, -1],
+      [65536, -1],
+      [65536, 0, 8192],
+      [65536, 1, 8192],
+      [131072, -1],
+    ]) {
+      const sessionKey = 'preview-' + contextTokens + '-' + index;
+      const fileReadScope = {};
+      const edits = changes[index];
+      const ctx = { workspaceDir: dir, sessionKey, fileReadScope };
+      if (edits) await read.execute({ path: edits[0].path }, ctx);
+      let wire;
+      const agent = new MossAgent({
+        ...ctx,
+        contextTokens,
+        domainPrompt: false,
+        baseSystemPrompt: 'Offline editor probe.',
+        sessionStore: new InMemorySessionStore(),
+        maxLLMRetries: 0,
+        hooks: {
+          onBeforeToolExec(req) {
+            requests.push(req);
+            return { approved: false, denialClass: 'user', reason: 'Do not write the fixture.' };
+          },
+        },
+        llmProvider: {
+          id: 'offline',
+          displayName: 'offline',
+          capabilities: { streaming: false },
+          async complete(req) {
+            wire = req;
+            if (
+              edits &&
+              req.tools.find((t) => t.name === 'edit_file')?.input_schema.properties.edits
+            )
+              return {
+                stopReason: 'tool_use',
+                content: [{ type: 'tool_use', id: 'batch', name: 'edit_file', input: { edits } }],
+              };
+            return { stopReason: 'end_turn', content: [{ type: 'text', text: 'No changes.' }] };
+          },
+        },
+      });
+      for (const tool of [read, editTool, alias, write, patch]) agent.tools.register(tool);
+      try {
+        const run = await agent.chat(sessionKey, 'Review proposed changes.', {
+          maxTurns: 2,
+          maxOutputTokens,
+        });
+        const declaration = wire.tools.find((t) => t.name === 'edit_file');
+        const writer = wire.tools.find((t) => t.name === 'write_file');
+        const patcher = wire.tools.find((t) => t.name === 'apply_patch');
+        assert.equal(!!patcher, contextTokens !== 6000);
+        if (patcher) {
+          assert.match(patcher.description, /one .*related files/i);
+          assert.match(patcher.input_schema.properties.patch.description, /\*\*\* Begin Patch/);
+          assert.match(declaration.description, /apply_patch/);
+          assert.match(writer.description, /apply_patch/);
+          assert.doesNotMatch(patcher.description, /prefer edit_file/i);
+          assert.match(writer.description, /one (?:whole |complete )?file/i);
+        } else {
+          assert.doesNotMatch(
+            writer.description + declaration.description,
+            /apply_patch|edits\[\]/
+          );
+        }
+        const fields = declaration.input_schema.properties;
+        const usable = getEffectiveContextWindowTokens(contextTokens, wire.maxTokens);
+        if (maxOutputTokens) assert.equal(wire.maxTokens, maxOutputTokens);
+        if (contextTokens === 65536) assert.equal(usable, maxOutputTokens ? 57344 : 49152);
+        console.log('[tiny-window-surface] editor wire', {
+          contextTokens,
+          output: wire.maxTokens,
+          usable,
+          batch: !!fields.edits,
+        });
+        assert.ok(!wire.tools.some((t) => t.name === 'multi_edit'));
+        for (const field of Object.keys(tinyEditSchema.properties)) assert.ok(fields[field], field);
+        assert.equal(
+          Boolean(fields.edits),
+          contextTokens !== 6000,
+          'batch field at ' + contextTokens + ' usable ' + usable
+        );
+        assert.equal(declaration.description.includes('edits[]'), !!fields.edits);
+        assert.ok(wire.maxTokens > 0 && usable < contextTokens);
+        if (contextTokens === 65536) assert.ok(usable <= 64000);
+        if (!edits) continue;
+        assert.deepEqual(fields.edits.items.required, ['path', 'old_string', 'new_string']);
+        assert.deepEqual(
+          run.toolResults.map((r) => [r.receipt.status, r.receipt.dispatched]),
+          [['denied', false]]
+        );
+        const proposal = requests.at(-1);
+        assert.equal(requests.length, index + 1);
+        assert.deepEqual(proposal.input.edits, edits);
+        assert.equal(proposal.fileChanges.length, 1);
+        assert.equal(proposal.fileChanges[0].path, edits[0].path);
+        for (const e of edits) assert.ok(proposal.fileChanges[0].diff.includes(e.new_string));
+        assert.deepEqual(
+          await editTool.prepareFileChanges({ edits: edits.toReversed() }, ctx),
+          proposal.fileChanges
+        );
+        const legacy = edits.map(({ path, old_string, new_string }) => ({
+          file_path: path,
+          old_str: old_string,
+          new_str: new_string,
+        }));
+        assert.deepEqual(
+          await alias.prepareFileChanges({ edits: legacy }, ctx),
+          proposal.fileChanges
+        );
+        assert.deepEqual(
+          await editTool.prepareFileChanges(
+            {
+              path: edits[0].path,
+              edits: edits.map(({ old_string, new_string }) => ({ old_string, new_string })),
+            },
+            ctx
+          ),
+          proposal.fileChanges
+        );
+        assert.deepEqual(
+          await editTool.prepareFileChanges({ edits: [edits[0]] }, ctx),
+          await editTool.prepareFileChanges(edits[0], ctx)
+        );
+        assert.equal(await fs.readFile(paths[index], 'utf8'), initial[index]);
+      } finally {
+        await agent.close();
+      }
+    }
+    assert.deepEqual(
+      requests.map((r) => r.input.edits.length),
+      counts
+    );
+    console.log(
+      '[tiny-window-surface] two independently declined 4+2 edit proposals, zero dispatches'
+    );
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
+// ── Lean windows keep native edits[] while pruning optional execution modes. ────
 assert.equal(compactToolSchema('read_file', execTool.inputSchema), execTool.inputSchema);
 assert.equal(shouldPruneToolSchemas({ contextWindowTokens: 32_000, env: {} }), true);
 assert.equal(shouldPruneToolSchemas({ contextWindowTokens: 200_000, env: {} }), false);
@@ -349,7 +616,18 @@ const propsOf = (declarations, name) =>
   Object.keys(declarations.find((declaration) => declaration.name === name).parameters.properties)
     .length;
 assert.equal(propsOf(leanDeclarations, 'exec'), 2, 'a lean window sends only command+timeout_ms');
-assert.equal(propsOf(leanDeclarations, 'edit_file'), 4, 'a lean window drops the batched edits[]');
+assert.equal(
+  propsOf(leanDeclarations, 'edit_file'),
+  5,
+  'a lean window offers the advertised batch'
+);
+assert.deepEqual(
+  leanDeclarations.find((t) => t.name === 'edit_file').parameters.properties.edits,
+  wideDeclarations.find((t) => t.name === 'edit_file').parameters.properties.edits
+);
+const [tinyDeclaration] = buildProviderToolDeclarations([editTool], { contextWindowTokens: 6000 });
+assert.equal(tinyDeclaration.parameters.properties.edits, undefined);
+assert.doesNotMatch(tinyDeclaration.description, /edits\[\]/);
 assert.equal(propsOf(wideDeclarations, 'exec'), 7, 'a wide window keeps the full exec schema');
 assert.equal(propsOf(wideDeclarations, 'edit_file'), 5);
 

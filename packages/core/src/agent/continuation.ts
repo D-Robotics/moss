@@ -66,6 +66,7 @@ export async function deliverContinuation(
       runId: binding.runId ?? continuationId,
       turn: binding.turn ?? 0,
       ...(binding.taskId ? { taskId: binding.taskId } : {}),
+      ...(binding.taskRevision !== undefined && { taskRevision: binding.taskRevision }),
       mutating: binding.mutating ?? true,
       dispatched: true,
     };
@@ -78,6 +79,7 @@ export async function deliverContinuation(
         result.receipt.sessionKey !== sessionKey ||
         result.receipt.toolName !== toolName ||
         result.receipt.taskId !== binding.taskId ||
+        result.receipt.taskRevision !== binding.taskRevision ||
         result.receipt.turn !== identity.turn)
     )
       invalid('Continuation receipt does not match the persisted tool call');

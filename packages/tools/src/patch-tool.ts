@@ -49,10 +49,11 @@ export function restoreDominantLineEndings(content: string, original: string): s
 export const applyPatchTool: Tool = {
   name: 'apply_patch',
   description:
-    'Apply an add/update/delete patch. Hunks are checked before any write; a failed apply restores files. Context lines must match the file exactly — include enough surrounding lines that each hunk lands in one place. read_file existing targets first. Not for a single targeted replacement (edit_file) or a new file with plain content (write_file). A delete is a patch hunk; renaming a path is move_file.',
+    'Prefer one complete patch for related files so they can be reviewed together. Keep independent changes separate. ' +
+    'Read existing files first. Give each update unique, exact context. All hunks are checked before writing. Use move_file for renames.',
   metadata: {
     leanDescription:
-      'Apply *** Begin Patch / *** End Patch. Use small @@ hunks with unique context. For replacements prefer edit_file.',
+      'Prefer one patch for related files. Keep independent changes separate. Read existing files first. Use unique @@ context.',
     promptGuidelines: [
       'After a successful file write or edit, do not re-read merely to confirm the write. Run the changed behavior.',
     ],
@@ -66,7 +67,8 @@ export const applyPatchTool: Tool = {
     properties: {
       patch: {
         type: 'string',
-        description: 'Patch text using *** Begin Patch / *** End Patch format',
+        description:
+          'Must start with *** Begin Patch and end with *** End Patch. Use *** Add File: path with +lines, *** Update File: path with @@ hunks, or *** Delete File: path.',
       },
     },
     required: ['patch'],
@@ -81,28 +83,19 @@ export const applyPatchTool: Tool = {
     const loadState = async (displayPath: string, filePath: string): Promise<PatchFileState> => {
       const existing = states.get(filePath);
       if (existing) return existing;
-      try {
-        const bytes = await fs.readFile(filePath);
-        const state: PatchFileState = {
-          path: filePath,
-          displayPath,
-          originalExists: true,
-          originalContent: decodePatchTarget(bytes, displayPath),
-          bom: bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf,
-        };
-        states.set(filePath, state);
-        return state;
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-        const state: PatchFileState = {
-          path: filePath,
-          displayPath,
-          originalExists: false,
-          originalContent: null,
-        };
-        states.set(filePath, state);
-        return state;
-      }
+      const bytes = await fs.readFile(filePath).catch((err: NodeJS.ErrnoException) => {
+        if (err.code !== 'ENOENT') throw err;
+        return null;
+      });
+      const state: PatchFileState = {
+        path: filePath,
+        displayPath,
+        originalExists: bytes !== null,
+        originalContent: bytes ? decodePatchTarget(bytes, displayPath) : null,
+        bom: bytes?.[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf,
+      };
+      states.set(filePath, state);
+      return state;
     };
 
     try {
@@ -114,61 +107,34 @@ export const applyPatchTool: Tool = {
           if (state.originalExists || state.nextContent !== undefined) {
             return `Patch rejected: add target already exists: ${hunk.path}`;
           }
-          const content = extractAddContent(hunk);
-          state.nextContent = content;
+          state.nextContent = extractAddContent(hunk);
           continue;
         }
 
-        if (hunk.type === 'delete') {
-          if (!state.originalExists && state.nextContent === undefined) {
-            return `Patch rejected: delete target does not exist: ${hunk.path}`;
-          }
-          if (!state.originalExists && state.nextContent !== undefined) {
-            return `Patch rejected: cannot delete file added in same patch: ${hunk.path}`;
-          }
-          if (state.nextContent === null) {
-            return `Patch rejected: file already deleted in same patch: ${hunk.path}`;
-          }
-          // Existing files: require prior read_file (Claude FileEdit parity).
-          if (state.originalExists) {
-            const unread = await fileState(ctx).requirePriorReadError(filePath, hunk.path, {
-              toolName: 'apply_patch',
-              workspaceDir: ctx.workspaceDir,
-            });
-            if (unread) {
-              return `Patch rejected for ${hunk.path}: ${unread}`;
-            }
-            const stale = await fileState(ctx).staleWriteError(filePath, hunk.path);
-            if (stale) {
-              return `Patch rejected for ${hunk.path}: ${stale}`;
-            }
-          }
-          state.nextContent = null;
-          continue;
-        }
-
+        const deleting = hunk.type === 'delete';
         const previous =
           state.nextContent !== undefined ? state.nextContent : state.originalContent;
-        if (!state.originalExists && state.nextContent === undefined) {
-          return `Patch rejected: update target does not exist: ${hunk.path}`;
-        }
+        if (!state.originalExists && state.nextContent === undefined)
+          return `Patch rejected: ${hunk.type} target does not exist: ${hunk.path}`;
+        if (deleting && !state.originalExists)
+          return `Patch rejected: cannot delete file added in same patch: ${hunk.path}`;
         if (previous === null)
-          return `Patch rejected: cannot update deleted file in same patch: ${hunk.path}`;
-        // Existing files (or files already staged in this patch as content): require
-        // a prior read_file before the first update of an on-disk file.
-        if (state.originalExists && state.nextContent === undefined) {
-          const unread = await fileState(ctx).requirePriorReadError(filePath, hunk.path, {
-            toolName: 'apply_patch',
-            workspaceDir: ctx.workspaceDir,
-          });
-          if (unread) {
-            return `Patch rejected for ${hunk.path}: ${unread}`;
-          }
-          // Concurrent mtime change since last full read (editor/linter/other tool).
-          const stale = await fileState(ctx).staleWriteError(filePath, hunk.path);
-          if (stale) {
-            return `Patch rejected for ${hunk.path}: ${stale}`;
-          }
+          return deleting
+            ? `Patch rejected: file already deleted in same patch: ${hunk.path}`
+            : `Patch rejected: cannot update deleted file in same patch: ${hunk.path}`;
+        // Recheck a deletion even if an earlier hunk already updated this file.
+        if (state.originalExists && (deleting || state.nextContent === undefined)) {
+          const files = fileState(ctx);
+          const error =
+            (await files.requirePriorReadError(filePath, hunk.path, {
+              toolName: 'apply_patch',
+              workspaceDir: ctx.workspaceDir,
+            })) || (await files.staleWriteError(filePath, hunk.path));
+          if (error) return `Patch rejected for ${hunk.path}: ${error}`;
+        }
+        if (deleting) {
+          state.nextContent = null;
+          continue;
         }
         const normalizedPrevious = previous.replace(/\r\n/g, '\n');
         const updated = applyUpdateHunk(normalizedPrevious, hunk);
@@ -195,15 +161,16 @@ export const applyPatchTool: Tool = {
       }
 
       const changedStates = [...states.values()].filter((state) => state.nextContent !== undefined);
+      const files = changedStates.map((s) =>
+        stageTextFile(
+          s.displayPath,
+          s.originalContent,
+          s.nextContent ?? null,
+          s.bom ? 'utf8bom' : 'utf8'
+        )
+      );
       return {
-        files: changedStates.map((s) =>
-          stageTextFile(
-            s.displayPath,
-            s.originalContent,
-            s.nextContent ?? null,
-            s.bom ? 'utf8bom' : 'utf8'
-          )
-        ),
+        files,
         commit: async () => {
           const applied: PatchFileState[] = [];
           try {
@@ -231,25 +198,14 @@ export const applyPatchTool: Tool = {
             throw err;
           }
 
-          const summary = changedStates.map((state) => {
-            if (!state.originalExists && state.nextContent !== null) {
-              return `add ${state.displayPath}`;
-            }
-            if (state.originalExists && state.nextContent === null) {
-              return `delete ${state.displayPath}`;
-            }
-            if (state.originalExists && state.nextContent !== undefined) {
-              return `update ${state.displayPath}`;
-            } else {
-              return `change ${state.displayPath}`;
-            }
-          });
+          const summary = files.map(
+            ({ change }) => `- ${change.kind === 'create' ? 'add' : change.kind} ${change.path}`
+          );
 
           // Embed a compact patch body so transcript/TUI always shows what changed
           // even when UI tool rows collapse inputRaw (parity with edit_file previews).
-          const patchBody = String(input.patch ?? '');
-          const previewLines = patchBody
-            .split('\n')
+          const patchLines = String(input.patch ?? '').split('\n');
+          const previewLines = patchLines
             .filter((l) => {
               const t = l.trimEnd();
               return (
@@ -263,14 +219,14 @@ export const applyPatchTool: Tool = {
           const preview =
             previewLines.length > 0
               ? `\n--- patch preview ---\n${previewLines.join('\n')}${
-                  patchBody.split('\n').length > previewLines.length
-                    ? `\n… (${patchBody.split('\n').length - previewLines.length} more lines)`
+                  patchLines.length > previewLines.length
+                    ? `\n… (${patchLines.length - previewLines.length} more lines)`
                     : ''
                 }`
               : '';
 
           return (
-            `Patch applied:\n${summary.map((line) => `- ${line}`).join('\n')}` +
+            `Patch applied:\n${summary.join('\n')}` +
             `${preview}\n(write complete — verify with tests instead of re-reading patched files)`
           );
         },

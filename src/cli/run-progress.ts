@@ -84,6 +84,14 @@ function clip(text: string, max: number): string {
   return `${one.slice(0, Math.max(0, max - 1)).trimEnd()}…`;
 }
 
+/** Preserve repeated paths in legacy multi_edit summaries. */
+export function firstEditTarget(edits: Record<string, unknown>[]): string {
+  const paths = edits.map((e) => (typeof e.path === 'string' ? e.path : '')).filter(Boolean);
+  if (!paths.length) return '';
+  const rest = paths.length > 1 ? ` +${paths.length - 1} more` : '';
+  return (paths[0] + rest).replace(/\\/g, '/');
+}
+
 /** File path / command / pattern summary for a tool call. */
 export function summarizeToolTarget(toolName: string, input: Record<string, unknown> = {}): string {
   const pick = (...keys: string[]): string => {
@@ -94,23 +102,12 @@ export function summarizeToolTarget(toolName: string, input: Record<string, unkn
     return '';
   };
 
-  if (
-    toolName === 'read_file' ||
-    toolName === 'write_file' ||
-    toolName === 'edit_file' ||
-    toolName === 'move_file' ||
-    toolName === 'apply_patch'
-  ) {
+  if (['read_file', 'write_file', 'edit_file', 'move_file', 'apply_patch'].includes(toolName)) {
     return clip(pick('path', 'filePath', 'file_path', 'source', 'destination'), 72);
   }
   if (toolName === 'multi_edit' && Array.isArray(input.edits)) {
-    const paths = (input.edits as Array<Record<string, unknown>>)
-      .map((e) => (typeof e.path === 'string' ? e.path : ''))
-      .filter(Boolean);
-    if (paths.length === 1) return clip(paths[0]!.replace(/\\/g, '/'), 72);
-    if (paths.length > 1) {
-      return clip(`${paths[0]} +${paths.length - 1} more`.replace(/\\/g, '/'), 72);
-    }
+    const target = firstEditTarget(input.edits);
+    if (target) return clip(target, 72);
   }
   if (isExecLikeTool(toolName)) {
     const command = pick('command');
@@ -421,30 +418,7 @@ export function createRunProgressTracker(
           beginThinking(at);
           lastEmitAt = at;
           break;
-        case 'error': {
-          endThinking();
-          activeTool = undefined;
-          if (emitToolBoundaries) {
-            const errText =
-              event.errorSurface?.userMessage?.trim() ||
-              (typeof event.error === 'string' ? event.error : '');
-            lastErrorText = errText;
-            const outcome = resolveProgressOutcome({
-              errorMessage:
-                upstreamStallReason(errText, zh) || errText || (zh ? '执行出错' : 'error'),
-              tracker: completionTracker,
-              zh,
-            });
-            emit(
-              outcome.status === 'completed' ? 'done' : 'unfinished',
-              formatOutcomeLine(outcome, zh ? 'zh' : 'en'),
-              at
-            );
-          } else {
-            lastEmitAt = at;
-          }
-          break;
-        }
+        case 'error':
         case 'done': {
           activeTool = undefined;
           endThinking();
@@ -452,14 +426,24 @@ export function createRunProgressTracker(
             lastEmitAt = at;
             break;
           }
-          const stallReason =
-            event.result?.stopReason === 'error'
-              ? upstreamStallReason(lastErrorText, zh)
-              : undefined;
+          const result = event.type === 'done' ? event.result : undefined;
+          if (event.type === 'error') {
+            lastErrorText =
+              event.errorSurface?.userMessage?.trim() ||
+              (typeof event.error === 'string' ? event.error : '');
+          }
+          const errorMessage =
+            event.type === 'error'
+              ? upstreamStallReason(lastErrorText, zh) ||
+                lastErrorText ||
+                (zh ? '执行出错' : 'error')
+              : result?.stopReason === 'error'
+                ? upstreamStallReason(lastErrorText, zh)
+                : undefined;
           const outcome = resolveProgressOutcome({
-            stopReason: event.result?.stopReason,
-            ...(stallReason ? { errorMessage: stallReason } : {}),
-            finalText: event.result?.response ?? '',
+            stopReason: result?.stopReason,
+            errorMessage,
+            finalText: result?.response ?? '',
             tracker: completionTracker,
             zh,
           });

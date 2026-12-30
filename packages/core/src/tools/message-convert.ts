@@ -1,13 +1,14 @@
-import type { Message } from '@rdk-moss/contracts/messages.js';
 import type {
   Message as PiMessage,
   TextContent as PiTextContent,
-  ThinkingContent,
   ImageContent as PiImageContent,
-  ToolCall as PiToolCall,
 } from '@rdk-moss/ai/provider/pi-ai-types.js';
-import { shouldRoundTripAssistantThinking } from '@rdk-moss/ai/provider/reasoning-policy.js';
+import {
+  hasProviderNativeThinkingHistory,
+  piAssistantMessage,
+} from '@rdk-moss/ai/provider/pi-ai-wire-format.js';
 import type {
+  Message,
   ToolContentBlock,
   ToolExecutionFacts,
   ToolExecutionReceipt,
@@ -22,9 +23,7 @@ import type {
 import type { SuspendedToolCall } from './tool-suspension.js';
 import type { ToolWaitTimeout } from './task-observation.js';
 
-// Moved verbatim to provider/reasoning-policy.ts (T3.2); re-exported to keep
-// this module's public surface stable for core consumers.
-export { shouldRoundTripAssistantThinking };
+export { shouldRoundTripAssistantThinking } from '@rdk-moss/ai/provider/reasoning-policy.js';
 
 export const MAX_STRUCTURED_SIZE = 12_000;
 
@@ -73,42 +72,12 @@ export function withProcessExit(
   return `[Process exit code: ${receipt.exitCode}]\n${output}`;
 }
 
-function createEmptyUsage() {
-  return {
-    input: 0,
-    output: 0,
-    cacheRead: 0,
-    cacheWrite: 0,
-    totalTokens: 0,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-  };
-}
-
-function pushThinkingIfNeeded(
-  out: (PiTextContent | ThinkingContent | PiToolCall)[],
-  msg: Message,
-  includeThinking: boolean
-): void {
-  if (!includeThinking) return;
-  const joined = msg.thinking?.filter(Boolean).join('\n\n').trim();
-  if (!joined) return;
-  out.push({
-    type: 'thinking',
-    thinking: joined,
-    thinkingSignature: 'reasoning_content',
-  });
-}
-
 export function convertMessagesToPi(
   messages: Message[],
   modelInfo: { api: string; provider: string; id: string; reasoning?: unknown }
 ): PiMessage[] {
   const result: PiMessage[] = [];
-  const thinkingMode =
-    modelInfo.reasoning !== undefined &&
-    modelInfo.reasoning !== null &&
-    modelInfo.reasoning !== false &&
-    modelInfo.reasoning !== '';
+  const thinkingMode = hasProviderNativeThinkingHistory(modelInfo, undefined);
 
   for (let index = 0; index < messages.length; index += 1) {
     const msg = messages[index];
@@ -160,66 +129,17 @@ export function convertMessagesToPi(
           // Tool results are text-only in the provider type. An image a tool
           // observed (read_image) still has to reach the model, so it rides in
           // the user turn right after — the same shape as a pasted image.
-          const attachedImages = (block.structuredContent ?? []).filter(
-            (item): item is { type: 'image'; data: string; mimeType: string; alt?: string } =>
-              item.type === 'image' && typeof item.data === 'string' && Boolean(item.mimeType)
-          );
-          if (attachedImages.length > 0) {
-            result.push({
-              role: 'user',
-              content: attachedImages.map((image) => ({
-                type: 'image' as const,
-                data: image.data,
-                mimeType: image.mimeType,
-              })),
-              timestamp: msg.timestamp,
-            });
+          for (const item of block.structuredContent ?? []) {
+            if (item.type === 'image' && typeof item.data === 'string' && item.mimeType)
+              userContent.push({ type: 'image', data: item.data, mimeType: item.mimeType });
           }
+          flushUserContent();
         }
       }
       flushUserContent();
     } else {
-      const includeThinking = shouldRoundTripAssistantThinking(messages, index, { thinkingMode });
-      if (typeof msg.content === 'string') {
-        const parts: (PiTextContent | ThinkingContent)[] = [];
-        pushThinkingIfNeeded(parts, msg, includeThinking);
-        parts.push({ type: 'text', text: msg.content });
-        result.push({
-          role: 'assistant',
-          content: parts,
-          api: modelInfo.api,
-          provider: modelInfo.provider,
-          model: modelInfo.id,
-          usage: createEmptyUsage(),
-          stopReason: 'stop',
-          timestamp: msg.timestamp,
-        });
-        continue;
-      }
-
-      const piContent: (PiTextContent | ThinkingContent | PiToolCall)[] = [];
-      pushThinkingIfNeeded(piContent, msg, includeThinking);
-      for (const block of msg.content) {
-        if (block.type === 'text' && block.text) {
-          piContent.push({ type: 'text', text: block.text });
-        } else if (block.type === 'tool_use') {
-          piContent.push({
-            type: 'toolCall',
-            id: block.id ?? '',
-            name: block.name ?? '',
-            arguments: block.input ?? {},
-          });
-        }
-      }
-
       result.push({
-        role: 'assistant',
-        content: piContent,
-        api: modelInfo.api,
-        provider: modelInfo.provider,
-        model: modelInfo.id,
-        usage: createEmptyUsage(),
-        stopReason: 'stop',
+        ...piAssistantMessage(messages, index, modelInfo, thinkingMode, 'session'),
         timestamp: msg.timestamp,
       });
     }
@@ -260,6 +180,7 @@ export type ExecuteToolCallOutcome =
   | {
       kind: 'pre-blocked';
       text: string;
+      commandBinding?: ToolExecutionReceipt['commandBinding'];
       error?: ToolResult['error'];
     }
   | {
@@ -283,7 +204,7 @@ const MAX_STRUCTURED_IMAGE_CHARS = 16_000_000;
 export function outcomeToResult(
   outcome: ExecuteToolCallOutcome,
   call: { id: string; name: string },
-  ctx: Pick<Invocation, 'runId' | 'sessionKey' | 'turn' | 'taskId'>,
+  ctx: Pick<Invocation, 'runId' | 'sessionKey' | 'turn' | 'taskId' | 'taskRevision'>,
   effect?: string
 ) {
   const completed = outcome.kind === 'completed' ? outcome : undefined;
@@ -303,6 +224,7 @@ export function outcomeToResult(
       sessionKey: ctx.sessionKey,
       turn: ctx.turn,
       ...(ctx.taskId ? { taskId: ctx.taskId } : {}),
+      ...(ctx.taskRevision !== undefined && { taskRevision: ctx.taskRevision }),
       toolName: call.name,
       toolCallId: call.id,
       dispatched: completed?.dispatched === true,
@@ -318,7 +240,7 @@ export function outcomeToResult(
       denial: outcome.kind === 'denied' ? outcome.denial : undefined,
       aborted: completed?.aborted ?? (completed?.waitTimeout ? { by: 'timeout' } : undefined),
     },
-    completed?.facts
+    outcome.kind === 'pre-blocked' ? { commandBinding: outcome.commandBinding } : completed?.facts
   );
   const rawStructuredContent = completed?.structuredContent;
   let structuredContent = rawStructuredContent;
@@ -371,13 +293,22 @@ export function outcomeToResult(
 }
 
 export interface ObservedToolFacts extends ToolExecutionFacts {
+  commandBinding?: ToolExecutionReceipt['commandBinding'];
   mutationOutcome?: 'unknown';
   verificationTarget?: string;
 }
 
 type Invocation = Pick<
   ToolExecutionReceipt,
-  'runId' | 'sessionKey' | 'turn' | 'taskId' | 'toolName' | 'toolCallId' | 'mutating' | 'dispatched'
+  | 'runId'
+  | 'sessionKey'
+  | 'turn'
+  | 'taskId'
+  | 'taskRevision'
+  | 'toolName'
+  | 'toolCallId'
+  | 'mutating'
+  | 'dispatched'
 >;
 type Settlement = Pick<
   ToolResult,
@@ -447,6 +378,14 @@ export function createToolReceipt(
     ...(result.error ? { errorCode: result.error.code } : {}),
     ...(facts.mutationOutcome ? { mutationOutcome: facts.mutationOutcome } : {}),
     ...(facts.target ? { target: facts.target } : {}),
+    ...(facts.commandBinding && {
+      commandBinding: Object.freeze({
+        ...facts.commandBinding,
+        ...(facts.commandBinding.missing && {
+          missing: Object.freeze([...facts.commandBinding.missing]),
+        }),
+      }),
+    }),
     ...(facts.backgroundId ? { backgroundId: facts.backgroundId } : {}),
     ...(facts.version ? { version: facts.version } : {}),
     ...(changes?.length ? { changes: Object.freeze(changes) } : {}),

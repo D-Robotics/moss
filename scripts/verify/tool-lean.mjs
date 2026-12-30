@@ -64,6 +64,18 @@ await check('the lean surface is substantially smaller than the full one', async
   const wide = buildProviderToolDeclarations(offered, { contextWindowTokens: 200_000 });
   process.env.MOSS_LEAN_TOOLS = '0';
   const plain = buildProviderToolDeclarations(offered);
+  for (const declarations of [plain, wide]) {
+    for (const name of ['write_file', 'edit_file']) {
+      assert.match(
+        declarations.find((t) => t.name === name).description,
+        /one apply_patch for related files/
+      );
+    }
+    assert.match(
+      declarations.find((t) => t.name === 'apply_patch').description,
+      /related files.*independent changes separate/i
+    );
+  }
   process.env.MOSS_LEAN_TOOLS = '1';
   const lean = buildProviderToolDeclarations(offered);
   delete process.env.MOSS_LEAN_TOOLS;

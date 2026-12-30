@@ -2271,6 +2271,8 @@ ${result.stderr ?? ''}`.trim();
               sessionKey: approvalSessionKey,
               runId: approvalRunId,
               toolCallId: call.id,
+              ...(call.prepareEditSequence && { prepareEditSequence: call.prepareEditSequence }),
+              ...(call.approvedEditSequence && { approvedEditSequence: call.approvedEditSequence }),
               ...(call.fileChanges
                 ? { fileChanges: call.fileChanges, prepareFileChanges: call.prepareFileChanges }
                 : {}),
@@ -2291,16 +2293,18 @@ ${result.stderr ?? ''}`.trim();
                 : {}),
             });
             return decision.approved
-              ? decision.updatedInput
+              ? decision.updatedInput || decision.editSequence
                 ? {
                     approved: true,
                     decision: 'allow-once',
+                    editSequence: decision.editSequence,
                     updatedInput: decision.updatedInput,
                   }
                 : null
               : {
                   approved: false,
                   decision: 'deny',
+                  editSequence: decision.editSequence,
                   reason: decision.reason,
                   ...(decision.denialClass ? { denialClass: decision.denialClass } : {}),
                   ...(decision.denialKind ? { denialKind: decision.denialKind } : {}),
@@ -3062,7 +3066,8 @@ ${result.stderr ?? ''}`.trim();
     await Promise.all(pendingObservations);
     const { result } = done;
     // A hold ends both pending decisions and committed answers. Preserve the wire reason.
-    const binding = result.stopReason === 'task_intent_hold' && taskIntentTurn?.bindingSnapshot();
+    const intent = taskIntentTurn?.bindingSnapshot();
+    const binding = result.stopReason === 'task_intent_hold' && intent;
     const answered =
       binding &&
       binding.disposition === 'answer' &&
@@ -3081,6 +3086,7 @@ ${result.stderr ?? ''}`.trim();
           sessionKey,
           workspaceDir: this.config.workspaceDir,
           acceptance: options?.acceptance,
+          intentRevision: intent?.revision,
           signal: abortSignal,
         },
         continuation

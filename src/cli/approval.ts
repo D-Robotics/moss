@@ -22,7 +22,7 @@ import {
   isDeviceTrustEnv,
   parseDeviceTrustList,
 } from '@rdk-moss/foundation/safety/device-trust.js';
-import { assertSandboxPath } from '@rdk-moss/foundation/safety/sandbox-paths.js';
+import { assertSandboxPath, batchEditPaths } from '@rdk-moss/foundation/safety/sandbox-paths.js';
 import { sanitizeSecrets } from '@rdk-moss/foundation/safety/secret-sanitizer.js';
 import { findProtectedPathHits } from '@rdk-moss/foundation/safety/protected-paths.js';
 import {
@@ -255,12 +255,7 @@ function workspaceMutationPaths(toolName: string, input: Record<string, unknown>
       (value): value is string => typeof value === 'string'
     );
   }
-  if (toolName === 'apply_patch' && typeof input.patch === 'string') {
-    return Array.from(input.patch.matchAll(/^\*\*\* (?:Update|Add|Delete) File: (.+)$/gm))
-      .map((match) => match[1]?.trim())
-      .filter((value): value is string => Boolean(value));
-  }
-  return typeof input.path === 'string' ? [input.path] : [];
+  return batchEditPaths(toolName, input) ?? (typeof input.path === 'string' ? [input.path] : []);
 }
 
 async function workspaceMutationBlockReason(
@@ -307,24 +302,14 @@ function cleanPromptText(value: string): string {
 function compactPromptValue(value: unknown, limit = 220): string | undefined {
   if (typeof value !== 'string') return undefined;
 
-  // Check for multiline input before cleaning
-  const hasMultiline = /\n/.test(value);
+  const multiline = value.includes('\n');
   const stripped = stripPromptControlChars(sanitizeSecrets(value));
-
-  if (hasMultiline) {
-    const firstLine = stripped.split('\n')[0];
-    const cleaned = cleanPromptText(firstLine).trim();
-    if (!cleaned) return undefined;
-    const suffix = ' (multiline)';
-    const availableLimit = limit - suffix.length;
-    return cleaned.length > availableLimit
-      ? `${cleaned.slice(0, availableLimit - 1)}…${suffix}`
-      : `${cleaned}${suffix}`;
-  }
-
-  const cleaned = cleanPromptText(stripped);
+  const cleaned = cleanPromptText(multiline ? stripped.split('\n', 1)[0] : stripped);
   if (!cleaned) return undefined;
-  return cleaned.length > limit ? `${cleaned.slice(0, limit - 1)}…` : cleaned;
+  const suffix = multiline ? ' (multiline)' : '';
+  const available = limit - suffix.length;
+  const summary = cleaned.length > available ? `${cleaned.slice(0, available - 1)}…` : cleaned;
+  return summary + suffix;
 }
 
 function compactInputValue(
@@ -338,53 +323,27 @@ function compactInputValue(
   return undefined;
 }
 
-/**
- * Extract file paths from patch if in standard format.
- * Format: *** Update|Add|Delete File: <path>
- * Fallback: if format unrecognized or too many files, show summary instead.
- */
-function patchPathSummary(input: Record<string, unknown>): string | undefined {
-  const patch = typeof input.patch === 'string' ? input.patch : undefined;
-  if (!patch) return undefined;
-
-  // Try standard format first
-  const paths = Array.from(patch.matchAll(/^\*\*\* (?:Update|Add|Delete) File: (.+)$/gm))
-    .map((match) => cleanPromptText(match[1] ?? ''))
-    .filter(Boolean);
-
-  if (paths.length > 0) {
-    if (paths.length === 1) return paths[0];
-    return `${paths.slice(0, 3).join(', ')}${paths.length > 3 ? `, +${paths.length - 3} more` : ''}`;
-  }
-
-  // Fallback: if no paths extracted, show patch size summary
-  const lineCount = patch.split('\n').length;
-  return `patch (${lineCount} lines)`;
+function fileTargetSummary(paths: string[]): string {
+  const shown = paths.slice(0, 3).map(cleanPromptText).join(', ');
+  return paths.length > 3 ? `${shown}, +${paths.length - 3} more` : shown;
 }
 
 function approvalTargetSummary(
   toolName: string,
   input: Record<string, unknown>
 ): string | undefined {
+  const paths = batchEditPaths(toolName, input);
+  if (paths?.length) return fileTargetSummary(paths);
   const command = compactInputValue(input, ['command', 'cmd', 'shell_command']);
   if (command) return command;
   const source = compactInputValue(input, ['source', 'src']);
   const destination = compactInputValue(input, ['destination', 'dest', 'target']);
   if (source && destination) return `${source} -> ${destination}`;
-  const patch = patchPathSummary(input);
-  if (patch) return patch;
-  if (toolName === 'multi_edit' && Array.isArray(input.edits)) {
-    const paths: string[] = [];
-    for (const item of input.edits) {
-      if (!item || typeof item !== 'object') continue;
-      const filePath = (item as Record<string, unknown>).path;
-      if (typeof filePath === 'string' && filePath.trim()) paths.push(cleanPromptText(filePath));
-    }
-    if (paths.length > 0) {
-      const shown = paths.slice(0, 3);
-      const extra = paths.length - shown.length;
-      return extra > 0 ? `${shown.join(', ')}, +${extra} more` : shown.join(', ');
-    }
+  if (typeof input.patch === 'string' && input.patch) {
+    const files = paths ?? batchEditPaths('apply_patch', input);
+    return files?.length
+      ? fileTargetSummary(files)
+      : `patch (${input.patch.split('\n').length} lines)`;
   }
   const directTarget = compactInputValue(input, [
     'path',
@@ -533,8 +492,22 @@ export function renderCliApprovalPrompt(
   task?: TaskApprovalContext,
   options: { persistTrust?: boolean; allowTrust?: boolean } = {}
 ): string {
-  const target = approvalTargetSummary(preview.toolName, input);
-  const detail = buildApprovalDetailLines(preview.toolName, preview.sideEffect, input, detailCtx);
+  return formatApprovalText(
+    preview,
+    input,
+    describeApprovalDialog(preview, input, detailCtx),
+    task,
+    options
+  );
+}
+
+function formatApprovalText(
+  preview: CliToolApprovalPreview,
+  input: Record<string, unknown>,
+  { subject: target, detail, scope }: ApprovalDialog,
+  task: TaskApprovalContext | undefined,
+  options: { persistTrust?: boolean; allowTrust?: boolean }
+): string {
   const always = options.allowTrust === false ? undefined : approvalAlwaysSummary(preview);
   const taskBlock = buildTaskApprovalBlock(preview, input, task);
 
@@ -546,17 +519,8 @@ export function renderCliApprovalPrompt(
     target ? `  ${target}` : '(no target information available)',
   ];
 
-  if (detail.length > 0) {
-    lines.push('Details:');
-    lines.push(...detail);
-  }
-
-  if (taskBlock.length > 0) {
-    lines.push(...taskBlock);
-  }
-
-  lines.push('');
-  lines.push(`Scope: ${approvalScopeSummary(preview, input)}`);
+  if (detail.length) lines.push('Details:', ...detail);
+  lines.push(...taskBlock, '', `Scope: ${scope}`);
   if (always) {
     const duration = options.persistTrust
       ? 'this session and attempt to save to the user config'
@@ -1100,20 +1064,6 @@ export function createCliToolApprovalHook(
       }
     }
 
-    const basePrompt =
-      destructiveCopy?.text ??
-      renderCliApprovalPrompt(
-        preview,
-        request.input,
-        {
-          workspaceDir: options.workspaceDir,
-          device: options.device,
-          fileChanges: request.fileChanges,
-        },
-        taskCtx,
-        { persistTrust: options.persistTrust, allowTrust }
-      );
-    const prompt = hookLines.length > 0 ? `${hookLines.join('\n')}\n${basePrompt}` : basePrompt;
     const baseDialog = describeApprovalDialog(preview, request.input, {
       fileChanges: request.fileChanges,
       workspaceDir: options.workspaceDir,
@@ -1153,6 +1103,15 @@ export function createCliToolApprovalHook(
         view.options.find((option) => option.key === rawAnswer.trim())?.answer ??
         normalizeApprovalAnswer(rawAnswer);
     } else {
+      // The text and structured approval surfaces use the same preview, so
+      // file contents cannot change between two independent diff reads.
+      const basePrompt =
+        destructiveCopy?.text ??
+        formatApprovalText(preview, request.input, baseDialog, taskCtx, {
+          persistTrust: options.persistTrust,
+          allowTrust,
+        });
+      const prompt = hookLines.length > 0 ? `${hookLines.join('\n')}\n${basePrompt}` : basePrompt;
       answer = (await (asker ?? defaultAskUser)(prompt, request.abortSignal, dialog))
         .trim()
         .toLowerCase();

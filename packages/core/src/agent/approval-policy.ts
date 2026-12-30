@@ -18,6 +18,7 @@ import {
 } from '@rdk-moss/foundation/safety/device-risk.js';
 import { sanitizeSecrets } from '@rdk-moss/foundation/safety/secret-sanitizer.js';
 import { isReadonlyExecCommand } from '@rdk-moss/foundation/safety/readonly-command.js';
+import { batchEditPaths } from '@rdk-moss/foundation/safety/sandbox-paths.js';
 import type { Tool, ToolSideEffectClass } from '../tools/tool-types.js';
 import type { ToolApprovalRequest } from './agent-hooks.js';
 import {
@@ -458,6 +459,7 @@ export function decideToolApproval(input: ApprovalPolicyInput): ApprovalPolicyOu
       toolName: request.tool.name,
       sideEffect,
       operand: extractRuleOperand(request.tool.name, request.input),
+      editPaths: batchEditPaths(request.tool.name, request.input),
       requiresApproval,
       mode: input.interactionMode,
       readOnlyCeiling: input.readOnlyCeiling,

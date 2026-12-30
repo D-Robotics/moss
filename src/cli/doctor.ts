@@ -958,10 +958,10 @@ export async function renderCliDoctor(options: DoctorOptions): Promise<string> {
           ok(
             uiText('lean surface', '精简档位'),
             uiText(
-              `tool descriptions are trimmed and schemas are pruned to one-step parameters ` +
-                `(exec: command + timeout, edit_file: single edit). Raise agent.contextTokens above ` +
+              `tool descriptions and optional parameters are trimmed ` +
+                `(exec: command + timeout, edit_file: single or batch). Raise agent.contextTokens above ` +
                 `${humanTokens(LEAN_TOOL_AUTO_CONTEXT_TOKENS)} for the full parameter set.`,
-              `工具描述已精简、schema 已裁到一次一步的参数（exec：command + timeout；edit_file：单次编辑）。` +
+              `工具描述和可选参数已精简（exec：命令和超时；edit_file：单次或批量编辑）。` +
                 `需要完整参数请把 agent.contextTokens 提到 ${humanTokens(LEAN_TOOL_AUTO_CONTEXT_TOKENS)} 以上。`
             )
           )

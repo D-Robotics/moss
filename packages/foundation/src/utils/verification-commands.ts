@@ -1,35 +1,37 @@
 import { tokenize } from '../safety/shell-write-detect.js';
 
 /**
- * Simple foreground commands whose successful exit proves every step ran.
+ * Only simple foreground commands can prove every step ran. Parse the steps
+ * once, propagating a masked exit through nested launchers.
  * Only use this projection for classifying receipts. Never execute its output.
  * Keep quoted arguments intact while recognizing real shell operators.
  */
-export function verificationCommands(command: string) {
-  return parseSteps(command, false);
+export function verificationSteps(command: string) {
+  const status = { masked: false };
+  const parts = parseSteps(command, status);
+  return { parts, masked: status.masked || (!!command && !parts.length) };
 }
 
-/** Classification only: a pipeline or trailing command cannot prove success. */
-export function blockedVerificationCommands(command: string): string[] {
-  return parseSteps(command, true).map((step) => step.text);
-}
+type Step = { text: string; words: string[]; identity?: string[][] };
 
-type Step = { text: string; words: string[] };
-
-function parseSteps(command: string, includeMasked: boolean, depth = 0): Step[] {
+function parseSteps(command: string, status: { masked: boolean }, depth = 0): Step[] {
   const { balanced, tokens } = tokenize(command);
   if (!balanced || depth > 4) return [];
   const steps: Step[] = [];
   const commands: string[][] = [[]];
-  for (const token of tokens) {
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
     if (token.text.startsWith('#')) return [];
     if (token.kind === 'word') commands.at(-1)!.push(token.text);
-    else if (
-      token.text === '&&' ||
-      (includeMasked && ['|', '|&', ';', '||', '\n'].includes(token.text))
-    )
+    else if (/^(?:\d*|&)>(?:>|\|)?$/.test(token.text)) {
+      // An output target is not a test argument. Only the non-certifying
+      // projection may discard it, never the foreground success path.
+      status.masked = true;
+      if (tokens[++i]?.kind !== 'word') return [];
+    } else if (['&&', '|', '|&', ';', '||', '\n'].includes(token.text)) {
+      if (token.text !== '&&') status.masked = true;
       commands.push([]);
-    else return [];
+    } else return [];
   }
   for (const words of commands) {
     if (!words.length) continue;
@@ -56,9 +58,17 @@ function parseSteps(command: string, includeMasked: boolean, depth = 0): Step[] 
       if (!args[index] || /[$`]/.test(args[index]!)) return [];
     }
     if (inline) {
-      const nested = parseSteps(args[index] ?? '', includeMasked, depth + 1);
+      const nested = parseSteps(args[index] ?? '', status, depth + 1);
       if (!nested.length) return [];
-      for (const { text } of nested) steps.push({ text, words });
+      // Keep the launcher and its environment without the obscuring tail.
+      // A direct bash -lc retry can match, a bare command cannot.
+      const launcher = [...words.slice(0, start + index), ...words.slice(start + index + 1)];
+      for (const step of nested)
+        steps.push({
+          text: step.text,
+          words,
+          identity: [launcher, ...(step.identity ?? [step.words])],
+        });
     } else steps.push({ text: args.join(' '), words });
   }
   return steps;

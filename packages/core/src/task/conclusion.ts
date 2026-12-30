@@ -1,6 +1,8 @@
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
 import { ErrorCode } from '@rdk-moss/foundation/errors.js';
+import { editEntryPath } from '@rdk-moss/foundation/safety/sandbox-paths.js';
 import {
   evaluateAcceptance,
   type AcceptanceCriterion,
@@ -9,11 +11,14 @@ import {
 import { isResumableTaskPhase, type TaskStateSnapshot } from '@rdk-moss/contracts/task-runtime.js';
 import type { ChatResult } from '../agent/moss-agent-types.js';
 import { isFileMutationTool } from '../tools/tool-classes.js';
+import { normalizeEditBatch } from '../tools/tool-pipeline.js';
 import { captureAcceptanceInputs } from './acceptance-inputs.js';
 import {
   VerificationEvidence,
   executed,
   isMutation,
+  verificationScope,
+  successfulReceipt,
   type VerificationCheck,
 } from '../loop-hooks/verification-evidence.js';
 
@@ -33,6 +38,13 @@ export interface TaskConclusion {
   criteria: CriterionVerdict[];
   unmet: CriterionVerdict[];
   evidenceIds: string[];
+  verificationGaps?: {
+    metric: string;
+    scope: 'device' | 'local';
+    reason: 'masked_exit';
+    turn: number;
+    receiptId: string;
+  }[];
   reason?: string;
   recovery: {
     resumable: boolean;
@@ -60,7 +72,8 @@ function conclude(
   status: TaskConclusion['status'],
   criteria: CriterionVerdict[],
   recovery: TaskConclusion['recovery'],
-  reason?: string
+  reason?: string,
+  verificationGaps?: TaskConclusion['verificationGaps']
 ): TaskConclusion {
   return {
     taskId,
@@ -71,6 +84,7 @@ function conclude(
     evidenceIds: [...new Set(criteria.flatMap((c) => (c.evidenceId ? [c.evidenceId] : [])))],
     ...(reason ? { reason } : {}),
     recovery,
+    ...(verificationGaps?.length && { verificationGaps }),
   };
 }
 
@@ -92,20 +106,11 @@ export function taskConclusion(
       ? lastVerdict
       : undefined;
   const criteria = current?.criteriaResults ?? pending(snapshot.acceptanceCriteria);
-  const status =
-    phase === 'accepted'
-      ? 'accepted'
-      : phase === 'abandoned' || snapshot.outcome === 'aborted'
-        ? 'cancelled'
-        : phase === 'blocked'
-          ? snapshot.blockedKind === 'denied'
-            ? 'denied'
-            : 'blocked'
-          : current?.verdict === 'partial'
-            ? 'partial'
-            : phase === 'failed'
-              ? 'failed'
-              : 'incomplete';
+  let status: TaskConclusion['status'] = 'incomplete';
+  if (phase === 'accepted') status = 'accepted';
+  else if (phase === 'abandoned' || snapshot.outcome === 'aborted') status = 'cancelled';
+  else if (phase === 'blocked') status = snapshot.blockedKind === 'denied' ? 'denied' : 'blocked';
+  else if (phase === 'failed') status = current?.verdict === 'partial' ? 'partial' : 'failed';
   return conclude(
     taskId,
     revision,
@@ -131,26 +136,23 @@ type ToolCall = ChatResult['toolCalls'][number];
 /** A rejected proposal never wrote anything. Only later readback of every target resolves it. */
 function rejectedEditPaths(call: ToolCall, row: ToolResult): string[] {
   if (
-    row.outcome !== 'blocked' ||
-    row.error?.code !== ErrorCode.USER_INPUT_INVALID ||
-    row.error.context?.filePreflight !== true ||
-    row.receipt?.status !== 'not_executed' ||
-    row.receipt.dispatched ||
-    row.receipt.denial ||
-    row.receipt.mutationOutcome ||
-    row.denial ||
-    row.aborted ||
-    row.verification ||
+    row.error?.context?.filePreflight !== true ||
     !['edit_file', 'multi_edit', 'write_file'].includes(call.name)
   )
     return [];
-  const { path: fallback, edits } = call.input;
-  const targets: string[] = [];
+  const { edits } = call.input;
+  const fallback = call.input.path ?? call.input.file_path ?? call.input.filePath;
+  // A rejected mixed proposal can name a separate file in its single edit.
   const batch = call.name !== 'write_file' && Array.isArray(edits) ? edits : [call.input];
+  const targets =
+    typeof normalizeEditBatch(call.input) === 'string' &&
+    typeof fallback === 'string' &&
+    fallback.trim()
+      ? [fallback]
+      : [];
   for (const edit of batch) {
-    if (!edit || typeof edit !== 'object') return [];
-    const target: unknown = edit.path || fallback || edit.file_path;
-    if (typeof target !== 'string' || !target.trim()) return [];
+    const target = editEntryPath(edit, fallback);
+    if (!target) return [];
     targets.push(target);
   }
   return targets;
@@ -166,6 +168,16 @@ type Observation = Partial<
 };
 type Scope = { runId: string; sessionKey: string };
 
+/** Retain the ambiguity marker even if a third row reuses the same identity. */
+function uniqueRows<T>(rows: readonly T[], keyOf: (row: T) => string | undefined) {
+  const index = new Map<string, T | undefined>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    if (key) index.set(key, index.has(key) ? undefined : row);
+  }
+  return index;
+}
+
 /** Preserve call order and unconfirmed writes. Ambiguous ids never supply evidence. */
 export function pairToolResults<
   C extends { id?: unknown; name?: unknown; turn?: number },
@@ -175,29 +187,23 @@ export function pairToolResults<
     receipt?: ToolResult['receipt'];
   },
 >(calls: readonly C[] = [], results: readonly R[] = [], scope?: Scope) {
-  const byId = new Map<string, R | undefined>();
   const legacy = new Set(calls.filter((c) => c.turn === undefined).map((c) => c.id));
-  const key = (id: unknown, turn?: number) => JSON.stringify([id, legacy.has(id) ? null : turn]);
-  for (const result of results) {
-    const id = result.toolUseId ?? result.tool_use_id;
-    if (typeof id !== 'string' || !id.trim()) continue;
-    const identity = key(id, result.receipt?.turn);
-    byId.set(identity, byId.has(identity) ? undefined : result);
-  }
-  const seen = new Set<string>();
-  for (const { id, turn } of calls) {
-    if (typeof id !== 'string') continue;
-    const identity = key(id, turn);
-    if (seen.has(identity)) byId.delete(identity);
-    seen.add(identity);
-  }
+  const key = (id: unknown, turn?: number) =>
+    typeof id === 'string' && id.trim()
+      ? JSON.stringify([id, legacy.has(id) ? null : turn])
+      : undefined;
+  const byCall = uniqueRows(calls, (c) => key(c.id, c.turn));
+  const byResult = uniqueRows(results, (r) => key(r.toolUseId ?? r.tool_use_id, r.receipt?.turn));
+  const byReceipt = uniqueRows(results, (r) => r.receipt?.receiptId);
   return calls.map((call) => {
     const id = typeof call.id === 'string' ? call.id : '';
     const name = String(call.name ?? '').trim();
-    const result = byId.get(key(id, call.turn));
+    const identity = key(id, call.turn);
+    const result = identity && byCall.get(identity) ? byResult.get(identity) : undefined;
     const receipt = result?.receipt;
     const matches = receipt
-      ? receipt.toolCallId === id &&
+      ? (!receipt.receiptId || byReceipt.get(receipt.receiptId) === result) &&
+        receipt.toolCallId === id &&
         (call.turn === undefined || receipt.turn === call.turn) &&
         receipt.toolName === name &&
         (!scope || (receipt.runId === scope.runId && receipt.sessionKey === scope.sessionKey))
@@ -221,16 +227,7 @@ export function hasSuccessfulToolOutcome(result: Observation): boolean {
     return false;
   if (execution && (execution === 'hook-blocked' || execution.timedOut || execution.exitCode !== 0))
     return false;
-  return (
-    !receipt ||
-    (receipt.status === 'succeeded' &&
-      receipt.dispatched &&
-      !receipt.denial &&
-      !receipt.mutationOutcome &&
-      (!['exec', 'device_exec', 'shell'].includes(receipt.toolName) || receipt.exitCode === 0) &&
-      (!receipt.verification || receipt.verification === 'passed') &&
-      (receipt.exitCode === undefined || receipt.exitCode === 0))
-  );
+  return successfulReceipt(receipt);
 }
 
 /** Resolve passing criteria against only the caller's authorized tool results. */
@@ -238,26 +235,31 @@ export function verifiedToolEvidence(
   conclusion: TaskConclusion,
   rows: readonly { id: string; name: string; result?: Observation }[]
 ) {
-  const sources = new Map<string, { id: string; name: string } | undefined>();
-  for (const { id, name, result } of rows) {
+  const byReceipt = uniqueRows(rows, (row) => row.result?.receipt?.receiptId);
+  const { matches } = verificationScope(
+    rows.map((row) => row.result),
+    conclusion.revision
+  );
+  const sources = uniqueRows(rows, ({ id, name, result }) => {
     const facts = result?.receipt;
     if (
       !facts ||
       facts.runId !== conclusion.taskId ||
       facts.toolCallId !== id ||
       facts.toolName !== name ||
-      facts.sessionKey !== conclusion.recovery.sessionKey
+      facts.sessionKey !== conclusion.recovery.sessionKey ||
+      !matches(facts) ||
+      (facts.receiptId && !byReceipt.get(facts.receiptId))
     )
-      continue;
-    const key = facts.evidenceIds?.[0] ?? facts.receiptId;
-    sources.set(
-      key,
-      sources.has(key) || !hasSuccessfulToolOutcome(result) ? undefined : { id, name }
-    );
-  }
+      return;
+    return facts.evidenceIds?.[0] ?? facts.receiptId;
+  });
   return conclusion.criteria.flatMap(({ metric, evidenceId, result }) => {
-    const source = evidenceId && sources.get(evidenceId);
-    return source && result === 'pass' ? [{ metric, ...source }] : [];
+    if (result !== 'pass' || !evidenceId) return [];
+    const source = sources.get(evidenceId);
+    if (!source?.result?.receipt || !hasSuccessfulToolOutcome(source.result)) return [];
+    const { turn, receiptId } = source.result.receipt;
+    return [{ metric, id: source.id, name: source.name, turn, receiptId, evidenceId }];
   });
 }
 
@@ -267,6 +269,84 @@ type EvaluationOptions = Scope & {
   signal?: AbortSignal;
 };
 
+type Receipt = NonNullable<ToolResult['receipt']>;
+function rejectedBeforeDispatch(row: ToolResult, receipt: Receipt) {
+  return (
+    row.outcome === 'blocked' &&
+    row.error?.code === ErrorCode.USER_INPUT_INVALID &&
+    receipt.status === 'not_executed' &&
+    !receipt.dispatched &&
+    !receipt.denial &&
+    !receipt.mutationOutcome &&
+    !row.denial &&
+    !row.aborted &&
+    !row.verification
+  );
+}
+
+type MissingCommand = {
+  call: ToolCall;
+  receipt: Receipt;
+  binding: NonNullable<Receipt['commandBinding']>;
+};
+
+/** Only the original validator can attest a missing admission field. Legacy
+ * errors and failures after a hook or approval rewrite stay terminal. */
+function missingCommand(
+  call: ToolCall,
+  row: ToolResult,
+  receipt: Receipt
+): MissingCommand | undefined {
+  const binding = receipt.commandBinding;
+  if (
+    !binding?.target ||
+    !binding.workspaceRef ||
+    !Array.isArray(binding.missing) ||
+    !binding.missing.length ||
+    (receipt.target !== undefined && receipt.target !== binding.target) ||
+    row.isError !== true ||
+    receipt.errorCode !== ErrorCode.USER_INPUT_INVALID ||
+    receipt.dispatched !== false ||
+    row.execution ||
+    receipt.exitCode !== undefined ||
+    receipt.backgroundId ||
+    receipt.verification ||
+    receipt.changes?.length ||
+    typeof call.input.command !== 'string' ||
+    !call.input.command.trim() ||
+    call.input.run_in_background ||
+    call.input.background
+  )
+    return;
+  return { call, receipt, binding };
+}
+
+function correctsCommand(prior: MissingCommand, call: ToolCall, receipt: Receipt) {
+  const { binding, receipt: original } = prior;
+  if (
+    call.name !== prior.call.name ||
+    original.turn >= receipt.turn ||
+    receipt.taskId !== original.taskId ||
+    receipt.taskRevision !== original.taskRevision ||
+    receipt.target !== binding.target ||
+    receipt.commandBinding?.target !== binding.target ||
+    receipt.commandBinding.workspaceRef !== binding.workspaceRef ||
+    receipt.commandBinding.missing
+  )
+    return false;
+  const input = { ...call.input };
+  for (const field of binding.missing!) {
+    if (
+      Object.hasOwn(prior.call.input, field) ||
+      !Object.hasOwn(input, field) ||
+      input[field] === undefined
+    )
+      return false;
+    delete input[field];
+  }
+  return isDeepStrictEqual(input, prior.call.input);
+}
+
 /** External callers cannot exempt any receipt from run and session matching. */
 export function evaluateChatConclusion(result: ChatResult, options: EvaluationOptions) {
   return evaluateAgentConclusion(result, options);
@@ -274,31 +354,33 @@ export function evaluateChatConclusion(result: ChatResult, options: EvaluationOp
 
 export async function evaluateAgentConclusion(
   result: ChatResult,
-  options: EvaluationOptions,
+  options: EvaluationOptions & { intentRevision?: number },
   delivery?: Awaited<ReturnType<typeof import('../agent/continuation.js').deliverContinuation>>
 ): Promise<TaskConclusion> {
   const { runId: taskId, sessionKey, workspaceDir, acceptance, signal } = options;
-  const revision = acceptance?.revision ?? 0;
   const verification = new VerificationEvidence(workspaceDir);
   let remote: VerificationEvidence | undefined;
   const deviceWrites = new Set<string | undefined>();
   const failedWrites = new Set<unknown>();
   const pendingEdits = new Map<string, number>();
-  const editKey = (file: string, task?: string) =>
-    JSON.stringify([task, workspaceDir ? path.resolve(workspaceDir, file) : file]);
+  const pendingCommands = new Set<MissingCommand>();
+  const editKey = (file: string, { taskId, taskRevision }: Receipt) => {
+    const target = workspaceDir ? path.resolve(workspaceDir, file) : file;
+    return JSON.stringify([taskId, taskRevision, target]);
+  };
   let localWrite = false;
   const calls = new Map<ToolResult, ToolCall>();
   // deliverContinuation authenticated the persisted original invocation. Keep
   // its identity intact and scope every fresh call to the resumed run.
   if (delivery) calls.set(delivery.result, delivery.call);
-  const fresh = delivery ? 1 : 0;
-  for (const row of pairToolResults(
-    result.toolCalls.slice(fresh),
-    result.toolResults.slice(fresh),
-    options
-  ))
+  const fresh = delivery ? result.toolCalls.slice(1) : result.toolCalls;
+  const results = delivery ? result.toolResults.slice(1) : result.toolResults;
+  for (const row of pairToolResults(fresh, results, options))
     if (row.result) calls.set(row.result, row.call);
-  let changed = false;
+  const { revision, matches } = verificationScope(
+    calls.keys(),
+    acceptance?.revision ?? options.intentRevision
+  );
   let stop: TaskConclusion['status'] | undefined;
   let reason = result.stopReason;
   // A host may return results in completion order. Preserve order within a turn.
@@ -309,82 +391,104 @@ export async function evaluateAgentConclusion(
   for (const [index, row] of rows.entries()) {
     const tool = calls.get(row);
     const receipt = row.receipt;
-    if (
-      tool &&
-      receipt?.mutating &&
-      receipt.runId === taskId &&
-      isFileMutationTool(tool.name) &&
-      !stop
-    ) {
-      const targets = rejectedEditPaths(tool, row);
-      if (targets.length) {
-        for (const file of targets) pendingEdits.set(editKey(file, receipt.taskId), receipt.turn);
-        continue;
-      }
-      if (pendingEdits.size && hasSuccessfulToolOutcome(row)) {
-        for (const change of receipt.changes ?? []) {
-          const key = editKey(change.path, receipt.taskId);
-          const rejectedAt = pendingEdits.get(key);
-          if (
-            rejectedAt !== undefined &&
-            receipt.turn > rejectedAt &&
-            ((change.kind === 'update' && change.beforeVersion) || change.kind === 'create') &&
-            (!receipt.target || receipt.target === change.path) &&
-            (!receipt.version || receipt.version === change.afterVersion) &&
-            change.afterVersion &&
-            change.beforeVersion !== change.afterVersion
-          )
-            pendingEdits.delete(key);
+    const current = matches(receipt);
+    const succeeded = tool && current && hasSuccessfulToolOutcome(row);
+    if (!stop && tool && receipt?.runId === taskId) {
+      const commandBound =
+        current &&
+        receipt.sessionKey === sessionKey &&
+        tool.turn === receipt.turn &&
+        Number.isSafeInteger(receipt.turn) &&
+        !!receipt.receiptId;
+      const fileMutation = receipt.mutating && isFileMutationTool(tool.name);
+      if (rejectedBeforeDispatch(row, receipt)) {
+        const pending = commandBound && missingCommand(tool, row, receipt);
+        if (pending) {
+          pendingCommands.add(pending);
+          continue;
+        }
+        const targets = fileMutation ? rejectedEditPaths(tool, row) : [];
+        if (targets.length) {
+          for (const file of targets) pendingEdits.set(editKey(file, receipt), receipt.turn);
+          continue;
+        }
+      } else if (succeeded) {
+        if (
+          pendingCommands.size &&
+          commandBound &&
+          row.outcome === 'ok' &&
+          receipt.exitCode === 0 &&
+          !receipt.backgroundId &&
+          !receipt.errorCode &&
+          !row.error
+        ) {
+          for (const prior of pendingCommands)
+            if (correctsCommand(prior, tool, receipt)) pendingCommands.delete(prior);
+        }
+        if (fileMutation && pendingEdits.size) {
+          for (const change of receipt.changes ?? []) {
+            const key = editKey(change.path, receipt);
+            const rejectedAt = pendingEdits.get(key);
+            if (
+              rejectedAt !== undefined &&
+              receipt.turn > rejectedAt &&
+              ((change.kind === 'update' && change.beforeVersion) || change.kind === 'create') &&
+              (!receipt.target || receipt.target === change.path) &&
+              (!receipt.version || receipt.version === change.afterVersion) &&
+              change.afterVersion &&
+              change.beforeVersion !== change.afterVersion
+            )
+              pendingEdits.delete(key);
+          }
         }
       }
     }
-    if (row.outcome === 'denied' || row.receipt?.status === 'denied') stop = 'denied';
-    else if (
-      !stop &&
-      (row.receipt?.status === 'unknown' || row.receipt?.mutationOutcome === 'unknown')
-    )
-      stop = 'unknown';
-    else if (!stop && row.receipt?.status === 'timed_out') stop = 'blocked';
-    else if (!stop && (row.outcome === 'blocked' || row.verification === 'blocked'))
-      stop = 'blocked';
-    else if (!stop && row.aborted) stop = row.aborted.by === 'user' ? 'cancelled' : 'blocked';
-    else if (!stop && row.receipt?.status === 'cancelled') stop = 'cancelled';
-    else if (!stop && row.receipt?.status === 'not_executed') stop = 'incomplete';
+    const status = receipt?.status;
+    if (row.outcome === 'denied' || status === 'denied') stop = 'denied';
+    else if (!stop) {
+      if (status === 'unknown' || receipt?.mutationOutcome === 'unknown') stop = 'unknown';
+      else if (
+        status === 'timed_out' ||
+        row.outcome === 'blocked' ||
+        row.verification === 'blocked'
+      )
+        stop = 'blocked';
+      else if (row.aborted) stop = row.aborted.by === 'user' ? 'cancelled' : 'blocked';
+      else if (status === 'cancelled') stop = 'cancelled';
+      else if (status === 'not_executed') stop = 'incomplete';
+    }
     if (stop && (!reason || reason === 'end_turn' || reason === 'stop'))
-      reason = row.error?.code ?? row.receipt?.status ?? stop;
+      reason = row.error?.code ?? status ?? stop;
     if (
       !tool ||
+      !current ||
       !executed(row.outcome) ||
-      row.receipt?.status === 'replayed' ||
-      row.receipt?.status === 'not_executed'
+      status === 'replayed' ||
+      status === 'not_executed'
     )
       continue;
     const call = {
       ...tool,
-      receipt: row.receipt,
+      receipt,
       outcome: row.outcome,
       verification: row.verification,
-      isError: !hasSuccessfulToolOutcome(row),
+      isError: !succeeded,
     };
-    const onDevice = tool.name === 'device_exec' || tool.name === 'device_file_write';
-    if (isMutation(call)) {
-      changed = true;
-      if (onDevice) {
-        deviceWrites.add(row.receipt?.target);
-        if (tool.name === 'device_file_write') {
-          const path = tool.input.path;
-          if (!row.receipt?.dispatched || row.receipt.status !== 'succeeded' || call.isError)
-            failedWrites.add(path);
-          else if (typeof path === 'string') failedWrites.delete(path);
-        }
-      } else localWrite = true;
+    const mutation = isMutation(call);
+    if (tool.name !== 'device_exec' && tool.name !== 'device_file_write') {
+      localWrite ||= mutation;
+      verification.observe(call, index, mutation);
+      continue;
     }
-    if (onDevice) {
-      if (!acceptance && row.receipt?.target)
-        (remote ??= new VerificationEvidence()).observe(call, index);
-    } else verification.observe(call, index);
+    if (mutation) deviceWrites.add(receipt?.target);
+    if (tool.name === 'device_file_write') {
+      const path = tool.input.path;
+      if (!receipt || call.isError) failedWrites.add(path);
+      else if (typeof path === 'string') failedWrites.delete(path);
+    }
+    if (receipt?.target) (remote ??= new VerificationEvidence()).observe(call, index, mutation);
   }
-  if (!stop && pendingEdits.size) {
+  if (!stop && (pendingEdits.size || pendingCommands.size)) {
     stop = 'blocked';
     reason = ErrorCode.USER_INPUT_INVALID;
   }
@@ -405,61 +509,79 @@ export async function evaluateAgentConclusion(
   const targetDeviceId =
     acceptance?.targetDeviceId ??
     (!acceptance && deviceWrites.size === 1 ? deviceWrites.values().next().value : undefined);
-  if (!acceptance && deviceWrites.size) {
-    const results = remote?.results;
-    if (
-      !stop &&
-      (!targetDeviceId ||
-        failedWrites.size ||
-        (localWrite && !verification.results.size) ||
-        !results?.size)
-    ) {
-      stop = 'incomplete';
-      reason = 'missing_evidence';
-    }
-    for (const [kind, { ordinal, passed }] of results ?? []) {
-      const metric = verificationMetrics[kind];
-      criteria.push({ metric, expected: '==true', scope: 'device' });
+  const implicitDevice = !acceptance && deviceWrites.size > 0;
+  if (
+    !stop &&
+    implicitDevice &&
+    (!targetDeviceId ||
+      failedWrites.size ||
+      (localWrite && !verification.results.size) ||
+      !remote?.results.size)
+  ) {
+    stop = 'incomplete';
+    reason = 'missing_evidence';
+  }
+  // A device collector knows its metric, but cannot attest that it retried
+  // the precise command and target of a masked or failed invocation.
+  const unresolvedDevice = new Set<string>();
+  const verificationGaps: NonNullable<TaskConclusion['verificationGaps']> = [];
+  for (const [scope, ledger] of [
+    ['local', verification],
+    ['device', remote],
+  ] as const) {
+    if (!ledger) continue;
+    const device = scope === 'device';
+    const defaultScope = targetDeviceId ? 'device' : 'local';
+    const requireCheck = (metric: string, gap = false) => {
+      const existing = criteria.some(
+        (c) =>
+          c.metric === metric &&
+          (c.scope ?? defaultScope) === scope &&
+          !c.hostOnly &&
+          (!gap || c.required !== false)
+      );
+      if (!existing) criteria.push({ metric, scope, expected: '==true' });
+    };
+    for (const [kind, { ordinal, passed }] of ledger.results) {
       const receipt = rows[ordinal]?.receipt;
-      if (
-        !targetDeviceId ||
-        receipt?.target !== targetDeviceId ||
-        receipt.toolName !== 'device_exec' ||
-        receipt.exitCode == null
-      )
+      if (!receipt) continue;
+      const metric = verificationMetrics[kind];
+      const onTarget = targetDeviceId && receipt.target === targetDeviceId;
+      if (device && !implicitDevice && (passed || !onTarget)) continue;
+      requireCheck(metric);
+      if (device && (!onTarget || receipt.toolName !== 'device_exec' || receipt.exitCode == null))
         continue;
+      if (device && !passed) unresolvedDevice.add(metric);
       evidence.push({
         taskId,
         taskRevision: revision,
         metric,
-        evidenceId: receipt.receiptId,
-        source: 'device_exec',
+        evidenceId: receipt.evidenceIds?.[0] ?? receipt.receiptId,
+        source: device ? 'device_exec' : 'tool',
         observed: passed,
         result: passed ? 'pass' : 'fail',
         timestamp: ordinal,
-        deviceId: targetDeviceId,
-        deviceExecution: { deploymentId: null, exitCode: receipt.exitCode, timedOut: false },
+        ...(device && {
+          deviceId: targetDeviceId,
+          deviceExecution: {
+            deploymentId: null,
+            exitCode: receipt.exitCode ?? null,
+            timedOut: false,
+          },
+        }),
       });
     }
-  }
-  for (const [kind, { ordinal, passed }] of verification.results) {
-    const metric = verificationMetrics[kind];
-    const row = rows[ordinal]!;
-    if (!criteria.some((c) => c.metric === metric && c.scope !== 'device'))
-      criteria.push({ metric, expected: '==true', scope: 'local' });
-    evidence.push({
-      taskId,
-      taskRevision: revision,
-      metric,
-      evidenceId:
-        row.receipt?.evidenceIds?.[0] ??
-        row.receipt?.receiptId ??
-        `${taskId}:${ordinal}:${row.toolUseId}`,
-      source: 'tool',
-      observed: passed,
-      result: passed ? 'pass' : 'fail',
-      timestamp: ordinal,
-    });
+    for (const { ordinal, kinds } of ledger.gaps.values()) {
+      const receipt = rows[ordinal]?.receipt;
+      if (!receipt) continue;
+      const { turn, receiptId } = receipt;
+      for (const kind of kinds) {
+        const metric = verificationMetrics[kind];
+        verificationGaps.push({ metric, scope, reason: 'masked_exit', turn, receiptId });
+        requireCheck(metric, true);
+        if (device) unresolvedDevice.add(metric);
+      }
+    }
   }
   if (!stop && acceptance?.collectEvidence) {
     const hostMetrics = new Set(criteria.filter((c) => c.hostOnly).map((c) => c.metric));
@@ -471,7 +593,11 @@ export async function evaluateAgentConclusion(
     const stable = !inputs || (!signal?.aborted && (await inputs()));
     for (const row of rows) {
       if (row.taskId !== taskId || (row.taskRevision ?? 0) !== revision) continue;
-      if (Object.values(verificationMetrics).includes(row.metric) && !row.deviceExecution) continue;
+      if (
+        unresolvedDevice.has(row.metric) ||
+        (Object.values(verificationMetrics).includes(row.metric) && !row.deviceExecution)
+      )
+        continue;
       const stale =
         hostMetrics.has(row.metric) &&
         (!stable ||
@@ -498,40 +624,20 @@ export async function evaluateAgentConclusion(
     evidence
   );
   const checks = verdict.criteriaResults;
-  const status =
-    stop ??
-    (verification.failed
-      ? 'failed'
-      : !checks.length
-        ? changed
-          ? 'incomplete'
-          : 'unverified'
-        : verdict.verdict === 'pass'
-          ? 'accepted'
-          : verdict.verdict === 'partial'
-            ? 'partial'
-            : checks.some((c) => c.required && c.result === 'fail')
-              ? 'failed'
-              : 'incomplete');
-  return conclude(
-    taskId,
-    revision,
-    status,
-    checks,
-    {
-      resumable: !!suspended,
-      sessionKey,
-      needsReplan: reason === 'intent_revised',
-      ...(suspended ? { continuationId: suspended.continuationId } : {}),
-    },
-    stop
-      ? reason
-      : verification.failed
-        ? 'verification_failed'
-        : status === 'failed'
-          ? 'criterion_failed'
-          : status === 'incomplete' || status === 'partial'
-            ? 'missing_evidence'
-            : undefined
-  );
+  const recovery = {
+    resumable: !!suspended,
+    sessionKey,
+    needsReplan: reason === 'intent_revised',
+    ...(suspended ? { continuationId: suspended.continuationId } : {}),
+  };
+  const finish = (status: TaskConclusion['status'], cause?: string) =>
+    conclude(taskId, revision, status, checks, recovery, cause, verificationGaps);
+  if (stop) return finish(stop, reason);
+  if (verification.failed) return finish('failed', 'verification_failed');
+  if (!checks.length && !localWrite && !deviceWrites.size) return finish('unverified');
+  if (verdict.verdict === 'pass') return finish('accepted');
+  if (verdict.verdict === 'partial') return finish('partial', 'missing_evidence');
+  if (checks.some((c) => c.required && c.result === 'fail'))
+    return finish('failed', 'criterion_failed');
+  return finish('incomplete', 'missing_evidence');
 }
