@@ -566,8 +566,26 @@ async function testContextBinding(workspace) {
     assert.equal(visible.length, 1);
     assert.equal(visible[0].message.content, changed.boundaryMessage);
     assert.match(JSON.stringify(await reader.sourceMessages(key)), /OLD_DIRECTORY/);
+    await add(reader, key, 'user', 'second question');
+    await add(reader, key, 'assistant', [toolCall('list_files', 'old-tool')]);
+    await add(reader, key, 'assistant', 'second answer');
+    await reader.enterContextScope(key, 'project', { binding: 'third' });
+    const reopened = new VersionedSessionStore(database);
+    try {
+      assert.deepEqual(
+        reopened.handoffTranscript(key).messages.map((item) => item.text),
+        ['OLD_DIRECTORY', 'second question', 'second answer']
+      );
+      assert.equal(reopened.snapshot(key).messages.length, 0);
+      assert.deepEqual(reopened.originalToolCalls(key), []);
+    } finally {
+      reopened.close();
+    }
     assert.equal(await reader.enterContextScope(key, 'another-project'), true);
     assert.equal(reader.activeContextScope(key).binding, undefined);
+    assert.deepEqual(reader.handoffTranscript(key).messages, []);
+    await reader.enterContextScope(key, 'project', { binding: 'first' });
+    assert.deepEqual(reader.handoffTranscript(key).messages, []);
   } finally {
     writer.close();
     reader.close();

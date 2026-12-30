@@ -26,6 +26,7 @@ import {
   hashContextSources,
   sourceCorrected,
   originalToolCalls,
+  projectContextHandoff,
   readContextToolEvidence,
   type ContextToolEvidenceQuery,
 } from './versioned-context.js';
@@ -66,6 +67,10 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS context_bindings (
     session TEXT PRIMARY KEY REFERENCES context_scopes(session) ON DELETE CASCADE,
     binding TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS transcript_starts (
+    session TEXT PRIMARY KEY REFERENCES context_scopes(session) ON DELETE CASCADE,
+    first_ordinal INTEGER NOT NULL, first_revision INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS messages (
     session TEXT NOT NULL REFERENCES sessions(key) ON DELETE CASCADE,
@@ -230,17 +235,13 @@ export class VersionedSessionStore implements SessionStore {
   }
 
   private lastOrdinal(key: string): number {
-    return Number(
-      this.db
-        .prepare('SELECT coalesce(max(ordinal),0) AS ordinal FROM messages WHERE session=?')
-        .get(key)?.ordinal
-    );
+    const query = this.db.prepare('SELECT max(ordinal) AS ordinal FROM messages WHERE session=?');
+    return Number(query.get(key)?.ordinal ?? 0);
   }
 
   revision(key: string): number {
-    return Number(
-      this.db.prepare('SELECT revision FROM sessions WHERE key=?').get(key)?.revision ?? 0
-    );
+    const session = this.db.prepare('SELECT revision FROM sessions WHERE key=?').get(key);
+    return Number(session?.revision ?? 0);
   }
 
   private append(
@@ -259,17 +260,14 @@ export class VersionedSessionStore implements SessionStore {
   }
 
   private async adopt(key: string): Promise<void> {
-    if (
-      !this.legacy ||
-      this.db.prepare('SELECT imported FROM sessions WHERE key=?').get(key)?.imported === 1
-    )
-      return;
+    if (!this.legacy) return;
+    const imported = this.db.prepare('SELECT imported FROM sessions WHERE key=?');
+    if (imported.get(key)?.imported === 1) return;
     const snapshot = this.legacy.loadDeliverySnapshot
       ? await this.legacy.loadDeliverySnapshot(key)
       : { messages: await this.legacy.loadMessages(key), deliveryIds: [] };
     this.transaction(() => {
-      if (this.db.prepare('SELECT imported FROM sessions WHERE key=?').get(key)?.imported === 1)
-        return;
+      if (imported.get(key)?.imported === 1) return;
       this.create(key);
       this.db.prepare('UPDATE sessions SET imported=1 WHERE key=?').run(key);
       snapshot.messages.forEach((message, index) =>
@@ -280,42 +278,40 @@ export class VersionedSessionStore implements SessionStore {
     });
   }
 
-  private contextScope(
-    key: string
-  ): { scope: string; firstOrdinal: number; firstRevision: number; binding?: string } | undefined {
-    const row = this.db
-      .prepare(
-        'SELECT scope,first_ordinal,first_revision,binding FROM context_scopes LEFT JOIN context_bindings USING(session) WHERE session=?'
-      )
-      .get(key);
-    return row
-      ? {
-          scope: String(row.scope),
-          firstOrdinal: Number(row.first_ordinal),
-          firstRevision: Number(row.first_revision),
-          ...(typeof row.binding === 'string' && { binding: row.binding }),
-        }
-      : undefined;
+  private contextScope(key: string, transcript = false) {
+    const query = this.db.prepare(`SELECT scope,binding,
+      COALESCE(t.first_ordinal,s.first_ordinal) AS start,
+      COALESCE(t.first_revision,s.first_revision) AS revision
+      FROM context_scopes s LEFT JOIN context_bindings USING(session)
+      LEFT JOIN transcript_starts t ON t.session=s.session AND ? WHERE s.session=?`);
+    const row = query.get(Number(transcript), key);
+    if (!row) return;
+    return {
+      scope: String(row.scope),
+      firstOrdinal: Number(row.start),
+      firstRevision: Number(row.revision),
+      ...(typeof row.binding === 'string' && { binding: row.binding }),
+    };
   }
 
   activeContextScope(key: string): { id: string; revision: number; binding?: string } | undefined {
     const current = this.contextScope(key);
-    return current
-      ? {
-          id: current.scope,
-          revision: current.firstRevision,
-          ...(current.binding && { binding: current.binding }),
-        }
-      : undefined;
+    if (!current) return;
+    const { scope, firstRevision, binding } = current;
+    return { id: scope, revision: firstRevision, ...(binding && { binding }) };
   }
 
   private sourceRows(
     key: string,
-    includeInactive = false,
-    firstOrdinal = 0,
-    sourceId?: string
+    options: {
+      archive?: boolean;
+      firstOrdinal?: number;
+      sourceId?: string;
+      range?: { firstOrdinal: number; firstRevision: number };
+    } = {}
   ): ContextSourceMessage[] {
-    const scope = includeInactive ? undefined : this.contextScope(key);
+    const { archive: includeInactive, firstOrdinal = 0, sourceId } = options;
+    const scope = includeInactive ? undefined : (options.range ?? this.contextScope(key));
     const start = Math.max(scope?.firstOrdinal ?? 0, firstOrdinal);
     return this.db
       .prepare(
@@ -337,8 +333,10 @@ export class VersionedSessionStore implements SessionStore {
       }));
   }
 
-  private activeCorrections(key: string): CommittedContextCorrection[] {
-    const firstRevision = this.contextScope(key)?.firstRevision ?? 0;
+  private activeCorrections(
+    key: string,
+    firstRevision = this.contextScope(key)?.firstRevision ?? 0
+  ): CommittedContextCorrection[] {
     return this.db
       .prepare('SELECT body FROM corrections WHERE session=? AND revision>=? ORDER BY revision')
       .all(key, firstRevision)
@@ -392,9 +390,14 @@ export class VersionedSessionStore implements SessionStore {
       if (startFresh) this.retireContextIntent(inbox);
       this.saveInbox(key, inbox);
       const revision = this.revision(key) + 1;
+      const transcript = previous?.scope === scope ? this.contextScope(key, true) : undefined;
       this.db
         .prepare('INSERT OR REPLACE INTO context_scopes VALUES(?,?,?,?)')
         .run(key, scope, startFresh ? lastOrdinal + 1 : 0, startFresh ? revision : 0);
+      if (transcript)
+        this.db
+          .prepare('INSERT INTO transcript_starts VALUES(?,?,?)')
+          .run(key, transcript.firstOrdinal, transcript.firstRevision);
       recordBinding();
       if (startFresh) {
         this.db.prepare('UPDATE claims SET active=0 WHERE session=?').run(key);
@@ -468,7 +471,7 @@ export class VersionedSessionStore implements SessionStore {
 
   async sourceMessages(key: string): Promise<ContextSourceMessage[]> {
     await this.adopt(key);
-    return this.sourceRows(key, true);
+    return this.sourceRows(key, { archive: true });
   }
 
   /** Ordinary appends keep the revision. Check other writers and this connection separately. */
@@ -519,7 +522,7 @@ export class VersionedSessionStore implements SessionStore {
     if (typeof query.sourceId !== 'string' || !query.sourceId || query.sourceId.length > 200)
       return null;
     return this.transaction(() => {
-      let messages = this.sourceRows(key, false, 0, query.sourceId);
+      let messages = this.sourceRows(key, { sourceId: query.sourceId });
       const source = messages[0];
       if (!source || !['tool', 'legacy'].includes(source.origin)) return null;
       const content = source.message.content;
@@ -551,6 +554,23 @@ export class VersionedSessionStore implements SessionStore {
     return originalToolCalls(key, this.snapshot(key).messages);
   }
 
+  /** Corrected prose in the current logical scope, even after several binding
+   * changes. The wider range never applies to evidence, intent or execution. */
+  handoffTranscript(key: string) {
+    return this.transaction(() => {
+      const range = this.contextScope(key, true);
+      const revision = this.revision(key);
+      const corrections = this.activeCorrections(key, range?.firstRevision);
+      const messages = projectContextHandoff({
+        revision,
+        corrections,
+        messages: this.sourceRows(key, { range }),
+        claims: [],
+      });
+      return { revision, messages, corrections: corrections.map(({ id, text }) => ({ id, text })) };
+    }, false);
+  }
+
   snapshot(key: string): VersionedContextSnapshot {
     return this.transaction(
       () => ({
@@ -579,7 +599,7 @@ export class VersionedSessionStore implements SessionStore {
     return this.transaction(() => {
       const row = this.db.prepare('SELECT covered,body FROM overlays WHERE session=?').get(key);
       const overlay = row ? readOverlay(key, Number(row.covered), row.body) : undefined;
-      const suffix = this.sourceRows(key, false, row ? Number(row.covered) + 1 : 0);
+      const suffix = this.sourceRows(key, { firstOrdinal: row ? Number(row.covered) + 1 : 0 });
       const messages = overlay?.messages ?? [];
       const messageIds = overlay?.messageIds ?? [];
       const parentMessageIds = overlay?.parentMessageIds ?? [];
@@ -656,30 +676,16 @@ export class VersionedSessionStore implements SessionStore {
     }
     await this.adopt(targetKey);
     return this.transaction(() => {
-      if (
-        this.db
-          .prepare('SELECT 1 FROM receipts WHERE session=? AND id=?')
-          .get(targetKey, deliveryId)
-      )
-        return 'duplicate';
-      const scopeMatches = (
-        key: string,
-        expected: ReturnType<VersionedSessionStore['activeContextScope']>
-      ) => {
-        const current = this.activeContextScope(key);
-        return (
-          current?.id === expected?.id &&
-          current?.revision === expected?.revision &&
-          current?.binding === expected?.binding
-        );
-      };
+      const receipt = this.db.prepare('SELECT 1 FROM receipts WHERE session=? AND id=?');
+      if (receipt.get(targetKey, deliveryId)) return 'duplicate';
+      const { scopeCheck } = input;
       if (
         !this.has(sourceKey) ||
         this.revision(sourceKey) !== sourceRevision ||
         this.readInbox(sourceKey).pending().length ||
-        (input.scopeCheck &&
-          (!scopeMatches(sourceKey, input.scopeCheck.source) ||
-            !scopeMatches(targetKey, input.scopeCheck.target)))
+        (scopeCheck &&
+          (!isDeepStrictEqual(this.activeContextScope(sourceKey), scopeCheck.source) ||
+            !isDeepStrictEqual(this.activeContextScope(targetKey), scopeCheck.target)))
       )
         return 'source-changed';
       this.create(targetKey);
