@@ -205,6 +205,8 @@ const reply = await runtime.chat('提高质量评分', {
 
 两个接口和命令适配器的 `CommandExecutionResult`、`DeviceCommandResult` 都接受可选的 `truncated`。采集时丢失输出就传入 `true`，完整报告验收后再缩短界面显示无需设置。测试与自检报告中明确的失败仍然有效，片段中的通过信息返回 `no-evidence`。直接调用 CTest、unittest 或 pytest 时，零退出码还需要完整报告才能证明执行过测试。普通自定义断言继续按退出码判定。
 
+使用名称、跳过条件、分片或 `--test-only` 筛选 Node 测试时，验收依据包括用例记录和完整统计。仅测试文件载入成功无法证明选中的用例运行过。使用仅输出圆点的报告器时，请改用 TAP 或 spec 复测。
+
 多个测试命令共用一份输出，且其中有测试要求独立报告时，描述中的 `sharedReport` 会标记无法区分的报告来源。此时即使进程退出码为零，一次成功的报告也无法证明其他检查已通过。请逐条独立运行检查，保留原目标和参数。
 
 宿主用 `hostEvidenceInputVersion(workspaceDir, signal, paths)` 核对显式输入时，传入已授权的相对路径列表，两次保持同样的路径和顺序。传入列表只核对所列文件。省略列表时，Moss 扫描工作区并排除 CTest 工程在 `Testing/Temporary` 下生成的未跟踪日志和耗时数据。已纳入 Git 的文件仍参与核对。

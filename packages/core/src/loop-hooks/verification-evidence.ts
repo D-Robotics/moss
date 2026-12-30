@@ -1,7 +1,6 @@
 import type { ContentBlock, Message } from '@rdk-moss/contracts/messages.js';
 import {
   informationalCommand,
-  requiredReporter,
   verificationSteps,
 } from '@rdk-moss/foundation/utils/verification-commands.js';
 import { detectShellWriteTargets } from '@rdk-moss/foundation/safety/shell-write-detect.js';
@@ -185,22 +184,22 @@ function projectScript(words: string[]) {
 function verificationPlan(command: string) {
   const { parts: steps, masked } = verificationSteps(command);
   const parts = steps.map((step) => {
-    const informational = informationalCommand(step.text);
+    const informational = informationalCommand(step);
     const project = !informational && projectScript(step.words);
-    const kinds = informational ? [] : checkKinds(step.text, project);
+    const kinds = informational ? [] : checkKinds(step.text, project, Boolean(step.reporter));
     return { ...step, informational, project, kinds };
   });
   const selfCheck = parts.some((part) => part.project);
   // A merged stream cannot assign one runner's report to another invocation.
   const tests = parts.filter((part) => part.kinds.includes('test'));
-  const sharedReport = tests.length > 1 && tests.some((part) => requiredReporter(part.text));
+  const sharedReport = tests.length > 1 && tests.some((part) => part.reporter);
   const single =
     parts.length === 1 ||
     (parts.length === 2 && parts[0]!.words[0] === 'cd' && parts[0]!.words.length === 2);
   return { parts, selfCheck, sharedReport, masked: masked || (!single && selfCheck) };
 }
 
-function checkKinds(cmd: string, project: boolean): VerificationCheck[] {
+function checkKinds(cmd: string, project: boolean, needsReport: boolean): VerificationCheck[] {
   cmd = cmd.replace(/^(?:\.\/)?node_modules\/\.bin\//, '');
   if (/^npm\s+run\s+verify(?:\s|$)/.test(cmd))
     return ['check', 'format', 'lint', 'typecheck', 'test'];
@@ -221,7 +220,7 @@ function checkKinds(cmd: string, project: boolean): VerificationCheck[] {
   )
     return ['build'];
   if (
-    requiredReporter(cmd) ||
+    needsReport ||
     /^python(?:3(?:\.\d+)?)?(?:\s+-[BEIus]+)*\s+(?!-)[^\s$|;&`]+\.py\s+(?:--)?self-?test(?:\s|$)/.test(
       cmd
     ) ||
@@ -551,7 +550,7 @@ export class VerificationEvidence {
       (receipt &&
         passed &&
         !verification &&
-        parts.some((part) => !part.informational && requiredReporter(part.text)));
+        parts.some((part) => !part.informational && part.reporter));
     if (obscured || missingReport) {
       for (const { key, kinds } of checks) {
         this.gaps.set(key, {

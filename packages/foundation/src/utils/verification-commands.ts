@@ -13,7 +13,55 @@ export function verificationSteps(command: string) {
   return { parts, masked: status.masked || (!!command && !parts.length) };
 }
 
-type Step = { text: string; words: string[]; identity?: string[][] };
+type Step = {
+  text: string;
+  words: string[];
+  identity?: string[][];
+  reporter?: 'ctest' | 'unittest' | 'pytest' | 'nodeSelection';
+};
+
+/** Inspect runtime flags only. Arguments after a script path or -- belong to the program. */
+function selectedNodeTests(args: readonly string[]) {
+  let runner = false;
+  let selected = false;
+  for (let i = 1; i < args.length; i++) {
+    const arg = args[i]!;
+    if (!arg.startsWith('-') || arg === '--') break;
+    const flag = arg.split('=', 1)[0]!;
+    if (flag === '--test') runner = true;
+    if (
+      ['--test-only', '--test-name-pattern', '--test-skip-pattern', '--test-shard'].includes(flag)
+    )
+      selected = true;
+    if (
+      !arg.includes('=') &&
+      [
+        '-r',
+        '--require',
+        '--import',
+        '--loader',
+        '--experimental-loader',
+        '--test-concurrency',
+        '--test-reporter',
+        '--test-reporter-destination',
+        '--test-name-pattern',
+        '--test-skip-pattern',
+        '--test-shard',
+        '--test-timeout',
+      ].includes(flag)
+    )
+      i++;
+  }
+  return runner && selected;
+}
+
+function requiredReporter(args: readonly string[]): Step['reporter'] {
+  const [program, flag, module] = args;
+  if (program === 'ctest' || program === 'pytest') return program;
+  if (program === 'python' && flag === '-m' && (module === 'unittest' || module === 'pytest'))
+    return module;
+  if (program === 'node' && selectedNodeTests(args)) return 'nodeSelection';
+}
 
 /** Strip interpreter options only for module invocation. Keep the original words for retries. */
 function pythonModule(args: readonly string[]) {
@@ -78,10 +126,11 @@ function parseSteps(command: string, status: { masked: boolean }, depth = 0): St
     if (/(?:^|[\\/])tsc(?:\.cmd|\.exe)?$/.test(executable)) args[0] = 'tsc';
     if (/(?:^|[\\/])ctest(?:\.exe)?$/i.test(executable)) args[0] = 'ctest';
     if (/(?:^|[\\/])pytest(?:\.exe)?$/i.test(executable)) args[0] = 'pytest';
+    if (/(?:^|[\\/])node(?:\.exe)?$/i.test(executable)) args[0] = 'node';
     if (/(?:^|[\\/])python(?:3(?:\.\d+)?)?(?:\.exe)?$/i.test(executable)) {
       const module = pythonModule(args);
       if (module) {
-        steps.push({ text: module.join(' '), words });
+        steps.push({ text: module.join(' '), words, reporter: requiredReporter(module) });
         continue;
       }
     }
@@ -107,23 +156,16 @@ function parseSteps(command: string, status: { masked: boolean }, depth = 0): St
       const launcher = [...words.slice(0, start + index), ...words.slice(start + index + 1)];
       for (const step of nested)
         steps.push({
-          text: step.text,
+          ...step,
           words,
           identity: [launcher, ...(step.identity ?? [step.words])],
         });
-    } else steps.push({ text: args.join(' '), words });
+    } else steps.push({ text: args.join(' '), words, reporter: requiredReporter(args) });
   }
   return steps;
 }
 
-/** Native runners whose successful exits can include zero executed tests. */
-export function requiredReporter(step: string): 'ctest' | 'unittest' | 'pytest' | undefined {
-  if (/^ctest(?:\s|$)/.test(step)) return 'ctest';
-  if (/^python -m unittest(?:\s|$)/.test(step)) return 'unittest';
-  if (/^(?:python -m )?pytest(?:\s|$)/.test(step)) return 'pytest';
-}
-
-export function informationalCommand(step: string): boolean {
+export function informationalCommand({ text: step, reporter }: Step): boolean {
   // CTest uses -V for verbosity and -N for discovery without execution.
   if (/^ctest(?: |$)/.test(step))
     return / (?:-N|--show-only(?:=\S+)?|--list-presets|--print-labels|--version|--help(?:-\S+)?|-h)(?: |$)/.test(
@@ -139,7 +181,5 @@ export function informationalCommand(step: string): boolean {
     return true;
   // Only these test runners use -v for verbosity here. Keep version probes
   // (e.g. tsc -v, vitest -v) out of the evidence ledger.
-  return (
-    /(?:^|\s)-v(?:\s|$)/.test(step) && !requiredReporter(step) && !/^go test(?:\s|$)/.test(step)
-  );
+  return /(?:^|\s)-v(?:\s|$)/.test(step) && !reporter && !/^go test(?:\s|$)/.test(step);
 }

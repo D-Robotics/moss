@@ -26,7 +26,6 @@ import {
 } from '@rdk-moss/foundation/utils/python-test-layout.js';
 import {
   informationalCommand,
-  requiredReporter,
   verificationSteps,
 } from '@rdk-moss/foundation/utils/verification-commands.js';
 import { pathExists } from '@rdk-moss/foundation/utils/workspace-paths.js';
@@ -164,6 +163,23 @@ function parseJs(output: string): TestResult | undefined {
 }
 
 const parseNpm = (output: string) => parseNode(output) ?? parseJs(output);
+
+/** A Node worker with an empty selection can be counted as a passing file. */
+function parseNodeSelection(output: string): TestResult | undefined {
+  const result = parseNode(output);
+  if (!result || !reportPassed(result)) return result;
+  const emptyWorkers = output.match(/^1\.\.0\s*$/gm)?.length ?? 0;
+  if (result.passed <= emptyWorkers) return counts(output);
+  if (!/^(?:#|ℹ) tests \d+\s*$/m.test(output) || !/^(?:#|ℹ) fail 0\s*$/m.test(output)) return;
+  // A positive aggregate or an opaque reporter cannot identify an executed test.
+  for (const line of output.split(/\r?\n/)) {
+    const name = /^\s*(?:ok \d+ - |✔ )(.+)$/.exec(line)?.[1]?.trim();
+    if (!name || / # (?:SKIP|TODO)\b/.test(name)) continue;
+    const title = name.replace(/ \([\d.]+ms\)$/, '');
+    if (/\.[cm]?[jt]sx?$/i.test(title)) continue;
+    return { ...result, total: result.total - emptyWorkers, passed: result.passed - emptyWorkers };
+  }
+}
 
 function parseUnittest(output: string): TestResult | undefined {
   const ran = output.match(/Ran (\d+) tests? in ([\d.]+)s/);
@@ -380,22 +396,24 @@ export async function planTestRunners(
   return { run, skipped };
 }
 
-const REPORTERS = {
+const REQUIRED_REPORTERS = {
+  nodeSelection: parseNodeSelection,
   unittest: parseUnittest,
   pytest: parsePytest,
+  ctest: parseCTest,
+};
+const REPORTERS = {
+  ...REQUIRED_REPORTERS,
   npm: parseNpm,
   go: parseGo,
   cargo: parseCargo,
-  ctest: parseCTest,
 };
 type Reporter = keyof typeof REPORTERS | 'auto';
 
 function reporterFor(command: string): Reporter {
   const trimmed = command.trim();
-  for (const { text } of verificationSteps(trimmed).parts) {
-    if (informationalCommand(text)) continue;
-    const reporter = requiredReporter(text);
-    if (reporter) return reporter;
+  for (const step of verificationSteps(trimmed).parts) {
+    if (step.reporter && !informationalCommand(step)) return step.reporter;
   }
   if (/\bgo\s+test\b/.test(trimmed)) return 'go';
   if (/\bcargo\s+test\b/.test(trimmed)) return 'cargo';
@@ -660,7 +678,7 @@ export function assessCommandReceipt({
   if (report) return { status: report, verification: report };
   if (runnerDiagnostic(profile.pytest, text))
     return { status: 'no-evidence', verification: 'blocked' };
-  if (profile.sharedReport || ['ctest', 'unittest', 'pytest'].includes(profile.reporter))
+  if (profile.sharedReport || Object.hasOwn(REQUIRED_REPORTERS, profile.reporter))
     return { status: 'no-evidence' };
   // Custom scripts may have no standardized reporter.
   return profile.test ? { status: 'passed', verification: 'passed' } : { status: 'no-evidence' };
@@ -1021,8 +1039,10 @@ async function planFromInput(
     if (
       masked ||
       parts.every(
-        ({ text }) =>
-          !text || /^(?:echo|printf|true|:|cd)(?:\s|$)/i.test(text) || informationalCommand(text)
+        (step) =>
+          !step.text ||
+          /^(?:echo|printf|true|:|cd)(?:\s|$)/i.test(step.text) ||
+          informationalCommand(step)
       )
     ) {
       return blocked(

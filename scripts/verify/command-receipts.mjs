@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -109,6 +110,53 @@ try {
     assert.equal(sdk.describeCommandVerification(cmd).kind, 'assertion', cmd);
   }
   const truncated = [command, result(success, true)];
+  const filter = 'node --test --test-name-pattern=smoke main.cjs';
+  const summary = '1..1\n# tests 1\n# pass 1\n# fail 0';
+  const fileOnly = '1..0\n# Subtest: main.cjs\nok 1 - main.cjs\n' + summary;
+  const selected = '# Subtest: smoke\nok 1 - smoke\n' + summary;
+  for (const [cmd, output, expected] of [
+    [filter, fileOnly, 'failed'],
+    [filter, selected, 'passed'],
+    [filter, summary, 'no-evidence'],
+    [filter, 'ok 1 - smoke\n# pass 1', 'no-evidence'],
+    [filter, 'ok 1 - smoke\n1..0\nok 2 - second.cjs\n# tests 2\n# pass 2\n# fail 0', 'passed'],
+    [filter, '✔ main.cjs (1.1ms)\nℹ tests 1\nℹ pass 1\nℹ fail 0', 'no-evidence'],
+    [filter, '✔ smoke (1.1ms)\nℹ tests 1\nℹ pass 1\nℹ fail 0', 'passed'],
+    ['node --import tsx --test --test-only main.ts', fileOnly, 'failed'],
+    ['node --test --test-skip-pattern smoke main.cjs', fileOnly, 'failed'],
+    ['/bin/node --test --test-name-pattern smoke main.cjs', '.', 'no-evidence'],
+    ['node custom.cjs --test --test-name-pattern smoke', '.', 'passed'],
+  ]) {
+    const profile = JSON.parse(JSON.stringify(sdk.describeCommandVerification(cmd)));
+    const measured = sdk.assessCommandReceipt({ profile, exitCode: 0, output });
+    assert.equal(measured.status, expected, cmd);
+  }
+  await writeFile(path.join(workspaceDir, 'main.cjs'), "require('node:test')('smoke', () => {});");
+  for (const [pattern, format, expected] of [
+    ['missing', 'tap', 'failed'],
+    ['missing', 'dot', 'unknown'],
+    ['smoke', 'tap', 'passed'],
+  ]) {
+    const args = [
+      '--test',
+      '--test-name-pattern=' + pattern,
+      '--test-reporter=' + format,
+      'main.cjs',
+    ];
+    const cmd = ['node', ...args].join(' ');
+    const output = execFileSync(process.execPath, args, { cwd: workspaceDir, encoding: 'utf8' });
+    const reply = await executeChecks([[cmd, result(output)]]);
+    assert.equal(reply.toolResults[0].receipt.verification, expected, output);
+    const suite = await runTestsTool.executeStructured(
+      { command: cmd },
+      {
+        workspaceDir,
+        executionAdapter: { execute: async () => result(output) },
+      }
+    );
+    assert.equal(suite.verification, expected, output);
+    assert.equal(reply.conclusion.status === 'accepted', expected === 'passed');
+  }
   const pair = ['ctest -R first', 'ctest -R second'];
   const partial = await executeChecks([
     [pair.join(' && '), result(success)],
