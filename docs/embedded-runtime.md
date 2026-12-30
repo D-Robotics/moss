@@ -71,7 +71,7 @@ try {
 
 ## 让用户选择命令和传输文件
 
-这两个根导出都是纯函数。可通过 `mossRuntimeCapabilities.projectCommands` 和 `mossRuntimeCapabilities.projectTransfer` 检查是否支持版本 1。
+命令发现和传输规划都是纯函数。宿主读取授权目录，Moss 根据传入的内容和文件名返回候选项。对应的版本标识为 `mossRuntimeCapabilities.projectCommands`、`projectRunCommands` 和 `projectTransfer`。
 
 ```ts
 import { discoverProjectCommands, planProjectTransfer } from '@rdk-moss/agent';
@@ -82,6 +82,22 @@ const plan = planProjectTransfer({ source, destination, previous });
 ```
 
 `discoverProjectCommands` 只读取传入的根 `package.json`，返回脚本名适合作为单个命令行参数的候选项。未找到脚本时返回空数组。没有默认动作。脚本可以执行任意代码，宿主应在执行前展示目标、目录和命令并核对授权。
+
+当 `mossRuntimeCapabilities.projectRunCommands === 1` 时，宿主可以用根导出的只读列表 `projectCommandFiles` 探测其他固定入口。只把已确认可读的普通文件名放进 `entries`，跳过目录和符号链接。根目录缺少 `package.json` 时传 `null`。命令发现不会导入项目或执行脚本。
+
+```ts
+import { discoverProjectRunCommands } from '@rdk-moss/agent';
+
+const result = discoverProjectRunCommands({
+  packageJson: '{"scripts":{"check":"node --test"}}',
+  entries: new Set(['pnpm-lock.yaml', '__main__.py']),
+});
+// result.commands 中有 pnpm run check 和 python3 .
+```
+
+脚本优先遵循 `packageManager` 中的 `pnpm@` 声明。未指定时，只有 pnpm 锁文件且没有 npm 锁文件才会选择 pnpm。其余情况沿用 npm。独立入口还支持 Python 的 `__main__.py`、CMake、Make 和 Compose。CMake 优先于 Make。可传入 `python: 'python'` 选择解释器，默认使用 `python3`。若宿主确认某个根目录测试文件导入了 unittest，可将其文件名加入 `entries` 并同时传作 `unittestFile`。没有其他候选时返回固定的 unittest 发现命令，文件名仅用于展示来源。
+
+`commands` 为空时，`emptyReason` 区分缺少包清单（`no-manifest`）、清单无效（`invalid-manifest`）和没有可用脚本（`no-scripts`）。宿主仍可让用户填写明确的命令。
 
 `planProjectTransfer` 接受三个 `{ path: string, sha256: string }[]` 清单。使用以 `/` 分隔的相对路径和 64 位十六进制内容摘要。路径重复、包含上级目录、指向凭据文件或摘要格式错误时抛出 `USER_INPUT_INVALID`。
 

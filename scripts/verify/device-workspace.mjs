@@ -191,6 +191,8 @@ ok('sync: planner uploads changed only, keeps stale unless mirror, excludes buil
 
 const {
   discoverProjectCommands,
+  discoverProjectRunCommands,
+  projectCommandFiles,
   buildRemoteJobCommand,
   decodeRemoteJobReceipt,
   planProjectTransfer,
@@ -368,6 +370,80 @@ for (const raw of ['', '{', 'null', '{}', '{"scripts":["run"]}', '{"scripts":nul
 }
 assert.deepEqual(discoverProjectCommands({}), []);
 ok('sdk: only explicit package scripts with safe names become command choices');
+
+assert.equal(mossRuntimeCapabilities.projectRunCommands, 1);
+const suggest = (files, packageJson = null, options = {}) =>
+  discoverProjectRunCommands({ entries: new Set(files), packageJson, ...options });
+for (const [raw, emptyReason] of [
+  [null, 'no-manifest'],
+  ['', 'invalid-manifest'],
+  ['null', 'invalid-manifest'],
+  ['[]', 'invalid-manifest'],
+  ['{}', 'no-scripts'],
+  ['{"scripts":{"bad;exit":"echo bad"}}', 'no-scripts'],
+])
+  assert.deepEqual(suggest(['app.py', 'main.py', 'demo.py', 'package.xml'], raw), {
+    commands: [],
+    emptyReason,
+  });
+const projectManifest = (packageManager) =>
+  JSON.stringify({
+    packageManager,
+    scripts: { 'dev:web': 'echo not-executed', 'bad;exit': 'echo invalid' },
+  });
+for (const [entries, manager, runner] of [
+  [[], 'pnpm@9', 'pnpm'],
+  [['pnpm-lock.yaml'], undefined, 'pnpm'],
+  [['pnpm-lock.yaml', 'package-lock.json'], undefined, 'npm'],
+  [['pnpm-lock.yaml'], 'npm@10', 'npm'],
+  [['package-lock.json'], 'pnpm@9', 'pnpm'],
+]) {
+  const raw = projectManifest(manager);
+  assert.deepEqual(suggest(entries, raw), {
+    commands: [{ label: 'dev:web', source: 'package.json', command: runner + ' run dev:web' }],
+  });
+  assert.equal(discoverProjectCommands({ 'package.json': raw })[0].command, 'npm run dev:web');
+}
+assert.ok(Object.isFrozen(projectCommandFiles));
+assert.deepEqual(suggest(projectCommandFiles, projectManifest('pnpm@9')), {
+  commands: [
+    { label: 'dev:web', source: 'package.json', command: 'pnpm run dev:web' },
+    { label: '__main__.py', source: '__main__.py', command: 'python3 .' },
+    {
+      label: 'CMake',
+      source: 'CMakeLists.txt',
+      command: 'cmake -S . -B build && cmake --build build',
+    },
+    { label: 'Compose', source: 'compose.yaml', command: 'docker compose -f compose.yaml up' },
+  ],
+});
+assert.deepEqual(suggest(['Makefile', 'GNUmakefile', 'docker-compose.yml'], '{'), {
+  commands: [
+    { label: 'make', source: 'GNUmakefile', command: 'make' },
+    {
+      label: 'Compose',
+      source: 'docker-compose.yml',
+      command: 'docker compose -f docker-compose.yml up',
+    },
+  ],
+});
+const unittestFile = 'test_reader.py';
+assert.deepEqual(suggest([unittestFile], null, { unittestFile, python: 'python' }), {
+  commands: [
+    { label: 'unittest', source: unittestFile, command: 'python -m unittest discover --verbose' },
+  ],
+});
+assert.deepEqual(suggest([unittestFile]).commands, []);
+assert.deepEqual(suggest([], null, { unittestFile }).commands, []);
+assert.deepEqual(
+  suggest(['test_x;echo.py'], null, { unittestFile: 'test_x;echo.py' }).commands,
+  []
+);
+assert.deepEqual(
+  suggest([unittestFile, '__main__.py'], null, { unittestFile, python: 'python;echo' }).commands,
+  [{ label: '__main__.py', source: '__main__.py', command: 'python3 .' }]
+);
+ok('sdk: reviewed project choices use only confirmed entries and fixed runner names');
 
 const file = (path, content) => ({ path, sha256: digest(content) });
 const code = file('src/app.js', 'const x = 1');

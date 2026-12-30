@@ -59,6 +59,7 @@ export const mossRuntimeCapabilities = Object.freeze({
   subagentAssessment: 1,
   skillSearch: 1,
   projectCommands: 1,
+  projectRunCommands: 1,
   projectTransfer: 1,
   projectTransferBatches: 1,
   remoteJobs: 1,
