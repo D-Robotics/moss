@@ -43,7 +43,12 @@ async function executeChecks(replies) {
           ? {
               stopReason: 'tool_use',
               content: [
-                { type: 'tool_use', id: 'step-' + turn, name: 'exec', input: { command: step[0] } },
+                {
+                  type: 'tool_use',
+                  id: 'step-' + turn,
+                  name: step[2] ?? 'exec',
+                  input: { command: step[0] },
+                },
               ],
             }
           : { stopReason: 'end_turn', content: [{ type: 'text', text: 'Tests unverified.' }] };
@@ -51,6 +56,7 @@ async function executeChecks(replies) {
     },
   });
   agent.tools.register(sdk.execTool);
+  agent.tools.register(runTestsTool);
   try {
     return await agent.chat(scope.sessionKey, 'Verify the suite', {
       runId: scope.runId,
@@ -70,6 +76,13 @@ try {
     ['ctest -Q -R missing && ctest -R smoke', result(success)],
     ['ctest -R smoke && ctest -Q -R missing', result(success)],
     ['ctest -R smoke && python3 -B -m unittest', result(success)],
+    ['npm test', result('')],
+    ['npm run test:unit --if-present', result('')],
+    ['npm run --if-present test:unit', result('')],
+    ['pnpm run test -- --test-name-pattern=missing', result('.')],
+    ['node --test', result('')],
+    ['go test -run Missing ./...', result('ok  example.com/module 0.2s [no tests to run]')],
+    ['go test -json -run Missing ./...', result('{"Action":"pass","Package":"example"}')],
   ]) {
     const receipt = { exitCode: 0, output: output.stdout, truncated: output.truncated };
     const profile = JSON.parse(JSON.stringify(sdk.describeCommandVerification(cmd)));
@@ -110,12 +123,40 @@ try {
     assert.equal(sdk.describeCommandVerification(cmd).kind, 'assertion', cmd);
   }
   const truncated = [command, result(success, true)];
+  for (const tool of ['exec', 'run_tests']) {
+    for (const initial of [result(success, true), result('No tests were found!!!')]) {
+      const rerun = await executeChecks([
+        [command, initial, 'run_tests'],
+        [command, result(success), tool],
+      ]);
+      assert.equal(rerun.toolResults[0].receipt.target, 'fixture');
+      assert.equal(rerun.conclusion.status, 'accepted', JSON.stringify(rerun.conclusion));
+    }
+  }
+  const crash = ['node check.mjs', { ...result(''), exitCode: 1 }];
+  const retry = await executeChecks([crash, ['node check.mjs', result('ok')]]);
+  assert.equal(retry.conclusion.status, 'unverified');
   const filter = 'node --test --test-name-pattern=smoke main.cjs';
   const summary = '1..1\n# tests 1\n# pass 1\n# fail 0';
   const fileOnly = '1..0\n# Subtest: main.cjs\nok 1 - main.cjs\n' + summary;
   const selected = '# Subtest: smoke\nok 1 - smoke\n' + summary;
   for (const [cmd, output, expected] of [
     [filter, fileOnly, 'failed'],
+    ['npm test', fileOnly, 'failed'],
+    ['npm run', '', 'passed'],
+    ['npm test -- --test-name-pattern=missing', fileOnly, 'failed'],
+    ['npm run test:unit -- --test-name-pattern=smoke', selected, 'passed'],
+    [
+      'npm test -- --test-name-pattern=missing',
+      '✔ main.test.cjs (1.1ms)\nℹ tests 1\nℹ pass 1\nℹ fail 0',
+      'no-evidence',
+    ],
+    ['ctest -N', 'Total Tests: 2', 'no-evidence'],
+    ['pytest --collect-only', '1 test collected', 'no-evidence'],
+    ['npm run test -- --listTests', 'foo.spec.ts', 'no-evidence'],
+    ['npm test', 'Tests: 1 passed, 1 total', 'passed'],
+    ['go test ./...', 'ok example.com/app 0.1s', 'passed'],
+    ['node -e "require(\'node:assert\').ok(true)"', '', 'passed'],
     [filter, selected, 'passed'],
     [filter, summary, 'no-evidence'],
     [filter, 'ok 1 - smoke\n# pass 1', 'no-evidence'],

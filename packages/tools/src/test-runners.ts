@@ -132,6 +132,10 @@ function parseNode(output: string): TestResult | undefined {
     }
   }
   next.total ||= next.passed + next.failed + next.skipped;
+  // TAP workers with an empty test plan can contribute a passing file to the parent.
+  const emptyWorkers = output.match(/^1\.\.0\s*$/gm)?.length ?? 0;
+  next.passed = Math.max(0, next.passed - emptyWorkers);
+  next.total = Math.max(next.failed + next.skipped, next.total - emptyWorkers);
   collectFailures(output, next);
   return next;
 }
@@ -168,8 +172,6 @@ const parseNpm = (output: string) => parseNode(output) ?? parseJs(output);
 function parseNodeSelection(output: string): TestResult | undefined {
   const result = parseNode(output);
   if (!result || !reportPassed(result)) return result;
-  const emptyWorkers = output.match(/^1\.\.0\s*$/gm)?.length ?? 0;
-  if (result.passed <= emptyWorkers) return counts(output);
   if (!/^(?:#|ℹ) tests \d+\s*$/m.test(output) || !/^(?:#|ℹ) fail 0\s*$/m.test(output)) return;
   // A positive aggregate or an opaque reporter cannot identify an executed test.
   for (const line of output.split(/\r?\n/)) {
@@ -177,7 +179,7 @@ function parseNodeSelection(output: string): TestResult | undefined {
     if (!name || / # (?:SKIP|TODO)\b/.test(name)) continue;
     const title = name.replace(/ \([\d.]+ms\)$/, '');
     if (/\.[cm]?[jt]sx?$/i.test(title)) continue;
-    return { ...result, total: result.total - emptyWorkers, passed: result.passed - emptyWorkers };
+    return result;
   }
 }
 
@@ -240,8 +242,9 @@ function parseGo(output: string): TestResult | undefined {
       const named = line.match(/^--- FAIL:\s+(\S+)/);
       if (named) tests.push(named[1]!);
       const pkg = line.match(/^(ok|FAIL)\s+(\S+)/);
-      if (pkg?.[1] === 'ok') plain.passed++;
-      else if (pkg) {
+      if (pkg?.[1] === 'ok') {
+        if (!line.includes('[no tests to run]')) plain.passed++;
+      } else if (pkg) {
         plain.failed++;
         plain.failures.push({ name: pkg[2]!, message: 'package failed' });
       }
@@ -396,37 +399,31 @@ export async function planTestRunners(
   return { run, skipped };
 }
 
-const REQUIRED_REPORTERS = {
-  nodeSelection: parseNodeSelection,
-  unittest: parseUnittest,
-  pytest: parsePytest,
-  ctest: parseCTest,
-};
+const commonReporters = [parseUnittest, parsePytest, parseNpm, parseGo, parseCargo];
 const REPORTERS = {
-  ...REQUIRED_REPORTERS,
-  npm: parseNpm,
-  go: parseGo,
-  cargo: parseCargo,
+  nodeSelection: [parseNodeSelection],
+  unittest: [parseUnittest],
+  pytest: [parsePytest],
+  ctest: [parseCTest],
+  npm: [parseNpm],
+  go: [parseGo],
+  cargo: [parseCargo],
+  auto: commonReporters,
+  script: commonReporters,
 };
-type Reporter = keyof typeof REPORTERS | 'auto';
+type Reporter = keyof typeof REPORTERS;
 
 function reporterFor(command: string): Reporter {
   const trimmed = command.trim();
   for (const step of verificationSteps(trimmed).parts) {
     if (step.reporter && !informationalCommand(step)) return step.reporter;
   }
-  if (/\bgo\s+test\b/.test(trimmed)) return 'go';
-  if (/\bcargo\s+test\b/.test(trimmed)) return 'cargo';
-  return /^npm\b/.test(trimmed) ? 'npm' : 'auto';
+  return 'script';
 }
 
 function matchOutput(reporter: Reporter, output: string) {
   // An explicit runner owns its report. For a wrapper, try each known format.
-  const parsers =
-    reporter !== 'auto'
-      ? [REPORTERS[reporter]]
-      : [parseUnittest, parsePytest, parseNpm, parseGo, parseCargo];
-  for (const parse of parsers) {
+  for (const parse of REPORTERS[reporter]) {
     const result = parse(output);
     // npm reporters keep their normal diagnostic even for an empty suite.
     if (result) return { result, emptyNone: parse !== parseNpm };
@@ -610,7 +607,8 @@ export type CommandVerificationProfile =
 
 export function describeCommandVerification(command: string): CommandVerificationProfile {
   const analysis = analyzeVerificationCommand(command.trim());
-  if (!command.trim() || analysis.maskedChecks?.length) return { version: 1, kind: 'unmeasured' };
+  if (!command.trim() || analysis.discovery || analysis.maskedChecks?.length)
+    return { version: 1, kind: 'unmeasured' };
   if (!analysis.selfCheck && !analysis.checks.includes('test'))
     return { version: 1, kind: 'assertion' };
   return { version: 1, kind: 'report', ...reportProfile(command, analysis) };
@@ -625,7 +623,7 @@ function knownProfile(value: unknown): value is CommandVerificationProfile {
     row.kind === 'report' &&
     Object.keys(row).length === (row.sharedReport === true ? 7 : 6) &&
     typeof row.reporter === 'string' &&
-    (row.reporter === 'auto' || Object.hasOwn(REPORTERS, row.reporter)) &&
+    Object.hasOwn(REPORTERS, row.reporter) &&
     typeof row.test === 'boolean' &&
     typeof row.selfCheck === 'boolean' &&
     (row.test || row.selfCheck) &&
@@ -678,10 +676,14 @@ export function assessCommandReceipt({
   if (report) return { status: report, verification: report };
   if (runnerDiagnostic(profile.pytest, text))
     return { status: 'no-evidence', verification: 'blocked' };
-  if (profile.sharedReport || Object.hasOwn(REQUIRED_REPORTERS, profile.reporter))
-    return { status: 'no-evidence' };
-  // Custom scripts may have no standardized reporter.
-  return profile.test ? { status: 'passed', verification: 'passed' } : { status: 'no-evidence' };
+  // A caller's standalone assertion script can define success by its exit code.
+  // A suite runner may exit zero after skipping the entire suite.
+  return profile.reporter === 'script' &&
+    profile.test &&
+    !profile.selfCheck &&
+    !profile.sharedReport
+    ? { status: 'passed', verification: 'passed' }
+    : { status: 'no-evidence' };
 }
 
 /** Measure the adapter's capture before display truncation or redaction. */
@@ -700,7 +702,8 @@ export function reportTestVerification(
     output: result.stdout + '\n' + result.stderr,
   });
   if (verification) ctx.reportVerification(undefined, verification);
-  else if (status === 'no-evidence') ctx.reportVerification(undefined, 'unknown');
+  else if (status === 'no-evidence' && (profile.test || result.truncated))
+    ctx.reportVerification(undefined, 'unknown');
 }
 
 export function judgeTestRun(
@@ -1082,11 +1085,11 @@ export async function runWorkspaceTests(
           outcome.status === 'failed' ? { ...outcome, unmeasured: true } : blocked(UNSTABLE_INPUTS);
       } else if (!outcome.unmeasured) {
         outcome.testInputVersion = unchanged.version;
-        ctx.reportExecutionFacts?.({
-          target: ctx.executionAdapter ? (ctx.executionAdapter.target ?? 'adapter') : 'local',
-          version: unchanged.version,
-        });
       }
+      ctx.reportExecutionFacts?.({
+        target: ctx.executionAdapter ? (ctx.executionAdapter.target ?? 'adapter') : 'local',
+        ...(outcome.testInputVersion && { version: outcome.testInputVersion }),
+      });
     }
     ctx.reportVerification?.(target, outcome.status);
     if (outcome.status !== 'passed') ctx.markResultError?.();

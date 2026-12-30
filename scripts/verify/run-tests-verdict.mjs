@@ -637,8 +637,16 @@ ok('no-runner and not-started guards are unchanged');
   // Exercise the suite aggregator without requiring Go or invoking a package manager.
   const savedPath = process.env.PATH;
   const stub = (name, code) => {
-    if (process.platform === 'win32') write(name + '.cmd', `@exit /b ${code}\r\n`);
-    else fs.writeFileSync(path.join(workspace, name), `#!/bin/sh\nexit ${code}\n`, { mode: 0o755 });
+    const report =
+      name === 'npm'
+        ? `Tests: ${1 - code} passed, ${code} failed, 1 total`
+        : `${code ? 'FAIL' : 'ok'} example`;
+    if (process.platform === 'win32')
+      write(name + '.cmd', `@echo ${report}\r\n@exit /b ${code}\r\n`);
+    else
+      fs.writeFileSync(path.join(workspace, name), `#!/bin/sh\necho "${report}"\nexit ${code}\n`, {
+        mode: 0o755,
+      });
   };
   write('go.mod', 'module example\n');
   write('package.json', JSON.stringify({ scripts: { test: 'unused' } }));

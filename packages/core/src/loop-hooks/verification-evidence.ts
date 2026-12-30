@@ -224,9 +224,6 @@ function checkKinds(cmd: string, project: boolean, needsReport: boolean): Verifi
     /^python(?:3(?:\.\d+)?)?(?:\s+-[BEIus]+)*\s+(?!-)[^\s$|;&`]+\.py\s+(?:--)?self-?test(?:\s|$)/.test(
       cmd
     ) ||
-    /^(?:(?:npm|yarn|pnpm|bun) (?:run )?(?:[\w-]+:)*(?:test|verify)(?::[\w-]+)*|npm t|node --test|vitest|jest|mocha|(?:go|cargo|make|mvn|gradle|playwright) test)(?:\s|$)/.test(
-      cmd
-    ) ||
     /^node\s+\S*(?:test|\.spec)\S*\.[cm]?js(?:\s|$)/.test(cmd) ||
     /^python(?:3(?:\.\d+)?)?(?:\s+-[BEIus]+)*\s+(?!-)(?:[^\s$|;&\x60]*\/)?(?:(?:check|verify|test)(?:_[\w-]+)?|[\w-]+_test)\.py(?:\s|$)/.test(
       cmd
@@ -240,9 +237,11 @@ function checkKinds(cmd: string, project: boolean, needsReport: boolean): Verifi
 export function analyzeVerificationCommand(command: string) {
   const { parts, masked, selfCheck, sharedReport } = verificationPlan(command);
   const checks = [...new Set(parts.flatMap((part) => part.kinds))];
+  const discovery = parts.some((part) => part.informational && part.reporter);
   return {
     steps: masked ? [] : parts.map((part) => part.words),
     checks: masked ? [] : checks,
+    ...(discovery && !checks.length && { discovery: true as const }),
     ...(!masked && selfCheck && { selfCheck: true as const }),
     ...(!masked && sharedReport && { sharedReport: true as const }),
     ...(masked && checks.length && { maskedChecks: checks }),

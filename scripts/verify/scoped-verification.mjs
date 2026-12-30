@@ -458,8 +458,14 @@ for (const seq of [
   [a, masked, a],
   [masked, b, a],
   [ctestPipeline, { command: ctest, facts: { verification: 'passed' } }],
-  ['npm test > result.log; tail result.log', 'npm test'],
-  ["bash -lc 'npm test | tail'", "bash -lc 'npm test'"],
+  [
+    'npm test > result.log; tail result.log',
+    { command: 'npm test', facts: { verification: 'passed' } },
+  ],
+  [
+    "bash -lc 'npm test | tail'",
+    { command: "bash -lc 'npm test'", facts: { verification: 'passed' } },
+  ],
   [a, 'printf "ready" | grep -q ready'],
 ]) {
   assert.equal((await run(seq)).status, 'accepted', JSON.stringify(seq));

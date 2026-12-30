@@ -17,42 +17,49 @@ type Step = {
   text: string;
   words: string[];
   identity?: string[][];
-  reporter?: 'ctest' | 'unittest' | 'pytest' | 'nodeSelection';
+  reporter?: 'ctest' | 'unittest' | 'pytest' | 'nodeSelection' | 'npm' | 'go' | 'cargo' | 'auto';
 };
 
-/** Inspect runtime flags only. Arguments after a script path or -- belong to the program. */
-function selectedNodeTests(args: readonly string[]) {
-  let runner = false;
-  let selected = false;
+const FILTER_ARGUMENTS = new Set(['--test-name-pattern', '--test-skip-pattern', '--test-shard']);
+const NODE_ARGUMENTS = new Set([
+  ...FILTER_ARGUMENTS,
+  '-r',
+  '--require',
+  '--import',
+  '--loader',
+  '--experimental-loader',
+  '--test-concurrency',
+  '--test-reporter',
+  '--test-reporter-destination',
+  '--test-timeout',
+]);
+const PACKAGE_ARGUMENTS = new Set(['--workspace', '-w', '--prefix', '--dir', '-C', '--filter']);
+
+/** Direct and forwarded Node selections require case-level evidence. */
+function jsReporter(args: readonly string[]): Step['reporter'] {
+  const node = args[0] === 'node';
+  const options = node ? NODE_ARGUMENTS : PACKAGE_ARGUMENTS;
+  const selected = args.some(
+    (arg) => arg === '--test-only' || FILTER_ARGUMENTS.has(arg.split('=', 1)[0]!)
+  );
+  const reporter = selected ? 'nodeSelection' : 'npm';
+  let run = false;
   for (let i = 1; i < args.length; i++) {
     const arg = args[i]!;
-    if (!arg.startsWith('-') || arg === '--') break;
-    const flag = arg.split('=', 1)[0]!;
-    if (flag === '--test') runner = true;
-    if (
-      ['--test-only', '--test-name-pattern', '--test-skip-pattern', '--test-shard'].includes(flag)
-    )
-      selected = true;
-    if (
-      !arg.includes('=') &&
-      [
-        '-r',
-        '--require',
-        '--import',
-        '--loader',
-        '--experimental-loader',
-        '--test-concurrency',
-        '--test-reporter',
-        '--test-reporter-destination',
-        '--test-name-pattern',
-        '--test-skip-pattern',
-        '--test-shard',
-        '--test-timeout',
-      ].includes(flag)
-    )
-      i++;
+    if (arg === '--') return;
+    if (node && arg === '--test') return reporter;
+    if (arg.startsWith('-')) {
+      if (options.has(arg)) i++;
+      continue;
+    }
+    if (node) return;
+    if (!run && (arg === 'run' || arg === 'run-script')) {
+      run = true;
+      continue;
+    }
+    if (args[0] === 'npm' && arg === 't') return reporter;
+    return /^(?:[\w-]+:)*(?:test|verify)(?::[\w-]+)*$/.test(arg) ? reporter : undefined;
   }
-  return runner && selected;
 }
 
 function requiredReporter(args: readonly string[]): Step['reporter'] {
@@ -60,7 +67,11 @@ function requiredReporter(args: readonly string[]): Step['reporter'] {
   if (program === 'ctest' || program === 'pytest') return program;
   if (program === 'python' && flag === '-m' && (module === 'unittest' || module === 'pytest'))
     return module;
-  if (program === 'node' && selectedNodeTests(args)) return 'nodeSelection';
+  if (program && ['node', 'npm', 'yarn', 'pnpm', 'bun'].includes(program)) return jsReporter(args);
+  if ((program === 'go' || program === 'cargo') && flag === 'test') return program;
+  if (program && ['vitest', 'jest', 'mocha'].includes(program)) return 'auto';
+  if (program && ['make', 'mvn', 'gradle', 'playwright'].includes(program) && flag === 'test')
+    return 'auto';
 }
 
 /** Strip interpreter options only for module invocation. Keep the original words for retries. */
@@ -124,9 +135,11 @@ function parseSteps(command: string, status: { masked: boolean }, depth = 0): St
       break;
     }
     if (/(?:^|[\\/])tsc(?:\.cmd|\.exe)?$/.test(executable)) args[0] = 'tsc';
-    if (/(?:^|[\\/])ctest(?:\.exe)?$/i.test(executable)) args[0] = 'ctest';
-    if (/(?:^|[\\/])pytest(?:\.exe)?$/i.test(executable)) args[0] = 'pytest';
-    if (/(?:^|[\\/])node(?:\.exe)?$/i.test(executable)) args[0] = 'node';
+    const runner =
+      /(?:^|[\\/])(ctest|pytest|node|npm|yarn|pnpm|bun|vitest|jest|mocha|go|cargo|make|mvn|gradle|playwright)(?:\.exe|\.cmd)?$/i.exec(
+        executable
+      );
+    if (runner) args[0] = runner[1]!.toLowerCase();
     if (/(?:^|[\\/])python(?:3(?:\.\d+)?)?(?:\.exe)?$/i.test(executable)) {
       const module = pythonModule(args);
       if (module) {
@@ -181,5 +194,11 @@ export function informationalCommand({ text: step, reporter }: Step): boolean {
     return true;
   // Only these test runners use -v for verbosity here. Keep version probes
   // (e.g. tsc -v, vitest -v) out of the evidence ledger.
-  return /(?:^|\s)-v(?:\s|$)/.test(step) && !reporter && !/^go test(?:\s|$)/.test(step);
+  return (
+    /(?:^|\s)-v(?:\s|$)/.test(step) &&
+    reporter !== 'pytest' &&
+    reporter !== 'unittest' &&
+    reporter !== 'go' &&
+    reporter !== 'cargo'
+  );
 }

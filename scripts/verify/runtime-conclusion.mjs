@@ -188,7 +188,12 @@ assert.deepEqual(
 assert.equal((await local({ ...testA, ok: false }, testA)).status, 'accepted');
 
 const call = { id: 'check-test', name: 'exec', input: { command: 'npm test' } };
-const facts = { ...receipt(call.name, call.id), exitCode: 0, evidenceIds: ['test-result'] };
+const facts = {
+  ...receipt(call.name, call.id),
+  exitCode: 0,
+  verification: 'passed',
+  evidenceIds: ['test-result'],
+};
 const successful = { toolUseId: call.id, outcome: 'ok', receipt: facts, content: 'FAIL example' };
 const assess = (results, calls = [call]) =>
   sdk.evaluateChatConclusion({ toolCalls: calls, toolResults: results }, scope);
@@ -473,7 +478,12 @@ const host = {
     },
     executionAdapter: {
       async execute() {
-        return { exitCode: plan.length, stdout: 'custom', stderr: '', timedOut: false };
+        return {
+          exitCode: plan.length,
+          stdout: '# tests 1\n# pass ' + (1 - plan.length) + '\n# fail ' + plan.length,
+          stderr: '',
+          timedOut: false,
+        };
       },
     },
     requireExecutionAdapter: true,
