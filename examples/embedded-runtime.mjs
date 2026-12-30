@@ -53,7 +53,11 @@ const runtime = createMossRuntime({
 try {
   await writeFile(
     join(workspaceDir, file),
-    "import assert from 'node:assert/strict';\nconst sum = (a,b) => a - b;\nassert.equal(sum(2,3),5);\n"
+    `import assert from 'node:assert/strict';
+import test from 'node:test';
+const sum = (a,b) => a - b;
+test('sum adds both operands', () => assert.equal(sum(2,3),5));
+`
   );
   runtime.subscribe((event) => {
     if (event.type === 'tool_end')
