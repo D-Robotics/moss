@@ -656,6 +656,117 @@ check('only the known local workspace can be omitted on a direct test retry', ()
   );
 });
 
+check('verified transfers never validate another edit, failed check or stale reply', () => {
+  const download = (extra = {}, hash = 'sha256:' + 'c'.repeat(64) + ':203') => {
+    const pair = call('device_file_download_to_local', { remotePath: '/tmp/frame.jpg' });
+    const { id, name } = pair.use.content[0];
+    Object.assign(pair.result.content[0], {
+      outcome: 'ok',
+      receipt: {
+        toolCallId: id,
+        toolName: name,
+        receiptId: id,
+        turn: 2,
+        dispatched: true,
+        target: 'board',
+        status: 'succeeded',
+        mutating: true,
+        changes: [{ kind: 'device_download', path: '/tmp/frame.jpg', afterVersion: hash }],
+        runId: 'run',
+        sessionKey: 'session',
+        ...extra,
+      },
+    });
+    return pair;
+  };
+  const gate = (...steps) =>
+    evaluateVerificationCompletionGate({
+      sessionKey: 'session',
+      runId: 'run',
+      response: 'Done',
+      messages: messages(...steps),
+    }).ok;
+  assert.equal(gate(download()), true);
+  assert.equal(gate(writeFile(), download()), false);
+  assert.equal(gate(testRun('error'), download()), false);
+  for (const patch of [
+    { dispatched: false },
+    { runId: 'old' },
+    { sessionKey: 'other' },
+    { status: 'failed' },
+    { toolCallId: 'wrong' },
+  ])
+    assert.equal(gate(download(patch)), false);
+  assert.equal(gate(download({}, 'invalid')), false);
+  const temp = receipt('device_exec', 'curl -s -o /tmp/frame.jpg http://localhost/image');
+  temp.result.content[0].receipt = {
+    runId: 'run',
+    sessionKey: 'session',
+    receiptId: 'tmp',
+    turn: 1,
+    toolName: 'device_exec',
+    toolCallId: temp.use.content[0].id,
+    target: 'board',
+    status: 'succeeded',
+    dispatched: true,
+    exitCode: 0,
+  };
+  assert.equal(gate(temp, download()), true);
+  assert.equal(gate(temp, download({ target: 'other' })), false);
+  temp.use.content[0].input.command = 'nohup python3 unsafe.py > /tmp/a.log 2>&1 &';
+  assert.equal(gate(temp, download()), false);
+});
+
+check('a standalone compilation inspects the bound device source only', () => {
+  const edit = call('device_file_write', { path: '/app/demo.py' });
+  const compile = receipt('device_exec', 'python3 -m py_compile /app/demo.py');
+  for (const [i, pair] of [edit, compile].entries()) {
+    const { id, name } = pair.use.content[0];
+    Object.assign(pair.result.content[0], {
+      outcome: 'ok',
+      receipt: {
+        target: 'lab',
+        runId: 'a',
+        sessionKey: 'b',
+        turn: i + 1,
+        toolCallId: id,
+        toolName: name,
+        receiptId: id,
+        dispatched: true,
+        status: 'succeeded',
+        ...(i
+          ? { exitCode: 0 }
+          : {
+              mutating: true,
+              changes: [
+                {
+                  kind: 'device_write',
+                  path: '/app/demo.py',
+                  afterVersion: 'sha256:' + 'e'.repeat(64) + ':41',
+                },
+              ],
+            }),
+      },
+    });
+  }
+  assert.equal(assess(edit, compile).gate.ok, true);
+  assert.equal(assess(writeFile(), edit, compile).gate.ok, false);
+  const r = compile.result.content[0].receipt;
+  for (const patch of [
+    { target: 'other' },
+    { turn: 1 },
+    { sessionKey: 'other' },
+    { exitCode: 1 },
+    { status: 'cancelled' },
+  ]) {
+    compile.result.content[0].receipt = { ...r, ...patch };
+    assert.equal(assess(edit, compile).gate.ok, false);
+  }
+  compile.result.content[0].receipt = r;
+  compile.use.content[0].input.command += ' || true';
+  assert.equal(assess(edit, compile).gate.ok, false);
+});
+
 check('device Python retests need the same target and a real exit code', () => {
   const board = (target, exitCode, cmd = 'python3 -I -B /tmp/project/check.py') => {
     const pair = receipt('device_exec', cmd, exitCode ? 'error' : 'ok');

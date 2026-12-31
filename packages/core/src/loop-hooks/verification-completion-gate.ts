@@ -6,6 +6,11 @@
 import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { AgentLoopExtensions } from '../loop/agent-loop-types.js';
 import { pendingCommandCheck } from '../task/acceptance-authority.js';
+import {
+  compiledDeviceEdit,
+  inspectedDeviceOperation,
+  verifiedDownload,
+} from './device-inspection.js';
 import { isFileReadTool } from '../tools/tool-classes.js';
 import { readLatestReviewSummary, type ReviewLedgerSummary } from './review-ledger.js';
 
@@ -139,6 +144,8 @@ function autoReview(calls: RecordedCall[]): VerificationGateDecision {
 }
 
 interface GateRequest {
+  runId?: string;
+  sessionKey?: string;
   response: string;
   taskIntentBinding?: { revision: number };
   taskId?: string;
@@ -217,6 +224,8 @@ function evaluateGate(request: GateRequest, options?: GateOptions): Verification
   const { workspaceDir, taskId } = options ?? request;
   const local = new VerificationEvidence(workspaceDir);
   const devices = new Map<string | undefined, VerificationEvidence>();
+  let inspected = false;
+  let lastEdit: RecordedCall | undefined;
   let changed = false;
   let checkedAfter = false;
   for (const [index, call] of calls.entries()) {
@@ -227,20 +236,49 @@ function evaluateGate(request: GateRequest, options?: GateOptions): Verification
       evidence = devices.get(target) ?? new VerificationEvidence();
       devices.set(target, evidence);
     }
+    // A checked download or an observed diagnostic output is not another source edit.
+    // Preserve the outstanding check for any earlier, unrelated change.
+    const receipt = call.receipt;
+    const inRun =
+      !!receipt &&
+      (!request.runId || receipt.runId === request.runId) &&
+      (!request.sessionKey || receipt.sessionKey === request.sessionKey);
+    if (
+      inRun &&
+      receipt.status === 'not_executed' &&
+      !receipt.dispatched &&
+      !receipt.mutationOutcome &&
+      receipt.toolName === call.name &&
+      receipt.toolCallId === call.id
+    )
+      continue;
+    if (inRun && verifiedDownload(call)) {
+      inspected = true;
+      continue;
+    }
     const mutation = isMutation(call);
+    if (mutation && inRun && inspectedDeviceOperation(call, calls.slice(index + 1))) {
+      inspected = true;
+      // A compound shell may ALSO contain a failed or obscured test.
+      evidence.observe(call, index + 1, mutation);
+      continue;
+    }
     if (mutation) {
+      lastEdit = inRun && (!changed || checkedAfter) ? call : undefined;
       changed = true;
       checkedAfter = false;
     }
     if (
       evidence.observe(call, index + 1, mutation) ||
+      (lastEdit && compiledDeviceEdit(lastEdit, call)) ||
       (!call.isError && (isFileReadTool(call.name) || CHECK_TOOLS.has(call.name)))
     )
       checkedAfter = true;
   }
   const ledgers = [local, ...devices.values()];
   const missing = ledgers.filter((entry) => entry.gaps.size);
-  if (!changed && !missing.length) return { ok: true, reason: 'no file mutations in this run' };
+  if (!changed && !missing.length && !inspected)
+    return { ok: true, reason: 'no file mutations in this run' };
   const maskedExit = ledgers.some((entry) => entry.maskedExit);
   const status = maskedExit
     ? 'The compound shell result does not prove the check’s exit status. Run just the check in the original working directory, with no redirection, pipe, echo, tail, semicolon or || true. The tool captures output and exit status itself. '
@@ -259,6 +297,8 @@ function evaluateGate(request: GateRequest, options?: GateOptions): Verification
         ' After fixing the cause, rerun the failing check on the same target as a standalone command. Do not replay setup or mutations. Reading files or running a different test does not resolve that failure.'
     );
   }
+  if (!changed && inspected && !missing.length)
+    return { ok: true, reason: 'device operation inspected; no outstanding edit' };
   if (checkedAfter && !missing.length)
     return { ok: true, reason: 'the change was inspected after the last edit' };
   if (!maskedExit && !missing.length && pendingCommandCheck(workspaceDir, taskId))
