@@ -100,8 +100,9 @@ export function createJevIntentRuntime(
     approval: modeOf(env.MOSS_JEV_APPROVAL),
     constraint: modeOf(env.MOSS_JEV_CONSTRAINT),
     output: modeOf(env.MOSS_JEV_OUTPUT),
-    progress: modeOf(env.MOSS_JEV_PROGRESS),
-    completion: modeOf(env.MOSS_JEV_COMPLETION, 'active'),
+    // Kept in the public mode map for existing clients. The run loop owns both.
+    progress: 'off',
+    completion: 'off',
   };
   if (Object.values(modes).every((value) => value === 'off')) return {};
   const log = getRootLogger().child('jev-intent');

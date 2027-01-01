@@ -621,7 +621,10 @@ export class PiAiLLMProvider implements LLMProvider {
       tcRaw === 'required' || tcRaw === 'auto' || tcRaw === 'none' ? tcRaw : undefined;
     // A compatibility retry must not let the env/default layer refill the field
     // it is deliberately omitting.
-    const toolChoice = omitToolChoice ? undefined : (options.toolChoice ?? configuredToolChoice);
+    const toolChoice =
+      omitToolChoice || options.decisionRepair?.envelopeOnly
+        ? undefined
+        : (options.toolChoice ?? configuredToolChoice);
     // `extraBody` is applied after tool_choice by the bundled transport, so a
     // tool_choice smuggled in the extension would defeat the retry.
     const extraBody =

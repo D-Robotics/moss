@@ -1,8 +1,5 @@
 import { posix } from 'node:path';
-import {
-  detectShellWriteTargets,
-  tokenize,
-} from '@rdk-moss/foundation/safety/shell-write-detect.js';
+import { tokenize } from '@rdk-moss/foundation/safety/shell-write-detect.js';
 import { successfulReceipt, type RecordedCall } from './verification-evidence.js';
 
 function bound(call: RecordedCall) {
@@ -27,9 +24,9 @@ function bound(call: RecordedCall) {
     : undefined;
 }
 
-/** The adapter hashed the actual readback. This verifies the transfer only.
- * It must neither consume nor discharge an outstanding edit or failed test. */
-export function verifiedDownload(call: RecordedCall) {
+/** A download also inspects a prior write only when the adapter observed
+ * the same bytes at the same path on the same device in a later turn. */
+export function verifiedDownload(call: RecordedCall, change?: RecordedCall) {
   const r = bound(call);
   if (
     call.name !== 'device_file_download_to_local' ||
@@ -43,11 +40,15 @@ export function verifiedDownload(call: RecordedCall) {
     file.kind === 'device_download' &&
     !!file.path &&
     file.path === call.input.remotePath &&
-    /^sha256:[a-f0-9]{64}:[1-9]\d{0,14}$/.test(file.afterVersion ?? '')
+    /^sha256:[a-f0-9]{64}:[1-9]\d{0,14}$/.test(file.afterVersion ?? '') &&
+    (!change ||
+      (sameDevice(change, call) &&
+        confirmedDeviceWrite(change) === file.path &&
+        change.receipt?.changes?.[0]?.afterVersion === file.afterVersion))
   );
 }
 
-function sameDevice(a: RecordedCall, b: RecordedCall) {
+export function sameDevice(a: RecordedCall, b: RecordedCall) {
   const start = bound(a);
   const end = bound(b);
   return (
@@ -62,105 +63,15 @@ function sameDevice(a: RecordedCall, b: RecordedCall) {
   );
 }
 
-/** A later measured device observation can inspect a diagnostic operation.
- * Never classify user files by their suffix alone, nor trust an effect declaration.
- * No observation here supplies a passing test or a successful background exit. */
-export function inspectedDeviceOperation(change: RecordedCall, later: readonly RecordedCall[]) {
-  const cmd = change.input.command;
-  if (
-    change.name !== 'device_exec' ||
-    typeof cmd !== 'string' ||
-    !bound(change) ||
-    change.receipt?.changes?.length
-  )
-    return false;
-  const { targets, unresolved, uncertain } = detectShellWriteTargets(cmd, process.cwd());
-  if (!targets.length || unresolved?.length || /[$][({]|[<][<]|[\x60]/.test(cmd)) return false;
-  const observations = later.filter((c) => sameDevice(change, c) && successfulReceipt(c.receipt));
-  const checks = observations.filter((c) => c.name === 'device_exec');
-  const segments = cmd
-    .split(/(?:&&|[;\n|])/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (targets.every((p) => /^\/var\/log\/[\w.-]+$/.test(p))) {
-    // A fresh disk reading and a listing of the actual files are both required.
-    return (
-      !uncertain &&
-      successfulReceipt(change.receipt) &&
-      segments.every((s) =>
-        /^(?:truncate -s 0 |journalctl |apt-get clean\b|tail |echo |sync$|df |du )/.test(s)
-      ) &&
-      targets.every((p) =>
-        segments.some((s) => s.startsWith('truncate -s 0 ') && s.split(/\s+/).includes(p))
-      ) &&
-      checks.some(
-        (c) =>
-          /^df(?: -[hkPm]+)? \/$/.test(String(c.input.command).trim()) &&
-          /\d+%\s+\/\s*$/m.test(c.resultText)
-      ) &&
-      checks.some(
-        (c) =>
-          /^ls\s/.test(String(c.input.command)) &&
-          targets.every(
-            (p) =>
-              String(c.input.command)
-                .split(/[\s;]+/)
-                .includes(p) && c.resultText.includes(p)
-          )
-      )
-    );
-  }
-  if (!targets.every((p) => /^\/tmp\/[\w.-]+$/.test(p))) return false;
-  if (targets.length === 1 && targets[0]?.endsWith('.log')) {
-    const log = targets[0];
-    // The launcher can return before the process is running. An unrelated
-    // screenshot is insufficient. Require a later check of this log and process.
-    const launch = segments.find((s) => /^(?:\w+=\S+ )*nohup /.test(s));
-    const program = launch?.match(/\bpython3(?:\.\d+)?\s+(?:-u\s+)?([\w./-]+\.py)\b/)?.[1];
-    return (
-      !!program &&
-      !!launch?.includes('> ' + log + ' ') &&
-      segments.every(
-        (s) => s === launch || /^(?:cd |pkill -f |echo |sleep |tail |ps |ss |grep |head )/.test(s)
-      ) &&
-      checks.some(
-        (c) =>
-          String(c.input.command)
-            .split(/[\s;]+/)
-            .includes(log) &&
-          /\b(?:tail|head)\s/.test(String(c.input.command)) &&
-          /\bps\s/.test(String(c.input.command)) &&
-          c.resultText.includes(program) &&
-          /\bpython3/.test(c.resultText)
-      )
-    );
-  }
-  if (uncertain || !segments.every((s) => /^(?:curl |ls |file |head |xxd$|echo\b|grep )/.test(s)))
-    return false;
-  return targets.every((p) => {
-    if (
-      !segments.some((s) => {
-        const args = s.split(/\s+/);
-        return args[0] === 'curl' && ['-o', '--output'].includes(args[args.indexOf(p) - 1] ?? '');
-      })
-    )
-      return false;
-    if (/\.bin$/.test(p)) {
-      return checks.some(
-        (c) =>
-          String(c.input.command)
-            .split(/[\s;]+/)
-            .includes(p) &&
-          /\bgrep /.test(String(c.input.command)) &&
-          c.resultText.includes(p) &&
-          /\bjpeg parts:\s*[1-9]\d*\b/i.test(c.resultText)
-      );
-    }
-    return (
-      /\.(?:jpe?g|png)$/.test(p) &&
-      observations.some((c) => verifiedDownload(c) && c.input.remotePath === p)
-    );
-  });
+/** A delivered foreground command is enough to report its exit status,
+ * but does not establish any separate verification metric. */
+export function observedDeviceCommand(call: RecordedCall) {
+  return (
+    call.name === 'device_exec' &&
+    bound(call)?.exitCode === 0 &&
+    !call.input.run_in_background &&
+    !call.input.background
+  );
 }
 
 /** Only exact foreground invocations can inspect edited inputs. Shell words

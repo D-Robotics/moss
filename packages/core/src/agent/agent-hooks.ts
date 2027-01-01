@@ -14,6 +14,8 @@ export interface ToolApprovalRequest {
   sessionKey: string;
   runId: string;
   toolCallId: string;
+  /** Runtime turn, paired with the later receipt even if a provider reuses a call ID. */
+  turn?: number;
   /** Observe the final post-hook input for an ordinary prompt. The host handles approval. */
   observeApproval?: (input: Record<string, unknown>, where: string) => Promise<void>;
   abortSignal: AbortSignal;

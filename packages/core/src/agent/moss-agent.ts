@@ -35,7 +35,7 @@ function hasTaskRecords(workspace?: string): boolean {
 import { ToolRegistry } from '../tools/tool-registry.js';
 import {
   hasRunningBackgroundProcess,
-  stopAllBackgroundProcesses,
+  stopOwnedBackgroundProcesses,
   waitForBackgroundProcesses,
 } from '../tools/background-process-registry.js';
 import { filterToolsForRun } from '../tools/tool-filter.js';
@@ -95,7 +95,6 @@ import { createAcceptanceCompletionGate } from '../loop-hooks/acceptance-complet
 import { createVerificationCompletionGate } from '../loop-hooks/verification-completion-gate.js';
 import { createPlanCompletionGate } from '../loop-hooks/plan-completion-gate.js';
 import type { CompletionGateBlock } from './moss-agent-types.js';
-import { createBackgroundLifecycleGate } from '../loop-hooks/background-lifecycle-gate.js';
 import { createRemoteCompactProviderFromEnv } from '@rdk-moss/context/remote-compaction.js';
 import {
   resolveContextCharsPerTokenUnit,
@@ -422,6 +421,7 @@ export class MossAgent {
   private readonly expertRegistry: SubagentExpertRegistry;
   private readonly ownsAsyncTaskRegistry: boolean;
   private readonly rootAbortController = new AbortController();
+  private readonly backgroundProcessOwner = { preserveOnClose: false };
   private disposed = false;
   private closePromise: Promise<void> | undefined;
   private turnWatchReportedMtimes = new Map<string, number>();
@@ -520,26 +520,20 @@ export class MossAgent {
   }
 
   /**
-   * Abort and settle this agent. Defaults to stopping process-global background
-   * exec jobs; embedded temporary agents can leave host-owned jobs running.
+   * Abort and settle this agent. By default also request a stop for its own
+   * background commands, including those started by its child runs.
    * The first call's options govern subsequent idempotent close calls.
    */
   close(options?: { stopBackgroundProcesses?: boolean }): Promise<void> {
     if (this.closePromise) return this.closePromise;
     this.disposed = true;
+    this.backgroundProcessOwner.preserveOnClose = options?.stopBackgroundProcesses === false;
     this.rootAbortController.abort(
       new MossError({ code: ErrorCode.USER_ABORTED, message: 'Agent closed' })
     );
-    // O70: background exec_start children hold stdout/stderr pipes open; stop
-    // them whenever the agent closes so hosts that skip the CLI finally path
-    // still drain the event loop. Close waits for the stop confirmation so a
-    // SIGTERM that was merely sent is never reported as "process gone".
-    const stoppedBackgroundIds =
-      options?.stopBackgroundProcesses === false ? [] : stopAllBackgroundProcesses();
-    const backgroundStopSettled =
-      stoppedBackgroundIds.length > 0
-        ? waitForBackgroundProcesses(stoppedBackgroundIds, 'wait_all', 5_000, { pollMs: 20 })
-        : Promise.resolve({ completed: true, aborted: false, missing: [], snapshots: [] });
+    const ids = this.backgroundProcessOwner.preserveOnClose
+      ? []
+      : stopOwnedBackgroundProcesses(this.backgroundProcessOwner);
     this.pendingToolAborts.dispose();
     const asyncTasks = this.ownsAsyncTaskRegistry
       ? (this.asyncTasks.stopAll?.('parent_aborted').then(() => {}) ?? Promise.resolve())
@@ -547,7 +541,7 @@ export class MossAgent {
     this.closePromise = Promise.allSettled([
       ...this.activeStreamAdvances,
       asyncTasks,
-      backgroundStopSettled,
+      waitForBackgroundProcesses(ids, 'wait_all', 5_000, { pollMs: 20 }),
     ]).then(async () => {
       this.inboxes.clear();
       this.runEpochStore.clear();
@@ -2137,6 +2131,7 @@ ${result.stderr ?? ''}`.trim();
     const toolCtx: ToolContext = {
       ...skillRun.context(enrichedRun),
       ...commandPolicy(this.config),
+      backgroundProcessOwner: this.backgroundProcessOwner,
       contextWindowTokens: effectiveContextTokens,
       supportsImages: this.config.supportsImages !== false,
       userQuestionMode,
@@ -2264,6 +2259,7 @@ ${result.stderr ?? ''}`.trim();
               sessionKey: approvalSessionKey,
               runId: approvalRunId,
               toolCallId: call.id,
+              turn: call.turn,
               ...(call.fileChanges
                 ? { fileChanges: call.fileChanges, prepareFileChanges: call.prepareFileChanges }
                 : {}),
@@ -2303,6 +2299,7 @@ ${result.stderr ?? ''}`.trim();
 
     const subAgentRunner = createSubAgentRunner({
       ...commandPolicy(toolCtx),
+      backgroundProcessOwner: this.backgroundProcessOwner,
       acceptanceExecutor: toolCtx.acceptanceExecutor,
       acceptanceLocation: toolCtx.acceptanceLocation,
       execWriteRoots: toolCtx.execWriteRoots,
@@ -2601,7 +2598,6 @@ ${result.stderr ?? ''}`.trim();
       ...(this.config.verificationGate === false ? { enabled: false } : {}),
       ...(this.config.workspaceDir ? { workspaceDir: this.config.workspaceDir } : {}),
     });
-    const backgroundLifecycleGate = createBackgroundLifecycleGate({ sessionKey });
     // B04: a plan-mode turn that did real work must end with an submitted plan
     // (exit_plan) or a concrete question, never with prose "shall I proceed?".
     const planGate = createPlanCompletionGate({
@@ -2630,7 +2626,6 @@ ${result.stderr ?? ''}`.trim();
     };
     const completionGate: NonNullable<AgentLoopParams['completionGate']> = async (request) => {
       const gates = [
-        ['background', backgroundLifecycleGate],
         ['plan', planGate],
         ['acceptance', acceptanceGate],
         ['verification', verificationGate],
@@ -2641,22 +2636,7 @@ ${result.stderr ?? ''}`.trim();
         recordGate(name, request.turn, result);
         if (!result.ok) return result;
       }
-      const decision =
-        request.turn < turnLimit
-          ? await runtimeJudge?.completion(request.response, request.turn)
-          : undefined;
-      if (!decision) return { ok: true };
-      const hold = {
-        ok: false as const,
-        gate: 'jev-completion',
-        kind: decision.kind,
-        reason: 'Jev found a gap between the proposed answer and recorded verification.',
-        correction: decision.correction,
-        // The Jev gate already bounds itself. Prior mandatory gates use the same loop counter.
-        retryLimit: Number.MAX_SAFE_INTEGER,
-      };
-      recordGate(hold.gate, request.turn, hold);
-      return hold;
+      return { ok: true };
     };
 
     const params: AgentLoopParams = {
@@ -2912,10 +2892,7 @@ ${result.stderr ?? ''}`.trim();
               ...(options?.platform ? { platform: options.platform } : {}),
             })
         : undefined,
-      // Buffer only when a host completionGate may rewrite or discard the answer.
-      shouldBufferAssistantOutput: () =>
-        this.config.bufferAssistantUntilComplete === true ||
-        runtimeJudge?.shouldBufferCompletion() === true,
+      shouldBufferAssistantOutput: () => this.config.bufferAssistantUntilComplete === true,
       completionGate,
       onAgentLoopEvent: runtimeJudge
         ? (event, identity) => {
@@ -3061,6 +3038,15 @@ ${result.stderr ?? ''}`.trim();
     const { result } = done;
     // A hold ends both pending decisions and committed answers. Preserve the wire reason.
     const intent = taskIntentTurn?.bindingSnapshot();
+    const requested =
+      !options?.acceptance &&
+      intent?.disposition === 'execute' &&
+      !intent.pending &&
+      intent.inputSeq === intent.processedSeq
+        ? options?.acceptanceForIntent?.(intent)
+        : undefined;
+    const acceptance =
+      requested && intent ? { ...requested, revision: intent.revision } : options?.acceptance;
     const binding = result.stopReason === 'task_intent_hold' && intent;
     const answered =
       binding &&
@@ -3068,7 +3054,7 @@ ${result.stderr ?? ''}`.trim();
       !binding.pending &&
       binding.inputSeq > 0 &&
       binding.inputSeq === binding.processedSeq &&
-      !options?.acceptance &&
+      !acceptance &&
       !result.toolCalls.length &&
       !result.toolResults.length &&
       result.response.trim();
@@ -3079,7 +3065,7 @@ ${result.stderr ?? ''}`.trim();
           runId,
           sessionKey,
           workspaceDir: this.config.workspaceDir,
-          acceptance: options?.acceptance,
+          acceptance,
           intentRevision: intent?.revision,
           signal: abortSignal,
         },

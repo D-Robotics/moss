@@ -123,8 +123,8 @@ export const stopCommand: CommandSpec = {
   summary: 'stop background processes; Esc or Ctrl+C interrupts the current run',
   run(ctx) {
     const zh = isZh(ctx.locale);
-    const stopped = stopAllBackgroundProcesses(ctx.sessionKey);
-    if (stopped.length === 0) {
+    const requested = stopAllBackgroundProcesses(ctx.sessionKey);
+    if (requested.length === 0) {
       ctx.say(
         'system',
         zh
@@ -136,8 +136,8 @@ export const stopCommand: CommandSpec = {
     ctx.say(
       'system',
       zh
-        ? `已停止 ${stopped.length} 个后台进程：${stopped.join(', ')}。当前回复不受影响；Esc 才会中断它。`
-        : `Stopped ${stopped.length} background process(es): ${stopped.join(', ')}. The current run is still going; Esc interrupts it.`
+        ? `已请求停止 ${requested.length} 个后台进程：${requested.join(', ')}。当前回复不受影响；Esc 才会中断它。`
+        : `Requested a stop for ${requested.length} background process(es): ${requested.join(', ')}. The current run is still going; Esc interrupts it.`
     );
   },
 };

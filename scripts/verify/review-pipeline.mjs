@@ -217,6 +217,26 @@ assert.equal(afterTorn.length, 1);
 assert.equal(afterTorn[0].id, 'probe-record');
 ok('torn trailing line is skipped, earlier records survive');
 
+await fs.appendFile(path.join(repo, '.moss', 'review.jsonl'), '\n');
+await fs.writeFile(path.join(repo, 'calc.js'), 'export const add = (a, b) => a - b;\n');
+const evidence = [];
+let reviews = 0;
+const context = {
+  workspaceDir: repo,
+  reportExecutionFacts: (facts) => evidence.push(facts.evidenceIds),
+  async spawnSubagent() {
+    reviews++;
+    return { success: true, summary: failReview };
+  },
+};
+await review.reviewChangesTool.execute({ paths: ['calc.js'] }, context);
+const [latest] = await review.listReviewRecords(repo, 1);
+assert.equal(latest.verdict, 'fail');
+await review.reviewChangesTool.execute({ paths: ['calc.js'] }, context);
+assert.equal(reviews, 1);
+assert.deepEqual(evidence, [[latest.id], [latest.id]]);
+ok('a fresh review and the same-diff lookup bind to the same ledger entry');
+
 // ── 5. `moss review` command: list/check exit codes ───────────────────────
 
 const reviewCommand = await import(

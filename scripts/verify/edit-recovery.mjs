@@ -210,17 +210,21 @@ try {
     const state = createToolLoopGuardState({ workspaceDir });
     recordToolLoopOutcome(
       state,
-      'edit_file',
-      true,
-      `You only read a partial window of ${file}. Read the whole file, then edit again.`,
-      { path: file, old_string: 'a', new_string: 'b' }
+      { toolName: 'edit_file', status: 'failed' },
+      { path: file, old_string: 'a', new_string: 'b' },
+      `You only read a partial window of ${file}. Read the whole file, then edit again.`
     );
     assert.match(
       shouldShortCircuitToolCall(state, 'exec', { command: `echo x > ${file}` }) ?? '',
       /^shell write to edit-locked file /,
       'a shell write to a read-scope-locked path is stopped by default'
     );
-    recordToolLoopOutcome(state, 'read_file', false, 'full current content', { path: file });
+    recordToolLoopOutcome(
+      state,
+      { toolName: 'read_file', status: 'succeeded' },
+      { path: file },
+      'full current content'
+    );
     assert.equal(
       shouldShortCircuitToolCall(state, 'exec', { command: `echo x > ${file}` }),
       null,
@@ -230,6 +234,27 @@ try {
   console.log(
     '[edit-recovery] ok default: read-scope lock stops the shell detour until a full read'
   );
+
+  // A partial-read refusal can happen in prepareFileChanges, before dispatch.
+  {
+    const state = createToolLoopGuardState({ workspaceDir });
+    recordToolLoopOutcome(
+      state,
+      { toolName: 'edit_file', status: 'not_executed' },
+      { path: file },
+      `Error: You only read a partial window of ${file}.`
+    );
+    recordToolLoopOutcome(
+      state,
+      { toolName: 'read_file', status: 'replayed' },
+      { path: file },
+      ORIGINAL
+    );
+    assert.match(
+      shouldShortCircuitToolCall(state, 'exec', { command: `echo x > ${file}` }) ?? '',
+      /^shell write to edit-locked file /
+    );
+  }
 
   process.env.MOSS_TOOL_LOOP_IDENTICAL_LIMIT = '3';
   process.env.MOSS_TOOL_LOOP_EDIT_PATH_FAILURE_LIMIT = '3';
@@ -320,7 +345,12 @@ try {
     const state = createToolLoopGuardState({ workspaceDir });
     const fail = () => {
       for (let i = 0; i < 3; i++)
-        recordToolLoopOutcome(state, 'apply_patch', true, 'Patch rejected', correct);
+        recordToolLoopOutcome(
+          state,
+          { toolName: 'apply_patch', status: 'failed' },
+          correct,
+          'Patch rejected'
+        );
     };
     const blocked = () => shouldShortCircuitToolCall(state, 'apply_patch', correct);
     fail();
@@ -332,9 +362,13 @@ try {
       [{ path: file }, false, '1\tdef main():\n\n[... truncated, total 200000 chars]', false],
       [{ path: file }, false, 'full raw text', true],
     ]) {
-      recordToolLoopOutcome(state, 'read_file', isError, text, input, process.platform, {
-        outputTruncated,
-      });
+      recordToolLoopOutcome(
+        state,
+        { toolName: 'read_file', status: isError ? 'failed' : 'succeeded' },
+        input,
+        text,
+        outputTruncated
+      );
       assert.match(
         blocked(),
         /^edit thrash/,
@@ -342,11 +376,10 @@ try {
       );
     }
     const source = '[full file]\nexample:\n[... truncated example]\n';
-    recordToolLoopOutcome(state, 'read_file', false, source, { path: fullPath }, process.platform, {
-      outputTruncated: true,
-    });
+    const read = { toolName: 'read_file', status: 'succeeded' };
+    recordToolLoopOutcome(state, read, { path: fullPath }, source, true);
     assert.match(blocked(), /^edit thrash/, 'a clipped source cannot release the lock');
-    recordToolLoopOutcome(state, 'read_file', false, source, { path: fullPath });
+    recordToolLoopOutcome(state, read, { path: fullPath }, source);
     assert.equal(blocked(), null, 'a complete read unlocks matching relative-path edits');
     fail();
     assert.match(blocked(), /^edit thrash/, 'new failed edits must re-arm the protection');

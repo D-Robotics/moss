@@ -64,7 +64,7 @@ export function verificationScope(
   return {
     revision,
     matches: (receipt: VerificationCall['receipt']) =>
-      latest === undefined || receipt?.taskRevision === revision,
+      (latest === undefined && revision === 0) || receipt?.taskRevision === revision,
   };
 }
 

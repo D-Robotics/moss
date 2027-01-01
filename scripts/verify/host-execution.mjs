@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { runProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import {
   builtinTools,
   execTool,
@@ -17,6 +18,7 @@ import {
   createAgentTurnRunner,
   registerBuiltinTools,
   InMemorySessionStore,
+  ProcessError,
   listBackgroundProcessSnapshots,
   stopBackgroundProcess,
   waitForBackgroundProcessesIdle,
@@ -32,10 +34,21 @@ const executionAdapter = {
   target: 'sandbox',
   async execute(spec) {
     calls.push(spec);
-    if (spec.command === 'watch') {
+    if (spec.command.startsWith('watch')) {
       spec.onOutput('watching', 'stdout');
-      return new Promise((_, reject) =>
-        spec.signal.addEventListener('abort', () => reject(spec.signal.reason), { once: true })
+      return new Promise((resolve, reject) =>
+        spec.signal.addEventListener(
+          'abort',
+          () => {
+            if (spec.command === 'watch unconfirmed') reject(spec.signal.reason);
+            else if (spec.command === 'watch missing')
+              resolve({ stdout: '', stderr: '', timedOut: false });
+            else if (spec.command === 'watch unknown')
+              resolve({ stdout: '', stderr: '', exitCode: null, timedOut: false });
+            else reject(new ProcessError(null, '', '', false, undefined, 'SIGTERM'));
+          },
+          { once: true }
+        )
       );
     }
     return { stdout: 'host result', stderr: '', exitCode, timedOut: false };
@@ -107,14 +120,54 @@ try {
   }
   assert.match(await execTool.execute({ command }, ctx), /host result/);
   assert.equal(calls.at(-1).purpose, 'exec');
-  assert.match(await execBackgroundTool.execute({ command }, ctx), /host result/);
-  assert.equal(calls.at(-1).purpose, 'background');
+  // A stale stop button for the first job before a host restart must be harmless.
+  const prior = await runProcess(process.execPath, {
+    cwd: path.resolve(import.meta.dirname, '../..'),
+    args: [
+      '--input-type=module',
+      '-e',
+      "import { nextBackgroundId } from '@rdk-moss/core/tools/background-process-registry.js'; console.log(nextBackgroundId())",
+    ],
+    timeout: 5000,
+  });
   const bg = await execTool.execute(
     { command: 'watch', run_in_background: true, settle_ms: 10 },
     ctx
   );
   const live = listBackgroundProcessSnapshots().find((p) => p.command === 'watch');
   assert.ok(live && live.status === 'running' && bg.includes(live.id));
+  assert.match(prior.stdout.trim(), /^bg_[\w-]+$/);
+  assert.notEqual(live.id, prior.stdout.trim());
+  assert.equal(stopBackgroundProcess(prior.stdout.trim()), false);
+  assert.equal(calls.at(-1).signal.aborted, false);
+  let replies = 0;
+  const followup = createAgent({
+    workspaceDir: root,
+    sessionStore: new InMemorySessionStore(),
+    executionAdapter,
+    requireExecutionAdapter: true,
+    domainPrompt: false,
+    llmProvider: {
+      id: 'offline',
+      displayName: 'offline',
+      capabilities: { streaming: false },
+      async complete() {
+        replies++;
+        return { stopReason: 'end_turn', content: [{ type: 'text', text: 'A pure explanation.' }] };
+      },
+    },
+  });
+  try {
+    const answer = await followup.chat(ctx.sessionKey, 'Explain a directory structure.', {
+      maxTurns: 3,
+    });
+    assert.equal(replies, 1, 'a service from an earlier turn cannot require another model call');
+    assert.equal(answer.toolCalls.length, 0);
+    assert.equal(answer.response, 'A pure explanation.');
+  } finally {
+    await followup.close();
+  }
+  assert.equal(listBackgroundProcessSnapshots().find((p) => p.id === live.id)?.status, 'running');
   const other = { ...ctx, sessionKey: 'other' };
   assert.match(await execStopTool.execute({ id: live.id }, other), /no background process/i);
   assert.doesNotMatch(await execLogsTool.execute({}, other), /watching/);
@@ -123,6 +176,25 @@ try {
   assert.equal(await waitForBackgroundProcessesIdle(), true);
   assert.equal(calls.at(-1).signal.aborted, true);
   assert.equal(listBackgroundProcessSnapshots().find((p) => p.id === live.id).status, 'killed');
+  assert.match(await execBackgroundTool.execute({ command }, ctx), /host result/);
+  assert.equal(calls.at(-1).purpose, 'background');
+  for (const command of ['watch unconfirmed', 'watch missing', 'watch unknown']) {
+    await execBackgroundTool.execute({ command, settle_ms: 10 }, ctx);
+    const proc = listBackgroundProcessSnapshots().find((p) => p.command === command);
+    let failed = false;
+    const message = await execStopTool.execute(
+      { id: proc.id },
+      {
+        ...ctx,
+        markResultError: () => {
+          failed = true;
+        },
+      }
+    );
+    assert.equal(failed, true, message);
+    assert.match(message, /unconfirmed/i);
+    assert.equal(listBackgroundProcessSnapshots().find((p) => p.id === proc.id).status, 'error');
+  }
   await diagnosticsTool.execute({ kind: 'python' }, ctx);
   assert.equal(calls.at(-1).purpose, 'diagnostics');
   const tsDir = path.join(root, 'node_modules/typescript/bin');
@@ -395,6 +467,54 @@ try {
   } finally {
     await unavailableAgent.close();
   }
+
+  const startWorker = async (sessionKey, command, child = false) => {
+    const steps = [
+      ...(child
+        ? [{ name: 'create_subagent', input: { scope: 'full', task: 'Run a watcher' } }]
+        : []),
+      { name: 'exec', input: { command, run_in_background: true, settle_ms: 10 } },
+    ];
+    const worker = createAgent({
+      ...agentOptions,
+      sessionStore: new InMemorySessionStore(),
+      llmProvider: {
+        ...agentOptions.llmProvider,
+        async complete() {
+          const step = steps.shift();
+          return step
+            ? { stopReason: 'tool_use', content: [{ type: 'tool_use', id: step.name, ...step }] }
+            : { stopReason: 'end_turn', content: [{ type: 'text', text: 'done' }] };
+        },
+      },
+    });
+    registerBuiltinTools(worker);
+    await worker.chat(sessionKey, 'Start a watcher', { maxTurns: 4 });
+    const snapshot = () => listBackgroundProcessSnapshots().find((p) => p.command === command);
+    assert.equal(snapshot()?.status, 'running');
+    if (child) assert.match(snapshot().sessionKey, /^subagent:/);
+    return { worker, snapshot };
+  };
+  const [first, second, third] = await Promise.all([
+    startWorker('shared', 'watch alpha'),
+    startWorker('shared', 'watch beta'),
+    startWorker('different', 'watch gamma', true),
+  ]);
+  await createAgent(agentOptions).close();
+  for (const job of [first, second, third]) assert.equal(job.snapshot().status, 'running');
+  await first.worker.close();
+  assert.equal(first.snapshot().status, 'killed');
+  assert.equal(first.snapshot().signal, 'SIGTERM');
+  assert.equal(second.snapshot().status, 'running');
+  assert.equal(third.snapshot().status, 'running');
+  await second.worker.close({ stopBackgroundProcesses: false });
+  await second.worker.close();
+  await third.worker.close();
+  assert.equal(third.snapshot().status, 'killed');
+  assert.equal(second.snapshot().status, 'running');
+  assert.equal(stopBackgroundProcess(second.snapshot().id), true);
+  assert.ok(await waitForBackgroundProcessesIdle());
+  assert.equal(second.snapshot().status, 'killed');
   await untouched();
   console.log(
     '[host-execution] PASS execution, discovery, background cancellation, acceptance, resume, missing adapter, runner and child inheritance'

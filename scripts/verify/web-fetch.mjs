@@ -47,6 +47,7 @@ const server = http.createServer((request, response) => {
     response.end(body);
   };
   if (request.url === '/page') return send(200, 'text/html; charset=utf-8', PAGE_HTML);
+  if (request.url === '/example') return send(200, 'text/plain', 'Test Results: ❌ 1 FAILED');
   if (request.url === '/headers') {
     return send(
       200,
@@ -239,6 +240,28 @@ try {
     assert.equal(report.httpOk, false);
     assert.equal(report.finalUrl, `${base}/missing`);
     assert.ok(Array.isArray(report.links), 'a missing page still answers with a JSON report');
+  });
+
+  await check('HTTP status determines a read failure, never the page body', async () => {
+    const tool = sdk.createWebFetchTool({ blockPrivateNetwork: false });
+    const missing = { url: `${base}/missing` };
+    const error = await tool.executeStructured(missing, ctx);
+    assert.equal(error.isError, true);
+    let marked = false;
+    const legacy = await tool.execute(missing, {
+      ...ctx,
+      markResultError: () => {
+        marked = true;
+      },
+    });
+    assert.equal(marked, true);
+    assert.equal(error.content[0].text, legacy);
+    const inspected = await tool.executeStructured({ ...missing, mode: 'inspect' }, ctx);
+    assert.equal(inspected.isError, false);
+    assert.equal(JSON.parse(inspected.content[0].text).httpStatus, 404);
+    const page = await tool.executeStructured({ url: `${base}/example` }, ctx);
+    assert.equal(page.isError, false);
+    assert.match(page.content[0].text, /Test Results: ❌ 1 FAILED/);
   });
 
   await check('inspect keeps the link set inside max_chars and flags truncation', async () => {

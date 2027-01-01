@@ -5,7 +5,11 @@ import {
   ContextClaimRejection,
   parseClaimDrafts,
 } from './context-claim-declaration.js';
-import type { TaskIntentSnapshot, TurnDecision } from '@rdk-moss/contracts/task-intent.js';
+import type {
+  TaskIntentInput,
+  TaskIntentSnapshot,
+  TurnDecision,
+} from '@rdk-moss/contracts/task-intent.js';
 import type { Tool } from '../tools/tool-types.js';
 import { TaskDecisionRejection, taskDecisionRepairPrompt } from './task-decision-rejection.js';
 import { TaskDecisionRepair } from './task-decision-repair.js';
@@ -53,7 +57,10 @@ export class TaskIntentTurn {
       pendingTexts: readonly string[],
       correctionsOnly?: boolean
     ) => Array<{ id: string; origin: string; role: string; text: string }>,
-    private readonly validateDecision?: (decision: Readonly<TurnDecision>) => void,
+    private readonly validateDecision?: (
+      decision: Readonly<TurnDecision>,
+      inputs?: readonly TaskIntentInput[]
+    ) => void,
     private readonly allowInitialToolDecision = false,
     private readonly isolateFollowUpDecisions = false
   ) {}
@@ -474,7 +481,11 @@ export class TaskIntentTurn {
     offered?: readonly Tool[]
   ): Promise<TaskIntentResponse> {
     const declarations = calls.filter((call) => call.name === TURN_DECISION_TOOL);
-    const canReply = hasTerminalReply && declarations.length === calls.length;
+    const canReply =
+      hasTerminalReply &&
+      !this.repair?.envelopeOnly &&
+      declarations.length < 2 &&
+      declarations.length === calls.length;
     let committing = false;
     let journaled = false;
     try {
@@ -533,7 +544,10 @@ export class TaskIntentTurn {
       }
       if (this.validateDecision) {
         try {
-          const validation: unknown = this.validateDecision(structuredClone(decision));
+          const validation: unknown = this.validateDecision(
+            structuredClone(decision),
+            batch.inputs.map(({ id, prompt }) => ({ id, text: prompt }))
+          );
           if (validation !== undefined) {
             void Promise.resolve(validation).catch(() => {});
             throw new Error('Task intent validation must be synchronous');
@@ -628,7 +642,7 @@ export class TaskIntentTurn {
         this.batch!.snapshot.inputSeq,
         () => this.coordinator.read().inputSeq
       );
-      this.repair.record(runId, rejection.code);
+      this.repair.reject(runId, rejection.code);
       this.rejection = rejection;
       return { results, retry: taskDecisionRepairPrompt(rejection) };
     }

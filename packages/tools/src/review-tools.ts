@@ -709,6 +709,7 @@ export const reviewChangesTool: Tool<ReviewChangesInput> = {
       previous = undefined;
     }
     if (previous) {
+      ctx.reportExecutionFacts?.({ evidenceIds: [previous.id] });
       return (
         `This change is already reviewed at depth=${depth} (no new sub-agent was spent).\n` +
         formatReviewResult(previous, path.join('.moss', REVIEW_LOG_NAME)) +
@@ -788,6 +789,7 @@ export const reviewChangesTool: Tool<ReviewChangesInput> = {
         error instanceof Error ? error.message : String(error)
       }\n\n${formatReviewResult(record, '(not written)')}`;
     }
+    ctx.reportExecutionFacts?.({ evidenceIds: [record.id] });
     if (verdict === 'unknown' || !result.success) ctx.markResultError?.();
     return formatReviewResult(record, logPath);
   },

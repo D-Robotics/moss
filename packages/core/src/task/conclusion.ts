@@ -65,6 +65,8 @@ export interface ChatAcceptance {
     taskId: string;
     revision: number;
     signal?: AbortSignal;
+    /** Paired, foreground receipts from this run and revision. No answer or tool output. */
+    receipts: readonly Readonly<Receipt>[];
   }) => readonly EvidenceRecord[] | Promise<readonly EvidenceRecord[]>;
 }
 
@@ -185,6 +187,10 @@ type Observation = Partial<
 };
 type Scope = { runId: string; sessionKey: string };
 
+function identified(receipt?: Receipt) {
+  return typeof receipt?.receiptId === 'string' && !!receipt.receiptId.trim();
+}
+
 /** Retain the ambiguity marker even if a third row reuses the same identity. */
 function uniqueRows<T>(rows: readonly T[], keyOf: (row: T) => string | undefined) {
   const index = new Map<string, T | undefined>();
@@ -266,7 +272,8 @@ export function verifiedToolEvidence(
       facts.toolName !== name ||
       facts.sessionKey !== conclusion.recovery.sessionKey ||
       !matches(facts) ||
-      (facts.receiptId && !byReceipt.get(facts.receiptId))
+      !identified(facts) ||
+      !byReceipt.get(facts.receiptId)
     )
       return;
     return facts.evidenceIds?.[0] ?? facts.receiptId;
@@ -380,7 +387,7 @@ function deviceWriteFacts(rows: readonly DeviceWriteRow[], checkFiles: boolean) 
   return { recovered, confirmed };
 }
 
-function rejectedBeforeDispatch(
+export function rejectedBeforeDispatch(
   row: ToolResult,
   receipt: Receipt,
   code = ErrorCode.USER_INPUT_INVALID
@@ -484,7 +491,8 @@ export async function evaluateAgentConclusion(
   const calls = new Map<ToolResult, ToolCall>();
   // deliverContinuation authenticated the persisted original invocation. Keep
   // its identity intact and scope every fresh call to the resumed run.
-  if (delivery) calls.set(delivery.result, delivery.call);
+  if (delivery && (!acceptance || identified(delivery.result.receipt)))
+    calls.set(delivery.result, delivery.call);
   const fresh = delivery ? result.toolCalls.slice(1) : result.toolCalls;
   const results = delivery ? result.toolResults.slice(1) : result.toolResults;
   const paired = pairToolResults(fresh, results, options);
@@ -503,7 +511,8 @@ export async function evaluateAgentConclusion(
         name === 'device_file_write' || (name !== 'device_exec' && !result?.receipt?.mutating)
     );
   const { recovered, confirmed } = deviceWriteFacts(paired, confirmedFilesOnly);
-  for (const row of paired) if (row.result) calls.set(row.result, row.call);
+  for (const { call, result: row } of paired)
+    if (row && (!acceptance || identified(row.receipt))) calls.set(row, call);
   const { revision, matches } = verificationScope(
     calls.keys(),
     acceptance?.revision ?? options.intentRevision
@@ -702,7 +711,14 @@ export async function evaluateAgentConclusion(
       if (!receipt) continue;
       const metric = verificationMetrics[kind];
       const onTarget = !taskConflict && targetDeviceId && receipt.target === targetDeviceId;
-      if (device && !implicitDevice && (passed || !onTarget)) continue;
+      if (device && !implicitDevice) {
+        if (!onTarget) continue;
+        if (
+          passed &&
+          !criteria.some((c) => !c.hostOnly && c.scope !== 'local' && c.metric === metric)
+        )
+          continue;
+      }
       requireCheck(metric);
       if (device && (!onTarget || receipt.toolName !== 'device_exec' || receipt.exitCode == null))
         continue;
@@ -744,7 +760,34 @@ export async function evaluateAgentConclusion(
       workspaceDir && hostMetrics.size
         ? await captureAcceptanceInputs(workspaceDir, signal, true)
         : undefined;
-    const rows = await acceptance.collectEvidence({ taskId, revision, signal });
+    const receipts = [...calls.keys()].flatMap((row: ToolResult & Observation) => {
+      const { receipt, outcome, execution } = row;
+      if (
+        !receipt ||
+        receipt.runId !== taskId ||
+        receipt.sessionKey !== sessionKey ||
+        !matches(receipt) ||
+        !receipt.dispatched ||
+        receipt.backgroundId ||
+        receipt.denial ||
+        receipt.mutationOutcome ||
+        row._synthetic ||
+        row.aborted ||
+        row.denial ||
+        execution === 'hook-blocked' ||
+        execution?.timedOut ||
+        (execution && execution.exitCode !== receipt.exitCode)
+      )
+        return [];
+      // A failed dispatch is useful to a host. Never present a contradictory
+      // success as a measurement by stripping the surrounding tool result.
+      const valid =
+        receipt.status === 'failed'
+          ? outcome === 'error'
+          : outcome === 'ok' && !row.error && !receipt.errorCode && hasSuccessfulToolOutcome(row);
+      return valid ? [structuredClone(receipt)] : [];
+    });
+    const rows = await acceptance.collectEvidence({ taskId, revision, signal, receipts });
     const stable = !inputs || (!signal?.aborted && (await inputs()));
     for (const row of rows) {
       if (row.taskId !== taskId || (row.taskRevision ?? 0) !== revision) continue;

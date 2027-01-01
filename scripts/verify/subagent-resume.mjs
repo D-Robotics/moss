@@ -27,7 +27,9 @@ const load = (relative) =>
   );
 
 const store = await load('core/subagent/subagent-transcript.js');
-const { subagentResumeTool, fanOutSubagentsTool } = await load('tools/create-subagent.js');
+const { createSubagentTool, subagentResumeTool, fanOutSubagentsTool } = await load(
+  'tools/create-subagent.js'
+);
 
 let checks = 0;
 const ok = (name) => {
@@ -73,9 +75,91 @@ const ok = (name) => {
     },
   ];
   const assess = (messages, options) => assessSubagentResult({ ...child, messages }, options);
-  const first = exchange(1);
-  const next = exchange(2);
+  const probe = (name, command, facts, turn = 1) => {
+    const messages = exchange(turn, { toolName: name, ...facts });
+    messages[0].content[0] = { type: 'tool_use', id: 'c', name, input: { command } };
+    return messages;
+  };
+  const first = exchange(1, { verification: 'passed' });
+  const next = exchange(2, { verification: 'passed' });
   const stale = exchange(1, { runId: 'old' });
+  const strict = { requireCheck: true };
+  const measured = { verification: 'passed' };
+  const explicit = { requiredChecks: ['node --test'] };
+  for (const command of ['pwd', 'ls', 'node --test --help', 'node --test', 'npm test']) {
+    assert.equal(assess(probe('exec', command), strict).success, false, command);
+  }
+  assert.equal(assess(probe('exec', 'node --test'), explicit).success, false);
+  assert.equal(assess(probe('exec', 'node --test', measured), explicit).success, true);
+  assert.equal(assess(probe('run_tests', 'node --test', measured), explicit).success, true);
+  assert.equal(assess(probe('run_tests', 'node --test a.ts', measured), explicit).success, false);
+  const custom = probe('exec', './ci/smoke --quick');
+  assert.equal(assess(custom, strict).success, false);
+  assert.equal(assess(custom, { requiredChecks: ['./ci/smoke --quick'] }).success, true);
+  assert.equal(assess(custom, { requiredChecks: ['./ci/smoke'] }).success, false);
+  assert.equal(
+    assess([...first, ...probe('exec', 'node --test', measured, 2)], strict).success,
+    true
+  );
+  const reused = probe(
+    'exec',
+    'node --test',
+    { ...measured, receiptId: first[1].content[0].receipt.receiptId },
+    2
+  );
+  assert.equal(assess([...first, ...reused], strict).success, false);
+  const duplicate = probe('exec', 'node --test', { ...measured, receiptId: 'new-id' });
+  assert.equal(assess([...first, ...duplicate], strict).success, false);
+  const read = exchange(2, { toolName: 'read_file', receiptId: 'read' });
+  read[0].content[0] = { type: 'tool_use', id: 'c', name: 'read_file', input: { path: 'a.ts' } };
+  const claimed = { ...child, summary: 'CHECKS: npm test\nEVIDENCE: OK\nVERDICT: PASS' };
+  assert.equal(assessSubagentResult({ ...claimed, messages: read }, strict).success, false);
+  assert.equal(assess(first, { requiredChecks: ['npm run lint'] }).success, false);
+  assert.equal(assess(first, { requiredChecks: ['npm test', 'npm run lint'] }).success, false);
+  assert.equal(assess(first, { requiredChecks: ['npm test'] }).success, true);
+  assert.equal(assess([...first, ...read], strict).success, true);
+  const currentRead = structuredClone(read);
+  currentRead[1].content[0].receipt.taskRevision = 2;
+  const prior = exchange(1, { ...measured, taskRevision: 1 });
+  const current = exchange(3, { ...measured, taskRevision: 2 });
+  assert.equal(assess([...prior, ...currentRead], strict).success, false);
+  assert.equal(assess([...prior, ...currentRead, ...current], strict).success, true);
+  assert.equal(assess(exchange(1, { ...measured, receiptId: ' ' }), strict).success, false);
+  assert.equal(
+    assessSubagentResult({ ...child, summary: '(no output)', messages: first }, strict).success,
+    true
+  );
+  assert.equal(assess([], { ...strict, requireEvidence: false }).success, false);
+  const failed = exchange(3, { status: 'failed', exitCode: 1 }, { outcome: 'error' });
+  failed[0].content[0].input.command = 'npm run lint';
+  assert.equal(assess([...read, ...failed], strict).success, false);
+  assert.equal(assess([...read, ...failed], { requiredChecks: ['npm run lint'] }).success, false);
+  assert.equal(assess([...read, ...failed], { requireEvidence: true }).success, true);
+  assert.equal(assess([...stale, ...next], strict).success, true);
+  assert.equal(assess([...first, ...stale], strict).success, false);
+  const masked = exchange(2);
+  masked[0].content[0].input.command = 'npm test | tail';
+  assert.equal(assess(masked, strict).success, false);
+  assert.equal(assess([...first, ...masked], strict).success, false);
+  assert.equal(
+    assess([...first, ...exchange(2, { mutationOutcome: 'unknown' }), ...exchange(3)], strict)
+      .success,
+    false
+  );
+  assert.equal(
+    assess([...first, ...exchange(2, { status: 'denied' }), ...exchange(3)], strict).success,
+    false
+  );
+  assert.equal(assess([...first, ...failed, ...read], strict).success, false);
+  const retry = exchange(4);
+  retry[0].content[0].input.command = 'npm run lint';
+  assert.equal(assess([...first, ...failed, ...retry], strict).success, true);
+  assert.equal(assess([...first, ...exchange(2, { backgroundId: 'job' })], strict).success, false);
+  const native = exchange(1, { toolName: 'run_tests', verification: 'passed' });
+  native[0].content[0] = { type: 'tool_use', id: 'c', name: 'run_tests', input: { file: 'a.ts' } };
+  assert.equal(assess(native, { requiredChecks: ['run_tests a.ts'] }).success, true);
+  assert.equal(assess(native, { requiredChecks: ['run_tests b.ts'] }).success, false);
+  ok('a verifier settles on observed current checks rather than report headings');
   for (const messages of [
     [],
     [...first, ...first],
@@ -137,7 +221,7 @@ try {
   const saved = store.saveSubagentTranscript({
     workspaceDir: dir,
     id: 'task-abc/sub-12345678',
-    meta: { task: 'read token.txt', scope: 'explore', maxTurns: 20 },
+    meta: { task: 'read token.txt', scope: 'explore', maxTurns: 20, writePaths: ['src/index.ts'] },
     messages,
   });
   assert.match(saved, /^\.moss\/runtime\/subagents\//, 'transcript is a runtime artifact');
@@ -208,6 +292,7 @@ try {
   assert.equal(sent.task, 'any change to token.txt since?');
   assert.deepEqual(sent.priorMessages, messages, 'the child sees exactly what it saw before');
   assert.equal(sent.scope, 'explore', 'scope is inherited from the stored run');
+  assert.deepEqual(sent.writePaths, ['src/index.ts']);
   assert.equal(sent.maxTurns, 20);
   assert.match(out, /\[Sub-agent .+\] RESUMED/);
   assert.match(out, /replayed: 2 message\(s\)/);
@@ -219,11 +304,80 @@ try {
   const chained = store.loadSubagentTranscript(dir, 'parent-run/sub-87654321');
   assert.ok(chained, 'the resumed run must be addressable by its own runId');
   assert.match(chained.meta.task, /\[resume\] any change to token\.txt since\?/);
+  assert.deepEqual(chained.meta.writePaths, ['src/index.ts']);
   assert.ok(
     chained.messages.some((message) => message.content === 'read token.txt and report the token'),
     'the chained transcript still contains the original conversation'
   );
   ok('a resumed run stores its own transcript, so resume can continue again');
+
+  {
+    const requests = [];
+    let expert = {
+      id: 'author',
+      scope: 'full',
+      instructions: 'original',
+      allowedTools: ['read_file', 'edit_file'],
+      deniedTools: ['exec'],
+      maxTurns: 3,
+      timeoutMs: 2000,
+    };
+    const ctx = {
+      workspaceDir: dir,
+      resolveSubagentExpert: (id) => (id === 'author' ? expert : undefined),
+      async spawnSubagent(request) {
+        requests.push(request);
+        return { runId: 'author-' + requests.length, success: true, summary: 'ready', messages };
+      },
+    };
+    const task = { task: 'Update code', expert: 'author', writePaths: ['app.ts'] };
+    await createSubagentTool.execute(task, ctx);
+    const resume = { taskId: 'author-1', prompt: 'Continue', maxTurns: 30, timeoutMs: 20000 };
+    expert = {
+      ...expert,
+      instructions: 'current',
+      allowedTools: ['read_file', 'exec'],
+      deniedTools: ['write_file'],
+    };
+    await subagentResumeTool.execute(resume, ctx);
+    const repeated = requests.at(-1);
+    assert.equal(repeated.expertPrompt, 'current');
+    assert.deepEqual(repeated.allowedTools, ['read_file']);
+    assert.deepEqual(repeated.deniedTools.sort(), ['exec', 'write_file']);
+    assert.equal(repeated.maxTurns, 3);
+    assert.equal(repeated.timeoutMs, 2000);
+    assert.deepEqual(repeated.writePaths, ['app.ts']);
+    assert.equal(store.loadSubagentTranscript(dir, 'author-2').meta.expert, 'author');
+    await createSubagentTool.execute({ ...task, worktree: true }, ctx);
+    const isolated = { ...resume, taskId: 'author-3' };
+    assert.match(await subagentResumeTool.execute(isolated, ctx), /worktree/);
+    assert.equal(requests.length, 3);
+    await subagentResumeTool.execute({ ...isolated, transcriptOnly: true }, ctx);
+    assert.equal(requests.length, 4);
+    assert.equal(requests.at(-1).scope, 'read-only');
+    assert.deepEqual(requests.at(-1).allowedTools, []);
+    assert.equal(requests.at(-1).writePaths, undefined);
+    expert = undefined;
+    assert.match(await subagentResumeTool.execute(resume, ctx), /expert/);
+    assert.equal(requests.length, 4);
+    const legacy = 'old-run/sub-123';
+    store.saveSubagentTranscript({
+      workspaceDir: dir,
+      id: legacy,
+      meta: { task: 'edit', scope: 'full' },
+      messages,
+    });
+    await subagentResumeTool.execute({ ...resume, taskId: legacy }, ctx);
+    assert.equal(requests.length, 5, 'an ordinary shared legacy transcript remains usable');
+    await fsp.mkdir(path.join(dir, '.moss', 'worktrees', 'old-run-sub-123'), { recursive: true });
+    assert.match(await subagentResumeTool.execute({ ...resume, taskId: legacy }, ctx), /worktree/);
+    assert.equal(
+      requests.length,
+      5,
+      'a legacy isolated run must not resume in the parent checkout'
+    );
+    ok('resume resolves current roles without expanding authority or switching worktrees');
+  }
 
   // ── 6. A fresh process finds conversations on disk: `latest` and omitted id ─
 

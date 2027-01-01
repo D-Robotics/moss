@@ -66,12 +66,33 @@ const toolResult = (id, text) => ({
   timestamp: now + 1_000,
 });
 
-const runMessages = (resultText) => [
+const scope = { runId: 'review-run', sessionKey: 'review-session' };
+const runMessages = (resultText, id = 'fail-1', patch = {}) => [
   message('user', 'do the thing', now - 1_000),
   message('assistant', [toolUse('t1', 'write_file', { path: 'a.ts' })], now - 900),
   toolResult('t1', 'wrote a.ts'),
   message('assistant', [toolUse('t2', 'review_changes', {})], now - 500),
-  toolResult('t2', resultText),
+  message(
+    'user',
+    [
+      {
+        ...toolResult('t2', resultText).content[0],
+        outcome: 'ok',
+        receipt: {
+          ...scope,
+          receiptId: 'review-receipt',
+          toolName: 'review_changes',
+          toolCallId: 't2',
+          turn: 2,
+          dispatched: true,
+          status: 'succeeded',
+          evidenceIds: [id],
+          ...patch,
+        },
+      },
+    ],
+    now + 1_000
+  ),
 ];
 
 // --- reader ---------------------------------------------------------------
@@ -98,25 +119,45 @@ const held = evaluateVerificationCompletionGate({
 assert.equal(held.ok, false);
 assert.equal(held.kind, 'review-fail');
 assert.match(held.reason, /1 critical, 0 important/);
-assert.match(held.correction, /review-1|fail-1.*moss review check|moss review check/);
+assert.match(held.correction, /fail-1/);
 ok('structured FAIL holds an answer whose prose never said FAIL');
 
-const acknowledged = evaluateVerificationCompletionGate({
-  response: 'Still unresolved: the SQL injection is not fixed.',
-  messages: runMessages(opaque),
-  latestReview: latest,
-});
-assert.equal(acknowledged.ok, true);
-ok('an answer that owns the open findings is allowed through');
+for (const response of [
+  'Still unresolved: the SQL injection is not fixed.',
+  '剩余 1 项。',
+  'Fixed.',
+]) {
+  assert.deepEqual(
+    evaluateVerificationCompletionGate({
+      response,
+      messages: runMessages('VERDICT: PASS'),
+      latestReview: latest,
+    }),
+    held
+  );
+}
+ok('the same recorded failure gives the same feedback for any wording');
 
 // --- a stale record from an earlier session must not hold this run ---------
-const stale = evaluateVerificationCompletionGate({
-  response: 'DONE.',
-  messages: runMessages(opaque),
-  latestReview: { ...latest, createdAtMs: now - 600_000 },
-});
-assert.equal(stale.ok, true);
-ok('a review record older than the run does not block it');
+for (const patch of [
+  { evidenceIds: [] },
+  { evidenceIds: ['different'] },
+  { runId: 'other' },
+  { sessionKey: 'other' },
+  { toolCallId: 'other' },
+  { dispatched: false },
+  { status: 'replayed' },
+]) {
+  const stale = evaluateVerificationCompletionGate({
+    ...scope,
+    response: 'DONE.',
+    messages: runMessages(opaque, latest.id, patch),
+    latestReview: latest,
+  });
+  assert.notEqual(stale.kind, 'review-fail');
+  assert.equal(stale.ok, false, 'an unrelated record cannot verify an edit');
+}
+ok('records from unrelated calls cannot pass or fail a review');
 
 // --- a later structured PASS outranks a stale FAIL sentence in the result --
 const passRecord = record({ id: 'pass-2', verdict: 'pass', findings: [] });
@@ -124,13 +165,13 @@ await fs.appendFile(log, `\n${JSON.stringify(passRecord)}\n`);
 const passing = readLatestReviewSummary(ws);
 const proseFail = evaluateVerificationCompletionGate({
   response: 'DONE.',
-  messages: runMessages('VERDICT: FAIL — Critical finding in src/db.ts'),
+  messages: runMessages('VERDICT: FAIL — Critical finding in src/db.ts', passing.id),
   latestReview: passing,
 });
 assert.equal(proseFail.ok, true);
 ok('structured PASS outranks a stale FAIL sentence in an older tool result');
 
-// --- sub-agent reviews have no ledger record: prose path still works -------
+// A generic helper can quote reviewer output without running a review.
 const subagentFail = evaluateVerificationCompletionGate({
   response: 'DONE.',
   messages: [
@@ -139,9 +180,8 @@ const subagentFail = evaluateVerificationCompletionGate({
     toolResult('t1', 'Critical finding: the migration drops a column.\nVERDICT: FAIL'),
   ],
 });
-assert.equal(subagentFail.ok, false);
-assert.equal(subagentFail.kind, 'review-fail');
-ok('a sub-agent review with no ledger record still blocks via prose');
+assert.equal(subagentFail.ok, true);
+ok('a quoted example does not create a review');
 
 // --- wrapper: reads the ledger itself, then stays bounded ------------------
 const failWs = path.join(tmp, 'fail-ws');
@@ -151,10 +191,11 @@ await fs.writeFile(
   `${JSON.stringify(record({ id: 'fail-ws-1' }))}\n`
 );
 const gate = createVerificationCompletionGate({ workspaceDir: failWs });
-const request = { response: 'DONE.', messages: runMessages(opaque) };
+const request = { ...scope, response: 'DONE.', messages: runMessages(opaque, 'fail-ws-1') };
+await fs.appendFile(path.join(failWs, '.moss', 'review.jsonl'), JSON.stringify(passRecord) + '\n');
 const firstBlock = await gate(request);
 assert.equal(firstBlock.ok, false);
-assert.match(firstBlock.correction, /moss review check/);
+assert.match(firstBlock.correction, /fail-ws-1/);
 for (let index = 1; index < 3; index++) {
   const retry = await gate(request);
   assert.equal(retry.ok, false);
@@ -165,5 +206,28 @@ assert.equal(afterLimit.ok, false, 'the outstanding FAIL stays unresolved');
 assert.equal(afterLimit.retryLimit, 0, 'the repair ceiling stops further requests');
 ok('wrapper: injects the record-backed correction, bounded by the repair ceiling');
 
+const auto = createVerificationCompletionGate({ workspaceDir: failWs, reviewMode: 'auto' });
+const passed = { ...request, messages: runMessages('VERDICT: FAIL', passRecord.id) };
+assert.equal((await auto(passed)).ok, true);
+const changed = [
+  ...passed.messages,
+  message('assistant', [toolUse('t3', 'write_file', { path: 'a.ts' })], now + 2_000),
+  toolResult('t3', 'ok'),
+];
+assert.equal((await auto({ ...request, messages: changed })).kind, 'missing-review');
+ok('auto-review needs an actual review after the final edit');
+
+const ordinary = createVerificationCompletionGate({ workspaceDir: failWs, modelDecides: true });
+const first = await ordinary(request);
+assert.equal(first.kind, 'review-fail');
+assert.equal((await ordinary(request)).ok, true, 'a report can finish without clearing a finding');
+const readOnly = createVerificationCompletionGate({ workspaceDir: failWs, modelDecides: true });
+assert.equal(
+  (await readOnly({ ...request, messages: request.messages.slice(-2) })).ok,
+  true,
+  'a read-only review reports its result without demanding edits'
+);
+ok('ordinary chat preserves the recorded review and can still deliver its report');
+
 await fs.rm(tmp, { recursive: true, force: true });
-console.log(`[review-verdict] ${checks}/7 checks passed`);
+console.log(`[review-verdict] ${checks} checks passed`);

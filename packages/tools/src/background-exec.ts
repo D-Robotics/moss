@@ -310,6 +310,7 @@ export const execBackgroundTool: Tool = {
     const id = nextBackgroundId();
     const progressIntervalMs = Math.max(0, Number(input.progress_interval_ms) || 0);
     const proc: BackgroundProc = {
+      owner: ctx.backgroundProcessOwner,
       workspaceDir: ctx.workspaceDir,
       id,
       command,
@@ -388,6 +389,8 @@ export const execBackgroundTool: Tool = {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const onAbort = () => {
         if (proc.status !== 'running') return;
+        // An embedded host can keep an already handed-off job across agent.close().
+        if (done && ctx.backgroundProcessOwner?.preserveOnClose) return;
         if (timer && !host) {
           clearTimeout(timer);
           timer = undefined;
@@ -424,10 +427,10 @@ export const execBackgroundTool: Tool = {
         applyO101Layer3OnExit(proc);
         finishWriteback();
         proc.status =
-          proc.killRequested || signal
-            ? 'killed'
-            : proc.timedOut || code === null
-              ? 'error'
+          proc.timedOut || (code === null && !signal)
+            ? 'error'
+            : proc.killRequested || signal
+              ? 'killed'
               : 'exited';
         if (proc.timedOut) proc.errorMessage = 'Command timed out.';
         else if (proc.status === 'error')
@@ -451,8 +454,11 @@ export const execBackgroundTool: Tool = {
         // O152 r4: L3 restore first; writeback warning from post-restore state.
         applyO101Layer3OnExit(proc);
         finishWriteback();
-        proc.status = proc.killRequested ? 'killed' : 'error';
-        proc.errorMessage = redactEgress(errorMessage(err));
+        proc.status = 'error';
+        const message = redactEgress(errorMessage(err));
+        proc.errorMessage = proc.killRequested
+          ? `Stop requested, but process exit is unconfirmed. ${message}`
+          : message;
         proc.endedAt = Date.now();
         notifyLifecycle(proc);
         ctx.abortSignal?.removeEventListener('abort', onAbort);
@@ -475,7 +481,8 @@ export const execBackgroundTool: Tool = {
           for (const stream of ['stdout', 'stderr'] as const)
             if (!streamed.has(stream) && result[stream]) onStream(stream, result[stream]);
           proc.timedOut = result.timedOut;
-          close(result.exitCode, null);
+          const exitCode = Number.isInteger(result.exitCode) ? result.exitCode : null;
+          close(exitCode, result instanceof ProcessError ? result.signal : null);
         };
         void Promise.resolve()
           .then(() => {
@@ -552,7 +559,10 @@ export const execLogsTool: Tool = {
   inputSchema: {
     type: 'object',
     properties: {
-      id: { type: 'string', description: 'Background process id (e.g. "bg_1"). Omit to list all.' },
+      id: {
+        type: 'string',
+        description: 'Background process id returned by exec. Omit to list all.',
+      },
       tail: {
         type: 'number',
         description: 'Number of trailing output lines to return (default 100, max 1000)',
@@ -716,7 +726,7 @@ export const execStopTool: Tool = {
   inputSchema: {
     type: 'object',
     properties: {
-      id: { type: 'string', description: 'Background process id to stop (e.g. "bg_1")' },
+      id: { type: 'string', description: 'Background process id to stop, as returned by exec.' },
     },
     required: ['id'],
   },
@@ -725,6 +735,10 @@ export const execStopTool: Tool = {
     if (!id) return 'Error: id is required';
     const proc = backgroundProcesses.get(id);
     if (!proc || !visibleJob(proc, ctx)) return `Error: no background process with id "${id}".`;
+    if (proc.status === 'error') {
+      ctx.markResultError?.();
+      return `Error: ${id} exit unconfirmed. ${proc.errorMessage ?? ''}`;
+    }
     if (proc.status !== 'running') {
       const age = Math.round((proc.endedAt ? proc.endedAt - proc.startedAt : 0) / 1000);
       const tail = tailLines(proc.buffer, 10) || '(no output)';
@@ -733,9 +747,12 @@ export const execStopTool: Tool = {
     killProc(proc);
     const age = Math.round((Date.now() - proc.startedAt) / 1000);
     const stopped = await waitForBackgroundProcesses([id], 'wait_all', 5_000, { pollMs: 20 });
-    const confirmation = stopped.completed
-      ? `confirmed ${proc.status}${proc.exitCode !== null ? ` (exit ${proc.exitCode})` : ''}`
-      : 'still running after the stop timeout — inspect exec_logs and escalate';
+    const status = stopped.snapshots[0]?.status;
+    const confirmed = status === 'exited' || status === 'killed';
+    if (!confirmed) ctx.markResultError?.();
+    const confirmation = confirmed
+      ? `confirmed ${status}${proc.exitCode !== null ? ` (exit ${proc.exitCode})` : ''}`
+      : 'exit unconfirmed — inspect exec_logs and the execution host';
     const tail = tailLines(proc.buffer, 10) || '(no output)';
     return `Stopping ${id} (pid ${proc.pid}, age ${age}s): ${confirmation}\n--- last output ---\n${tail}`;
   },
@@ -757,7 +774,7 @@ export const execWaitTool: Tool = {
       ids: {
         type: 'array',
         items: { type: 'string' },
-        description: 'Background process ids to wait on, e.g. ["bg_1","bg_2"] (1-20).',
+        description: 'Background process ids returned by exec (1-20).',
       },
       mode: {
         type: 'string',
@@ -779,7 +796,7 @@ export const execWaitTool: Tool = {
       .filter(Boolean)
       .slice(0, 20);
     if (ids.length === 0) {
-      return 'No ids provided. Start commands with exec_background, then exec_wait with their ids (e.g. ["bg_1","bg_2"]).';
+      return 'No ids provided. Start commands with exec_background, then exec_wait with the returned ids.';
     }
     const known = ids.filter((id) => {
       const proc = backgroundProcesses.get(id);
@@ -846,7 +863,7 @@ export const execInputTool: Tool = {
   inputSchema: {
     type: 'object',
     properties: {
-      id: { type: 'string', description: 'Background process id, e.g. "bg_1"' },
+      id: { type: 'string', description: 'Background process id returned by exec.' },
       text: {
         type: 'string',
         description: 'Text for stdin; a newline is appended unless newline: false.',

@@ -45,6 +45,7 @@ const calls = [
 let index = 0;
 let observations = 0;
 const hooks = [];
+const approvals = new Map();
 const providerOutputs = new Map();
 const events = [];
 let pauseAfter;
@@ -97,7 +98,8 @@ const agent = new MossAgent({
     },
   },
   hooks: {
-    async onBeforeToolExec({ tool }) {
+    async onBeforeToolExec({ tool, toolCallId, turn }) {
+      approvals.set(toolCallId, turn);
       return tool.name === 'refused'
         ? { approved: false, denialClass: 'user' }
         : { approved: true };
@@ -177,6 +179,9 @@ try {
   reconcileProbe('uncertain');
   const done = await runProbes();
   const receipts = events.map((e) => e.receipt);
+  for (const { toolCallId, turn } of receipts.filter((r) => r.dispatched)) {
+    assert.equal(approvals.get(toolCallId), turn, 'approval binds the same turn as dispatch');
+  }
   assert.deepEqual(
     receipts.map((r) => r?.status),
     calls.slice(0, 9).map((c) => c[2])

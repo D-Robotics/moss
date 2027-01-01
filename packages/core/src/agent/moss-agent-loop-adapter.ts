@@ -1,3 +1,4 @@
+import { ErrorCode } from '@rdk-moss/foundation/errors.js';
 import { isOutputLimitStopReason } from '@rdk-moss/ai/provider/output-limit.js';
 import type { Model } from '@rdk-moss/ai/provider/pi-ai-types.js';
 import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
@@ -405,19 +406,26 @@ export function createMossAgentLoopEventAdapter(
           return [{ type: 'retry' as const, attempt: event.attempt, error: event.error }];
         case 'context_overflow_compact':
           return [];
-        case 'agent_error':
+        case 'agent_error': {
           textRedactor.reset();
           thinkingRedactor.reset();
-          stopReason = options?.isAbortError?.(event.error) ? 'aborted_by_user' : 'error';
+          const cancelled =
+            options?.isAbortError?.(event.error) ||
+            event.errorDetails?.code === ErrorCode.USER_ABORTED;
+          stopReason = cancelled ? 'aborted_by_user' : 'error';
+          const details = cancelled
+            ? { code: ErrorCode.USER_ABORTED, message: event.error, recoverable: true }
+            : event.errorDetails;
           return [
             {
               type: 'error',
               error: event.error,
-              retriable: event.errorDetails?.recoverable ?? false,
-              ...(event.errorDetails ? { errorDetails: event.errorDetails } : {}),
-              ...(event.surface ? { errorSurface: event.surface } : {}),
+              retriable: details?.recoverable ?? false,
+              ...(details ? { errorDetails: details } : {}),
+              ...(!cancelled && event.surface ? { errorSurface: event.surface } : {}),
             },
           ];
+        }
         default:
           return [];
       }

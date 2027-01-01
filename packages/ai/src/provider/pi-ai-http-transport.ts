@@ -19,6 +19,8 @@ import { providerRejectsImageInput } from './image-capability.js';
 import { fetchWithConnectionContext } from './connection-error.js';
 import { incompleteStream, isThinkingHistoryCorruption } from './errors.js';
 import { providerStopSignal } from './output-limit.js';
+import { TURN_DECISION_TOOL } from '@rdk-moss/contracts/task-intent.js';
+import { parseDecisionJson } from '../llm/decision-envelope.js';
 import {
   ErrorCode,
   errorMessage,
@@ -483,7 +485,7 @@ interface OpenAIStreamChunk {
 function finishTool(id: string, name: string, raw: string): PiAiStreamEvent {
   let input: unknown;
   try {
-    input = JSON.parse(raw);
+    input = name === TURN_DECISION_TOOL ? parseDecisionJson(raw) : JSON.parse(raw);
   } catch {
     /* incomplete JSON */
   }

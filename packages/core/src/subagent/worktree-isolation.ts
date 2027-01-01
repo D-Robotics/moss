@@ -36,6 +36,20 @@ export interface WorktreeLease {
   baseRev: string;
 }
 
+function leaseIdForRun(runId: string) {
+  return runId.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(-60);
+}
+
+/** Older transcripts have no isolation flag. A retained lease prevents fallback
+ * to the parent checkout, but cannot authorize a new process in the old tree. */
+export function hasWorktreeArtifact(parentWorkspace: string, runId: string) {
+  const leaseId = leaseIdForRun(runId);
+  return (
+    fs.existsSync(path.join(parentWorkspace, '.moss', 'worktrees', leaseId)) ||
+    fs.existsSync(path.join(parentWorkspace, '.moss', 'patches', leaseId + '.patch'))
+  );
+}
+
 export async function createWorktree(opts: {
   parentWorkspace: string;
   runId: string;
@@ -43,7 +57,7 @@ export async function createWorktree(opts: {
 }): Promise<WorktreeLease> {
   const head = await git(['rev-parse', 'HEAD'], { cwd: opts.parentWorkspace });
   const baseRev = head.stdout.trim();
-  const leaseId = opts.runId.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(-60);
+  const leaseId = leaseIdForRun(opts.runId);
   const worktreePath = path.join(opts.parentWorkspace, '.moss', 'worktrees', leaseId);
   await git(['worktree', 'add', '--detach', worktreePath, baseRev], {
     cwd: opts.parentWorkspace,

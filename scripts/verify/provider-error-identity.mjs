@@ -130,6 +130,7 @@ try {
     { code: 'USER_ABORTED' }
   );
   assert.equal(events.find((e) => e.type === 'done')?.result.stopReason, 'aborted_by_user');
+  assert.equal(events.find((e) => e.type === 'error')?.errorDetails.code, 'USER_ABORTED');
   assert.equal(requests, 1);
   assert.equal(executions, 1);
 } finally {

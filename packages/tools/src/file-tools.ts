@@ -438,7 +438,7 @@ const relatedFiles = 'Prefer one apply_patch for related files.';
 export const writeFileTool: Tool = {
   name: 'write_file',
   description:
-    'Create or overwrite one complete workspace file, creating parent directories. Call read_file before overwriting. Use edit_file for partial replacements. ' +
+    'Write one complete file and create parent directories. Overwriting requires a prior read_file. Not for partial replacements (edit_file). ' +
     relatedFiles,
   metadata: {
     leanDescription: 'Write one whole file. Call read_file before overwriting. ' + relatedFiles,

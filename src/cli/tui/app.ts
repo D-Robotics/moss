@@ -208,7 +208,7 @@ import {
 } from '../status-line.js';
 import { clip, line, padEndTo, prevGraphemeIndex, rule, wrap, type TuiLine } from '../ui-text.js';
 import { displayWidth } from '../terminal-text.js';
-import { isUserAbortErrorText, isTuiZh, setTuiLocale, transientStatus, tui } from '../ui-copy.js';
+import { isUserAbortError, isTuiZh, setTuiLocale, transientStatus, tui } from '../ui-copy.js';
 import { WORKSPACE_WRITE_LIMIT_EN } from '../workspace-write-copy.js';
 import { clipboardNotice, writeSystemClipboard } from './clipboard.js';
 import { allocateFrame } from './layout.js';
@@ -1434,20 +1434,7 @@ export function TuiAppRoot({
       const startedAt = runStartedAtRef.current;
       runStartedAtRef.current = undefined;
       const halted = controller.signal.aborted;
-      // Capture final answer before endRun clears the live buffer (O98 TUI line).
-      const finalText = [
-        ...store.rows
-          .filter((row) => row.id >= firstRowId && row.kind === 'assistant')
-          .map((row) => row.text),
-        store.run.streamingText,
-      ]
-        .join('\n')
-        .trim();
-      const outcome = resolveRunOutcome({
-        tracker: completionTracker,
-        finalText,
-        request: message,
-      });
+      const outcome = resolveRunOutcome({ tracker: completionTracker });
       // Completed-and-nothing-to-add runs keep only the `✻ worked for` stamp;
       // formatOutcomeLine stays mandatory for headless output (run-outcome).
       const outcomeLine = outcomeLineForSummary(outcome, isZhLocale() ? 'zh' : 'en') ?? '';
@@ -1749,7 +1736,7 @@ export function TuiAppRoot({
           });
         } catch (err) {
           const message = errorMessage(err);
-          if (controller.signal.aborted || isUserAbortErrorText(message)) {
+          if (controller.signal.aborted || isUserAbortError(err)) {
             noteInterrupt(store);
             handle.notify();
           } else {

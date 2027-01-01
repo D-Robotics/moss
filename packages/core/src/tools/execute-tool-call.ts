@@ -369,7 +369,10 @@ export interface ExecuteToolCallDeps {
   runtimeJudge?: RuntimeJudgeRun;
 
   checkToolApproval?: (
-    call: Pick<ToolApprovalRequest, 'abortSignal' | 'fileChanges' | 'prepareFileChanges'> & {
+    call: Pick<
+      ToolApprovalRequest,
+      'abortSignal' | 'fileChanges' | 'prepareFileChanges' | 'turn'
+    > & {
       id: string;
       name: string;
       input: unknown;
@@ -589,6 +592,7 @@ async function executeOneToolCallInner(
       const approval = await abortable(
         deps.checkToolApproval({
           ...call,
+          turn: deps.turnIndex,
           tool,
           abortSignal: effectiveAbortSignal,
           ...(fileChanges ? { fileChanges, prepareFileChanges } : {}),
@@ -836,7 +840,6 @@ async function executeOneToolCallInner(
           const rpcCtx: ToolContext = { ...attemptCtx, abortSignal: rpcSignal };
           const judge = deps.runtimeJudge;
           if (judge) {
-            judge.noteStart(call.id);
             rpcCtx.observeApproval = async (toolName, finalInput, where) => {
               if (toolName !== tool.name || finalInput !== validation.value) return undefined;
               return judge.observeApproval(call.id, toolName, finalInput, where, rpcSignal);
@@ -864,7 +867,6 @@ async function executeOneToolCallInner(
           rpcCtx.reportVerification = (target, status) => {
             if (target) observed.verificationTarget = target;
             reportedVerification = status;
-            judge?.noteVerification(call.id, target, status);
           };
           let unknownMutation = false;
           rpcCtx.reportProcessExit = (exitCode, timedOut) => {

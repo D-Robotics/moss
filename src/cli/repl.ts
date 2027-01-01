@@ -72,7 +72,7 @@ import { formatLocalCommandOutput } from './tui-utils.js';
 import { FileCheckpointStore, checkpointTargetPaths } from './file-checkpoint.js';
 import type { RewindResult } from './file-checkpoint.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
-import { interruptNoticeLine, isUserAbortErrorText, tui } from './ui-copy.js';
+import { interruptNoticeLine, isUserAbortError, tui } from './ui-copy.js';
 import { renderPausedGoalLines, type PausedGoalCandidate } from './goal-pause.js';
 
 let currentModel = '';
@@ -1108,7 +1108,7 @@ export async function runInteractive(
       } catch (err) {
         const message = errorMessage(err);
         process.stderr.write(
-          isUserAbortErrorText(message)
+          taskController.signal.aborted || isUserAbortError(err)
             ? `${interruptNoticeLine()}\n`
             : `task run failed: ${message}\n`
         );

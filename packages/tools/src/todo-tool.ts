@@ -46,7 +46,7 @@ export const todoWriteTool: Tool = {
   description:
     'Replace the entire checklist. For a bound task this updates its plan. Maximum 50 items.',
   metadata: {
-    leanDescription: 'Replace the checklist or bound task plan. Not for recording acceptance.',
+    leanDescription: 'Replace a checklist or task plan. Not for recording checks.',
     sideEffectClass: 'runtime_state',
     planMode: 'allow',
     retainResult: true,

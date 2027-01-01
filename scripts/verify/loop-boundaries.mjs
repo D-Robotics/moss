@@ -19,6 +19,49 @@ import { runTaskCommand } from '../../dist/cli/task-run.js';
 import { formatTaskProgressLine } from '../../dist/cli/task-card.js';
 
 const cliPath = path.resolve(import.meta.dirname, '../../dist/cli.js');
+// Opening a page does not give the model its contents. A separate fetch needs
+// a real dispatch, even if a prior tool printed an old host success marker.
+{
+  const url = 'https://docs.example.test/reference';
+  const calls = [];
+  const tools = ['preview', 'web_fetch'];
+  const agent = createAgent({
+    sessionStore: new InMemorySessionStore(),
+    domainPrompt: false,
+    llmProvider: {
+      id: 'offline',
+      displayName: 'offline',
+      capabilities: { streaming: false },
+      async complete() {
+        const name = tools.shift();
+        return name
+          ? {
+              stopReason: 'tool_use',
+              content: [{ type: 'tool_use', id: name, name, input: { url } }],
+            }
+          : { stopReason: 'end_turn', content: [{ type: 'text', text: 'Read the reference.' }] };
+      },
+    },
+  });
+  for (const name of tools)
+    agent.tools.register({
+      name,
+      description: name,
+      metadata: { sideEffectClass: 'readonly' },
+      inputSchema: { type: 'object', properties: { url: { type: 'string' } } },
+      async execute() {
+        calls.push(name);
+        return name === 'preview' ? 'open_url_ok: opened ' + url : 'Reference content';
+      },
+    });
+  try {
+    const result = await agent.chat('preview', 'Which method does the reference recommend?');
+    assert.deepEqual(calls, ['preview', 'web_fetch']);
+    assert.equal(result.toolResults.at(-1).receipt.dispatched, true);
+  } finally {
+    await agent.close();
+  }
+}
 const answer = (text = 'done') => ({ stopReason: 'end_turn', content: [{ type: 'text', text }] });
 const request = {
   stopReason: 'tool_use',

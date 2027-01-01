@@ -668,6 +668,17 @@ export function createWebFetchTool(opts: WebFetchOptions = {}): Tool<{
       },
       required: ['url'],
     },
+    async executeStructured(input, ctx) {
+      let isError = false;
+      const text = await this.execute(input, {
+        ...ctx,
+        markResultError() {
+          isError = true;
+          ctx.markResultError?.();
+        },
+      });
+      return { content: [{ type: 'text', text }], isError };
+    },
     async execute(input, ctx: ToolContext) {
       const raw = coerceString(input?.url).trim();
       const focus = coerceString((input as { focus?: unknown })?.focus).trim();
@@ -892,6 +903,7 @@ export function createWebFetchTool(opts: WebFetchOptions = {}): Tool<{
         }
         const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
         if (!res.ok && !inspect) {
+          ctx.markResultError?.();
           log.warn('non-2xx response', { url: url.toString(), status: res.status });
           return `web_fetch_error: HTTP ${res.status} ${res.statusText} — ${url.toString()}`;
         }

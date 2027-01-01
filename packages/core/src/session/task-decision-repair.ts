@@ -16,6 +16,7 @@ export class TaskDecisionRepair {
   private rounds = 0;
   private requests = 0;
   private closed = false;
+  private singleEnvelope = false;
 
   constructor(
     readonly inputSeq: number,
@@ -30,6 +31,15 @@ export class TaskDecisionRepair {
 
   get roundCount(): number {
     return this.rounds;
+  }
+
+  get envelopeOnly(): boolean {
+    return this.singleEnvelope;
+  }
+
+  reject(runId: string, code: TaskDecisionRejectionCode): void {
+    this.singleEnvelope ||= code === 'duplicate';
+    this.record(runId, code);
   }
 
   get superseded(): boolean {
@@ -119,7 +129,7 @@ export class TaskDecisionRepair {
       this.requests++;
       this.record(runId, fallback ? 'fallback' : 'dispatched');
     };
-    return { check, dispatch };
+    return { check, dispatch, envelopeOnly: this.envelopeOnly };
   }
 
   dispose(): void {

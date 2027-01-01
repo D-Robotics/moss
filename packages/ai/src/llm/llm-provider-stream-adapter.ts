@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { TURN_DECISION_TOOL } from '@rdk-moss/contracts/task-intent.js';
+import { decodeToolEnvelope, requireDecisionEnvelope } from './decision-envelope.js';
 import type {
   AssistantMessage,
   AssistantMessageEventStream,
@@ -352,34 +353,6 @@ export interface LlmProviderStreamAdapterOptions {
   extraBody?: Record<string, unknown>;
 }
 
-function unwrapToolEnvelope(response: LLMResponse, toolName: string): LLMResponse {
-  if (response.stopReason !== 'end_turn' || !response.content.every((part) => part.type === 'text'))
-    return response;
-  const text = response.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
-  let envelope: unknown;
-  try {
-    envelope = JSON.parse(text);
-  } catch {
-    return response;
-  }
-  if (!envelope || typeof envelope !== 'object' || Object.keys(envelope).length !== 1)
-    return response;
-  const input = (envelope as Record<string, unknown>)[toolName];
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return response;
-  return {
-    ...response,
-    stopReason: 'tool_use',
-    content: [
-      {
-        type: 'tool_use',
-        id: randomUUID(),
-        name: toolName,
-        input: input as Record<string, unknown>,
-      },
-    ],
-  };
-}
-
 export function createStreamFunctionFromLlmProvider(
   options: LlmProviderStreamAdapterOptions
 ): StreamFunction {
@@ -408,7 +381,11 @@ export function createStreamFunctionFromLlmProvider(
             additionalProperties: false,
           },
         };
-        const request: LLMRequestOptions = {
+        const decision =
+          repair && tools?.length === 1 && tools[0].name === TURN_DECISION_TOOL
+            ? tools[0]
+            : undefined;
+        const optionsForTurn: LLMRequestOptions = {
           model: model.id,
           systemPrompt: String(piContext.systemPrompt ?? ''),
           systemPromptParts: readSystemPromptParts(piContext),
@@ -423,6 +400,10 @@ export function createStreamFunctionFromLlmProvider(
           reasoning: streamOptions?.reasoning ?? undefined,
           ...(options.extraBody ? { extraBody: options.extraBody } : {}),
         };
+        const request: LLMRequestOptions =
+          decision && repair?.envelopeOnly && !responseFormat
+            ? requireDecisionEnvelope(optionsForTurn, decision)
+            : optionsForTurn;
         await options.onRequest?.(request);
         if (repair) {
           request.abortSignal?.throwIfAborted();
@@ -434,6 +415,12 @@ export function createStreamFunctionFromLlmProvider(
         const providerResponse = supportsStreaming
           ? await options.provider.stream(request, (event) => {
               if (repair && request.abortSignal?.aborted) return;
+              if (
+                decision &&
+                event.type === 'content_block_delta' &&
+                event.deltaRole !== 'thinking'
+              )
+                return;
               options.onProviderEvent?.(event);
               forwardProviderEvent(stream, event, forwardState);
             })
@@ -442,8 +429,13 @@ export function createStreamFunctionFromLlmProvider(
           request.abortSignal?.throwIfAborted();
           repair.check();
         }
-        const response = envelopeTool
-          ? unwrapToolEnvelope(providerResponse, envelopeTool.name)
+        const envelope = envelopeTool ?? decision;
+        const response = envelope
+          ? decodeToolEnvelope(
+              providerResponse,
+              envelope.name,
+              !!decision && !!(responseFormat || repair?.envelopeOnly)
+            )
           : providerResponse;
         if (response.incomplete?.errorDetails)
           throw mossErrorFromOutcome(response.incomplete.errorDetails);

@@ -5,6 +5,7 @@
  * read it without crossing into the tools layer; the exec tool family is
  * the writer.
  */
+import { randomBytes } from 'node:crypto';
 import { runProcessSync, type ChildProcess } from '@rdk-moss/foundation/utils/run-process.js';
 import type { CommandExecutionAdapter } from '@rdk-moss/contracts/execution.js';
 
@@ -65,6 +66,8 @@ export type BackgroundOutputListener = (event: BackgroundOutputChunk) => void;
 export type BackgroundLifecycleListener = (snapshot: BackgroundProcSnapshot) => void;
 
 export interface BackgroundProc {
+  /** Object identity is private to this process and never included in snapshots. */
+  owner?: object;
   workspaceDir?: string;
   id: string;
   command: string;
@@ -103,10 +106,12 @@ export interface BackgroundProc {
 }
 
 export const backgroundProcesses = new Map<string, BackgroundProc>();
+// Old job handles can survive the host process in a transcript or a stop button.
+const processPrefix = randomBytes(8).toString('hex');
 let counter = 0;
 
 export function nextBackgroundId(): string {
-  return `bg_${++counter}`;
+  return `bg_${processPrefix}_${++counter}`;
 }
 
 const lifecycleListeners = new Set<BackgroundLifecycleListener>();
@@ -296,6 +301,7 @@ export function getBackgroundProcessOutputTail(id: string, lines = 40): string {
   return tailLines(proc.buffer, lines);
 }
 
+/** True means a stop was requested. The lifecycle event carries the outcome. */
 export function stopBackgroundProcess(id: string): boolean {
   const proc = backgroundProcesses.get(id);
   if (!proc || proc.status !== 'running') return false;
@@ -306,17 +312,23 @@ export function stopBackgroundProcess(id: string): boolean {
 /**
  * Stop running background processes. With a session key, only processes that
  * session started are signaled — another session's jobs keep running.
- * Omitting the key stops every running entry (tests and hosts that have one
- * session). Processes moss did not spawn are not in this registry.
- * Returns the ids that were signaled.
+ * Omit the key for explicit process-wide shutdown. The returned ids are
+ * pending stop requests. Inspect lifecycle snapshots to confirm exit.
  */
 export function stopAllBackgroundProcesses(sessionKey?: string): string[] {
+  return stopRunning((proc) => sessionKey === undefined || proc.sessionKey === sessionKey);
+}
+
+export function stopOwnedBackgroundProcesses(owner: object): string[] {
+  return stopRunning((proc) => proc.owner === owner);
+}
+
+function stopRunning(matches: (proc: BackgroundProc) => boolean): string[] {
   const ids: string[] = [];
   for (const proc of [...backgroundProcesses.values()]) {
-    if (proc.status !== 'running') continue;
-    if (sessionKey !== undefined && proc.sessionKey !== sessionKey) continue;
+    if (proc.status !== 'running' || !matches(proc)) continue;
     ids.push(proc.id);
-    killProc(proc);
+    if (!proc.killRequested) killProc(proc);
   }
   return ids;
 }

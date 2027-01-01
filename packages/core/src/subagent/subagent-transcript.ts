@@ -15,12 +15,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ensureMossRuntimeGitignore } from '@rdk-moss/foundation/utils/workspace-paths.js';
 import type { Message } from '@rdk-moss/contracts/messages.js';
+import { hasWorktreeArtifact } from './worktree-isolation.js';
 
 export interface SubagentTranscriptMeta {
   /** Task id (background) or runId (foreground) that owns this transcript. */
   id: string;
   task: string;
   scope: string;
+  writePaths?: readonly string[];
+  expert?: string;
+  allowedTools?: readonly string[];
+  deniedTools?: readonly string[];
+  worktree?: boolean;
+  timeoutMs?: number;
   model?: string;
   maxTurns?: number;
   savedAt: number;
@@ -112,7 +119,32 @@ export function loadSubagentTranscript(
       messages.push(record.message as Message);
     }
   }
-  if (!meta || messages.length === 0) return null;
+  if (
+    !meta ||
+    messages.length === 0 ||
+    typeof meta.id !== 'string' ||
+    safeId(meta.id) !== safeId(id)
+  )
+    return null;
+  for (const tools of [meta.allowedTools, meta.deniedTools]) {
+    if (
+      tools !== undefined &&
+      (!Array.isArray(tools) || tools.some((tool) => typeof tool !== 'string'))
+    )
+      return null;
+  }
+  if (meta.worktree === undefined && meta.scope === 'full') {
+    // A background transcript is stored by task ID but its lease belongs to the run ID.
+    const ids = new Set([meta.id]);
+    for (const message of messages) {
+      if (message.role !== 'user' || !Array.isArray(message.content)) continue;
+      for (const part of message.content) {
+        if (part.type === 'tool_result' && typeof part.receipt?.runId === 'string')
+          ids.add(part.receipt.runId);
+      }
+    }
+    meta.worktree = [...ids].some((runId) => hasWorktreeArtifact(workspaceDir, runId));
+  }
   return { meta, messages };
 }
 

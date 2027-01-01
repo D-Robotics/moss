@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { defaultMaxTurnsForScope } from '@rdk-moss/core/subagent/subagent-defaults.js';
-import { assessSubagentResult } from '@rdk-moss/core/subagent/subagent-orchestrator.js';
+import {
+  assessSubagentResult,
+  planSubagentFanOut,
+  validateSubagentWritePaths,
+} from '@rdk-moss/core/subagent/subagent-orchestrator.js';
+import { scheduleWorkflowSteps } from '@rdk-moss/core/workflow/workflow-runner.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import {
   listSubagentTranscripts,
@@ -42,9 +47,42 @@ interface SubagentStopInput {
   taskId: string;
 }
 
-/** File agents bring their own tool allowlist; they do not also need writePaths. */
-function fileAgentOwnsScope(expert: { fileDefined?: boolean } | undefined): boolean {
-  return expert?.fileDefined === true;
+type ChildResult = Awaited<ReturnType<NonNullable<ToolContext['spawnSubagent']>>>;
+
+type Expert = ReturnType<NonNullable<ToolContext['resolveSubagentExpert']>>;
+
+function isolatedChild(requested: boolean | undefined, result: ChildResult) {
+  return Boolean(
+    requested ||
+    result.workspaceLeaseId ||
+    result.workspacePath ||
+    result.patchId ||
+    result.patchRef ||
+    result.patchDigest
+  );
+}
+
+function childOrigin(
+  result: ChildResult,
+  worktree: boolean | undefined,
+  expert: Expert,
+  timeoutMs: number
+) {
+  return {
+    worktree: isolatedChild(worktree, result),
+    timeoutMs,
+    ...(expert && {
+      expert: expert.id,
+      allowedTools: expert.allowedTools,
+      deniedTools: expert.deniedTools,
+    }),
+  };
+}
+
+function childSucceeded(child: ChildResult, scope: ChildScope, signal?: AbortSignal) {
+  if (signal?.aborted || child.error || !normalizeSubagentSuccess(child.success, child.summary))
+    return false;
+  return scope !== 'verify' || assessSubagentResult(child, { signal, requireCheck: true }).success;
 }
 
 const DEFAULT_SUBAGENT_TIMEOUT_MS = 600_000; // 10 min — enough for 30+ turns of work
@@ -150,8 +188,7 @@ function resolveSubagentTimeoutMs(timeoutMs: number | undefined): number {
 
 /** Empty/whitespace summary is never a successful completion (parent must not trust it). */
 export function isEmptySubagentSummary(summary: string | undefined | null): boolean {
-  const s = String(summary ?? '').trim();
-  return !s || s === '(no output)';
+  return !summary?.trim();
 }
 
 /**
@@ -162,18 +199,16 @@ export function normalizeSubagentSuccess(
   success: boolean,
   summary: string | undefined | null
 ): boolean {
-  if (!success) return false;
-  if (isEmptySubagentSummary(summary)) return false;
-  return true;
+  return success && !isEmptySubagentSummary(summary);
 }
 
 export const createSubagentTool: Tool<CreateSubagentInput> = {
   name: 'create_subagent',
   description:
-    'Start one sub-agent with a separate context. Defaults to read-only exploration. Use verify for checks or full with writePaths for edits.',
+    'Start one sub-agent with a separate context. Defaults to read-only exploration. Use verify for checks or full for edits.',
   metadata: {
     leanDescription:
-      'Start one sub-agent. Default explore. Edits require full and writePaths. Not for parallel batches.',
+      'Start one sub-agent. Default explore. Edits require full. Not for parallel batches.',
     classification: { discovery: true },
     sideEffectClass: 'subagent',
     planMode: 'allow',
@@ -191,7 +226,7 @@ export const createSubagentTool: Tool<CreateSubagentInput> = {
         type: 'array',
         items: { type: 'string' },
         description:
-          'Required for full scope: parent-relative coordination hints for files or directories; not enforced as a write boundary.',
+          'Optional workspace-relative coordination hints. Paths never grant write access.',
       },
       worktree: {
         type: 'boolean',
@@ -251,13 +286,8 @@ export const createSubagentTool: Tool<CreateSubagentInput> = {
       expert?.maxTurns ?? input.maxTurns ?? defaultMaxTurnsForScope(selectedScope);
     const selectedTimeoutMs = resolveSubagentTimeoutMs(expert?.timeoutMs ?? input.timeoutMs);
     const selectedModel = expert?.model ?? input.model;
-    if (
-      selectedScope === 'full' &&
-      !fileAgentOwnsScope(expert) &&
-      (!input.writePaths || input.writePaths.length === 0)
-    ) {
-      return 'Error: full-scope sub-agents require at least one declared writePaths entry.';
-    }
+    const pathError = validateSubagentWritePaths(selectedScope, input.writePaths);
+    if (pathError) return 'Error: ' + pathError;
 
     if (input.background) {
       if (!ctx.asyncTaskRegistry) {
@@ -333,14 +363,16 @@ export const createSubagentTool: Tool<CreateSubagentInput> = {
             workspaceDir: ctx.workspaceDir,
             id: taskId,
             meta: {
+              ...childOrigin(result, input.worktree, expert, timeoutMs),
               task: input.task,
               scope,
+              ...(input.writePaths && { writePaths: input.writePaths }),
               ...(selectedModel ? { model: selectedModel } : {}),
               maxTurns,
             },
             messages: result.messages ?? [],
           });
-          const ok = normalizeSubagentSuccess(result.success, result.summary);
+          const ok = childSucceeded(result, scope, signal);
           return {
             success: ok,
             summary:
@@ -407,15 +439,17 @@ export const createSubagentTool: Tool<CreateSubagentInput> = {
       workspaceDir: ctx.workspaceDir,
       id: result.runId,
       meta: {
+        ...childOrigin(result, input.worktree, expert, selectedTimeoutMs),
         task: input.task,
         scope,
+        ...(input.writePaths && { writePaths: input.writePaths }),
         ...(selectedModel ? { model: selectedModel } : {}),
         maxTurns,
       },
       messages: result.messages ?? [],
     });
     const summary = result.summary || '(no output)';
-    const ok = normalizeSubagentSuccess(result.success, result.summary);
+    const ok = childSucceeded(result, scope, ctx.abortSignal);
     const status = ok ? 'SUCCESS' : 'FAILED';
     const emptyNote =
       !ok && isEmptySubagentSummary(result.summary)
@@ -434,8 +468,7 @@ export const createSubagentTool: Tool<CreateSubagentInput> = {
       ...(result.patchDigest ? [`digest: ${result.patchDigest}`] : []),
       ...(result.workspaceLeaseId ? [`lease: ${result.workspaceLeaseId}`] : []),
     ].join(' | ');
-    // Prefix FAILED with Error: so isStringToolFailureResult / is_error and
-    // failure-driven completion gates treat the child as a real failure.
+    if (!ok) ctx.markResultError?.();
     const head = ok
       ? `[Sub-agent ${result.runId.slice(0, 8)}] ${status}`
       : `Error: [Sub-agent ${result.runId.slice(0, 8)}] ${status}`;
@@ -474,7 +507,7 @@ export const fanOutSubagentsTool: Tool<FanOutSubagentsInput> = {
   name: 'fan_out_subagents',
   description:
     `Run 2-${MAX_FAN_OUT_TASKS} independent tasks concurrently. Each defaults to read-only exploration. ` +
-    'cross_review=true adds a verifier for each full-scope task. Use the returned run IDs with subagent_resume.',
+    'Overlapping write paths run serially. Optional cross_review checks completed shared-workspace edits.',
   metadata: {
     leanDescription: `Run 2-${MAX_FAN_OUT_TASKS} independent tasks. Default explore. Edits require full and writePaths. Not for a single task.`,
     classification: { discovery: true },
@@ -499,7 +532,7 @@ export const fanOutSubagentsTool: Tool<FanOutSubagentsInput> = {
               type: 'array',
               items: { type: 'string' },
               description:
-                'Required for full scope: parent-relative coordination hints for files or directories; not enforced as a write boundary.',
+                'Required for concurrent full scope. Workspace-relative coordination hints never grant write access.',
             },
             expert: {
               type: 'string',
@@ -526,6 +559,11 @@ export const fanOutSubagentsTool: Tool<FanOutSubagentsInput> = {
           },
           required: ['task'],
         },
+      },
+      cross_review: {
+        type: 'boolean',
+        description:
+          'Explicitly request independent checks of completed full-scope tasks in the shared workspace. Isolated worktrees require a separate handoff.',
       },
       maxTurns: {
         type: 'number',
@@ -576,23 +614,30 @@ export const fanOutSubagentsTool: Tool<FanOutSubagentsInput> = {
     );
     if (resolvedScopes.some((scope) => !CHILD_SCOPES.includes(scope)))
       return 'Error: invalid sub-agent scope.';
-    const missingWritePathsIndex = tasks.findIndex(
-      (task, index) =>
-        resolvedScopes[index] === 'full' &&
-        !fileAgentOwnsScope(experts[index]) &&
-        (!task.writePaths || task.writePaths.length === 0)
-    );
-    if (missingWritePathsIndex >= 0) {
-      return `Error: full-scope fan-out task ${missingWritePathsIndex + 1} requires declared writePaths.`;
+    for (const [index, task] of tasks.entries()) {
+      const error = validateSubagentWritePaths(resolvedScopes[index], task.writePaths, {
+        parallel: true,
+      });
+      if (error) return `Error: task ${index + 1}: ${error}`;
     }
 
+    const isolated = tasks.map((task, i) =>
+      Boolean(task.worktree || (WORKTREE_ENV_DEFAULT && resolvedScopes[i] === 'full'))
+    );
+    const plan = planSubagentFanOut(
+      tasks.map((task, i) => ({ ...task, scope: resolvedScopes[i], worktree: isolated[i] })),
+      { deduplicate: false }
+    );
     const effectiveTasks = [...tasks];
+    const reviews = new Map<number, number>();
     if (input.cross_review === true) {
       for (const [index, task] of tasks.entries()) {
         if (resolvedScopes[index] !== 'full') continue;
+        reviews.set(effectiveTasks.length, index);
         effectiveTasks.push({
-          task: `Independently verify this assignment against the workspace. Report the observed evidence and verdict.\n\n${task.task}`,
+          task: `Independently check this assignment against the workspace and report your observations.\n\n${task.task}`,
           scope: 'verify',
+          writePaths: task.writePaths,
           label: `review:${task.label ?? index + 1}`,
         });
         resolvedScopes.push('verify');
@@ -601,56 +646,92 @@ export const fanOutSubagentsTool: Tool<FanOutSubagentsInput> = {
     const labelFor = (i: number) => String(effectiveTasks[i].label ?? `task ${i + 1}`).slice(0, 40);
     // Shared task context once per batch (same live task for every fan-out).
     const fanOutBrief = await withTaskContext(ctx, '').catch(() => '');
-    const settled = await Promise.allSettled(
-      effectiveTasks.map((t, i) =>
-        ctx.spawnSubagent!({
-          task: fanOutBrief ? `${fanOutBrief}\n\n---\n\n${t.task}` : t.task,
-          ...(t.writePaths ? { writePaths: t.writePaths } : {}),
-          ...(t.worktree || (WORKTREE_ENV_DEFAULT && resolvedScopes[i] === 'full')
-            ? { worktree: true }
-            : {}),
-          scope: resolvedScopes[i],
-          maxTurns: experts[i]?.maxTurns ?? maxTurns,
-          timeoutMs: resolveSubagentTimeoutMs(experts[i]?.timeoutMs ?? timeoutMs),
-          ...(experts[i]?.allowedTools ? { allowedTools: experts[i].allowedTools } : {}),
-          ...(experts[i]?.deniedTools?.length ? { deniedTools: experts[i].deniedTools } : {}),
-          ...(experts[i] ? { expertPrompt: experts[i].instructions } : {}),
-          mode: 'fan-out',
-          tasks: effectiveTasks.map((item, taskIndex) => ({
-            task: item.task,
-            scope: resolvedScopes[taskIndex],
-            ...(item.writePaths ? { writePaths: item.writePaths } : {}),
-          })),
-          abortSignal: ctx.abortSignal,
-          ...(ctx.reportWorkspaceRecoveryPath
-            ? {
-                onProgress: (progress: SubagentRunProgress) => {
-                  if (progress.workspacePath)
-                    ctx.reportWorkspaceRecoveryPath?.(progress.workspacePath);
-                },
-              }
-            : {}),
-          ...(experts[i]?.model || t.model ? { model: experts[i]?.model ?? t.model } : {}),
-        })
-      )
-    );
+    const settled: (
+      | { value: ChildResult; success: boolean }
+      | { reason: unknown; skipped?: true }
+    )[] = [];
+    await scheduleWorkflowSteps({
+      steps: effectiveTasks.map((task, i) => ({
+        task,
+        i,
+        id: String(i),
+        dependsOn: reviews.has(i) ? [String(reviews.get(i))] : [],
+      })),
+      signal: ctx.abortSignal,
+      concurrency: plan.concurrency,
+      onBlocked({ i }, reason) {
+        settled[i] = { reason, skipped: true };
+      },
+      async run({ task: t, i }) {
+        try {
+          const source = reviews.get(i);
+          if (source !== undefined) {
+            const implementation = settled[source];
+            if (
+              !implementation ||
+              !('value' in implementation) ||
+              isolatedChild(isolated[source], implementation.value)
+            ) {
+              settled[i] = {
+                skipped: true,
+                reason:
+                  'Review skipped: no handoff from the isolated worktree. Review the original worktree or the merged patch.',
+              };
+              return false;
+            }
+          }
+          const value = await ctx.spawnSubagent!({
+            task: fanOutBrief ? `${fanOutBrief}\n\n---\n\n${t.task}` : t.task,
+            ...(t.writePaths ? { writePaths: t.writePaths } : {}),
+            ...(isolated[i] ? { worktree: true } : {}),
+            scope: resolvedScopes[i],
+            maxTurns: experts[i]?.maxTurns ?? maxTurns,
+            timeoutMs: resolveSubagentTimeoutMs(experts[i]?.timeoutMs ?? timeoutMs),
+            ...(experts[i]?.allowedTools ? { allowedTools: experts[i].allowedTools } : {}),
+            ...(experts[i]?.deniedTools?.length ? { deniedTools: experts[i].deniedTools } : {}),
+            ...(experts[i] ? { expertPrompt: experts[i].instructions } : {}),
+            mode: 'fan-out',
+            tasks: effectiveTasks.map((item, taskIndex) => ({
+              task: item.task,
+              scope: resolvedScopes[taskIndex],
+              ...(item.writePaths ? { writePaths: item.writePaths } : {}),
+            })),
+            abortSignal: ctx.abortSignal,
+            ...(ctx.reportWorkspaceRecoveryPath
+              ? {
+                  onProgress: (progress: SubagentRunProgress) => {
+                    if (progress.workspacePath)
+                      ctx.reportWorkspaceRecoveryPath?.(progress.workspacePath);
+                  },
+                }
+              : {}),
+            ...(experts[i]?.model || t.model ? { model: experts[i]?.model ?? t.model } : {}),
+          });
+          const success = childSucceeded(value, resolvedScopes[i], ctx.abortSignal);
+          settled[i] = { value, success };
+          return success;
+        } catch (reason) {
+          settled[i] = { reason };
+          return false;
+        }
+      },
+    });
 
     let ok = 0;
     let fail = 0;
+    let skipped = 0;
     const sections: string[] = [];
     const handoffs: string[] = [];
-    const failedRetries: string[] = [];
     settled.forEach((s, i) => {
       const label = labelFor(i);
       const taskIdx = i + 1;
       const scope = resolvedScopes[i]!;
       const taskText = effectiveTasks[i]!.task.trim();
-      if (s.status === 'fulfilled' && s.value) {
-        const r = s.value;
+      if ('value' in s) {
+        const { value: r, success: childOk } = s;
         if (r.protectedPathChanges?.length) {
           ctx.reportProtectedPathChanges?.(r.protectedPathChanges);
         }
-        const childOk = normalizeSubagentSuccess(r.success, r.summary);
         if (r.workspacePath || r.workspaceLeaseId || r.patchId) {
           handoffs.push(
             [
@@ -670,10 +751,7 @@ export const fanOutSubagentsTool: Tool<FanOutSubagentsInput> = {
             ? '\n(empty output treated as failure — do not invent success)'
             : '';
         const verdictNote =
-          i >= tasks.length &&
-          (!assessSubagentResult(r).success || !/VERDICT:\s*(?:PASS|FAIL)/i.test(summary))
-            ? '\nUNVERIFIED: missing review verdict or tool evidence.'
-            : '';
+          scope === 'verify' && !childOk ? '\nUNVERIFIED: no confirmed check result.' : '';
         // Each child keeps its own conversation so `subagent_resume` can
         // continue one angle without re-running the whole fan-out.
         const childModel = experts[i]?.model ?? effectiveTasks[i]!.model;
@@ -682,8 +760,15 @@ export const fanOutSubagentsTool: Tool<FanOutSubagentsInput> = {
             workspaceDir: ctx.workspaceDir,
             id: r.runId,
             meta: {
+              ...childOrigin(
+                r,
+                isolated[i],
+                experts[i],
+                resolveSubagentTimeoutMs(experts[i]?.timeoutMs ?? timeoutMs)
+              ),
               task: `${label}: ${taskText}`,
               scope,
+              ...(effectiveTasks[i].writePaths && { writePaths: effectiveTasks[i].writePaths }),
               maxTurns: experts[i]?.maxTurns ?? maxTurns,
               ...(childModel ? { model: childModel } : {}),
             },
@@ -694,47 +779,27 @@ export const fanOutSubagentsTool: Tool<FanOutSubagentsInput> = {
         sections.push(
           `### [${label}] ${childOk ? 'SUCCESS' : 'FAILED'} (scope: ${scope})${id ? ` (sub-agent ${id})` : ''}\n${summary}${emptyNote}${verdictNote}${resumeLine}`
         );
-        if (!childOk) {
-          failedRetries.push(
-            `- label=${JSON.stringify(label)} scope=${scope} task=${JSON.stringify(taskText.slice(0, 200))}`
-          );
-        }
       } else {
-        fail++;
-        const reason =
-          s.status === 'rejected' ? String(s.reason) : 'sub-agent spawning unavailable';
-        const errorMsg = [
-          `[ERROR: task ${taskIdx} (${label}, scope: ${scope})]`,
-          `Status: ${reason}`,
-          `Recovery: Check network connection or available resources, then retry fan_out_subagents.`,
-        ].join('\n');
-        sections.push(`### [${label}] ERROR (scope: ${scope})\n${errorMsg}`);
-        failedRetries.push(
-          `- label=${JSON.stringify(label)} scope=${scope} task=${JSON.stringify(taskText.slice(0, 200))}`
+        if (s.skipped) skipped++;
+        else fail++;
+        sections.push(
+          `### [${label}] ${s.skipped ? 'SKIPPED' : 'ERROR'} (scope: ${scope})\nTask ${taskIdx}: ${String(s.reason)}`
         );
       }
     });
 
-    // When any child failed, prefix with Error: so isStringToolFailureResult /
-    // is_error / failure-driven completion gates treat the fan-out as a real
-    // failure (not a green tool_result with FAILED buried in prose).
-    const header = `${fail ? 'Error: ' : ''}[fan_out_subagents] ${effectiveTasks.length} sub-agents ran concurrently — ${ok} ok, ${fail} failed.`;
-
-    const retryBlock =
-      failedRetries.length > 0
-        ? [
-            '',
-            '## Retry failed angles (copy into a new fan_out or create_subagent)',
-            'Only re-run FAILED children; do not invent success for them.',
-            ...failedRetries,
-          ].join('\n')
-        : '';
+    if (fail || skipped) ctx.markResultError?.();
+    const mode = plan.conflicts.length
+      ? 'scheduled serially for overlapping writePaths'
+      : reviews.size || ctx.abortSignal?.aborted
+        ? 'scheduled'
+        : 'ran concurrently';
+    const header = `${fail || skipped ? 'Error: ' : ''}[fan_out_subagents] ${effectiveTasks.length - skipped} sub-agents ${mode} — ${ok} ok, ${fail} failed${skipped ? ', ' + skipped + ' skipped' : ''}.`;
 
     return [
       header,
       handoffs.length ? ['## Worktree handoffs', ...handoffs].join('\n') : '',
       sections.join('\n\n'),
-      retryBlock,
     ]
       .filter(Boolean)
       .join('\n');
@@ -790,13 +855,14 @@ export const subagentStatusTool: Tool<SubagentStatusInput> = {
         snapshot.kind === 'subagent' ? completionProtectedChanges(completion.data) : [];
       if (protectedChanges.length) ctx.reportProtectedPathChanges?.(protectedChanges);
       const summary = completion.summary || completion.error || '(no output)';
-      const ok = normalizeSubagentSuccess(completion.success, summary);
+      const ok =
+        !completion.error && normalizeSubagentSuccess(completion.success, completion.summary);
       const status = ok ? 'SUCCESS' : 'FAILED';
       const emptyNote =
-        !ok && isEmptySubagentSummary(summary)
+        !ok && isEmptySubagentSummary(completion.summary)
           ? '\n(empty output treated as failure — do not invent success)'
           : '';
-      // Prefix FAILED with Error: so is_error / failure-driven gates fire.
+      if (!ok) ctx.markResultError?.();
       const head = ok
         ? `[Sub-agent task ${taskId}] ${status}`
         : `Error: [Sub-agent task ${taskId}] ${status}`;
@@ -895,6 +961,7 @@ interface SubagentResumeInput {
   timeoutMs?: number;
   /** Wait for a still-running background task to finish, then resume it. */
   waitForRunning?: boolean;
+  transcriptOnly?: boolean;
 }
 
 /**
@@ -947,6 +1014,11 @@ export const subagentResumeTool: Tool<SubagentResumeInput> = {
         minimum: MIN_SUBAGENT_TIMEOUT_MS,
         maximum: MAX_SUBAGENT_TIMEOUT_MS,
         description: 'Max runtime for the follow-up in ms',
+      },
+      transcriptOnly: {
+        type: 'boolean',
+        description:
+          'Continue from the transcript alone with all tools disabled. No workspace access or new verification.',
       },
       waitForRunning: {
         type: 'boolean',
@@ -1040,38 +1112,77 @@ export const subagentResumeTool: Tool<SubagentResumeInput> = {
       ].join('\n');
     }
 
-    const scope = stored.meta.scope as
-      | 'read-only'
-      | 'device-read'
-      | 'full'
-      | 'explore'
-      | 'plan'
-      | 'verify';
-    const maxTurns = input.maxTurns ?? stored.meta.maxTurns ?? defaultMaxTurnsForScope(scope);
-    const timeoutMs = resolveSubagentTimeoutMs(input.timeoutMs);
+    const { meta } = stored;
+    const transcriptOnly = input.transcriptOnly === true;
+    const scope = transcriptOnly ? 'read-only' : (meta.scope as ChildScope);
+    if (!CHILD_SCOPES.includes(scope)) return 'Error: invalid stored sub-agent scope.';
+    if (!transcriptOnly && meta.worktree) {
+      return 'Error: the original worktree cannot be reattached. Use transcriptOnly:true for a tool-free handoff, or continue explicitly in the original worktree.';
+    }
+    const expert =
+      meta.expert && !transcriptOnly ? ctx.resolveSubagentExpert?.(meta.expert) : undefined;
+    if (
+      !transcriptOnly &&
+      meta.expert !== undefined &&
+      (!expert || expert.id !== meta.expert || expert.scope !== scope)
+    ) {
+      return 'Error: the original expert is unavailable or has changed scope. Use transcriptOnly:true for a tool-free handoff.';
+    }
+    const writePaths = transcriptOnly ? undefined : meta.writePaths;
+    const pathError = validateSubagentWritePaths(scope, writePaths);
+    if (pathError) return 'Error: ' + pathError;
+    // Persisted restrictions can narrow the current registry grant, never expand it.
+    const allowedTools = transcriptOnly
+      ? []
+      : (meta.allowedTools?.filter(
+          (tool) => !expert?.allowedTools || expert.allowedTools.includes(tool)
+        ) ?? expert?.allowedTools);
+    const deniedTools = [...new Set([...(meta.deniedTools ?? []), ...(expert?.deniedTools ?? [])])];
+    const maxTurns = Math.min(
+      input.maxTurns ?? meta.maxTurns ?? defaultMaxTurnsForScope(scope),
+      expert?.maxTurns ?? Infinity,
+      expert ? (meta.maxTurns ?? Infinity) : Infinity
+    );
+    const timeoutMs = Math.min(
+      resolveSubagentTimeoutMs(input.timeoutMs ?? meta.timeoutMs),
+      expert?.timeoutMs ?? Infinity,
+      expert ? (meta.timeoutMs ?? Infinity) : Infinity
+    );
+    const model = expert?.model ?? meta.model;
     const result = await ctx.spawnSubagent({
       task: prompt,
       priorMessages: stored.messages,
       scope,
+      ...(writePaths && { writePaths }),
+      ...(allowedTools && { allowedTools }),
+      ...(deniedTools.length && { deniedTools }),
+      ...(expert && { expertPrompt: expert.instructions }),
       maxTurns,
       timeoutMs,
-      ...(stored.meta.model ? { model: stored.meta.model } : {}),
+      ...(model && { model }),
       ...(ctx.abortSignal ? { abortSignal: ctx.abortSignal } : {}),
     });
 
+    if (result.protectedPathChanges?.length)
+      ctx.reportProtectedPathChanges?.(result.protectedPathChanges);
     saveSubagentTranscript({
       workspaceDir: ctx.workspaceDir,
       id: result.runId,
       meta: {
         task: `${stored.meta.task}\n\n[resume] ${prompt}`,
         scope,
-        ...(stored.meta.model ? { model: stored.meta.model } : {}),
+        ...childOrigin(result, meta.worktree, expert, timeoutMs),
+        allowedTools,
+        deniedTools,
+        ...(writePaths && { writePaths }),
+        ...(model && { model }),
         maxTurns,
       },
       messages: result.messages ?? [],
     });
 
-    const ok = normalizeSubagentSuccess(result.success, result.summary);
+    const ok = childSucceeded(result, scope, ctx.abortSignal);
+    if (!ok) ctx.markResultError?.();
     const head = ok
       ? `[Sub-agent ${result.runId.slice(0, 8)}] RESUMED`
       : `Error: [Sub-agent ${result.runId.slice(0, 8)}] RESUME FAILED`;

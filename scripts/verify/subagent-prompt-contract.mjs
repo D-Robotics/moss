@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { selectSubagentTools } from '@rdk-moss/core/subagent/subagent-runner.js';
+import * as orchestration from '@rdk-moss/core/subagent/subagent-orchestrator.js';
 import { builtinTools } from '@rdk-moss/tools/builtin.js';
 import { createSubagentTool, fanOutSubagentsTool } from '@rdk-moss/tools/create-subagent.js';
 
@@ -91,12 +92,47 @@ try {
 
   calls.length = 0;
   const full = { ...tasks[0], scope: 'full' };
+  const claimed = await createSubagentTool.execute(
+    { task: 'Check it', scope: 'verify' },
+    {
+      ...ctx,
+      spawnSubagent: async () => ({
+        runId: 'unverified',
+        sessionKey: 'child',
+        success: true,
+        summary: 'VERDICT: PASS',
+      }),
+    }
+  );
+  assert.match(claimed, /^Error:/, 'text cannot certify an unobserved check');
   await createSubagentTool.execute(full, ctx);
   assert.ok(available(calls[0]).includes('edit_file'));
+  await createSubagentTool.execute({ task: 'read', scope: 'full' }, ctx);
+  assert.equal(calls.length, 2, 'a single child needs no path coordination');
   assert.match(
-    await createSubagentTool.execute({ task: 'read', scope: 'full' }, ctx),
+    await fanOutSubagentsTool.execute(
+      {
+        tasks: [{ task: 'edit', scope: 'full' }, tasks[1]],
+      },
+      ctx
+    ),
     /writePaths/
   );
+  for (const entry of [
+    '../outside',
+    '/tmp/out',
+    'src/../b',
+    'C:\\other',
+    'src//a',
+    ' ',
+    '**',
+    '.',
+  ]) {
+    assert.match(
+      await createSubagentTool.execute({ ...full, writePaths: [entry] }, ctx),
+      /writePaths/
+    );
+  }
   assert.match(await fanOutSubagentsTool.execute({ tasks: [full] }, ctx), /at least 2/);
   assert.match(
     await createSubagentTool.execute(tasks[0], {
@@ -114,8 +150,39 @@ try {
     await fanOutSubagentsTool.execute({ tasks: [full, { ...tasks[1], scope: '' }] }, ctx),
     /invalid sub-agent scope/
   );
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
   calls.length = 0;
+  const schema = fanOutSubagentsTool.inputSchema.properties;
+  assert.equal(schema.cross_review?.type, 'boolean');
+  for (const isolated of [true, false]) {
+    const observed = [];
+    const handoff = await fanOutSubagentsTool.execute(
+      { tasks: [{ ...full, worktree: isolated }, tasks[1]], cross_review: true },
+      {
+        ...ctx,
+        async spawnSubagent(request) {
+          observed.push(request.scope);
+          return {
+            runId: 'isolated-' + observed.length,
+            success: true,
+            summary: 'Implementation ready',
+            ...(request.scope === 'full' && {
+              workspaceLeaseId: 'lease',
+              patchId: 'patch',
+              workspacePath: 'separate',
+            }),
+          };
+        },
+      }
+    );
+    assert.deepEqual(observed, ['full', 'explore']);
+    assert.match(handoff, /review.*skipped.*worktree/i);
+    assert.match(handoff, /lease/);
+    assert.match(handoff, /patch/);
+    assert.match(handoff, /Implementation ready/);
+    assert.match(handoff, /2 sub-agents scheduled.*2 ok, 0 failed, 1 skipped/);
+    assert.match(handoff, /SKIPPED \(scope: verify\)/);
+  }
   const review = await fanOutSubagentsTool.execute(
     {
       tasks: [full, { ...tasks[1], scope: 'plan' }],
@@ -127,8 +194,62 @@ try {
     calls.map((call) => call.scope),
     ['full', 'plan', 'verify']
   );
-  assert.match(review, /3 sub-agents ran concurrently/);
+  assert.match(review, /3 sub-agents scheduled/);
   assert.match(review, /UNVERIFIED/);
+  assert.match(review, /^Error:/);
+  const dispatched = [];
+  const rejected = await fanOutSubagentsTool.execute(
+    { tasks: [full, tasks[1]], cross_review: true },
+    {
+      ...ctx,
+      async spawnSubagent(request) {
+        dispatched.push(request.scope);
+        return { ...(await ctx.spawnSubagent(request)), success: request.scope !== 'full' };
+      },
+    }
+  );
+  assert.deepEqual(dispatched, ['full', 'explore']);
+  assert.match(rejected, /^Error:/);
+  assert.match(rejected, /dependency/);
+  assert.equal(orchestration.planSubagentFanOut(tasks, { strategy: 'constructor' }).concurrency, 3);
+  const beforeAbort = calls.length;
+  const aborted = await fanOutSubagentsTool.execute(
+    { tasks },
+    { ...ctx, abortSignal: AbortSignal.abort() }
+  );
+  assert.match(aborted, /^Error:.*0 ok/);
+  assert.equal(calls.length, beforeAbort);
+  const collision = { ...full, task: 'Modify a different function', writePaths: ['src'] };
+  const plan = orchestration.planSubagentFanOut([full, full, collision]);
+  assert.deepEqual(plan.tasks, [full, collision]);
+  assert.equal(plan.merged, 1);
+  assert.equal(plan.concurrency, 1);
+  assert.ok(plan.conflicts.length);
+  assert.equal(
+    orchestration.planSubagentFanOut([full, full], { deduplicate: false }).tasks.length,
+    2
+  );
+  const unique = [tasks[0], { ...tasks[0], requiredChecks: ['npm test'] }, tasks[1]];
+  const capped = orchestration.planSubagentFanOut(unique, { maxTasks: 2, maxConcurrency: 1 });
+  assert.deepEqual(capped.tasks, unique.slice(0, 2));
+  assert.deepEqual(capped.dropped, unique.slice(2));
+  assert.equal(capped.concurrency, 1);
+  let active = 0;
+  let peak = 0;
+  const serialized = await fanOutSubagentsTool.execute(
+    { tasks: [full, collision] },
+    {
+      ...ctx,
+      async spawnSubagent(request) {
+        peak = Math.max(peak, ++active);
+        const result = await ctx.spawnSubagent(request);
+        active--;
+        return result;
+      },
+    }
+  );
+  assert.match(serialized, /serial/i);
+  assert.equal(peak, 1);
   await createSubagentTool.execute(
     { ...full, expert: 'reader' },
     {
@@ -146,7 +267,7 @@ try {
 const full = spawn.buildSubagentPromptAddon('full');
 assert.ok(full.length < 800, `full-scope addon grew to ${full.length} chars`);
 assert.doesNotMatch(spawn.buildSubagentPromptAddon('plan'), /3–7|Key Files/);
-assert.match(spawn.buildSubagentPromptAddon('verify'), /VERDICT: PASS/);
+assert.doesNotMatch(spawn.buildSubagentPromptAddon('verify'), /VERDICT|CHECKS:|EVIDENCE:/);
 ok('universal block stays within a small prompt budget');
 
 console.log(`[subagent-prompt-contract] PASS (${checks} checks)`);

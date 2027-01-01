@@ -29,13 +29,13 @@ const result = await agent.chat(sessionKey, userTask, {
 // Finish observation using the real host task verdict, not model success prose.
 ```
 
-Always close a temporary actor in `finally`. For an embedded actor that owns no
-background exec jobs, use `await agent.close({ stopBackgroundProcesses: false })`
-so closing the actor preserves the host's unrelated `exec_start` jobs. This still
-aborts the actor's active run, settles its owned async tasks and clears its local
-state. Plain `close()` and `dispose()` retain their existing process-global
-background shutdown behavior. Close is idempotent: its first call's options govern
-all subsequent calls. A host opting out owns background job cleanup itself.
+Always close a temporary actor in `finally`. By default, `close()` and `dispose()`
+request a stop for the actor's own background commands, including child runs.
+Other actors keep running even when they share the session key. To keep a service
+running after the tool returns its handle, use
+`await agent.close({ stopBackgroundProcesses: false })`. The host then owns cleanup.
+Close still aborts the active run and settles owned async tasks. The first call's
+options govern subsequent calls. Check the job's exit status to confirm a stop.
 
 Use `enrollCase` with actual terminal observed runs and independent immutable
 training/validation/holdout splits. `propose` receives no holdout. `evaluate`

@@ -18,7 +18,7 @@ export type ReviewLedgerVerdict = 'pass' | 'fail' | 'unknown';
 
 export interface ReviewLedgerSummary {
   id: string;
-  /** `createdAt` as epoch ms; the gate compares it with the run's start. */
+  /** `createdAt` as epoch ms for the task history. */
   createdAtMs: number;
   verdict: ReviewLedgerVerdict;
   findings: { critical: number; important: number; suggestion: number; total: number };
@@ -125,11 +125,14 @@ function readReviewTail(workspaceDir: string, tailBytes: number): ReviewLedgerSu
 }
 
 /**
- * Latest parseable review record, or undefined when the log is absent/empty or
- * every line is torn. This is the completion gate's read (B102).
+ * A tool receipt selects its record by id. Unscoped reads are for history.
  */
-export function readLatestReviewSummary(workspaceDir: string): ReviewLedgerSummary | undefined {
+export function readLatestReviewSummary(
+  workspaceDir: string,
+  id?: string
+): ReviewLedgerSummary | undefined {
   const records = readReviewTail(workspaceDir, TAIL_BYTES);
+  if (id !== undefined) return records.reverse().find((record) => record.id === id);
   return records.length > 0 ? records[records.length - 1] : undefined;
 }
 

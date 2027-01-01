@@ -584,7 +584,7 @@ function presentSearch(text: string, location: SearchLocation, incomplete = fals
 export const searchFilesTool: Tool = {
   name: 'search_files',
   description:
-    'Find files by glob in the workspace, newest first. Respects gitignore. Searches of / and $HOME are capped.',
+    'Find workspace paths by glob, newest first. Respects gitignore and caps root and home searches. Not for contents (search_code) or directory listings (list_directory).',
   metadata: {
     leanDescription: 'Find paths by glob, newest first. Not for searching contents (search_code).',
     classification: { singleCallExempt: true, discovery: true },

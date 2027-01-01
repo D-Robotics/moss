@@ -194,19 +194,9 @@ export async function runOneShot(
   let inputBlockedReason: string | undefined;
   const completionTracker =
     jsonProgress?.completionTracker() ?? createRunCompletionTracker(workspaceDir);
-  // Structured output replaces a rejected answer with a diagnostic. Keep
-  // the evidence for the ledger's later check, including done-only replies.
-  let structuredEvidence: string | undefined;
-  state.safetyBlockConclusion = (answer) => {
+  state.safetyBlockConclusion = () => {
     if (outputFormat === 'text') return undefined;
-    structuredEvidence = state.finalText.endsWith(answer)
-      ? state.finalText
-      : [state.finalText, answer].join('\n');
-    const o = resolveRunOutcome({
-      tracker: completionTracker,
-      finalText: structuredEvidence,
-      request: message,
-    });
+    const o = resolveRunOutcome({ tracker: completionTracker });
     return o.exitCode !== 0 ? formatOutcomeLine(o, isZhLocale() ? 'zh' : 'en') : undefined;
   };
   const toolFilter = oneShotToolFilterForMessage(message);
@@ -508,8 +498,6 @@ export async function runOneShot(
   // unified ledger, so the printed line and `moss runs` can never disagree.
   const outcome = resolveRunOutcome({
     tracker: completionTracker,
-    finalText: structuredEvidence ?? finalResult?.result ?? state.finalText,
-    request: message,
     ...(!state.outcomeConcluded && finalResult && isHeadlessResultError(finalResult)
       ? { runError: finalResult.error ?? String(finalResult.subtype) }
       : {}),

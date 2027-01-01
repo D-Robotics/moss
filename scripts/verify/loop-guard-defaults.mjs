@@ -38,10 +38,14 @@ for (const tool of [
   for (const reason of [
     'identical input was already requested 3 time(s) in this user turn',
     tool + ' has failed 3 times',
+    'exec timed out 3 time(s) in this user turn',
+    'same check failed repeatedly (3×): npm test',
+    'edit thrash on file.ts: 3 failed surgical edit(s) this turn',
   ]) {
     const message = formatToolLoopGuardMessage(reason, tool);
     assert.ok(message.includes(tool) && message.includes(reason));
-    assert.doesNotMatch(message, /Never invent|Next:|Do NOT keep/);
+    assert.match(message, /No new result was produced/);
+    assert.doesNotMatch(message, /Never invent|Next:|Do NOT keep|exec_background/);
   }
 }
 assert.deepEqual(
@@ -56,6 +60,25 @@ assert.deepEqual(
 assert.deepEqual(collectSurgicalEditPathKeys({ patch: 'broken' }), ['patch:6:broken']);
 const { createToolFailureGuard, MossAgent, InMemorySessionStore } =
   await import('../../dist/index.js');
+// Without an explicit policy the observer needs no args and cannot veto a retry.
+const observed = createToolFailureGuard();
+const probe = {
+  name: 'read',
+  get input() {
+    throw new Error('arguments inspected');
+  },
+};
+for (let i = 1; i <= 5; i++) {
+  assert.equal(observed.observe(probe, { outcome: 'error' }), i);
+  assert.equal(observed.inspect(probe).blocked, undefined);
+  assert.equal(observed.inspect(probe).warn, false);
+}
+for (const outcome of ['blocked', 'denied', 'replayed']) {
+  assert.equal(observed.observe(probe, { outcome, isError: true }), undefined);
+}
+assert.equal(observed.inspect(probe).count, 5);
+observed.observe(probe, { outcome: 'ok' });
+assert.equal(observed.inspect(probe).count, 0);
 const guard = createToolFailureGuard({ identicalLimit: 2, toolLimit: () => 3 });
 const call = { name: 'fetch', input: { data: { b: 1, a: 2 } } };
 const large = {
@@ -82,7 +105,6 @@ assert.equal(guard.inspect(call).count, 0);
 const discoveryTool = builtinTools.find((tool) => tool.metadata?.classification?.discovery);
 assert.ok(discoveryTool, 'a builtin tool declares the discovery classification');
 
-const exitCode = (code, body) => `exit_code: ${code}\n${body}`;
 const cases = [
   {
     name: 'identical input',
@@ -102,7 +124,12 @@ const cases = [
     input: { command: 'npm test' },
     prepare(state, tool, input) {
       for (let i = 0; i < 3; i += 1)
-        recordToolLoopOutcome(state, tool, true, exitCode(1, 'Test Results: ❌ 1 FAILED'), input);
+        recordToolLoopOutcome(
+          state,
+          { toolName: tool, status: 'failed', exitCode: 1 },
+          input,
+          'timed out after 5000ms'
+        );
     },
     reason: /^same check failed repeatedly \(3×\): npm test$/,
   },
@@ -113,9 +140,12 @@ const cases = [
     input: { command: 'npm run build' },
     prepare(state, tool) {
       for (let i = 0; i < 3; i += 1)
-        recordToolLoopOutcome(state, tool, true, 'timed out after 5000ms', {
-          command: 'sleep 100',
-        });
+        recordToolLoopOutcome(
+          state,
+          { toolName: tool, status: 'timed_out' },
+          { command: 'sleep 100' },
+          'exit_code: 1'
+        );
     },
     reason: /^exec timed out 3 time\(s\) in this user turn$/,
   },
@@ -126,7 +156,7 @@ const cases = [
     input: { pattern: '**/*.ts', path: 'src' },
     prepare(state, tool, input) {
       for (let i = 0; i < 2; i += 1)
-        recordToolLoopOutcome(state, tool, true, 'Error: probe failed', input);
+        recordToolLoopOutcome(state, { toolName: tool, status: 'failed' }, input, 'probe failed');
     },
     reason: new RegExp(`^${discoveryTool.name} has failed 2 time\\(s\\) in this user turn$`),
   },
@@ -137,7 +167,7 @@ const cases = [
     input: { url: 'https://example.com/a' },
     prepare(state, tool, input) {
       for (let i = 0; i < 3; i += 1)
-        recordToolLoopOutcome(state, tool, true, 'web_fetch_error: HTTP 500', input);
+        recordToolLoopOutcome(state, { toolName: tool, status: 'failed' }, input, 'HTTP 500');
     },
     reason: /^web_fetch on https:\/\/example\.com\/a has failed 3 time\(s\) in this user turn$/,
   },
@@ -186,12 +216,57 @@ for (const item of cases) {
   console.log(`[loop-guard-defaults] ok ${item.name}: off by default, blocks when set`);
 }
 
+process.env.MOSS_TOOL_LOOP_FAILURE_LIMIT = '2';
+process.env.MOSS_TOOL_LOOP_SAME_COMMAND_LIMIT = '2';
+try {
+  const state = createToolLoopGuardState();
+  const url = { url: 'https://example.com/a' };
+  for (const text of ['web_fetch_error: HTTP 500', 'source: page\nhttp_ok: false']) {
+    recordToolLoopOutcome(state, { toolName: 'web_fetch', status: 'succeeded' }, url, text);
+  }
+  assert.equal(shouldShortCircuitToolCall(state, 'web_fetch', url), null);
+  const check = { command: 'npm test' };
+  for (const status of ['cancelled', 'not_executed', 'denied', 'replayed']) {
+    recordToolLoopOutcome(state, { toolName: 'exec', status }, check, 'timed out after 5000ms');
+  }
+  assert.equal(shouldShortCircuitToolCall(state, 'exec', check), null);
+  const failed = { toolName: 'run_tests', status: 'failed', verification: 'failed' };
+  recordToolLoopOutcome(state, failed, check, 'diagnostic A');
+  recordToolLoopOutcome(state, failed, check, 'diagnostic B');
+  assert.equal(shouldShortCircuitToolCall(state, 'run_tests', check), null);
+  recordToolLoopOutcome(state, failed, check, 'diagnostic B');
+  assert.match(shouldShortCircuitToolCall(state, 'run_tests', check), /same check failed/);
+  assert.equal(shouldShortCircuitToolCall(state, 'run_tests', { file: 'other.js' }), null);
+  recordToolLoopOutcome(
+    state,
+    { toolName: 'run_tests', status: 'succeeded' },
+    check,
+    'exit_code: 1'
+  );
+  assert.equal(shouldShortCircuitToolCall(state, 'run_tests', check), null);
+  for (const exitCode of [126, 127]) {
+    recordToolLoopOutcome(
+      state,
+      { toolName: 'exec', status: 'failed', exitCode },
+      check,
+      'exit_code: 1'
+    );
+  }
+  assert.match(
+    shouldShortCircuitToolCall(state, 'exec', { command: 'other' }),
+    /exec has failed 2/
+  );
+} finally {
+  delete process.env.MOSS_TOOL_LOOP_FAILURE_LIMIT;
+  delete process.env.MOSS_TOOL_LOOP_SAME_COMMAND_LIMIT;
+}
+
 // A recency parameter describes a search. It does not reserve the rest of the run.
 {
   const state = createToolLoopGuardState();
   const first = { query: 'launch date', recency: 'day' };
   assert.equal(shouldShortCircuitToolCall(state, 'web_search', first), null);
-  recordToolLoopOutcome(state, 'web_search', false, 'done', first);
+  recordToolLoopOutcome(state, { toolName: 'web_search', status: 'succeeded' }, first, 'done');
   assert.equal(
     shouldShortCircuitToolCall(state, 'web_search', { query: 'release notes', recency: 'week' }),
     null

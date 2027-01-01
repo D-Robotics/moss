@@ -514,6 +514,85 @@ const boardAcceptance = {
     },
   ],
 };
+// An explicit check needs a measurement bound to the chosen board and revision.
+// Its passing receipt must be sufficient without a second verdict from a host.
+const requested = {
+  acceptance: { targetDeviceId: 'A', criteria: boardAcceptance.criteria, revision: 3 },
+};
+const onBoard = {
+  device: 'A',
+  command: 'npm test',
+  facts: { taskRevision: 3, verification: 'passed' },
+};
+const measured = await run([onBoard], requested);
+assert.equal(measured.status, 'accepted');
+assert.deepEqual(measured.evidenceIds, ['r1']);
+for (const [device, acceptance] of [
+  ['A', requested.acceptance],
+  [undefined, { revision: 3, criteria: [{ ...boardAcceptance.criteria[0], scope: 'local' }] }],
+]) {
+  const step = { ...onBoard, device };
+  assert.equal((await run([step], { acceptance })).status, 'accepted');
+  for (const receiptId of [undefined, '', '   ', 1]) {
+    const facts = { ...step.facts, receiptId, evidenceIds: ['unbound'] };
+    const invalid = await run([{ ...step, facts }], { acceptance });
+    assert.notEqual(invalid.status, 'accepted', String(receiptId));
+    assert.deepEqual(invalid.evidenceIds, []);
+  }
+  const duplicate = { ...step, facts: { ...step.facts, receiptId: 'r1' } };
+  assert.notEqual((await run([step, duplicate], { acceptance })).status, 'accepted');
+}
+async function observed(step, extra = {}) {
+  const trial = fixture([step]);
+  Object.assign(trial.toolResults[0], extra);
+  const observed = [];
+  await sdk.evaluateChatConclusion(trial, {
+    ...scope,
+    acceptance: {
+      ...requested.acceptance,
+      collectEvidence: ({ receipts }) => {
+        observed.push(...receipts.map((r) => r.status));
+        return [];
+      },
+    },
+  });
+  return observed;
+}
+assert.deepEqual(await observed(onBoard), ['succeeded']);
+assert.deepEqual(await observed({ ...onBoard, exit: 1, facts: { taskRevision: 3 } }), ['failed']);
+for (const conflict of [
+  { isError: true, outcome: 'error', execution: { exitCode: 1 } },
+  { execution: { exitCode: 1 } },
+  { _synthetic: true },
+  { verification: 'failed' },
+  { outcome: 'replayed' },
+  { error: { code: 'FAILED' } },
+]) {
+  assert.deepEqual(await observed(onBoard, conflict), [], JSON.stringify(conflict));
+}
+for (const unsupported of [
+  { ...onBoard, device: 'B' },
+  { ...onBoard, device: undefined },
+  { ...onBoard, facts: { taskRevision: 3 } },
+  { ...onBoard, facts: { taskRevision: 2, verification: 'passed' } },
+  { ...onBoard, facts: { verification: 'passed' } },
+  { ...onBoard, facts: { ...onBoard.facts, backgroundId: 'pending' } },
+  { ...onBoard, outcome: 'replayed', facts: { ...onBoard.facts, status: 'replayed' } },
+]) {
+  assert.notEqual((await run([unsupported], requested)).status, 'accepted');
+}
+assert.equal((await run([{ ...onBoard, exit: 2 }], requested)).status, 'failed');
+assert.notEqual(
+  (
+    await run([onBoard], {
+      acceptance: {
+        ...requested.acceptance,
+        criteria: [{ ...boardAcceptance.criteria[0], hostOnly: true }],
+      },
+    })
+  ).status,
+  'accepted'
+);
 assert.equal((await run(board, { acceptance: boardAcceptance })).status, 'incomplete');
 assert.equal(
   (await run([{ ...red, device: 'A' }], { acceptance: boardAcceptance })).status,
@@ -560,7 +639,8 @@ assert.equal(
   evaluateVerificationCompletionGate({ ...stale, taskIntentBinding: { revision: 1 } }).ok,
   false
 );
-assert.equal((await run([a], current)).status, 'accepted');
+assert.equal((await run([a], current)).status, 'incomplete');
+assert.equal((await run([{ command: a, facts: { taskRevision: 2 } }], current)).status, 'accepted');
 assert.equal((await run([old, a], current)).status, 'incomplete');
 assert.equal((await run([old], current)).status, 'incomplete');
 assert.equal(

@@ -54,36 +54,12 @@ export const OUTPUT_CONTINUATION_NOTICE = 'Output limit reached — continuing (
 export const OUTPUT_LIMIT_EXHAUSTED_NOTICE =
   'Output limit reached after {max} automatic continuations. The answer above is incomplete. Raise agent.maxOutputTokens (or the per-model maxOutputTokens) and run again.';
 
-const USER_ABORT_RESULT_PREFIX = 'Execution error: aborted_by_user';
-
-/**
- * The engine's own user-cancel tool result. A command whose output merely
- * contains "This operation was aborted" (a Node fetch timeout, for example)
- * is not one of these.
- */
-function isUserAbortToolResult(result: unknown): boolean {
-  return typeof result === 'string' && result.startsWith(USER_ABORT_RESULT_PREFIX);
+export function isStructuredUserAbort(event: { aborted?: { by?: string } }): boolean {
+  return event.aborted?.by === 'user';
 }
 
-/** Structured user Esc: `aborted.by === 'user'` or the engine's abort result prefix. */
-export function isStructuredUserAbort(event: {
-  aborted?: { by?: string };
-  result?: unknown;
-}): boolean {
-  return event.aborted?.by === 'user' || isUserAbortToolResult(event.result);
-}
-
-/**
- * Error text the loop emits for Esc. The whole message has to be that abort,
- * so a longer tool error that quotes the same sentence stays a failure.
- */
-export function isUserAbortErrorText(text: string): boolean {
-  const message = text.trim();
-  return (
-    message === 'This operation was aborted' ||
-    message.startsWith('agent run aborted before start:') ||
-    message.startsWith(USER_ABORT_RESULT_PREFIX)
-  );
+export function isUserAbortError(error: unknown): boolean {
+  return !!error && typeof error === 'object' && 'code' in error && error.code === 'USER_ABORTED';
 }
 
 export function interruptNoticeLine(): string {

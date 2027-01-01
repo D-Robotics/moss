@@ -370,6 +370,28 @@ assert.equal((await turn.process(call({ disposition: 'cancel' }), false)).hold, 
 assert.equal(typed.coordinator.read().disposition, 'cancel');
 console.log('PASS safe, current feedback for every rejection and a valid cancel following repair');
 
+{
+  const original = fixture();
+  original.coordinator.admit({ id: 'first', text: request });
+  const pending = original.turn();
+  await pending.prepare();
+  const batch = [...call({ disposition: 'answer', answer: 'discard' }), ...call(execute())];
+  assert.match((await pending.process(batch, false, undefined, 'run', true)).retry, /duplicate/);
+  assert.deepEqual(batch, []);
+  assert.equal(original.coordinator.receipt('first').status, 'pending');
+  const signal = new AbortController().signal;
+  assert.equal(pending.repair.forRequest('run', signal).envelopeOnly, true);
+  assert.ok((await pending.process([], false, undefined, 'run', true)).retry);
+  assert.equal(pending.repair.forRequest('run', signal).envelopeOnly, true);
+  original.coordinator.admit({ id: 'newer', text: 'Stop.' });
+  await pending.prepare();
+  assert.equal(pending.repair, undefined);
+  assert.ok((await pending.process([], false)).retry);
+  assert.ok(!pending.repair.forRequest('run', signal).envelopeOnly);
+  pending.clearRepair();
+  console.log('PASS duplicate recovery never settles rejected text or leaks to a newer user input');
+}
+
 const { TaskDecisionRepair } = await load('core/session/task-decision-repair.js');
 const { MossAgent } = await load('core/agent/moss-agent.js');
 const { InMemorySessionStore } = await load('core/session/session.js');

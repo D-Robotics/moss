@@ -97,6 +97,8 @@ A connection test establishes reachability. To verify performance, run the curre
 
 ## Embed Moss
 
+Local development needs a project, a model provider and permission to perform the requested actions. Studio, a board and a vendor account are optional. The model chooses tools and decides when to finish its reply. Hosts can read the reply, dispatched operations and requested check results independently. Supply explicit checks through `acceptance` or `acceptanceForIntent`.
+
 ```bash
 npm install @rdk-moss/agent
 ```

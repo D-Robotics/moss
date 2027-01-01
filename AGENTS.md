@@ -192,7 +192,7 @@ Linux 真机，目标是机器人闭环 Goal→…→Deploy→Verify→Repair→
 - 完成门（acceptance completion gate）在 MossAgent 内置：本 run 定义过 task_define 而无验收裁决时，
   终稿会被拦截一次并注入修正（跑 task_acceptance / 修复 / 诚实报 FAIL），之后放行——不无限劫持。
   runtime 已裁决过（engine 或上一 run 落过 accepted）时直接放行。
-- **审查失败以结构化记录为准**：验证完成门（Cursor 式"检查自己的改动"）在 run 内调用过审查工具时，读 `.moss/review.jsonl` 最新记录（与 `moss review check` 同一份 verdict/findings）而不是只靠结果散文——critical/important 计数与 record id 直接进修正文案；早于本次 run 的旧记录不会拦；散文正则只留给没有账本记录的子代理审查。`review_changes` 的结果即使被截断/改写，FAIL 也不会漏。
+- 审查结论使用本轮 `review_changes` 成功回执所绑定的记录 ID。旧审查记录、子任务摘要与回答措辞不能代替该记录。自动审查必须覆盖最新编辑。
 - 设备 benchmark 在 `bench/tasks/device-*`，以 `requiresEnv` / `passEnv` 管理真机条件与凭据；
   缺设备时跳过，不能把旧样本或模拟结果写成当前真机证据。
 - Task OS benchmark 在 `bench/tasks/task-os-*`；故障修复类的 oracle 必须先 FAIL 再修复。

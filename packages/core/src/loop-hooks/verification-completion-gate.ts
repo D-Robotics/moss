@@ -9,7 +9,8 @@ import { pendingCommandCheck } from '../task/acceptance-authority.js';
 import {
   compiledDeviceEdits,
   confirmedDeviceWrite,
-  inspectedDeviceOperation,
+  observedDeviceCommand,
+  sameDevice,
   verifiedDownload,
 } from './device-inspection.js';
 import { isFileReadTool } from '../tools/tool-classes.js';
@@ -32,67 +33,11 @@ const CHECK_TOOLS = new Set([
   'grep',
   'glob',
   'task_acceptance',
-  // An independent review reads the changed code; a recorded review is
-  // evidence that the change was examined, so it satisfies the check rule too.
-  'review_changes',
   'record_evidence',
   'device_probe',
   'device_file_read',
   'device_file_list',
 ]);
-
-/**
- * B239: the user may explicitly ask for no verification ("do not run any
- * commands", "just edit the file"). The gate exists to stop silence, not to
- * overrule the person who asked; a run held against that instruction burns a
- * turn and answers a second time (inline scrollback keeps both).
- */
-const NO_COMMAND_INSTRUCTION_RE =
-  /(?:do\s*n(?:o|')?t|do\s+not|without)\s+(?:run(?:ning)?|execut(?:e|ing))\b[^.\n]{0,40}\b(?:commands?|tests?|checks?|anything|it)\b|no\s+commands?\b|(?:不(?:要|必|需)|(?<!分)别|无需)(?:运行|执行|跑)/i;
-
-/** The latest human instruction in the transcript (skips internal turns). */
-function latestUserInstruction(messages: readonly Message[]): string {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (!message || message.role !== 'user') continue;
-    const text =
-      typeof message.content === 'string'
-        ? message.content
-        : message.content
-            .filter((block) => block.type === 'text' && typeof block.text === 'string')
-            .map((block) => (block as { text: string }).text)
-            .join('\n');
-    const cleaned = text.replace(/<turn-context>[\s\S]*?<\/turn-context>/g, '').trim();
-    if (!cleaned || cleaned.startsWith('[System]') || cleaned.startsWith('[Steering]')) continue;
-    return cleaned;
-  }
-  return '';
-}
-
-/**
- * L3 (bounded-repair input): an independent review that returned FAIL must not
- * be silently dropped. This is the Bugbot rule — unresolved findings are a
- * failure state, not a footnote — applied at the completion boundary.
- */
-const REVIEW_TOOLS = new Set([
-  'create_subagent',
-  'fan_out',
-  'subagent',
-  'spawn_subagent',
-  'review_changes',
-]);
-
-/** Machine-readable or structural review-fail markers (reviewer contract). */
-const REVIEW_FAIL_RE =
-  /VERDICT:\s*\*{0,2}\s*FAIL|"verdict"\s*:\s*"fail"|\bverdict\b:?\s*\*{0,2}\s*FAIL|\bCritical finding/i;
-
-/** A later review that passed clears the earlier failure. */
-const REVIEW_PASS_RE =
-  /VERDICT:\s*\*{0,2}\s*PASS|"verdict"\s*:\s*"pass"|\bverdict\b:?\s*\*{0,2}\s*PASS/i;
-
-/** The final answer must own the findings: fix, or list what remains open. */
-const FINDINGS_ACK_RE =
-  /(修复|已修|未解决|未修复|仍未|剩余|无法|blocked|unresolved|remaining|not\s+fixed|still\s+failing|FAIL|fail|fixed|addressed)/i;
 
 export interface VerificationGateDecision {
   ok: boolean;
@@ -112,32 +57,24 @@ function hold(
   return { ok: false, gate: 'verification', kind, reason, correction };
 }
 
-/**
- * `review.mode: auto` — after a run that changed files, the loop requires one
- * review_changes call before the final answer. Kept separate from the evidence
- * rule: no review call means no review happened, which is the whole point.
- */
+/** An explicitly configured auto-review must cover the latest edit. */
 export function evaluateAutoReviewRequirement(
-  request: { messages: readonly Message[]; totalToolCalls?: number },
+  request: Omit<GateRequest, 'response'>,
   mode: 'off' | 'manual' | 'auto' | undefined
 ): VerificationGateDecision {
   if (mode !== 'auto') return { ok: true, reason: 'auto review is not enabled' };
-  return autoReview(collectCalls(request));
+  const calls = collectCalls(request);
+  return autoReview(calls, recordedReview(calls, request, request.workspaceDir)?.call);
 }
 
-function autoReview(calls: RecordedCall[]): VerificationGateDecision {
-  if (!calls.some((call) => !call.isError && isMutation(call))) {
-    return { ok: true, reason: 'no file mutations in this run' };
-  }
-  if (calls.some((call) => call.name === 'review_changes' && !call.isError)) {
-    return { ok: true, reason: 'the change was reviewed' };
-  }
+function autoReview(calls: RecordedCall[], reviewed?: RecordedCall): VerificationGateDecision {
+  const after = reviewed ? calls.slice(calls.indexOf(reviewed) + 1) : calls;
+  if (!after.some((call) => !call.isError && isMutation(call)))
+    return { ok: true, reason: 'no outstanding edits to review' };
   return hold(
     'missing-review',
     'files were changed but the change was never reviewed',
-    'This session has review.mode=auto: before finishing, call review_changes on the working-tree diff ' +
-      '(pass the acceptance criteria when you have them) and address a failing verdict. If a review really ' +
-      'cannot run here, say so explicitly in the final answer.'
+    'This session requires a review_changes result for the current changes.'
   );
 }
 
@@ -154,32 +91,34 @@ interface GateRequest {
   latestReview?: ReviewLedgerSummary;
 }
 
-/** Only trust a review record when this run invoked the reviewer. */
-function reviewFailure(
+/** A shared workspace may contain reviews from other runs. Only the dispatched
+ * review_changes receipt identifies the record for this invocation. */
+function recordedReview(
   calls: readonly RecordedCall[],
-  request: GateRequest,
-  options?: GateOptions
-): ReviewLedgerSummary | 'prose' | undefined {
-  const reviews = calls.filter((call) => REVIEW_TOOLS.has(call.name));
-  if (!reviews.length) return;
-  // Structured verdict wins when available. Allow clock slack for the
-  // record written during this run, never trust an older review.
-  const review = options
-    ? options.workspaceDir && readLatestReviewSummary(options.workspaceDir)
-    : request.latestReview;
-  if (review) {
-    const start = request.messages.find(
-      (message) => typeof message.timestamp === 'number'
-    )?.timestamp;
-    if (start === undefined || review.createdAtMs >= start - 5_000)
-      return review.verdict === 'fail' ? review : undefined;
-  }
-  // Sub-agent reviews may have only prose. The newest explicit verdict wins.
-  for (let i = reviews.length - 1; i >= 0; i--) {
-    const call = reviews[i]!;
-    if (!executed(call.outcome)) continue;
-    if (REVIEW_FAIL_RE.test(call.resultText)) return 'prose';
-    if (REVIEW_PASS_RE.test(call.resultText)) return;
+  request: Omit<GateRequest, 'response'>,
+  workspaceDir?: string
+) {
+  for (let i = calls.length - 1; i >= 0; i--) {
+    const call = calls[i]!;
+    if (call.name !== 'review_changes' || call.isError || call.outcome !== 'ok') continue;
+    const r = call.receipt;
+    if (
+      !r?.receiptId ||
+      !r.runId ||
+      !r.sessionKey ||
+      !inScope(call, request) ||
+      r.toolCallId !== call.id ||
+      r.toolName !== call.name ||
+      !successfulReceipt(r) ||
+      r.backgroundId ||
+      r.evidenceIds?.length !== 1
+    )
+      continue;
+    const [id] = r.evidenceIds;
+    if (!id) continue;
+    const record = workspaceDir ? readLatestReviewSummary(workspaceDir, id) : request.latestReview;
+    if (record?.id === id && record.reviewerSuccess && record.verdict !== 'unknown')
+      return { call, record };
   }
 }
 
@@ -187,7 +126,7 @@ export function evaluateVerificationCompletionGate(request: GateRequest): Verifi
   return evaluateGate(request);
 }
 
-function inScope(call: RecordedCall, request: GateRequest) {
+function inScope(call: RecordedCall, request: Pick<GateRequest, 'runId' | 'sessionKey'>) {
   const r = call.receipt;
   return (
     !!r &&
@@ -291,33 +230,23 @@ function inspectionCorrection(edits: readonly RecordedCall[], request: GateReque
 
 function evaluateGate(request: GateRequest, options?: GateOptions): VerificationGateDecision {
   const recorded = collectCalls(request);
-  if (options?.reviewMode === 'auto') {
-    const decision = autoReview(recorded);
-    if (!decision.ok) return decision;
-  }
   const scope = verificationScope(recorded, request.taskIntentBinding?.revision);
   const calls = recorded.filter((call) => scope.matches(call.receipt));
-  const failure = reviewFailure(calls, request, options);
-  if (failure && !FINDINGS_ACK_RE.test(request.response)) {
-    if (failure !== 'prose') {
-      const counts = failure.findings;
-      return hold(
-        'review-fail',
-        `the latest review record is FAIL (${String(counts.critical)} critical, ${String(counts.important)} important) and the answer does not address it`,
-        `The independent reviewer returned FAIL: ${String(counts.critical)} critical, ` +
-          `${String(counts.important)} important, ${String(counts.suggestion)} suggestion finding(s) ` +
-          `(record ${failure.id}; \`moss review check\` exits 1 on it). Fix the blocking ` +
-          'findings and call review_changes again so a new record passes, or report exactly which ' +
-          'findings are still open and why — do not present the change as done while a critical ' +
-          'finding is open.'
-      );
-    }
+  const review = recordedReview(calls, request, options?.workspaceDir);
+  if (options?.reviewMode === 'auto') {
+    const decision = autoReview(calls, review?.call);
+    if (!decision.ok) return decision;
+  }
+  if (
+    review?.record.verdict === 'fail' &&
+    (!options?.modelDecides || calls.some((call) => !call.isError && isMutation(call)))
+  ) {
+    const { critical, important, suggestion } = review.record.findings;
+    const counts = `${critical} critical, ${important} important, ${suggestion} suggestions`;
     return hold(
       'review-fail',
-      'an independent review returned FAIL and the answer does not address it',
-      'The independent reviewer returned FAIL. Fix the findings and re-review, or report the ' +
-        'unresolved findings honestly (what is still broken and why) — do not present the change ' +
-        'as done while a critical finding is open.'
+      `Recorded review failed (${counts})`,
+      `Review ${review.record.id} failed with ${counts}. Report the open findings. If a repair is authorized, review the changed diff again.`
     );
   }
   // Verification on a board cannot recover a masked local exit (or vice versa).
@@ -325,7 +254,7 @@ function evaluateGate(request: GateRequest, options?: GateOptions): Verification
   const local = new VerificationEvidence(workspaceDir);
   const devices = new Map<string | undefined, VerificationEvidence>();
   let inspected = false;
-  const pendingEdits: RecordedCall[] = [];
+  let pendingEdits: RecordedCall[] = [];
   let changed = false;
   for (const [index, call] of calls.entries()) {
     if (!executed(call.outcome)) continue;
@@ -335,8 +264,6 @@ function evaluateGate(request: GateRequest, options?: GateOptions): Verification
       evidence = devices.get(target) ?? new VerificationEvidence();
       devices.set(target, evidence);
     }
-    // A checked download or an observed diagnostic output is not another source edit.
-    // Preserve the outstanding check for any earlier, unrelated change.
     const receipt = call.receipt;
     const inRun = inScope(call, request);
     if (
@@ -351,15 +278,10 @@ function evaluateGate(request: GateRequest, options?: GateOptions): Verification
       continue;
     if (inRun && verifiedDownload(call)) {
       inspected = true;
+      pendingEdits = pendingEdits.filter((change) => !verifiedDownload(call, change));
       continue;
     }
     const mutation = isMutation(call);
-    if (mutation && inRun && inspectedDeviceOperation(call, calls.slice(index + 1))) {
-      inspected = true;
-      // A compound shell may ALSO contain a failed or obscured test.
-      evidence.observe(call, index + 1, mutation);
-      continue;
-    }
     if (mutation) {
       pendingEdits.push(call);
       changed = true;
@@ -367,9 +289,21 @@ function evaluateGate(request: GateRequest, options?: GateOptions): Verification
     if (
       evidence.observe(call, index + 1, mutation) ||
       (inRun && compiledDeviceEdits(pendingEdits, call)) ||
+      (review?.call === call && review.record.verdict === 'pass') ||
       (!call.isError && (isFileReadTool(call.name) || CHECK_TOOLS.has(call.name)))
-    )
-      pendingEdits.length = 0;
+    ) {
+      // The shared ledger treats commands such as ls as inspections. An
+      // arbitrary board mutation requires a measured check on that target.
+      const measured =
+        inRun &&
+        observedDeviceCommand(call) &&
+        [...evidence.results.values()].some((check) => check.passed && check.ordinal === index + 1);
+      pendingEdits = pendingEdits.filter(
+        (change) =>
+          change.name === 'device_exec' &&
+          !(measured && (change === call || sameDevice(change, call)))
+      );
+    }
   }
   const ledgers = [local, ...devices.values()];
   const missing = ledgers.filter((entry) => entry.gaps.size);
@@ -396,7 +330,8 @@ function evaluateGate(request: GateRequest, options?: GateOptions): Verification
     !deviceCheck &&
     !pendingEdits.some(
       (call) =>
-        call.name.startsWith('device_') && !(inScope(call, request) && confirmedDeviceWrite(call))
+        call.name.startsWith('device_') &&
+        !(inScope(call, request) && (observedDeviceCommand(call) || confirmedDeviceWrite(call)))
     ) &&
     !calls.some((call) => call.name === 'task_define' && !call.isError)
   )
@@ -442,9 +377,6 @@ function evaluateGate(request: GateRequest, options?: GateOptions): Verification
     return { ok: true, reason: 'the change was inspected after the last edit' };
   if (!maskedExit && !missing.length && pendingCommandCheck(workspaceDir, taskId))
     return { ok: true, reason: 'the task runtime will verify this edit' };
-  if (NO_COMMAND_INSTRUCTION_RE.test(latestUserInstruction(request.messages))) {
-    return { ok: true, reason: 'the user asked for no commands, so verification was not possible' };
-  }
   if (missing.length) {
     const checks = missing.map(
       (entry) =>
@@ -474,7 +406,7 @@ interface GateOptions {
   reviewMode?: 'off' | 'manual' | 'auto';
   enabled?: boolean;
   taskId?: string;
-  /** Enables the structured `.moss/review.jsonl` verdict; absent = prose only. */
+  /** Read the exact review record named by a review_changes receipt. */
   workspaceDir?: string;
 }
 
@@ -501,7 +433,9 @@ export function createVerificationCompletionGate(
     // Share one correction across local and remote checks in ordinary chat.
     const advisory =
       options.modelDecides &&
-      (kind === 'unverified-change' || kind === 'failed-check') &&
+      (kind === 'unverified-change' ||
+        kind === 'failed-check' ||
+        (kind === 'review-fail' && options.reviewMode !== 'auto')) &&
       !request.toolCallsByName?.task_define;
     const budget = advisory ? 'failed-check' : kind;
     const retry = remaining[budget] > 0;

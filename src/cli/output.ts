@@ -23,7 +23,7 @@ import {
   chrome,
   interruptNoticeLine,
   isStructuredUserAbort,
-  isUserAbortErrorText,
+  isUserAbortError,
   localizeAbortActor,
   OUTPUT_CONTINUATION_NOTICE,
   OUTPUT_LIMIT_EXHAUSTED_NOTICE,
@@ -744,7 +744,7 @@ export function createCliRunRenderer(options: CliRunRendererOptions = {}) {
         const text = raw.includes('\n')
           ? raw
           : summarizeForCli(surfaceText ? raw : event.error, 4000);
-        if (isUserAbortErrorText(text)) {
+        if (isUserAbortError(event.errorDetails)) {
           noteInterrupt();
           break;
         }
@@ -775,6 +775,10 @@ export function createCliRunRenderer(options: CliRunRendererOptions = {}) {
         state.answer = 'empty';
 
         const stopReason = event.result?.stopReason;
+        if (stopReason === 'aborted_by_user') {
+          noteInterrupt();
+          break;
+        }
         const unfinished = unfinishedReasonFromStop(stopReason, isZhLocale());
         if (unfinished) {
           // O99 / O98: progress-path footer via formatOutcomeLine (never empty).
@@ -791,7 +795,6 @@ export function createCliRunRenderer(options: CliRunRendererOptions = {}) {
             `${mark('fail')} ${formatProgressOutcomeLine({
               stopReason,
               ...(stallReason ? { errorMessage: stallReason } : {}),
-              finalText: event.result?.response ?? '',
               tracker: prog.completionTracker(),
               zh,
             })}`

@@ -2,7 +2,7 @@ import type { AgentTurnGoal } from '../task/agent-turn.js';
 import type { RuntimeJudgeConfig } from './runtime-judge-types.js';
 import type { LLMProvider, LLMStreamEvent } from '@rdk-moss/ai/llm/llm-provider.js';
 import type { PromptLayersPort } from '@rdk-moss/contracts/prompt-layer.js';
-import type { TurnDecision } from '@rdk-moss/contracts/task-intent.js';
+import type { TaskIntentInput, TurnDecision } from '@rdk-moss/contracts/task-intent.js';
 import type { Message, ContentBlock } from '@rdk-moss/contracts/messages.js';
 import type { SessionStore } from '../session/session.js';
 import type { ProtectedPathChangeReport, Tool, ToolCall, ToolResult } from '../tools/tool-types.js';
@@ -217,7 +217,10 @@ export interface MossAgentConfig
    * Synchronously check a parsed decision before it commits. Throw a
    * model-facing repair message to reject the decision and its tool batch.
    */
-  validateTaskIntentDecision?: (decision: Readonly<TurnDecision>) => void;
+  validateTaskIntentDecision?: (
+    decision: Readonly<TurnDecision>,
+    inputs?: readonly TaskIntentInput[]
+  ) => void;
 
   /** Host provider id (`deepseek`, `openai-compatible`, …). Updated by `switchModel`. */
   provider?: string;
@@ -375,6 +378,10 @@ export interface ChatOptions {
   onCapabilityExpansion?: (event: CapabilityExpansion) => void;
   /** Optional run-local acceptance. This alone never creates a task ledger. */
   acceptance?: import('../task/conclusion.js').ChatAcceptance;
+  /** Derive checks from the final committed user intent. A fixed acceptance takes precedence. */
+  acceptanceForIntent?: (
+    intent: Readonly<import('@rdk-moss/contracts/task-intent.js').TaskIntentSnapshot>
+  ) => import('../task/conclusion.js').ChatAcceptance | undefined;
   /** Opt in to provisional text events that a host can retract. Canonical text is still guarded. */
   streamVersionedDrafts?: boolean;
   /** Trusted raw user input; false marks autonomous engine prompts. */

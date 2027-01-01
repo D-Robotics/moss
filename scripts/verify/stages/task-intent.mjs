@@ -10,6 +10,7 @@ export const stage = {
     for (const script of [
       'task-intent-readonly-tools.mjs',
       'task-intent-decision-repair.mjs',
+      'decision-envelope.mjs',
       'task-intent-revisions.mjs',
       'task-intent-store.mjs',
       'task-revision-probe.mjs',

@@ -321,7 +321,7 @@ export async function processLlmResponse(
     replaceAssistantVisibleText(assistantContent, visibleAssistantText);
   }
 
-  let stitchedAssistantText = stitchTruncatedOutput(
+  const stitchedAssistantText = stitchTruncatedOutput(
     state.carriedAssistantText,
     visibleAssistantText
   );
@@ -393,23 +393,6 @@ export async function processLlmResponse(
           decision.kind === 'failed-check' && { completionIssue: 'failed_check' as const }),
         recoverable: false,
       });
-    }
-  }
-
-  if (canComplete && delayedVisibleDeltas && params.runtimeJudge?.needsSteeringBeforeCompletion()) {
-    if (assistantBuffer.at(-1) === assistantMsg) assistantBuffer.pop();
-    state.finalText = '';
-    pushTurnEnd();
-    return 'answered';
-  }
-
-  if (canComplete && params.runtimeJudge && state.finalText.trim()) {
-    const verified = params.runtimeJudge.verifiedAnswer(state.finalText);
-    if (verified !== state.finalText) {
-      state.finalText = verified;
-      visibleAssistantText = verified;
-      stitchedAssistantText = verified;
-      replaceAssistantVisibleText(assistantContent, verified);
     }
   }
 
@@ -637,7 +620,7 @@ export async function processLlmResponse(
       }
     }
   }
-  const toolExecution = await executeAgentLoopToolCalls({
+  await executeAgentLoopToolCalls({
     initialToolResults: intentResponse?.results,
     taskRevision: params.taskIntentTurn?.bindingSnapshot()?.revision,
     assertMutationAllowed: params.assertMutationAllowed,
@@ -666,7 +649,6 @@ export async function processLlmResponse(
     checkToolApproval,
     toolStartGuard: params.toolStartGuard,
     runtimeJudge: params.runtimeJudge,
-    buildCorrectionMessage,
     toolAbortSignalFor,
     enrichToolContext,
     parallelSafeTools,
@@ -691,7 +673,6 @@ export async function processLlmResponse(
     !state.taskAcceptanceCommitted &&
     !state.suspendedTool &&
     !state.taskWaitTimeout &&
-    !toolExecution.pendingMessages.length &&
     !abortSignal.aborted &&
     !params.toolStartGuard?.superseded() &&
     Array.isArray(receipts) &&
@@ -722,7 +703,7 @@ export async function processLlmResponse(
     });
   }
   pushTurnEnd();
-  state.pendingMessages = toolExecution.pendingMessages;
+  state.pendingMessages = [];
 
   if (
     state.userDenied ||

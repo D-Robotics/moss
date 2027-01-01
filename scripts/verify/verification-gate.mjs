@@ -105,6 +105,13 @@ const testRun = (status = 'ok', command = 'node test.js') => receipt('run_tests'
 function assess(...steps) {
   return assessInWorkspace(undefined, ...steps);
 }
+function assertNoCheck(entry, kind) {
+  assert.equal(entry.tracker.verification.results.has(kind), false);
+  assert.deepEqual(
+    entry.finish({ finalText: 'All tests passed. Typecheck passed.' }),
+    entry.finish()
+  );
+}
 function assessInWorkspace(workspaceDir, ...steps) {
   const tracker = completionModule.createRunCompletionTracker(workspaceDir);
   for (const { use, result } of steps) {
@@ -322,8 +329,12 @@ check('a real repair clears failure across run_tests and exec, not before the la
   assert.equal(fixed.finish().exitCode, 0);
   const stale = assess(testRun(), writeFile());
   assert.equal(stale.gate.ok, false);
-  assert.equal(stale.finish({ finalText: 'All tests passed.' }).exitCode, 9);
-  assert.equal(assess(testRun('error')).finish().exitCode, 0, 'read-only diagnosis');
+  assertNoCheck(stale, 'test');
+  assert.equal(
+    assess(testRun('error')).finish().exitCode,
+    9,
+    'a failed check needs no preceding write'
+  );
   assert.equal(assess(writeFile(), readFile()).finish().exitCode, 0, 'ordinary document');
 });
 check('printing a command, starting a background job or masking a failure is not a pass', () => {
@@ -334,7 +345,7 @@ check('printing a command, starting a background job or masking a failure is not
   ]) {
     const r = assess(writeFile(), step);
     assert.equal(r.gate.ok, false);
-    assert.equal(r.finish({ finalText: 'All tests passed.' }).exitCode, 9);
+    assertNoCheck(r, 'test');
   }
 });
 check('task receipts bind completion to the latest verdict of every defined task', () => {
@@ -383,7 +394,7 @@ check('a previous run does not cause a new verification retry', () =>
 check('shell writes expire checks, foreground chains need a real exit', () => {
   const r = assess(writeFile(), testRun(), exec('sed -i s/old/new/ a.ts'));
   assert.equal(r.gate.ok, false);
-  assert.equal(r.finish({ finalText: 'All tests passed.' }).exitCode, 9);
+  assertNoCheck(r, 'test');
   const valid = assess(writeFile(), exec('npm test && npm run lint'));
   assert.equal(valid.finish({ finalText: 'All tests passed.' }).exitCode, 0);
   for (const command of ['tsc', 'npm run build']) {
@@ -418,7 +429,8 @@ check('a rejected pipeline needs a real retry without inventing a failed test', 
   const repaired = assess(writeFile(), blocked, direct);
   assert.equal(repaired.gate.ok, true);
   assert.equal(repaired.finish({ finalText: 'Typecheck passed.' }).exitCode, 0);
-  assert.equal(repaired.finish({ finalText: 'Tests passed.' }).exitCode, 9);
+  assert.equal(repaired.tracker.verification.results.get('typecheck').passed, true);
+  assertNoCheck(repaired, 'test');
   for (const steps of [
     [blocked],
     [blocked, readFile()],
@@ -540,7 +552,7 @@ check('a direct compiler path verifies the change only in executable position', 
   ]) {
     const result = assess(writeFile(), exec(cmd));
     assert.equal(result.gate.ok, false, cmd);
-    assert.equal(finish(result), 9, cmd);
+    assertNoCheck(result, 'typecheck');
   }
 });
 
@@ -739,11 +751,112 @@ check('verified transfers never validate another edit, failed check or stale rep
     dispatched: true,
     exitCode: 0,
   };
-  assert.equal(gate(temp, download()), true);
+  assert.equal(gate(temp, download()), false, 'a shell string does not bind the downloaded bytes');
   assert.equal(gate(temp, download({ target: 'other' })), false);
   temp.use.content[0].input.command = 'nohup python3 unsafe.py > /tmp/a.log 2>&1 &';
   assert.equal(gate(temp, download()), false);
+  const edit = call('device_file_write', { path: '/tmp/frame.jpg' });
+  const write = {
+    ...temp.result.content[0].receipt,
+    toolName: 'device_file_write',
+    toolCallId: edit.use.content[0].id,
+    mutating: true,
+    receiptId: 'write',
+    exitCode: undefined,
+    changes: [
+      {
+        kind: 'device_write',
+        path: '/tmp/frame.jpg',
+        afterVersion: 'sha256:' + 'c'.repeat(64) + ':203',
+      },
+    ],
+  };
+  Object.assign(edit.result.content[0], { outcome: 'ok', receipt: write });
+  assert.equal(gate(edit, download()), true);
+  assert.equal(gate(edit, download({ target: 'other' })), false);
+  assert.equal(gate(edit, download({ taskId: 'other' })), false);
+  assert.equal(gate(edit, download({ turn: 1 })), false);
+  assert.equal(gate(edit, download({}, 'sha256:' + 'd'.repeat(64) + ':203')), false);
+  write.changes[0].path = edit.use.content[0].input.path = '/tmp/another.jpg';
+  assert.equal(gate(edit, download()), false);
 });
+
+// These are synthetic receipts, never commands sent to a board.
+{
+  const scope = { runId: 'run', sessionKey: 'session' };
+  function remote(command, turn, content, fields) {
+    const entry = receipt('device_exec', command);
+    const id = entry.use.content[0].id;
+    Object.assign(entry.result.content[0], {
+      content,
+      receipt: {
+        ...scope,
+        toolName: 'device_exec',
+        toolCallId: id,
+        receiptId: id,
+        turn,
+        target: 'board',
+        status: 'succeeded',
+        dispatched: true,
+        exitCode: 0,
+        ...fields,
+      },
+    });
+    return entry;
+  }
+  const input = (...steps) => ({
+    ...scope,
+    turn: 4,
+    response: 'Report.',
+    messages: messages(...steps),
+  });
+  const strict = (...steps) => evaluateVerificationCompletionGate(input(...steps));
+  const ordinary = (...steps) =>
+    createVerificationCompletionGate({ modelDecides: true })(input(...steps));
+  for (const [command, observations] of [
+    [
+      'truncate -s 0 /var/log/demo.log',
+      [
+        ['df -h /', '80% /'],
+        ['ls -l /var/log/demo.log; true', '/var/log/demo.log'],
+      ],
+    ],
+    [
+      'nohup python3 demo.py > /tmp/demo.log 2>&1 &',
+      [['ps aux; tail /tmp/demo.log', 'python3 demo.py']],
+    ],
+    [
+      'curl -s -o /tmp/out.bin http://localhost/sample',
+      [['grep sample /tmp/out.bin', '/tmp/out.bin jpeg parts: 3']],
+    ],
+  ]) {
+    const edit = remote(command, 1, 'ok');
+    for (const includeText of [true, false]) {
+      const reads = observations.map(([cmd, text], i) =>
+        remote(cmd, i + 2, includeText ? text : 'other output')
+      );
+      assert.equal(strict(edit, ...reads).ok, false, command);
+      assert.equal((await ordinary(edit, ...reads)).ok, true, command);
+    }
+    assert.equal(strict(edit, remote('ls -l', 2, 'ok')).ok, false);
+    const suite = (fields) =>
+      remote('python3 -m unittest', 2, '', { verification: 'passed', ...fields });
+    assert.equal(strict(edit, suite()).ok, true);
+    assert.equal(strict(edit, suite({ target: 'other' })).ok, false);
+    assert.equal(strict(edit, suite({ taskId: 'other' })).ok, false);
+    assert.equal(
+      strict(edit, suite({ verification: 'failed', exitCode: 1, status: 'failed' })).ok,
+      false
+    );
+    const unknown = suite({ status: 'unknown', exitCode: null, verification: undefined });
+    assert.equal(strict(edit, unknown).ok, false);
+    assert.equal(
+      (await ordinary(edit, unknown)).ok,
+      true,
+      'an unknown dispatch must not trigger a retry'
+    );
+  }
+}
 
 check('a standalone compilation inspects the bound device source only', () => {
   const edit = call('device_file_write', { path: '/app/demo.py' });
@@ -910,9 +1023,16 @@ check('device Python retests need the same target and a real exit code', () => {
 });
 
 check('a mixed run must recover masked test exits on the execution target that lost them', () => {
+  let turn = 0;
   const board = (command, target = 'lab') => {
     const pair = receipt('device_exec', command);
+    const id = pair.use.content[0].id;
     pair.result.content[0].receipt = {
+      runId: 'mixed',
+      sessionKey: 'session',
+      turn: ++turn,
+      toolCallId: id,
+      receiptId: id,
       target,
       toolName: 'device_exec',
       dispatched: true,
@@ -958,7 +1078,7 @@ check('an ordered edit and check is evidence only after the final write', () => 
   const verified = assess(writeFile(), exec('rm old.js && node test.js && ls src'));
   assert.equal(verified.gate.ok, true);
   assert.equal(finish(verified), 0);
-  assert.equal(finish(assess(writeFile(), exec('node test.js && rm old.js'))), 9);
+  assertNoCheck(assess(writeFile(), exec('node test.js && rm old.js')), 'test');
   assert.equal(finish(assess(testRun('error'), writeFile(), exec('rm old.js && node test.js'))), 0);
   assert.equal(finish(assess(testRun('error'), writeFile(), exec('cd other && node test.js'))), 9);
   assert.equal(
@@ -1058,7 +1178,12 @@ check('an inline smoke run after a shell write needs a readback or a measured ch
     assert.equal(held.ok, false);
     assert.ok(held.correction.includes(reader));
     assert.equal(held.correction.includes('generated.txt'), false);
-    assert.equal(assess(edit, inline, call(reader, { path: 'generated.txt' })).gate.ok, true);
+    const read = assess(edit, inline, call(reader, { path: 'generated.txt' }));
+    assert.equal(
+      read.gate.ok,
+      tool === 'exec',
+      'an unbound file read cannot verify the board target'
+    );
   }
 });
 
@@ -1086,52 +1211,26 @@ check('wording cannot override an explicit evidence requirement', () => {
   assert.equal(decision.ok, false);
 });
 
-check('an unaddressed review FAIL is held', () => {
-  const decision = evaluateVerificationCompletionGate({
-    response: 'Everything is fine — the change is complete and correct.',
-    messages: messages(
-      writeFile(),
-      review('## Reviewer verdict: **FAIL**\n[Critical finding] calc.js:2')
-    ),
-  });
-  assert.equal(decision.ok, false);
-});
-
-check('a review FAIL that the answer owns passes', () => {
-  const decision = evaluateVerificationCompletionGate({
-    response: 'The reviewer reported a Critical finding at calc.js:2; it remains unresolved.',
-    messages: messages(
-      writeFile(),
-      readFile(),
-      review('## Reviewer verdict: **FAIL**\n[Critical finding] calc.js:2')
-    ),
-  });
-  assert.equal(decision.ok, true);
-});
-
-check('a later PASS clears an earlier FAIL', () => {
-  const decision = evaluateVerificationCompletionGate({
-    response: 'Fixed and re-reviewed.',
-    messages: messages(
-      writeFile(),
-      readFile(),
-      review('## Reviewer verdict: **FAIL**\n[Critical finding] calc.js:2'),
-      review('## Reviewer verdict: **PASS**')
-    ),
-  });
-  assert.equal(decision.ok, true);
-});
-
-check('an unaddressed review_changes FAIL is held', () => {
-  const decision = evaluateVerificationCompletionGate({
-    response: 'All done — the change is complete and correct.',
-    messages: messages(
-      writeFile(),
-      readFile(),
-      reviewChanges('Independent review (working tree + staged changes, quick) — verdict: FAIL')
-    ),
-  });
-  assert.equal(decision.ok, false);
+check('example verdicts and acknowledgments cannot decide a review', () => {
+  for (const content of [
+    'VERDICT: FAIL',
+    'VERDICT: PASS',
+    'Critical finding: example',
+    '{"verdict":"fail"}',
+  ]) {
+    for (const response of ['Done.', '剩余 1 项。', 'Fixed.']) {
+      for (const example of [review(content), reviewChanges(content)]) {
+        const decision = (...steps) =>
+          evaluateVerificationCompletionGate({ response, messages: messages(...steps) });
+        assert.equal(decision(writeFile(), readFile(), example).ok, true);
+        assert.equal(
+          decision(writeFile(), example).ok,
+          false,
+          'prose is not evidence of inspection'
+        );
+      }
+    }
+  }
 });
 
 check('verification leaves answer delivery to the turn that knows what was published', () => {
@@ -1143,65 +1242,21 @@ check('verification leaves answer delivery to the turn that knows what was publi
   assert.doesNotMatch(String(decision.correction), /do not restate|report only what changed/);
 });
 
-check('an explicit "do not run any commands" request is not held by the gate', () => {
-  // B239: real manual TUI - the user said "Do not run any commands", the model
-  // edited and answered; the gate demanded verification anyway, so the run
-  // bought another turn and printed a second answer.
-  const base = {
-    response: 'Added one comment line at the top of math.js.',
-    messages: [
-      ...(() => {
-        const out = [];
-        out.push({
-          role: 'user',
-          content: [{ type: 'text', text: 'Add a comment at the top. Do not run any commands.' }],
-          timestamp: 1,
-        });
-        out.push(writeFile().use, writeFile().result);
-        return out;
-      })(),
-    ],
+for (const text of ['Do not run any commands.', '分别执行单测。', '修改后先别跑单测。']) {
+  const input = {
+    response: 'Updated.',
+    messages: [{ role: 'user', content: text }, ...messages(writeFile())],
   };
-  const decision = evaluateVerificationCompletionGate(base);
-  assert.equal(decision.ok, true);
-  assert.match(String(decision.reason), /asked for no commands/);
-  const held = evaluateVerificationCompletionGate({
-    ...base,
-    messages: [
-      // Same edits, but the instruction never appeared.
-      ...base.messages.slice(1),
-    ],
+  const ordinary = await createVerificationCompletionGate({ modelDecides: true })(input);
+  check('ordinary completion does not demand checks based on wording: ' + text, () => {
+    assert.equal(ordinary.ok, true);
+    assert.equal(
+      evaluateVerificationCompletionGate(input).ok,
+      false,
+      'wording cannot override a strict contract'
+    );
   });
-  assert.equal(held.ok, false, 'without the instruction the gate still holds');
-});
-
-check('分别运行 asks for separate runs, while 别运行 forbids a retry', () => {
-  const evaluate = (content) =>
-    evaluateVerificationCompletionGate({
-      response: '已完成。',
-      messages: [
-        { role: 'user', content },
-        ...messages(writeFile(), exec('python3 -m unittest -v 2>&1 | tail -12; echo EXIT=$?')),
-      ],
-    });
-  for (const verb of ['运行', '执行', '跑']) {
-    assert.equal(evaluate('在本机和设备分别' + verb + '单测。').ok, false);
-    assert.equal(evaluate('修改后先别' + verb + '单测。').ok, true);
-  }
-});
-
-check('a review_changes PASS clears an earlier FAIL', () => {
-  const decision = evaluateVerificationCompletionGate({
-    response: 'Fixed and re-reviewed.',
-    messages: messages(
-      writeFile(),
-      readFile(),
-      reviewChanges('Independent review (working tree + staged changes, quick) — verdict: FAIL'),
-      reviewChanges('Independent review (working tree + staged changes, quick) — verdict: PASS')
-    ),
-  });
-  assert.equal(decision.ok, true);
-});
+}
 
 check('runs without file mutations are unaffected', () => {
   const decision = evaluateVerificationCompletionGate({
@@ -1419,31 +1474,6 @@ for (const [config, options] of [
 ])
   await assert.rejects(deviceReport(5, config, options), { code: 'EXECUTION_INCOMPLETE' });
 
-const reviewWrapper = createVerificationCompletionGate();
-const reviewRequest = {
-  sessionKey: 'probe',
-  runId: 'probe-review-run',
-  turn: 1,
-  response: 'Everything is fine.',
-  messages: messages(
-    writeFile(),
-    readFile(),
-    review('## Reviewer verdict: **FAIL**\n[Critical finding] calc.js:2')
-  ),
-  totalToolCalls: 2,
-  toolCallsByName: { write_file: 1, read_file: 1, create_subagent: 1 },
-};
-const reviewDecisions = [];
-for (let i = 0; i < 4; i += 1) reviewDecisions.push(await reviewWrapper(reviewRequest));
-check('a review FAIL allows three bounded repair cycles, then stops', () => {
-  for (let i = 0; i < 3; i += 1) {
-    assert.equal(reviewDecisions[i].ok, false);
-    assert.equal(typeof reviewDecisions[i].retryLimit, 'number');
-  }
-  assert.equal(reviewDecisions[3].ok, false);
-  assert.equal(reviewDecisions[3].retryLimit, 0);
-});
-
 // ── review.mode: auto ─────────────────────────────────────────────────────
 
 const autoGate = createVerificationCompletionGate({ reviewMode: 'auto' });
@@ -1468,30 +1498,17 @@ check('auto-review correction is bounded to one nudge', () => {
 });
 const autoReviewed = await autoGate({
   ...autoUnreviewed,
+  totalToolCalls: 3,
   messages: messages(writeFile(), readFile(), reviewChanges('VERDICT: PASS')),
 });
-check('auto-review accepts a run that reviewed its change', () => {
-  assert.equal(autoReviewed.ok, true);
+check('auto-review requires a bound review record, not a printed PASS', () => {
+  assert.equal(autoReviewed.ok, false);
+  assert.equal(autoReviewed.kind, 'missing-review');
 });
 const manualGate = createVerificationCompletionGate({ reviewMode: 'manual' });
 const manualDecision = await manualGate(autoUnreviewed);
 check('review.mode=manual does not force a review', () => {
   assert.equal(manualDecision.ok, true);
-});
-
-const reviewedInsteadOfRead = await createVerificationCompletionGate({
-  reviewMode: 'auto',
-})({
-  sessionKey: 'probe',
-  runId: 'probe-review-check-run',
-  turn: 1,
-  response: 'done',
-  messages: messages(writeFile(), reviewChanges('VERDICT: PASS')),
-  totalToolCalls: 2,
-  toolCallsByName: { write_file: 1, review_changes: 1 },
-});
-check('a recorded review counts as checking the change', () => {
-  assert.equal(reviewedInsteadOfRead.ok, true);
 });
 
 // ── P0-b escape valve ─────────────────────────────────────────────────────
@@ -1524,29 +1541,21 @@ if (failed.length > 0) {
   process.exit(1);
 }
 
-// A workflow verify step carries the plan's migration wording as dependency
-// context; the explicit read-only directive must still win.
-assert.equal(
-  completionModule.requestExpectsFileChanges(
-    'Run `node check.mjs` in this workspace and report its exit code and output. Do not modify any file. If it fails, report the failure honestly instead of fixing it.\n\nPreviously: change the single line in src/module-01.ts to v2 and report the changed paths.'
-  ),
-  false,
-  'an explicit no-change directive must beat change mentions in context'
-);
-assert.equal(
-  completionModule.requestExpectsFileChanges('Please fix the failing test and report.'),
-  true
-);
-assert.equal(
-  completionModule.requestExpectsFileChanges('Only inspect the repo, do not modify any file.'),
-  false
-);
-assert.equal(
-  completionModule.requestExpectsFileChanges('不要修改文件，只跑检查并报告结果。'),
-  false
-);
-assert.equal(completionModule.requestExpectsFileChanges('修复这个 bug 并跑测试。'), true);
-console.log('[verification-gate] no-change directive ok');
+// Identical receipts must yield the same terminal status, even when a quoted
+// request or answer describes different work.
+for (const finalText of ['All tests passed.', '测试未通过。', 'No findings.']) {
+  for (const request of ['Fix the test.', 'Fix the test?', 'Run the tests.', '禁止修改文件。']) {
+    const input = { finalText, request };
+    assert.equal(assess().finish(input).status, 'completed');
+    const pending = assess();
+    pending.tracker.unresolvedTasks = new Map([['approval', 'PENDING']]);
+    assert.equal(pending.finish(input).status, 'incomplete');
+    assert.equal(assess(testRun('error')).finish(input).status, 'verify_failed');
+    assert.equal(assess(receipt('exec', 'node --test', 'error')).finish(input).exitCode, 9);
+    assert.equal(assess(testRun('error'), testRun()).finish(input).status, 'completed');
+  }
+}
+console.log('[verification-gate] terminal statuses follow observed checks');
 
 // B203: harness corrections are marked [System] so replay/internal filters drop
 // them instead of showing them as a fake user turn after `--continue`.
@@ -1691,13 +1700,7 @@ console.log('[verification-gate] no-change directive ok');
     assert.equal(judge({ taskId: 'other' }).ok, false);
     assert.equal(judge({ workspaceDir: path.join(root, 'other') }).ok, false);
     assert.equal(judge({}, testRun('error')).ok, false);
-    assert.equal(
-      judge(
-        {},
-        reviewChanges('Independent review (working tree + staged changes, quick) — verdict: FAIL')
-      ).ok,
-      false
-    );
+    assert.equal(judge({}, reviewChanges('Example verdict: FAIL')).ok, true);
   });
   for (const change of [
     { command: undefined },

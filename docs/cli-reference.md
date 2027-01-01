@@ -156,7 +156,9 @@ Jev 默认关闭。需要时在启动进程的环境中选择一种服务。项�
 
 单独设置 API key、判定模式或 `MOSS_JEV_ENABLED=1` 不会选择服务。`MOSS_JEV_ENABLED=0` 可停用已配置的适配器。
 
-配置服务后，`MOSS_JEV_INTENT=active` 处理运行中追加的指令。明确撤回写入许可由本地处理。普通首条提示无需意图分类。需要观察输入时设为 `shadow`。`MOSS_JEV_COMPLETION=active` 仅在有编辑或待核实的检查时考虑判定。两者在服务可用时默认 active。approval、constraint、output、progress 默认关闭。启用后会发送脱敏并限长的相关文本或状态，详见[安全与隐私](safety.md)。
+配置服务后，`MOSS_JEV_INTENT=active` 处理运行中追加的指令。普通首条请求无需意图分类。需要观察输入时设为 `shadow`。审批、约束和大段工具输出筛选默认关闭。启用后会发送脱敏且限长的相关文本或状态，详见[安全与隐私](safety.md)。
+
+原 `MOSS_JEV_COMPLETION` 和 `MOSS_JEV_PROGRESS` 已停用。旧配置不会触发独立收尾评判、重复故障建议或额外模型请求。需要自动验收时，使用明确的任务条件或 SDK 的 `acceptance`。真实失败会作为工具结果返回模型。
 
 判定不可用、超时或低置信时按本地降级路径处理；shadow 只观察。诊断日志记录分类元数据与耗时，不应记录密钥。SDK 宿主也可以注入自己的观察器、steering 判定器或 runtime judge。
 

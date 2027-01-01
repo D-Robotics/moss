@@ -122,11 +122,8 @@ const SCOPE_GUIDANCE: Record<Exclude<SpawnToolScope, 'critic'>, string> = {
   'device-read': 'Inspect the workspace and device without modifying them.',
   explore: 'Explore the available sources in read-only mode.',
   plan: 'Plan the requested work without changing the workspace or device.',
-  verify: [
-    'Verify the requested criteria without changing source files or persistent device state.',
-    'Report the commands, observed output and any unmet criteria. PASS requires direct evidence.',
-    'End with one standalone line: VERDICT: PASS, VERDICT: FAIL or VERDICT: PARTIAL.',
-  ].join('\n'),
+  verify:
+    'Check the requested criteria without changing source files or persistent device state. Report observations and gaps.',
 };
 
 export function buildSubagentPromptAddon(scope: SpawnToolScope): string {

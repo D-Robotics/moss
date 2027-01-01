@@ -804,50 +804,24 @@ ok('compact says one line for an empty conversation');
 }
 ok('a hook-ask approval is labelled as this-time, not session-wide');
 
-// 5w. B299: prose about tests is not a claim that this run verified anything.
+// 5w. Only execution evidence and explicit controls affect an ordinary run.
 {
-  assert.equal(
-    outcome.requestMentionsVerification('write a 400-line essay about software testing'),
-    false
-  );
-  assert.equal(outcome.requestMentionsVerification('run the tests and tell me the result'), true);
-  assert.equal(outcome.requestMentionsVerification('跑一下测试并告诉我结果'), true);
-  // B300: writing/explaining about verification is not an ask to verify.
-  assert.equal(
-    outcome.requestMentionsVerification('write an essay about how to check tests'),
-    false
-  );
-  assert.equal(outcome.requestMentionsVerification('how do I run the tests?'), false);
-  assert.equal(outcome.requestMentionsVerification('fix the failing test and run npm test'), true);
-
-  const essayText =
-    'The test passes, the system is wrong, and nobody noticed because the expected value was copied.';
-  const essayTracker = outcome.createRunCompletionTracker();
-  const essay = outcome.resolveRunOutcome({
-    tracker: essayTracker,
-    finalText: essayText,
-    request: 'write a 400-line essay about software testing. no tools.',
-  });
-  assert.equal(essay.status, 'completed', essay.reason);
-
-  const claimTracker = outcome.createRunCompletionTracker();
-  claimTracker.lastStep = 'exec: node --test';
-  const claim = outcome.resolveRunOutcome({
-    tracker: claimTracker,
-    finalText: 'All tests pass (2/2).',
-    request: 'fix the failing test',
-  });
-  assert.match(claim.reason, /claimed checks passed/);
-
-  const askedTracker = outcome.createRunCompletionTracker();
-  const asked = outcome.resolveRunOutcome({
-    tracker: askedTracker,
-    finalText: 'All tests pass (2/2).',
-    request: 'run the tests and tell me the result',
-  });
-  assert.equal(asked.status, 'unverified');
+  const tracker = outcome.createRunCompletionTracker();
+  tracker.lastStep = 'read_file';
+  const normal = outcome.resolveRunOutcome({ tracker });
+  assert.equal(normal.status, 'completed');
+  for (const finalText of ['All tests pass (2/2).', 'No tests ran.', '测试已通过。']) {
+    assert.deepEqual(
+      outcome.resolveRunOutcome({
+        tracker,
+        finalText,
+        request: 'run the tests and tell me the result',
+      }),
+      normal
+    );
+  }
 }
-ok('an explanation about tests is not judged as an unverified claim');
+ok('TUI status does not change with the wording of the answer');
 
 // 5x. B308: the @-file palette says how to choose a row, and Tab/Enter
 // completes the highlighted path instead of running the message.

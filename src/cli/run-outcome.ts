@@ -1,13 +1,10 @@
 /** Bilingual terminal outcomes. Only completed exits successfully. */
-import type { VerificationCheck } from '@rdk-moss/core/loop-hooks/verification-evidence.js';
 import { ExitCode } from './exit-codes.js';
 import {
   createRunCompletionTracker,
-  findUnverifiedCheckClaims,
   noteBackgroundProtectedPathMods,
   noteGoalVerifyResult,
   noteRunCompletionEvent,
-  requestExpectsFileChanges,
   type RunCompletionTracker,
   type SafetyBlock,
 } from './run-completion.js';
@@ -23,24 +20,6 @@ export {
   noteGoalVerifyResult,
   noteRunCompletionEvent,
 };
-
-/** A verification claim needs either a tool step or a request to actually verify. */
-export function requestMentionsVerification(request: string | undefined): boolean {
-  if (!request) return false;
-  // A question or a writing/explanation about verification ("how to check
-  // tests", "write an essay about running tests") does not oblige this run to
-  // prove anything; only an ask to actually verify does.
-  if (
-    /^\s*(?:how|why|what|which|when|explain|describe|write|summari[sz]e|draft|document)\b|^\s*(?:如何|怎么|为什么|解释|说明|写(?:一|个|篇)?)|[?？]\s*$/i.test(
-      request
-    )
-  ) {
-    return false;
-  }
-  return /\b(?:run|rerun|re-run|check|verify|make)\b[^.\n。]{0,24}\b(?:tests?|checks?|lint|type[- ]?check|build|suite)\b|\ball\s+(?:the\s+)?tests?\b|(?:跑|运行|执行|检查|验证)[^。\n]{0,12}(?:测试|检查|构建)|全部(?:测试|检查)/i.test(
-    request
-  );
-}
 
 import type { RunOutcomeStatus } from '@rdk-moss/contracts/run-outcome.js';
 
@@ -67,8 +46,6 @@ export interface RunOutcome {
 
 export interface ResolveRunOutcomeInput {
   tracker: RunCompletionTracker;
-  finalText: string;
-  request?: string;
   runError?: string;
   errorExitCode?: number;
   /** Stop hook blocked the run ending. */
@@ -81,16 +58,6 @@ export interface ResolveRunOutcomeInput {
   inputBlocked?: string;
   inputBlockedZh?: string;
 }
-
-const CHECK_LABEL: Record<VerificationCheck, string> = {
-  script: 'edited script',
-  build: 'build',
-  check: 'npm run check',
-  format: 'format:check',
-  lint: 'lint',
-  typecheck: 'typecheck',
-  test: 'test',
-};
 
 function joinReasons(parts: string[], zh: boolean): string {
   return parts
@@ -146,10 +113,6 @@ export function resolveRunOutcome(input: ResolveRunOutcomeInput): RunOutcome {
   // O108: fold L3 hits from finished exec_background processes (late exits
   // after the tool returned a job id) before deciding incompleteness.
   noteBackgroundProtectedPathMods(tracker);
-  // B299: an explanation can mention "the test passes" without claiming this
-  // run verified anything; require a tool step or an explicit verification ask.
-  const claimsMatter = tracker.lastStep !== undefined || requestMentionsVerification(input.request);
-  const unverifiedClaims = claimsMatter ? findUnverifiedCheckClaims(input.finalText, tracker) : [];
   const reasonsEn: string[] = [];
   const reasonsZh: string[] = [];
   let status: RunOutcomeStatus | undefined;
@@ -279,7 +242,7 @@ export function resolveRunOutcome(input: ResolveRunOutcomeInput): RunOutcome {
     reasonsEn.push(`task ${id} acceptance is ${verdict}`);
     reasonsZh.push(`任务 ${id} 的验收状态为 ${verdict}`);
   }
-  if (!status && tracker.wroteFiles && tracker.verification.failed) {
+  if (!status && tracker.verification.failed) {
     status = 'verify_failed';
     reasonsEn.push('a verification failed and has not passed since');
     reasonsZh.push('有验证失败，尚未复测通过');
@@ -289,33 +252,6 @@ export function resolveRunOutcome(input: ResolveRunOutcomeInput): RunOutcome {
     status = status ?? 'incomplete';
     reasonsEn.push(input.runError);
     reasonsZh.push(zhRunErrorReason(input.runError));
-  }
-
-  if (input.request && requestExpectsFileChanges(input.request) && !tracker.wroteFiles) {
-    status = status ?? 'incomplete';
-    reasonsEn.push('no files were modified');
-    reasonsZh.push('没有改动任何文件');
-  }
-
-  if (unverifiedClaims.length > 0 && status !== 'verify_failed') {
-    const labels = unverifiedClaims.map((c) => CHECK_LABEL[c]).join(', ');
-    const failedRun = unverifiedClaims.some((c) => tracker.verification.checks.has(c));
-    // Soft: no VERIFY_CMD hard failure — show「未验证」; exit is non-0 (O109).
-    if (!status) status = 'unverified';
-    reasonsEn.push(
-      failedRun
-        ? `claimed checks passed, but they did not pass in this run: ${labels}`
-        : `claimed checks passed, but no check was run: ${labels}`
-    );
-    reasonsZh.push(
-      failedRun
-        ? `声称检查已通过，但本次运行未通过：${labels}`
-        : `声称检查已通过，但没有跑检查：${labels}`
-    );
-    if (!stuckAt) {
-      stuckAt = `verification (did not run ${labels})`;
-      stuckAtZh = `验证（未运行 ${labels}）`;
-    }
   }
 
   if (!status)

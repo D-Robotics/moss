@@ -73,6 +73,7 @@ function collectOpenedUrlsFromHistory(messages: LLMMessage[]): string[] {
   return out;
 }
 
+/** @deprecated Compatibility helper only. The loop never suppresses a requested fetch based on history. */
 export function maybeSuppressRedundantWebFetchAfterOpenUrl(
   messages: LLMMessage[],
   webFetchUrl: string

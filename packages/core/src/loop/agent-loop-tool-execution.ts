@@ -4,7 +4,6 @@ import { getRootLogger } from '@rdk-moss/foundation/logger.js';
 import type { LLMMessage } from '@rdk-moss/ai/llm/llm-provider.js';
 import type { MiniAgentEvent } from './agent-events.js';
 import type { ExecuteToolCallDeps } from '../tools/execute-tool-call.js';
-import { maybeSuppressRedundantWebFetchAfterOpenUrl } from '../tools/open-url-web-fetch-guard.js';
 import type { PendingToolAbortStore } from './pending-tool-aborts.js';
 import type { AgentLoopMutableState } from './agent-loop-state.js';
 import type { AgentLoopToolInput, LoopPorts } from './agent-loop-types.js';
@@ -76,7 +75,6 @@ export interface ExecuteAgentLoopToolCallsParams {
   checkToolApproval?: AgentLoopToolInput['checkToolApproval'];
   toolStartGuard?: ExecuteToolCallDeps['toolStartGuard'];
   runtimeJudge?: RuntimeJudgeRun;
-  buildCorrectionMessage?: (text: string) => Message;
   toolAbortSignalFor?: (toolCallId: string) => AbortSignal | undefined;
   enrichToolContext?: (baseCtx: ToolContext, sessionKey: string) => ToolContext;
   parallelSafeTools: Set<string>;
@@ -207,26 +205,6 @@ function preflightToolCall(
     return { kind: 'pre-blocked', text, error: { code: 'TOOL_LOOP_GUARD', message: text } };
   }
 
-  const fetchSuppressed =
-    call.name === 'web_fetch'
-      ? maybeSuppressRedundantWebFetchAfterOpenUrl(
-          ctx.historyBeforeAssistant,
-          String((call.input as Record<string, unknown>)?.url ?? '')
-        )
-      : null;
-  if (fetchSuppressed) {
-    log.info('web_fetch suppressed (open_url already opened the page)', {
-      url: (call.input as Record<string, unknown>)?.url,
-    });
-    return {
-      kind: 'completed',
-      text: fetchSuppressed,
-      isError: false,
-      durationMs: 0,
-      outcome: 'suppressed',
-    };
-  }
-
   const toolMeta = tool?.metadata;
   // Verification evidence must describe an actual execution, not a cached read.
   if (ctx.requireFreshExecution) return null;
@@ -280,19 +258,15 @@ function recordToolOutcome(
     error,
     protectedPathChanges,
   } = outcomeToResult(outcome, call, ctx, tool?.metadata?.sideEffectClass);
-  if (ctx.runtimeJudge) {
-    ctx.judgeResults.push(
-      ctx.runtimeJudge.recordToolResult({
-        id: call.id,
-        name: call.name,
-        input: call.input,
-        output: result,
-        outcome: toolOutcome,
-        failed: isError || (outcome.kind === 'completed' && Boolean(outcome.aborted)),
-        fileMutation: tool?.metadata?.classification?.fileMutation === true,
-      })
-    );
-  }
+  ctx.runtimeJudge?.finishTool(call.name);
+  if (ctx.runtimeJudge && receipt.dispatched)
+    ctx.judgeResults.push({
+      id: call.id,
+      name: call.name,
+      input: call.input,
+      output: result,
+      outcome: toolOutcome,
+    });
   const truncatedResult = truncateWithRecoveryPath({
     toolName: call.name,
     input: call.input,
@@ -343,26 +317,30 @@ function recordToolOutcome(
 
     recordToolLoopOutcome(
       ctx.toolLoopGuard,
-      call.name,
-      isError,
-      result,
+      receipt,
       call.input,
-      process.platform,
-      {
-        outputTruncated: truncatedResult !== result,
-      }
+      result,
+      truncatedResult !== result
     );
-    // Only the authorized command can be retried. Refusals and failed
-    // preconditions never authorize a second attempt via best-of-n.
+    // Only a foreground check with a measured failure can trigger opt-in best-of-n.
     if (call.name === 'exec' || call.name === 'run_tests') {
-      const observed =
+      const command = typeof call.input.command === 'string' && call.input.command.trim();
+      const failed =
+        command &&
+        receipt.dispatched &&
+        !receipt.backgroundId &&
         outcome.kind === 'completed' &&
         !outcome.aborted &&
-        (call.name === 'exec'
-          ? outcome.processExit?.exitCode != null && !outcome.processExit.timedOut
-          : outcome.verification === 'passed' || outcome.verification === 'failed');
-      if (observed) recordFailingVerifyStreak(ctx.state, call.name, call.input, result, isError);
-      else ctx.state.failingVerifyStreak = undefined;
+        receipt.status === 'failed' &&
+        receipt.verification === 'failed';
+      const prior = ctx.state.failingVerifyStreak;
+      ctx.state.failingVerifyStreak = failed
+        ? {
+            command,
+            outputTail: result.slice(-2_000),
+            count: prior?.command === command ? prior.count + 1 : 1,
+          }
+        : undefined;
     }
   }
 
@@ -420,7 +398,7 @@ function supersededToolOutcome(): ExecuteToolCallOutcome {
 
 export async function executeAgentLoopToolCalls(
   params: ExecuteAgentLoopToolCallsParams
-): Promise<{ pendingMessages: Message[] }> {
+): Promise<void> {
   const {
     runId,
     sessionKey,
@@ -681,7 +659,7 @@ export async function executeAgentLoopToolCalls(
     !state.taskAcceptanceCommitted
   ) {
     for (const item of judgeResults) {
-      if (!item.started || abortSignal.aborted) continue;
+      if (abortSignal.aborted) break;
       const filtered = await params.runtimeJudge.filterOutput(item, toolCtx.contextWindowTokens);
       if (filtered === undefined) continue;
       const block = toolResults.find(
@@ -699,7 +677,7 @@ export async function executeAgentLoopToolCalls(
   const parallelStartMs = Date.now();
   const pending = params.pendingToolAborts;
   const key = pending.key(sessionKey, toolCtx.workspaceDir);
-  if (state.suspendedTool && !toolResults.length) return { pendingMessages: [] };
+  if (state.suspendedTool && !toolResults.length) return;
   try {
     if (toolResults.length)
       await deliverBackgroundCompletions(
@@ -714,7 +692,7 @@ export async function executeAgentLoopToolCalls(
   } catch (error) {
     if (!abortSignal.aborted || state.suspendedTool) throw error;
     pending.note(key, toolCalls, toolResults);
-    return { pendingMessages: [] };
+    return;
   }
   if (abortSignal.aborted && !state.suspendedTool) {
     const saved = new Set(
@@ -724,64 +702,8 @@ export async function executeAgentLoopToolCalls(
       key,
       toolCalls.filter((c) => !saved.has(c.id))
     );
-    return { pendingMessages: [] };
+    return;
   }
   currentMessages.push(resultMsg);
-  const nextTurnGuidance: Message[] = [];
-  if (
-    !state.suspendedTool &&
-    !state.taskAcceptanceCommitted &&
-    !state.taskWaitTimeout &&
-    params.runtimeJudge &&
-    params.buildCorrectionMessage
-  ) {
-    const guidance = await params.runtimeJudge.progress(judgeResults);
-    if (guidance) nextTurnGuidance.push(params.buildCorrectionMessage(guidance));
-  }
   metrics.prepNextTurnParallelMs += Date.now() - parallelStartMs;
-  return { pendingMessages: nextTurnGuidance };
-}
-
-// ── best-of-n trigger telemetry (v0.10 W2) ──────────────────────────────────
-
-const TEST_COMMAND_RE =
-  /(?:npm\s+(?:run\s+)?test|node\s+--test|node\s+\S*test\S*\.(?:mjs|js|ts)|jest|vitest|pytest|go\s+test|cargo\s+test)/i;
-
-function effectiveVerifyCommand(name: string, input: Record<string, unknown>): string | null {
-  if (name === 'run_tests') {
-    // File and suite discovery can resolve a different command on every
-    // target. Never invent a shell command from a path or missing argument.
-    return typeof input.command === 'string' ? input.command.trim() || null : null;
-  }
-  if (name === 'exec') {
-    const cmd = typeof input.command === 'string' ? input.command : '';
-    return TEST_COMMAND_RE.test(cmd) ? cmd : null;
-  }
-  return null;
-}
-
-/**
- * Track consecutive failures of the same verification command. The streak
- * drives the best-of-n escalation (2 consecutive failures = stuck); a pass
- * or a different command resets it.
- */
-export function recordFailingVerifyStreak(
-  state: AgentLoopMutableState,
-  toolName: string,
-  input: Record<string, unknown>,
-  result: string,
-  isError: boolean
-): void {
-  const command = effectiveVerifyCommand(toolName, input);
-  if (!command) return;
-  const outputTail = result.slice(-2_000);
-  if (isError) {
-    const streak = state.failingVerifyStreak;
-    state.failingVerifyStreak =
-      streak && streak.command === command
-        ? { command, outputTail, count: streak.count + 1 }
-        : { command, outputTail, count: 1 };
-  } else {
-    state.failingVerifyStreak = undefined;
-  }
 }

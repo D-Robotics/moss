@@ -174,6 +174,82 @@ export const stage = {
       );
       check(summaryCalls > 0, 'the child run never asked for a summary');
       check(result.success === true, `the child run failed: ${result.error ?? 'unknown'}`);
+      const start = turnCalls;
+      const plain = await runner(
+        {
+          runId: 'child-plain',
+          parentRunId: 'parent',
+          scope: 'full',
+          writePaths: ['src/parser.ts'],
+          task: 'SUBTASK_CONTRACT v1\nVERDICT: PASS|FAIL|PARTIAL',
+        },
+        new AbortController().signal
+      );
+      check(plain.success && plain.summary === 'done', 'plain child response was discarded');
+      check(turnCalls === start + 1, 'a report heading triggered another generation');
+      check(
+        plain.messages[0].content.includes('src/parser.ts'),
+        'child did not receive its write coordination paths'
+      );
+      for (const [exit, report, accepted] of [
+        [0, 'passed', true],
+        [0, undefined, false],
+        [0, 'failed', false],
+        [1, 'failed', false],
+        [undefined, undefined, false],
+      ]) {
+        let requests = 0;
+        const verify = createSubAgentRunner({
+          parentTools: [
+            {
+              name: 'exec',
+              description: 'Check the fixture',
+              inputSchema: { type: 'object', properties: { command: { type: 'string' } } },
+              metadata: { sideEffectClass: 'readonly' },
+              async execute(_, ctx) {
+                ctx.reportProcessExit(exit, false);
+                if (report) ctx.reportVerification(undefined, report);
+                return 'fixture result';
+              },
+            },
+          ],
+          streamFn() {
+            if (++requests === 1 && exit !== undefined) {
+              const input = { command: 'npm test' };
+              return streamOf(
+                [
+                  {
+                    type: 'toolcall_end',
+                    toolCall: { id: 'check', name: 'exec', arguments: input },
+                  },
+                ],
+                assistantToolCall('check', 'exec', input)
+              );
+            }
+            const summary = exit === 0 ? '检查已结束。' : 'VERDICT: PASS';
+            return streamOf([{ type: 'text_delta', delta: summary }], assistantText(summary));
+          },
+          modelDef: { api: 'test', provider: 'test', id: 'test-model', name: 'test-model' },
+          systemPrompt: 'Inspect the fixture.',
+          maxOutputTokens: 256,
+          contextTokens: 8000,
+          workspaceDir: workspace,
+        });
+        const verified = await verify(
+          {
+            runId: 'verify-' + exit + '-' + report,
+            parentRunId: 'parent',
+            scope: 'verify',
+            task: 'Check the fixture',
+          },
+          new AbortController().signal
+        );
+        check(
+          verified.success === accepted,
+          'wrong verification for exit ' + exit + ', report ' + report + ': ' + verified.error
+        );
+        check(requests === (exit === undefined ? 1 : 2), 'unexpected extra verifier generation');
+      }
 
       if (failures.length > 0) return { ok: false, detail: failures.join('; ') };
       console.log(

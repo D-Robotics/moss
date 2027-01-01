@@ -10,7 +10,7 @@ import {
 } from './tool-classes.js';
 import { createHash } from 'node:crypto';
 import { readEnv } from '@rdk-moss/foundation/utils/env-compat.js';
-import { windowsMissingCommand } from '@rdk-moss/foundation/utils/windows-missing-command.js';
+import type { ToolExecutionReceipt } from '@rdk-moss/contracts/messages.js';
 import path from 'node:path';
 import {
   canonicalPath,
@@ -35,8 +35,6 @@ const FRESH_OBSERVATION_EXTRA_LIMIT = 24;
 /** Ordinary repeats a fresh observation may make before it counts as extra. */
 const FRESH_OBSERVATION_BASE_LIMIT = 3;
 
-export type ShellFaultKind = 'timeout' | 'start_failure' | 'killed' | 'unusable';
-
 export type SameCommandFailureStreak = {
   count: number;
   outputKey: string;
@@ -51,7 +49,7 @@ export type ToolLoopGuardState = {
   >;
   freshObservationExtras: number;
   byTool: Map<string, number>;
-  byToolFailure: Map<string, number>;
+  byToolFailure: Map<string, { count: number; timeouts: number }>;
   // Per-URL failure count for web_fetch. web_fetch targets are independent
   // (different hosts fail for different reasons — a 401 on Reuters says
   // nothing about whether IEEE's RSS is fetchable), so a tool-level failure
@@ -69,13 +67,6 @@ export type ToolLoopGuardState = {
    * with substantially identical output. Does not feed byToolFailure.
    */
   bySameCommandFailure: Map<string, SameCommandFailureStreak>;
-  /** O96: last real shell fault kind for exec/run_tests (timeout / start / …). */
-  lastShellFaultKind: Map<string, ShellFaultKind>;
-  /**
-   * O96: missing command name parsed from a 126/127 start failure's output.
-   * Copy-only — never used for classification.
-   */
-  lastMissingCommand?: Map<string, string>;
   /**
    * O97: paths whose edit/write was just refused for read scope (partial
    * window, file content not attached). While locked, an exec that would write
@@ -113,8 +104,8 @@ function normalizePathKey(raw: string): string {
   return raw.trim().replace(/\\/g, '/').toLowerCase();
 }
 
-/** Opt-in host retry budget. One instance per run, reset by successful progress. */
-export function createToolFailureGuard(policy: {
+/** One instance per run. Without an explicit budget only count failures. */
+export function createToolFailureGuard(policy?: {
   identicalLimit: number;
   toolLimit: (name: string) => number;
 }) {
@@ -132,13 +123,19 @@ export function createToolFailureGuard(policy: {
         (result.outcome && !['ok', 'error'].includes(result.outcome))
       )
         return;
-      if (!result.isError) return failures.clear();
-      for (const id of [`tool:${call.name}`, key(call)])
-        failures.set(id, (failures.get(id) ?? 0) + 1);
-      return failures.get(`tool:${call.name}`);
+      if (!result.isError && result.outcome !== 'error') return failures.clear();
+      const id = `tool:${call.name}`;
+      const count = (failures.get(id) ?? 0) + 1;
+      failures.set(id, count);
+      if (policy) {
+        const args = key(call);
+        failures.set(args, (failures.get(args) ?? 0) + 1);
+      }
+      return count;
     },
     inspect(call: Call) {
       const count = failures.get(`tool:${call.name}`) ?? 0;
+      if (!policy) return { count, identical: 0, blocked: undefined, warn: false };
       const identical = count ? (failures.get(key(call)) ?? 0) : 0;
       const limit = policy.toolLimit(call.name);
       const blocked: 'identical' | 'tool' | undefined =
@@ -246,8 +243,6 @@ export function createToolLoopGuardState(
     byWebFetchUrlFailure: new Map(),
     byEditPathFailure: new Map(),
     bySameCommandFailure: new Map(),
-    lastShellFaultKind: new Map(),
-    lastMissingCommand: new Map(),
     readScopeLockedPaths: new Set(),
     webSearchQueries: new Set(),
     total: 0,
@@ -338,8 +333,7 @@ export function normalizeVerifyCommandSignature(
   return null;
 }
 
-/** @internal exported for tests */
-export function normalizeShellOutputFingerprint(resultText: string): string {
+function normalizeShellOutputFingerprint(resultText: string): string {
   return resultText
     .trim()
     .replace(/\r\n/g, '\n')
@@ -347,215 +341,48 @@ export function normalizeShellOutputFingerprint(resultText: string): string {
     .replace(/\n{3,}/g, '\n\n');
 }
 
-/**
- * O96: classify an exec / run_tests error result.
- * - `normal_nonzero`: process started and finished; lint/test simply failed.
- * - fault kinds: timeout / start failure / killed / unusable empty output.
- * - `other`: policy deny, blocked, or unrecognized — keep existing byToolFailure path.
- * @internal exported for tests
- */
-export function classifyShellToolFailure(
-  resultText: string | undefined,
-  platform: NodeJS.Platform | string = process.platform
-): 'normal_nonzero' | ShellFaultKind | 'other' {
-  const text = resultText ?? '';
-  const head = text.slice(0, 600);
-  // Fault markers are only trusted on the tool-generated first line. Child
-  // stdout (e.g. a test named "... timed out after 5000ms") must never be
-  // scanned for fault text, or a normal run is misclassified as a tool fault.
-  const firstLine = (head.replace(/^\s+/, '').split(/\r?\n/, 1)[0] ?? '').trim();
-
-  // Normal completion header: process ran to completion; stdout is untrusted.
-  const exitHeader = /^exit_code:\s*(\d+)\b/i.exec(firstLine);
-  // 126 (not executable) / 127 (command not found) from the exec first line
-  // mean the process never started — a tool fault, not a lint/test failure.
-  // O106: on Windows, cmd.exe "command not found" is exit 9009 — same as 127.
-  if (exitHeader) {
-    const code = Number(exitHeader[1]);
-    if (code === 126 || code === 127) return 'start_failure';
-    if (code === 9009 && platform === 'win32') return 'start_failure';
-    return code > 0 ? 'normal_nonzero' : 'other';
-  }
-  if (/^Command failed \(exit\s+12[67]\)/i.test(firstLine)) return 'start_failure';
-  if (/^Command failed \(exit\s+9009\)/i.test(firstLine) && platform === 'win32') {
-    return 'start_failure';
-  }
-  if (/^Command failed \(exit\s+[1-9]\d*\)/i.test(firstLine)) return 'normal_nonzero';
-
-  if (
-    /^timed out after\b/i.test(firstLine) ||
-    /^❌\s*timed out\b/i.test(firstLine) ||
-    /^Execution error:.*\btimed out\b/i.test(firstLine) ||
-    /^Tool \S+ timed out\b/i.test(firstLine)
-  ) {
-    return 'timeout';
-  }
-  if (/^Command killed by\b/i.test(firstLine)) {
-    return 'killed';
-  }
-  // "Command failed:" without "(exit N)" — spawn/start failure style from builtin.ts
-  if (/^Command failed:\s*$/i.test(firstLine)) {
-    return 'start_failure';
-  }
-  if (
-    /^(?:Execution error:|Error:)?.*\bspawn(?:Sync)?\b.*\bENOENT\b/i.test(firstLine) ||
-    /^(?:Execution error:|Error:)\s.*\bENOENT\b/i.test(firstLine) ||
-    /^(?:\S+:\s*)?(?:\S+:\s*)?command not found\b/i.test(firstLine) ||
-    /^.*\bnot found in PATH\b/i.test(firstLine) ||
-    /^(?:Error:\s*)?Failed to (?:start|launch|spawn)\b/i.test(firstLine) ||
-    /^未能启动/.test(firstLine)
-  ) {
-    return 'start_failure';
-  }
-  if (/^Execution error:/i.test(firstLine)) {
-    return 'start_failure';
-  }
-
-  // Policy / user deny — not a normal lint non-zero (QA guardrail).
-  if (
-    /^\s*Command blocked:/i.test(head) ||
-    /^\s*已拦截/u.test(head) ||
-    // O121: loop-guard's own stop copy (renamed from 已拦截 / Blocked).
-    /^\s*已停止重试：/u.test(head) ||
-    /^\s*Stopped retrying:/i.test(head) ||
-    /^\s*Blocked\b/i.test(head) ||
-    /^\s*Tool execution denied\b/i.test(head) ||
-    /^\s*Operation blocked by workspace policy\b/i.test(head)
-  ) {
-    return 'other';
-  }
-
-  // Normal completed non-zero (lint / test / check failed).
-  if (/Test Results:\s*❌\s+\d+\s+FAILED\b/i.test(head)) return 'normal_nonzero';
-  if (/Test Results:\s*❌\s+exit\s+[1-9]/i.test(head)) return 'normal_nonzero';
-  if (/Test Results:\s*⚠️\s*NO TESTS EXECUTED/i.test(head)) return 'normal_nonzero';
-  if (/Verify Fix:\s*❌/i.test(head)) return 'normal_nonzero';
-  if (/❌\s+\d+\s+FAILED\b/i.test(head)) return 'normal_nonzero';
-
-  const trimmed = text.trim();
-  if (!trimmed || trimmed === '(no output)') {
-    return 'unusable';
-  }
-  return 'other';
-}
-
-/**
- * O96: best-effort missing command name from shell "not found" output
- * (`sh: eslint: not found`, `sh: 1: eslint: not found`,
- * `bash: foo: command not found`, `zsh: command not found: foo`,
- * `bash: /no/such/bin: No such file or directory`). Copy-only.
- * @internal exported for tests
- */
-export function parseMissingCommandName(resultText: string | undefined): string | undefined {
-  const text = (resultText ?? '').slice(0, 4000);
-  // Display-only: the producer's failure header and npm stdout may precede
-  // the native diagnostic. Fault classification itself only reads stderr's first line.
-  let windowsName: string | undefined;
-  for (let offset = 0; offset < text.length; ) {
-    windowsName = windowsMissingCommand(text.slice(offset));
-    if (windowsName !== undefined) break;
-    const nextLine = text.indexOf('\n', offset);
-    if (nextLine < 0) break;
-    offset = nextLine + 1;
-  }
-  if (windowsName !== undefined) {
-    return /^[A-Za-z0-9._/-]{1,64}$/.test(windowsName) ? windowsName : undefined;
-  }
-  const patterns = [
-    /^(?:\S*\/)?(?:sh|bash|dash|ash|ksh)(?::\s*(?:line\s+)?\d+)?:\s*([^\s:]+):\s*(?:command\s+)?not found\b/im,
-    /^(?:\S*\/)?zsh(?::\d+)?:\s*command not found:\s*(\S+)/im,
-    /^(?:\S*\/)?(?:sh|bash|dash|ash|ksh)(?::\s*(?:line\s+)?\d+)?:\s*(\/[^\s:]+):\s*No such file or directory\b/im,
-  ];
-  for (const re of patterns) {
-    const m = re.exec(text);
-    const name = m?.[1];
-    // Display-only: strict whitelist, else fall back to generic copy.
-    if (name && /^[A-Za-z0-9._/-]{1,64}$/.test(name)) return name;
-    if (name) return undefined;
-  }
-  return undefined;
-}
-
-export function isSoftToolFailureResult(resultText: string | undefined): boolean {
-  if (!resultText) return false;
-  if (/^\s*(web_fetch_error|web_search_error)\b/i.test(resultText)) return true;
-  if (/^\s*\S+\s+blocked automated access/i.test(resultText)) return true;
-
-  const head = resultText.split(/\r?\n/).slice(0, 16).join('\n');
-  if (!/^\s*source:\s+\S+/im.test(head)) return false;
-  return (
-    /^\s*http_ok:\s+false\b/im.test(head) ||
-    /^\s*fetch_warning:\s+HTTP\s+(?:4\d\d|5\d\d)\b/im.test(head)
-  );
-}
-
 export function recordToolLoopOutcome(
   state: ToolLoopGuardState,
-  toolName: string,
-  isError: boolean,
-  resultText?: string,
-  input?: Record<string, unknown>,
-  platform: NodeJS.Platform | string = process.platform,
-  options: { outputTruncated?: boolean } = {}
+  receipt: Pick<ToolExecutionReceipt, 'toolName' | 'status' | 'exitCode' | 'verification'>,
+  input: Record<string, unknown>,
+  resultText: string,
+  outputTruncated = false
 ): void {
-  trackReadScopeLocks(
-    state,
-    toolName,
-    isError,
-    resultText,
-    input,
-    options.outputTruncated === true
-  );
-  if (!isError && !isSoftToolFailureResult(resultText)) {
-    // O96: trust is_error only (set by execute-tool-call anchored
-    // isStringToolFailureResult). Never text-scan successful output.
-    if (isVerifyShellTool(toolName)) {
-      const sig = normalizeVerifyCommandSignature(toolName, input);
-      if (sig) state.bySameCommandFailure.delete(sig.key);
-    }
+  const { toolName, status, exitCode, verification } = receipt;
+  // File preflight can lock a path before dispatch. Only a real success unlocks it.
+  trackReadScopeLocks(state, toolName, status !== 'succeeded', resultText, input, outputTruncated);
+  if (
+    status === 'cancelled' ||
+    status === 'replayed' ||
+    status === 'denied' ||
+    status === 'not_executed'
+  )
     return;
-  }
-  // O96: normal completed non-zero for exec/run_tests — independent streak only.
   if (isVerifyShellTool(toolName)) {
-    const kind = classifyShellToolFailure(resultText, platform);
-    if (kind === 'normal_nonzero') {
-      const sig = normalizeVerifyCommandSignature(toolName, input);
+    const sig = normalizeVerifyCommandSignature(toolName, input);
+    // Shell launch failures consume the tool budget. A completed check only
+    // counts against repetitions of the same command with unchanged output.
+    const launchFailed =
+      exitCode === 126 || exitCode === 127 || (exitCode === 9009 && process.platform === 'win32');
+    if (
+      status === 'failed' &&
+      !launchFailed &&
+      (verification === 'failed' || (exitCode != null && exitCode !== 0))
+    ) {
       if (sig) {
-        const outputKey = normalizeShellOutputFingerprint(resultText ?? '');
+        const outputKey = normalizeShellOutputFingerprint(resultText);
         const prev = state.bySameCommandFailure.get(sig.key);
-        if (prev && prev.outputKey === outputKey) {
-          state.bySameCommandFailure.set(sig.key, {
-            count: prev.count + 1,
-            outputKey,
-            displayCommand: sig.display,
-          });
-        } else {
-          state.bySameCommandFailure.set(sig.key, {
-            count: 1,
-            outputKey,
-            displayCommand: sig.display,
-          });
-        }
+        state.bySameCommandFailure.set(sig.key, {
+          count: prev?.outputKey === outputKey ? prev.count + 1 : 1,
+          outputKey,
+          displayCommand: sig.display,
+        });
       }
-      // Do not bump byToolFailure — lint/test non-zero is not a broken tool.
       return;
     }
-    if (
-      kind === 'timeout' ||
-      kind === 'start_failure' ||
-      kind === 'killed' ||
-      kind === 'unusable'
-    ) {
-      state.lastShellFaultKind.set(toolName, kind);
-      const missing = kind === 'start_failure' ? parseMissingCommandName(resultText) : undefined;
-      state.lastMissingCommand ??= new Map();
-      if (missing) state.lastMissingCommand.set(toolName, missing);
-      else state.lastMissingCommand.delete(toolName);
-      const sig = normalizeVerifyCommandSignature(toolName, input);
-      if (sig) state.bySameCommandFailure.delete(sig.key);
-    }
-    // Policy deny / other: fall through to byToolFailure (existing path).
+    if (sig) state.bySameCommandFailure.delete(sig.key);
   }
+  if (status === 'succeeded') return;
   // web_fetch failures are tracked per-URL (see ToolLoopGuardState) so that a
   // failed host doesn't poison the tool's reputation for unrelated hosts.
   if (toolName === 'web_fetch') {
@@ -580,87 +407,14 @@ export function recordToolLoopOutcome(
       return;
     }
   }
-  state.byToolFailure.set(toolName, (state.byToolFailure.get(toolName) ?? 0) + 1);
+  const failures = state.byToolFailure.get(toolName) ?? { count: 0, timeouts: 0 };
+  failures.count++;
+  if (status === 'timed_out') failures.timeouts++;
+  state.byToolFailure.set(toolName, failures);
 }
 
 export function formatToolLoopGuardMessage(reason: string, toolName: string): string {
-  // O96: same-command identical-output streak — never say STOP / tool broken.
-  if (/^same check failed repeatedly/i.test(reason)) {
-    const cmd =
-      reason.replace(/^same check failed repeatedly\s*\(\d+×\):\s*/i, '').trim() || toolName;
-    return [
-      `同一检查连续失败：\`${cmd}\` 输出实质相同。请改代码或改命令/断言，不要原样重跑。`,
-      `Same check failed repeatedly for \`${cmd}\` with substantially identical output. Change the code or the command/assertions — do not re-run the same check unchanged.`,
-      '优先修代码；不要换工具绕开同一检查。Prefer fixing the code; do not switch tools merely to bypass the same check.',
-    ].join(' ');
-  }
-  // O96: real exec/run_tests faults — say 超时 / 未能启动, not "test failed".
-  if (isVerifyShellTool(toolName)) {
-    if (/timed out \d+ time/i.test(reason)) {
-      return [
-        `已停止重试：${toolName} 连续超时（${reason}）。`,
-        `Stopped retrying: ${toolName} timed out repeatedly (${reason}).`,
-        '请提高 timeout_ms、简化命令，或改用 exec_background；不要原样重试。',
-        'Raise timeout_ms, simplify the command, or use exec_background — do not retry unchanged.',
-      ].join(' ');
-    }
-    const missingMatch = /\(missing command: ([^\s)]+)\)/.exec(reason);
-    if (/failed to start \d+ time/i.test(reason) && missingMatch) {
-      const name = missingMatch[1];
-      return [
-        `已停止重试：${toolName} 未能启动：找不到命令 \`${name}\`（${reason}）。`,
-        `Stopped retrying: ${toolName} failed to start: command \`${name}\` not found (${reason}).`,
-        `下一步：装依赖或改命令（例如安装提供 \`${name}\` 的包，或换成已安装的命令）；不要原样重试。`,
-        `Next step: install the dependency or change the command (e.g. install the package that provides \`${name}\`, or use a command that is installed) — do not retry unchanged.`,
-      ].join(' ');
-    }
-    if (/failed to start \d+ time/i.test(reason)) {
-      return [
-        `已停止重试：${toolName} 未能启动（命令不存在或起不来；${reason}）。`,
-        `Stopped retrying: ${toolName} failed to start (command missing or could not launch; ${reason}).`,
-        '请检查命令是否在 PATH 中、拼写是否正确，再换一条能启动的命令。',
-        'Check PATH and spelling, then try a command that can actually launch.',
-      ].join(' ');
-    }
-    if (/was killed \d+ time/i.test(reason)) {
-      return [
-        `已停止重试：${toolName} 连续被信号杀掉（${reason}）。`,
-        `Stopped retrying: ${toolName} was killed repeatedly (${reason}).`,
-        '请检查是否超时杀进程或外部信号；不要原样重试。',
-        'Check for timeout kills or external signals — do not retry unchanged.',
-      ].join(' ');
-    }
-    if (/returned unusable results \d+ time/i.test(reason)) {
-      return [
-        `已停止重试：${toolName} 连续返回不可用输出（${reason}）。`,
-        `Stopped retrying: ${toolName} returned unusable output repeatedly (${reason}).`,
-        '请换一条能产生可读输出的命令；不要原样重试。',
-        'Try a different command that produces readable output — do not retry unchanged.',
-      ].join(' ');
-    }
-  }
-  if (/^web_fetch on .+ has failed \d+ time/.test(reason)) {
-    return `[moss-agent] Tool loop guard stopped another ${toolName} call: ${reason}. Only this URL is blocked.`;
-  }
-  if (/^shell write to edit-locked file /.test(reason)) {
-    const file = reason.slice('shell write to edit-locked file '.length);
-    return [
-      `已拦截 / Blocked: ${toolName} would write ${file}, which the edit tools just refused (read scope or repeated failed edits).`,
-      'Writing it through the shell (node -e, python -c, sed -i, redirects, tee, cp/mv) is not allowed while it is locked.',
-      `Next: call read_file on ${file} without offset/limit, then use edit_file/multi_edit with exact current text.`,
-    ].join(' ');
-  }
-  if (/^edit thrash on /.test(reason)) {
-    return [
-      `[moss-agent] Tool loop guard stopped another ${toolName} call: ${reason}.`,
-      'This path has already rejected repeated surgical edits/patches.',
-      'STOP retrying edit_file/multi_edit/apply_patch with the same body.',
-      'Call `read_file` on that path, rebuild the edit from exact current text, then retry — or switch approach (smaller context, replace_all only when intentional).',
-    ].join(' ');
-  }
-  // The limit and its scope already come from the guard. In particular, a
-  // repeated request does not imply the previous invocation succeeded.
-  return `[moss-agent] Tool loop guard stopped another ${toolName} call: ${reason}. No new result was produced.`;
+  return `[moss-agent] Tool loop guard stopped ${toolName} before execution (${reason}). No new result was produced.`;
 }
 
 export function shouldShortCircuitToolCall(
@@ -682,7 +436,7 @@ export function shouldShortCircuitToolCall(
   const signature = `${toolName}:${stableSerializeToolInput(input)}`;
   const sameSignatureCount = state.bySignature.get(signature) ?? 0;
   const sameToolCount = state.byTool.get(toolName) ?? 0;
-  const failureCount = state.byToolFailure.get(toolName) ?? 0;
+  const failures = state.byToolFailure.get(toolName);
   const effectiveFailureLimit =
     isDiscoveryTool(toolName) && discoveryFailureLimit !== undefined
       ? discoveryFailureLimit
@@ -756,25 +510,13 @@ export function shouldShortCircuitToolCall(
     // failure-based short-circuit entirely — there's no stable key to count
     // against, and the identical-input / single-tool / total guards below
     // still bound it.
-  } else if (effectiveFailureLimit !== undefined && failureCount >= effectiveFailureLimit) {
-    // O96: encode fault kind so the message says 超时 / 未能启动, not "test failed".
-    if (isVerifyShellTool(toolName)) {
-      const kind = state.lastShellFaultKind.get(toolName) ?? 'unusable';
-      if (kind === 'timeout') {
-        return `${toolName} timed out ${failureCount} time(s) in this user turn`;
-      }
-      if (kind === 'start_failure') {
-        const missing = state.lastMissingCommand?.get(toolName);
-        return `${toolName} failed to start ${failureCount} time(s) in this user turn${
-          missing ? ` (missing command: ${missing})` : ''
-        }`;
-      }
-      if (kind === 'killed') {
-        return `${toolName} was killed ${failureCount} time(s) in this user turn`;
-      }
-      return `${toolName} returned unusable results ${failureCount} time(s) in this user turn`;
-    }
-    return `${toolName} has failed ${failureCount} time(s) in this user turn`;
+  } else if (
+    effectiveFailureLimit !== undefined &&
+    failures &&
+    failures.count >= effectiveFailureLimit
+  ) {
+    const reason = failures.count === failures.timeouts ? 'timed out' : 'has failed';
+    return `${toolName} ${reason} ${failures.count} time(s) in this user turn`;
   }
   const observation = options.freshObservation ? state.freshObservations.get(signature) : undefined;
   // A host can set or raise the ordinary identical-call limit. Fresh

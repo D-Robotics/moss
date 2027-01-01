@@ -2,6 +2,22 @@
 
 ## Reply completion and verification
 
+Run [the local test example](../examples/host-checks.mjs) to see the three results independently. Only the provider is simulated. The host runs Node in a disposable project, and the SDK pairs a test report with the exact operation. A process exit alone cannot establish that a test suite ran.
+
+Read `result.stopReason` for reply delivery, and each `result.toolResults[].receipt` for dispatch, exit, target and verification. A completed answer can explain a failed operation. Keep an unknown write unresolved until the execution environment reports what happened. Never use answer text or a tool's prose as proof that it ran.
+
+For a versioned conversation, use `chat(session, message, { acceptanceForIntent })` to derive checks from the last committed execution decision. A fixed `acceptance` takes precedence. A pending, cancelled or answer-only decision cannot call the factory. The SDK binds the revision. The host's `collectEvidence` callback receives the run ID, revision, signal and paired foreground receipts. Scope hardware observations to a trusted target. The SDK evaluates the contract once at settlement, without asking a second model to grade the answer.
+
+`createCommandConstraint` binds a declared one-command limit to the quoted user input. Advertise `COMMAND_CONSTRAINT_GUIDANCE` only on surfaces enforcing it. Validate the decision, reserve the operation against the final invocation, then settle the matching receipt. The reservation does not authorize a tool. A missing declaration cannot enforce a natural-language limit. Use an explicit host policy for mandatory ceilings. Denial, cancellation, timeout and an unknown effect cannot release the reservation.
+
+Use `validateSubagentWritePaths` and `planSubagentFanOut` to coordinate parallel edits. Dispatch each task with its scope and paths. Shared paths are serialized. Filesystem permissions and isolation remain the host's responsibility. Use `assessSubagentResult(child, { requireCheck: true, requiredChecks })` for a verifier. Ordinary exploration can require a receipt without requiring a test. Leave independent branches runnable if one dependency fails.
+
+For a verifier, a plain successful lookup supplies no test result. A named custom command can use its own exit status. A recognized test runner must report a result. The latest revision wins, and a later failed check invalidates the earlier success. Explicit cross-review runs in the shared workspace only. A worker on a separate worktree returns its patch for handoff. Where the original lease cannot be restored, use the transcript-only resume option for discussion without tools. Resume rechecks the current expert definition and retains the original tool restrictions.
+
+Use one `createToolFailureGuard()` per run for failure counts. Without a budget it does not inspect tool arguments, recommend an action or refuse retries. The optional budget remains available to hosts with an explicit limit. Keep operational permissions at the actual dispatch boundary.
+
+An existing background service will not hold up the next turn. Calling a browser opener does not suppress a later page read. The compatibility helper `maybeSuppressRedundantWebFetchAfterOpenUrl` is no longer consulted by the loop.
+
 For a strict verification stop, inspect `errorDetails.completionIssue` on an `EXECUTION_INCOMPLETE` event. The value `missing_evidence` denotes an unconfirmed check. The value `failed_check` records a failed check. When the field is absent, preserve the original error without guessing from its message. Neither value authorizes a repeat operation.
 
 In ordinary chat the model can finish after editing a file without running a test. A measured failure gives the model one opportunity to correct the problem. If the answer is delivered, show the actual command outcomes and check receipts alongside it. An `unverified` conclusion carries no claim of success. To require explicit checks, pass acceptance criteria or opt in to the strict completion gate with `verificationGate: true`.

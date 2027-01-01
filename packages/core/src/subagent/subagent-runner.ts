@@ -7,7 +7,12 @@ import type { Model, StreamFunction, ThinkingLevel } from '@rdk-moss/ai/provider
 import type { AgentLoopPlatformConfig } from '../loop/agent-loop-types.js';
 import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { LLMSystemPromptParts } from '@rdk-moss/ai/llm/llm-provider.js';
-import type { SubAgentConfig, SubAgentResult, SubAgentRunner } from './subagent-orchestrator.js';
+import {
+  assessSubagentResult,
+  type SubAgentConfig,
+  type SubAgentResult,
+  type SubAgentRunner,
+} from './subagent-orchestrator.js';
 import { canonicalAgentTool } from './agent-file-loader.js';
 import { resolveSpawnToolSet, buildSubagentPromptAddon } from './spawn-profile.js';
 import type { SpawnProfileRegistry } from './spawn-profile.js';
@@ -26,32 +31,13 @@ const log = getRootLogger().child('subagent-runner');
 const FORCED_FINALIZATION_PROMPT = [
   '[System recovery] The investigation phase is over and no tools are available.',
   'Using only the evidence already present in this conversation, return a concise visible final summary now.',
-  'Follow the output schema from the original SUBTASK_CONTRACT exactly, including its final verdict line when required.',
   'State clearly when a conclusion is partial or uncertain. Do not request or call tools.',
 ].join(' ');
-
-function subtaskSummaryNeedsContractRepair(task: string, summary: string): boolean {
-  if (!/SUBTASK_CONTRACT\s+v1/i.test(task)) return false;
-  const normalized = summary.replace(/\*\*/g, '');
-  if (/VERDICT:\s*PASS\|FAIL\|PARTIAL/i.test(task)) {
-    return (
-      !/(?:^|\n)\s*#{0,6}\s*CHECKS\s*:/i.test(normalized) ||
-      !/(?:^|\n)\s*#{0,6}\s*EVIDENCE\s*:/i.test(normalized) ||
-      !/\bVERDICT\s*[:=]\s*(?:PASS|FAIL|PARTIAL)\b/i.test(normalized)
-    );
-  }
-  if (/CONCLUSION:/i.test(task) && /CONFIDENCE:\s*high\|medium\|low/i.test(task)) {
-    return (
-      !/(?:^|\n)\s*#{0,6}\s*EVIDENCE\s*:/i.test(normalized) ||
-      !/(?:^|\n)\s*#{0,6}\s*(?:CONCLUSION\s*:|.*\bVERDICT\s*[:=]\s*PASS\b)/i.test(normalized)
-    );
-  }
-  return false;
-}
 
 export interface SubAgentRunnerDeps extends Pick<
   ToolContext,
   | 'executionAdapter'
+  | 'backgroundProcessOwner'
   | 'requireExecutionAdapter'
   | 'acceptanceExecutor'
   | 'acceptanceLocation'
@@ -220,9 +206,12 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
 
     // subagent_resume seeds the persisted transcript here: the child continues
     // from what it already saw instead of re-reading the task from zero.
+    const task = config.writePaths?.length
+      ? `${config.task}\n\nWrite coordination hints (not authorization): ${JSON.stringify(config.writePaths)}`
+      : config.task;
     const childMessages: Message[] = [
       ...(config.priorMessages ?? []),
-      { role: 'user', content: config.task, timestamp: Date.now() },
+      { role: 'user', content: task, timestamp: Date.now() },
     ];
 
     const inMemoryMessages: Message[] = [...childMessages];
@@ -304,8 +293,7 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
     // Reserve the tail of every bounded child run for tool-free synthesis.
     // Without this, a diligent verifier can consume the entire wall-clock
     // budget on tool follow-ups and be aborted while streaming an otherwise
-    // valid final report. The parent then sees useful evidence but no contract
-    // verdict and must reject the node.
+    // valid final report.
     const configuredTimeoutMs = Math.max(10_000, config.timeoutMs ?? 120_000);
     const synthesisReserveMs = Math.min(
       45_000,
@@ -357,6 +345,7 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
         toolCtx: {
           workspaceDir,
           executionAdapter: deps.executionAdapter,
+          backgroundProcessOwner: deps.backgroundProcessOwner,
           requireExecutionAdapter: deps.requireExecutionAdapter,
           acceptanceExecutor: deps.acceptanceExecutor,
           acceptanceLocation: deps.acceptanceLocation,
@@ -507,7 +496,6 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
       if (earlyProtectedFailure) return earlyProtectedFailure;
       if (signal.aborted) throw signal.reason ?? new Error('Sub-agent cancelled');
       let finalSummary = miniResult?.finalText.trim() ?? '';
-      const needsContractRepair = subtaskSummaryNeedsContractRepair(config.task, finalSummary);
 
       // A child can legitimately spend its last allowed turn executing tools.
       // The main loop then stops at the bounded post-limit follow-up cap with
@@ -518,7 +506,7 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
       // A cutoff already ended the child. Another synthesis call would replace
       // the fragment with prose the parent could read as a finished report.
       if (
-        (!finalSummary || needsContractRepair) &&
+        !finalSummary &&
         !signal.aborted &&
         !outputLimited &&
         !(deps.maxLLMRetries === 0 && providerFailed)
@@ -537,7 +525,7 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
           runId: childRunId,
           turns: turnCount,
           toolResults: toolResultCount,
-          reason: finalSummary ? 'output_contract_repair' : 'missing_final_text',
+          reason: 'missing_final_text',
         });
 
         const finalizationStream = runAgentLoop({
@@ -633,6 +621,17 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
           ...(preview ? { summaryPreview: preview.slice(0, 240) } : {}),
         });
         return settled(message, message);
+      }
+
+      if (config.scope === 'verify') {
+        const assessment = assessSubagentResult(
+          { ...settled(finalSummary), sessionKey: childSessionKey },
+          { signal, requireCheck: true }
+        );
+        if (!assessment.success) {
+          emitProgress({ status: 'failed', phase: 'failed', error: assessment.error });
+          return settled(finalSummary, assessment.error);
+        }
       }
 
       // Worktree lease: collect the child's changes as a patch artifact and

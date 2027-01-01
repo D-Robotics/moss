@@ -97,6 +97,8 @@ moss device test rdk-01
 
 ## 嵌入应用
 
+本机开发只需项目目录、模型服务与相应的执行权限。无需 Studio、设备或厂商账号。模型决定何时使用工具和结束回答。宿主可分别读取回答、实际操作和用户指定的检查结果。明确要求的检查可以用 `acceptance` 或 `acceptanceForIntent` 声明。
+
 ```bash
 npm install @rdk-moss/agent
 ```

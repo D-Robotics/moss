@@ -63,6 +63,8 @@ export interface ToolContext extends CommandExecutionPolicy {
   approvedFileChanges?: readonly FileChangePreview[];
   /** Let the loop acknowledge inline process output with its containing tool result. */
   onInlineBackgroundResult?: (id: string) => void;
+  /** Internal instance identity, shared by child runs. Never derived from a session or tool input. */
+  backgroundProcessOwner?: { readonly preserveOnClose: boolean };
   /** For embedded hosts whose interactive approval gate runs inside a wrapped tool. */
   observeApproval?: (
     toolName: string,

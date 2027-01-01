@@ -16,7 +16,7 @@ import {
   interruptNoticeLine,
   isStructuredUserAbort,
   isTuiZh,
-  isUserAbortErrorText,
+  isUserAbortError,
   localizeAbortActor,
   OUTPUT_CONTINUATION_NOTICE,
   OUTPUT_LIMIT_EXHAUSTED_NOTICE,
@@ -759,7 +759,7 @@ export function applyAgentEvent(store: TuiStore, event: MossAgentEvent): void {
           ? reading.replace('\n', `${actions}\n`)
           : `${reading}${actions}`
         : String(event.error ?? 'error');
-      if (isUserAbortErrorText(message)) {
+      if (isUserAbortError(event.errorDetails)) {
         noteInterrupt(store);
         break;
       }

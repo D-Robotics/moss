@@ -221,7 +221,6 @@ export function upstreamStallReason(
 export interface ProgressOutcomeInput {
   stopReason?: string;
   errorMessage?: string;
-  finalText?: string;
   /** Prefer the same tracker oneshot/TUI feed; otherwise a fresh empty one. */
   tracker?: RunCompletionTracker;
   zh: boolean;
@@ -238,7 +237,6 @@ export function resolveProgressOutcome(input: ProgressOutcomeInput): RunOutcome 
     unfinishedReasonFromStop(input.stopReason, input.zh);
   return resolveRunOutcome({
     tracker,
-    finalText: input.finalText ?? '',
     ...(runError ? { runError } : {}),
   });
 }
@@ -443,7 +441,6 @@ export function createRunProgressTracker(
           const outcome = resolveProgressOutcome({
             stopReason: result?.stopReason,
             errorMessage,
-            finalText: result?.response ?? '',
             tracker: completionTracker,
             zh,
           });

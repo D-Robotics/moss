@@ -3,8 +3,6 @@ import {
   VerificationEvidence,
   checksForCommand,
   executed,
-  isMutation,
-  type VerificationCheck,
 } from '@rdk-moss/core/loop-hooks/verification-evidence.js';
 import {
   parseAcceptanceVerdictText,
@@ -22,7 +20,6 @@ import path from 'node:path';
 import { canonicalPath } from '@rdk-moss/foundation/safety/shell-write-detect.js';
 import { rawMutationPaths } from '@rdk-moss/core/tools/tool-loop-guard.js';
 import type { AcceptanceFailureKind } from '@rdk-moss/core/task/acceptance-command.js';
-import { stripNegatedActionClauses } from '@rdk-moss/foundation/utils/request-intent.js';
 
 export interface GoalVerifyResult {
   command: string;
@@ -37,8 +34,6 @@ export interface RunCompletionTracker {
   verification: VerificationEvidence;
   /** Only contracts observed in this run. A new definition invalidates the previous verdict. */
   unresolvedTasks?: Map<string, 'PENDING' | 'FAIL' | 'PARTIAL' | 'BLOCKED'>;
-  /** True once a file-writing tool (or a write-like exec) succeeded. */
-  wroteFiles: boolean;
   /** Last failed tool step, e.g. `exec: npm run check`. */
   lastFailedStep?: string;
   /**
@@ -125,7 +120,6 @@ function writesLocalFiles(toolName: string): boolean {
 export function createRunCompletionTracker(workspaceDir?: string): RunCompletionTracker {
   return {
     verification: new VerificationEvidence(workspaceDir),
-    wroteFiles: false,
     pending: new Map(),
   };
 }
@@ -382,9 +376,7 @@ export function noteRunCompletionEvent(tracker: RunCompletionTracker, event: Mos
         else (tracker.unresolvedTasks ??= new Map()).set(verdict.taskId, verdict.outcome);
       }
     }
-    const changed = isMutation(call);
-    tracker.verification.observe(call, 0, changed);
-    if (!failed && changed) tracker.wroteFiles = true;
+    tracker.verification.observe(call);
   }
 
   // O152 F9b: structured L3 result from the tool (never truncated). The text
@@ -463,7 +455,7 @@ function mergeProtectedPathChanges(
 
 /**
  * Record a MOSS_GOAL_VERIFY_CMD result on the tracker and mirror it into the
- * check map so claim detection sees the real verification outcome.
+ * check map so verification status uses the current result.
  */
 export function noteGoalVerifyResult(
   tracker: RunCompletionTracker,
@@ -477,90 +469,4 @@ export function noteGoalVerifyResult(
   if (!kinds.length) kinds.push('check');
   for (const check of kinds)
     tracker.verification.checks.set(check, { passed: result.passed, ordinal: 0 });
-}
-
-const CLAIM_PATTERNS: Array<{ re: RegExp; requires: VerificationCheck[] }> = [
-  {
-    re: /\ball\s+(?:the\s+)?checks?\s+(?:are\s+|is\s+)?(?:green|pass(?:ed|ing)?|clean|ok)\b|(?:全部|所有)(?:的)?检查(?:都|均|全部)?(?:已)?(?:通过|是绿的|绿了|变绿)|检查(?:都|均|全部)(?:已)?(?:通过|是绿的|绿了|变绿)|检查(?:都|均)?全绿|\bnpm\s+run\s+check\b[^.\n。]*\b(?:pass(?:es|ed)?|green|succeed(?:s|ed)?|clean)\b|npm\s+run\s+check[^。\n]*(?:通过|绿)/i,
-    requires: ['check'],
-  },
-  {
-    re: /\b(?:prettier(?:\s+--check)?|format:check|formatting)\b[^.\n。]*\b(?:pass(?:es|ed)?|green|clean|ok)\b|(?:prettier|format:check|格式检查)[^。\n]*(?:通过|绿)/i,
-    requires: ['format'],
-  },
-  {
-    re: /\b(?:eslint|lint(?:ing)?)\b[^.\n。]*\b(?:pass(?:es|ed)?|green|clean|ok)\b|(?:eslint|lint)[^。\n]*(?:通过|绿)/i,
-    requires: ['lint'],
-  },
-  {
-    re: /\b(?:typecheck|tsc|type\s*check(?:ing)?)\b[^.\n。]*\b(?:pass(?:es|ed)?|green|clean|ok)\b|(?:typecheck|tsc|类型检查)[^。\n]*(?:通过|绿)/i,
-    requires: ['typecheck'],
-  },
-  {
-    re: /\b(?:all\s+)?tests?\s+(?:are\s+|now\s+)?(?:pass(?:es|ed|ing)?|green)\b|\d+\s*\/\s*\d+\s+(?:tests?\s+)?passed\b|测试(?:都|均|全部)?(?:已)?(?:通过|绿了|变绿)|\bnpm\s+(?:run\s+)?test\b[^。\n]*(?:通过|绿)/i,
-    requires: ['test'],
-  },
-];
-
-/**
- * Success claims in `text` that the run does not back up: the matching check
- * never ran, or its latest run failed.
- */
-/** Explanatory / conditional framing — not a success claim (O110). */
-const CLAIM_NON_ASSERTIVE =
-  /才算|表示|意味着|说明(?:了|着)?|等.{0,16}后再|等.{0,16}后|如果|的话|\bmeans?\b|\bmust\b[\s\S]{0,40}?\bbefore\b|\bwait\s+until\b|\bbefore\s+(?:it\s+)?counts\b|\bthen\s+merge\b/i;
-
-export function findUnverifiedCheckClaims(
-  text: string,
-  tracker: RunCompletionTracker
-): VerificationCheck[] {
-  const missing = new Set<VerificationCheck>();
-  const sentences = text.split(/(?<=[.!?。！？])\s+|\n+/);
-  for (const sentence of sentences) {
-    for (const { re, requires } of CLAIM_PATTERNS) {
-      const match = re.exec(sentence);
-      if (!match) continue;
-      if (/\b(?:not|n't|never)\b|未|没|尚未|无法/.test(match[0])) continue;
-      // Questions / explanations / conditionals are not claims that checks passed.
-      if (CLAIM_NON_ASSERTIVE.test(sentence)) continue;
-      for (const check of requires) {
-        if (!tracker.verification.checks.get(check)?.passed) missing.add(check);
-      }
-    }
-  }
-  return [...missing];
-}
-
-const EXPECTS_CHANGES =
-  /(?:修复|修好|修一下|修掉|改好|修改|实现|改成|改为|改掉|新增|添加|增加|补上|补一|重构|删掉|删除|\bfix(?:es)?\b|\bimplement\b|\brefactor\b|\bchange\b|\bupdate\b|\bedit\b|\bwrite\s+(?:a\s+)?(?:test|file|function)|\badd\s+(?:a\s+|an\s+)?(?:test|option|flag|function|file|check|support))/i;
-const QUESTION_ONLY =
-  /^(?:how|why|what|which|explain|describe|can you explain|为什么|怎么|如何|解释|说明一下|是什么)|[?？]\s*$/i;
-
-/**
- * Soft ZH change verbs (修好/改好/修一下/修掉) only count in imperative use.
- * Strip question / hypothetical frames (能不能/是否/之后…) before matching (O110).
- */
-const SOFT_ZH_CHANGE_NON_IMPERATIVE =
-  /(?:能不能|可不可以|是否|能否)[^。！？\n?]{0,24}?(?:修好|改好|修一下|修掉)|(?:修好|改好|修一下|修掉)(?:之后|了没有|了吗|了没)/g;
-
-/**
- * Explicit read-only directive at the start of the request. A verification-only
- * task ("run the checker, do not modify any file, report the result") must not
- * be judged against the change heuristic just because the surrounding context
- * mentions edits — this is the pattern a workflow `verify` step hits, where the
- * plan's migration wording is included but the step itself only observes.
- */
-const NO_CHANGE_DIRECTIVE =
-  /\b(?:do not|don't|never|without)\s+(?:modify|modifying|change|changing|edit|editing|write|writing|touch|touching)\b[^.\n]{0,40}\b(?:files?|anything|code|workspace|the workspace)\b|(?:不要|别|无需|不需要|禁止)(?:修改|改动|编辑|写入|触碰)[^。\n]{0,20}(?:文件|代码|任何东西)/i;
-
-/** Heuristic: does this request expect the run to change files? */
-export function requestExpectsFileChanges(request: string): boolean {
-  const text = request.trim();
-  if (!text || QUESTION_ONLY.test(text)) return false;
-  // An explicit "do not modify any file" in the leading instruction wins over
-  // later mentions of edits (dependency context, planner wording).
-  if (NO_CHANGE_DIRECTIVE.test(text.slice(0, 400))) return false;
-  // A negated directive such as “不要修改文件” is not a request to edit.
-  const scrubbed = stripNegatedActionClauses(text.replace(SOFT_ZH_CHANGE_NON_IMPERATIVE, ' '));
-  return EXPECTS_CHANGES.test(scrubbed);
 }

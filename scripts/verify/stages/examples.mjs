@@ -8,6 +8,7 @@ import { formatDuration, runProcess } from '../lib/proc.mjs';
 const EXAMPLES = [
   'examples/joint-acceptance.mjs',
   'examples/headless-run.mjs',
+  'examples/host-checks.mjs',
   'examples/repl-host.mjs',
   'examples/custom-tool-approval.mjs',
   'examples/skill-catalog.mjs',

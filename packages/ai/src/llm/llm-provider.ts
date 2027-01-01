@@ -51,6 +51,8 @@ export interface LLMRequestOptions {
   decisionRepair?: {
     check: () => void;
     dispatch: (fallback: boolean) => void;
+    /** A duplicate decision requires one complete JSON envelope for this input. */
+    envelopeOnly?: boolean;
   };
   /** Constrain the response to one named JSON envelope instead of native tool syntax. */
   responseFormat?: { name: string; schema: LLMToolDeclaration['input_schema'] };

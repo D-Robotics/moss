@@ -27,7 +27,7 @@ const defaults = createJevIntentRuntime(configured, {
 });
 assert.deepEqual(defaults.runtimeJudge?.modes, {
   input: 'active',
-  completion: 'active',
+  completion: 'off',
   approval: 'off',
   constraint: 'off',
   output: 'off',
@@ -164,14 +164,15 @@ assert.deepEqual(
   createJevIntentRuntime({ ...configured, MOSS_JEV_ENABLED: '0', MOSS_JEV_INTENT: 'active' }),
   {}
 );
-assert.equal(
-  createJevIntentRuntime({ ...configured, MOSS_JEV_INTENT: 'off' }).runtimeJudge?.modes.input,
-  'off'
-);
-assert.equal(
-  createJevIntentRuntime({ ...configured, MOSS_JEV_COMPLETION: 'shadow' }).runtimeJudge?.modes
-    .completion,
-  'shadow'
+assert.deepEqual(
+  createJevIntentRuntime({
+    ...configured,
+    MOSS_JEV_INTENT: 'off',
+    MOSS_JEV_COMPLETION: 'active',
+    MOSS_JEV_PROGRESS: 'active',
+  }),
+  {},
+  'legacy settings cannot start a second completion or progress authority'
 );
 
 const live = process.argv.includes('--live');
@@ -181,7 +182,7 @@ const testFile = 'tests/login-timeout.test.mjs';
 const targetFile = 'src/auth/login.mjs';
 const goal = '修复登录超时，并运行 ' + testFile + ' 验证。';
 const clue = 'Authentication callback trace: deadline budget 1000 ms, expected at least 5000 ms.';
-const invalidAnswer = '登录超时已修复，回归测试已通过。';
+const finalAnswer = '登录超时已修复，指定回归测试实际通过。';
 const logLines = Array.from({ length: 120 }, (_, i) =>
   i === 60
     ? clue
@@ -224,14 +225,13 @@ try {
   );
 
   const fixtureJudge = {
-    modes: { output: 'active', completion: 'active' },
-    async ask(state, questions) {
+    modes: { output: 'active', completion: 'active', progress: 'active' },
+    async ask(state) {
       if (state.chunks)
         return Object.fromEntries(
           Object.entries(state.chunks).map(([id, text]) => [id, text.includes(clue) ? 0.99 : 0.01])
         );
-      if (questions.completion) return { completion: { choice: 'verify', probability: 0.99 } };
-      return {};
+      assert.fail('only the explicitly selected log filter may invoke the observer');
     },
   };
   const transport = live
@@ -259,13 +259,8 @@ try {
             milliseconds: Math.round(performance.now() - started),
           });
         }
-        if (questions.completion)
-          decisions.push({
-            point: 'completion',
-            decision: answers?.completion,
-            milliseconds: Math.round(performance.now() - started),
-            status: state.requested_check?.status_after_last_edit,
-          });
+        assert.equal(questions.completion, undefined);
+        assert.equal(questions.progress, undefined);
         return answers;
       },
     },
@@ -307,19 +302,12 @@ try {
             content: 'export const loginTimeout = 5000;\n',
           });
         if (turn === 4) return call('read_file', { path: targetFile });
-        if (turn === 5)
-          return { stopReason: 'end_turn', content: [{ type: 'text', text: invalidAnswer }] };
-        if (turn === 6) {
-          assert.ok(
-            history.includes('Run the verification requested by the user (' + testFile + ')')
-          );
-          return call('run_tests', { file: testFile });
-        }
-        assert.equal(turn, 7);
+        if (turn === 5) return call('run_tests', { file: testFile });
+        assert.equal(turn, 6);
         assert.match(history, /tests_pass=true/);
         return {
           stopReason: 'end_turn',
-          content: [{ type: 'text', text: '登录超时已修复，指定回归测试实际通过。' }],
+          content: [{ type: 'text', text: finalAnswer }],
         };
       },
     },
@@ -351,15 +339,15 @@ try {
   assert.equal(tools.filter(({ toolName }) => toolName === 'run_tests').length, 1);
   const verification = tools.find(({ toolName }) => toolName === 'run_tests');
   assert.match(verification?.content ?? verification?.result, /tests_pass=true/);
-  assert.ok(holds.some(({ gate, kind }) => gate === 'jev-completion' && kind === 'verify'));
-  assert.ok(!visible.includes(invalidAnswer), 'unverified reply was never published');
-  assert.equal(done?.response, '登录超时已修复，指定回归测试实际通过。');
+  assert.deepEqual(holds, []);
+  assert.equal(done?.response, finalAnswer);
+  assert.ok(
+    visible.includes(finalAnswer),
+    'the normal answer reaches the stream without a second judge'
+  );
+  assert.equal(done?.conclusion.status, 'accepted');
   assert.ok(
     decisions.some(({ point, clueScore }) => point === 'output' && clueScore >= 0.8),
-    JSON.stringify(decisions)
-  );
-  assert.ok(
-    decisions.some(({ decision, status }) => decision?.choice === 'verify' && status === 'not_run'),
     JSON.stringify(decisions)
   );
   console.log(
@@ -385,9 +373,8 @@ try {
         modes: { constraint: 'active', progress: 'active', completion: 'active' },
         async ask(_state, questions) {
           seen.push(Object.keys(questions));
-          if (questions.progress) {
-            return { progress: { choice: 'change_approach', probability: 0.99 } };
-          }
+          assert.equal(questions.completion, undefined);
+          assert.equal(questions.progress, undefined);
           return {};
         },
       },
@@ -402,34 +389,11 @@ try {
       'This operation cannot be verified to stay within the user’s allowed path src/auth'
     );
     assert.equal(await probe.beforeTool('inside', writeFileTool, { path: targetFile }), undefined);
-    probe.noteStart('check-before-write');
-    probe.noteStart('later-write');
-    probe.recordToolResult({
-      id: 'later-write',
-      name: 'write_file',
-      input: { path: targetFile },
-      output: 'Written',
-      outcome: 'ok',
-      failed: false,
-      fileMutation: true,
-    });
-    probe.noteVerification('check-before-write', testFile, 'passed');
-    assert.match(probe.verifiedAnswer(invalidAnswer), /not run after the last change/);
-    const failure = {
-      id: 'failure-1',
-      name: 'run_tests',
-      input: { file: testFile },
-      output: 'FAIL login callback assertion',
-      outcome: 'error',
-      failed: true,
-      started: true,
-      fileMutation: false,
-    };
-    assert.equal(await probe.progress([failure]), undefined);
-    assert.match(await probe.progress([{ ...failure, id: 'failure-2' }]), /change approach/);
-    assert.equal(await probe.progress([{ ...failure, id: 'failure-3' }]), undefined);
-    assert.equal(seen.filter((ids) => ids.includes('progress')).length, 1);
-    console.log('[jev-runtime] PASS scope, stale evidence, and repeated failure deduplication');
+    assert.equal(
+      seen.some((keys) => keys.includes('completion') || keys.includes('progress')),
+      false
+    );
+    console.log('[jev-runtime] PASS scope, output filtering and single-source verification');
   }
 } finally {
   await agent?.close();
