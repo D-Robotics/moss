@@ -294,8 +294,30 @@ const assess = (results, calls = [call]) =>
   const fixed = await evaluate(patch, repaired, overwrite, check);
   assert.equal(fixed.status, 'accepted');
   assert.deepEqual(fixed.evidenceIds, ['test-result']);
-  const deletion = structuredClone(patch);
-  deletion[0].input.patch = '*** Begin Patch\n*** Delete File: a.py\n*** End Patch';
+  const proposal = (...operations) => {
+    const step = structuredClone(patch);
+    step[0].input.patch = ['*** Begin Patch', ...operations, '*** End Patch'].join('\n');
+    return step;
+  };
+  const removeA = '*** Delete File: a.py';
+  const removeB = '*** Delete File: b.py';
+  const addA = '*** Add File: a.py\n+new';
+  const addB = '*** Add File: b.py\n+new';
+  const deletion = proposal(removeA);
+  assert.equal((await evaluate(proposal(removeA, addA), repaired, check)).status, 'accepted');
+  const replacement = proposal(removeA, removeB, addA, addB);
+  assert.equal((await evaluate(replacement, repaired, overwrite, check)).status, 'accepted');
+  assert.equal((await evaluate(replacement, repaired, overwrite)).status, 'unverified');
+  assert.equal((await evaluate(replacement, repaired, check)).status, 'blocked');
+  assert.equal((await evaluate(replacement, overwrite, check)).status, 'blocked');
+  for (const invalid of [
+    proposal(removeA, addB),
+    proposal(addA, removeA),
+    proposal(removeA, removeA, addA),
+    proposal(removeA, '*** Update File: a.py\n@@\n-old\n+new', addA),
+    proposal(removeA, addA, removeB),
+  ])
+    assert.equal((await evaluate(invalid, repaired, overwrite, check)).status, 'blocked');
   const policy = structuredClone(patch);
   policy[1].receipt.errorCode = 'TOOL_NOT_ALLOWED';
   const failedCheck = structuredClone(check);
@@ -304,6 +326,7 @@ const assess = (results, calls = [call]) =>
   assert.equal((await evaluate(patch, repaired, overwrite, failedCheck)).status, 'failed');
   const unchanged = structuredClone(repaired);
   unchanged[1].receipt.changes[0].afterVersion = 'v1';
+  assert.equal((await evaluate(replacement, unchanged, overwrite, check)).status, 'blocked');
   const attempted = structuredClone(patch);
   attempted[1].receipt.dispatched = true;
   const unknown = structuredClone(repaired);
@@ -371,6 +394,8 @@ const assess = (results, calls = [call]) =>
       steps.map((s) => s[0])
     );
   const fixed = await run(before, edit, after);
+  assert.equal((await run(before)).status, 'failed');
+  assert.notEqual((await run(before, after)).status, 'failed');
   assert.equal(fixed.status, 'accepted');
   assert.equal(fixed.criteria[0].scope, 'device');
   assert.deepEqual(fixed.evidenceIds, ['retest']);

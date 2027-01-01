@@ -5,6 +5,7 @@
  * "checked" fails the fast gate instead of only showing up in a model run.
  */
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import {
@@ -1221,9 +1222,9 @@ check('an unverified change is asked for exactly once', () => {
 });
 
 {
-  const ordinary = createVerificationCompletionGate({ modelDecides: true });
+  // Each scenario is a fresh chat with its own correction budget.
   const assessTurn = (...steps) =>
-    ordinary({
+    createVerificationCompletionGate({ modelDecides: true })({
       ...request,
       messages: messages(...steps),
       totalToolCalls: steps.length,
@@ -1265,6 +1266,23 @@ check('an unverified change is asked for exactly once', () => {
   facts.changes = [original];
   const failed = receipt('device_exec', 'python3 -m unittest', 'error');
   assert.equal((await assessTurn(write, failed)).ok, false);
+  const lost = receipt('device_exec', 'python3 -m unittest', 'error');
+  const lostId = lost.use.content[0].id;
+  lost.result.content[0].receipt = {
+    ...facts,
+    toolName: 'device_exec',
+    toolCallId: lostId,
+    receiptId: lostId,
+    turn: 3,
+    status: 'unknown',
+    exitCode: null,
+    changes: [],
+  };
+  assert.equal(
+    (await assessTurn(write, failed, lost)).ok,
+    true,
+    'do not request another retry after losing the device'
+  );
   const masked = receipt('device_exec', 'python3 -m unittest | tail');
   assert.equal((await assessTurn(write, masked)).ok, false, 'a masked device test needs evidence');
   facts.changes = [];
@@ -1272,6 +1290,125 @@ check('an unverified change is asked for exactly once', () => {
   assert.equal(missing.ok, false, 'unconfirmed device changes still require inspection');
   assert.match(missing.correction, /device_file_read/);
 }
+
+// Offline transport, real SDK loop: an answer is not an acceptance verdict.
+async function deviceReport(exitCode, config = {}, options = {}) {
+  const requests = [];
+  const dispatched = [];
+  const agent = createAgent({
+    ...config,
+    sessionStore: new InMemorySessionStore(),
+    domainPrompt: false,
+    taskIntent: false,
+    llmProvider: {
+      id: 'offline',
+      displayName: 'offline',
+      capabilities: { streaming: false },
+      async complete({ messages }) {
+        requests.push(JSON.stringify(messages));
+        const index = requests.length;
+        if (index <= 2)
+          return {
+            stopReason: 'tool_use',
+            content: [
+              {
+                type: 'tool_use',
+                id: 'board-' + index,
+                name: index === 1 ? 'device_file_write' : 'device_exec',
+                input:
+                  index === 1
+                    ? { path: '/app/demo.py', content: 'pass' }
+                    : { command: 'python3 -m unittest' },
+              },
+            ],
+          };
+        return {
+          stopReason: 'end_turn',
+          content: [
+            {
+              type: 'text',
+              text: index === 3 ? 'Initial report.' : 'The board check did not pass.',
+            },
+          ],
+        };
+      },
+    },
+  });
+  for (const name of ['device_file_write', 'device_exec'])
+    agent.tools.register({
+      name,
+      description: name,
+      metadata: { sideEffectClass: 'device_mutation' },
+      inputSchema: { type: 'object', properties: {} },
+      async execute(input, ctx) {
+        dispatched.push(name);
+        if (name === 'device_file_write') {
+          ctx.reportExecutionFacts({
+            target: 'board',
+            changes: [
+              {
+                kind: 'device_write',
+                path: input.path,
+                afterVersion:
+                  'sha256:' + createHash('sha256').update(input.content).digest('hex') + ':4',
+              },
+            ],
+          });
+          return 'Recorded write';
+        }
+        ctx.reportExecutionFacts({ target: 'board' });
+        ctx.reportProcessExit(exitCode, false);
+        if (exitCode === 0) ctx.reportVerification(undefined, 'unknown');
+        else ctx.markResultError();
+        return exitCode === null
+          ? 'Connection lost'
+          : exitCode
+            ? 'No tests were collected'
+            : 'Report missing';
+      },
+    });
+  try {
+    const result = await agent.chat('report', 'Check the project.', {
+      maxTurns: 6,
+      deviceConfigured: true,
+      ...options,
+    });
+    return { result, requests };
+  } finally {
+    await agent.close();
+    assert.deepEqual(dispatched, ['device_file_write', 'device_exec']);
+  }
+}
+for (const [exitCode, status] of [
+  [5, 'failed'],
+  [0, 'incomplete'],
+  [null, 'unknown'],
+]) {
+  const { result, requests } = await deviceReport(exitCode);
+  assert.equal(result.conclusion.status, status);
+  assert.equal(result.toolResults[1].receipt.exitCode, exitCode);
+  assert.equal(requests.length, exitCode === null ? 3 : 4);
+  assert.equal(
+    result.response,
+    exitCode === null ? 'Initial report.' : 'The board check did not pass.'
+  );
+  if (exitCode === 5) {
+    assert.match(requests.at(-1), /No tests were collected/);
+    assert.match(requests.at(-1), /call #2 .*exit 5/);
+    assert.ok(
+      result.conclusion.unmet.some((c) => c.metric === 'tests_pass' && c.result === 'fail')
+    );
+  }
+}
+for (const [config, options] of [
+  [{ verificationGate: true }, {}],
+  [
+    {},
+    { acceptance: { criteria: [{ metric: 'tests_pass', expected: '==true', scope: 'device' }] } },
+  ],
+  [{}, { goalExecWait: true }],
+])
+  await assert.rejects(deviceReport(5, config, options), { code: 'EXECUTION_INCOMPLETE' });
 
 const reviewWrapper = createVerificationCompletionGate();
 const reviewRequest = {

@@ -142,9 +142,19 @@ function rejectedEditPaths(call: ToolCall, row: ToolResult): string[] {
   if (call.name === 'apply_patch') {
     if (typeof call.input.patch !== 'string') return [];
     const { hunks, errors } = parsePatch(call.input.patch);
-    // A later create/update cannot settle a proposed deletion.
-    if (errors.length || hunks.some((hunk) => !hunk.path || hunk.type === 'delete')) return [];
-    return hunks.map((hunk) => hunk.path);
+    if (errors.length) return [];
+    // Only a subsequent Add for the exact path in this proposal denotes a
+    // replacement. A separate write cannot resolve a real deletion.
+    const targets = new Set<string>();
+    const deleted = new Set<string>();
+    for (const { path, type } of hunks) {
+      if (!path || (type === 'delete' && targets.has(path))) return [];
+      if (type === 'delete') deleted.add(path);
+      else if (type === 'add') deleted.delete(path);
+      else if (deleted.has(path)) return [];
+      targets.add(path);
+    }
+    return deleted.size ? [] : [...targets];
   }
   if (!['edit_file', 'multi_edit', 'write_file'].includes(call.name)) return [];
   const { edits } = call.input;
@@ -736,7 +746,8 @@ export async function evaluateAgentConclusion(
   const finish = (status: TaskConclusion['status'], cause?: string) =>
     conclude(taskId, revision, status, checks, recovery, cause, verificationGaps);
   if (stop) return finish(stop, reason);
-  if (verification.failed) return finish('failed', 'verification_failed');
+  if (verification.failed || (!acceptance && !deviceWrites.size && remote?.failed))
+    return finish('failed', 'verification_failed');
   if (transferOnly || (!checks.length && !localWrite && !deviceWrites.size))
     return finish('unverified');
   if (verdict.verdict === 'pass') return finish('accepted');

@@ -1,7 +1,7 @@
 /**
  * Ordinary chat leaves completion to the model. A failed check can prompt
- * one correction without erasing the answer. Strict runs and device checks
- * require evidence. Neither policy changes the recorded execution verdict.
+ * one correction without erasing the answer. Device checks still require
+ * evidence for acceptance. Only strict runs can withhold the final report.
  */
 import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { AgentLoopExtensions } from '../loop/agent-loop-types.js';
@@ -378,6 +378,23 @@ function evaluateGate(request: GateRequest, options?: GateOptions): Verification
   const ledgers = [local, ...devices.values()];
   const missing = ledgers.filter((entry) => entry.gaps.size);
   const deviceCheck = [...devices.values()].some((entry) => entry.failed || entry.gaps.size);
+  // An earlier failure must not request a replay after a later dispatch lost
+  // its result. The conclusion retains the unknown outcome.
+  if (
+    options?.modelDecides &&
+    calls.some((call) => {
+      const r = call.receipt;
+      return (
+        call.name.startsWith('device_') &&
+        r?.dispatched &&
+        inScope(call, request) &&
+        r.toolCallId === call.id &&
+        r.toolName === call.name &&
+        (r.status === 'unknown' || r.mutationOutcome === 'unknown')
+      );
+    })
+  )
+    return { ok: true, reason: 'device outcome unknown; do not retry' };
   if (
     options?.modelDecides &&
     !deviceCheck &&
@@ -399,7 +416,20 @@ function evaluateGate(request: GateRequest, options?: GateOptions): Verification
   if (ledgers.some((entry) => entry.failed)) {
     const pending = ledgers
       .flatMap((entry) => entry.pendingCalls)
-      .map((n) => 'call #' + n + (calls[n - 1]?.name === 'device_exec' ? ' (device)' : ''))
+      .map((n) => {
+        const call = calls[n - 1];
+        const label = 'call #' + n;
+        if (call?.name !== 'device_exec') return label;
+        const r = call.receipt;
+        const measured =
+          r?.dispatched &&
+          inScope(call, request) &&
+          r.toolCallId === call.id &&
+          r.toolName === call.name &&
+          r.status === 'failed' &&
+          r.exitCode != null;
+        return label + ' (device)' + (measured ? ' exit ' + r.exitCode : '');
+      })
       .join(', ');
     return unverified(
       'a verification failed and has not passed since',
@@ -472,11 +502,18 @@ export function createVerificationCompletionGate(
     const decision = evaluateGate(request, options);
     if (decision.ok) return { ok: true as const };
     const kind = decision.kind ?? 'unverified-change';
-    // The loop counts attempts across rules. Each rule owns its own bound.
-    const retry = remaining[kind] > 0;
-    if (kind === 'failed-check' && (!retry || request.turn >= (options.turnLimit ?? Infinity)))
+    // Device evidence can still block acceptance without discarding the report.
+    // Share one correction across local and remote checks in ordinary chat.
+    const advisory =
+      kind === 'failed-check' ||
+      (options.modelDecides &&
+        kind === 'unverified-change' &&
+        !request.toolCallsByName?.task_define);
+    const budget = advisory ? 'failed-check' : kind;
+    const retry = remaining[budget] > 0;
+    if (advisory && (!retry || request.turn >= (options.turnLimit ?? Infinity)))
       return { ok: true as const };
-    if (retry) remaining[kind]--;
+    if (retry) remaining[budget]--;
     return {
       ...decision,
       ok: false as const,
