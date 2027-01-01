@@ -584,13 +584,9 @@ function presentSearch(text: string, location: SearchLocation, incomplete = fals
 export const searchFilesTool: Tool = {
   name: 'search_files',
   description:
-    'Find files by glob (gitignore-aware, newest first). Default root is the workspace. Searches of / or $HOME are capped. Prefer this over exec find. Not for matching file contents (search_code) or listing one directory (list_directory). For an open-ended pass, call tool_search group=subagent, then create_subagent scope=explore.',
+    'Find files by glob in the workspace, newest first. Respects gitignore. Searches of / and $HOME are capped.',
   metadata: {
-    leanDescription:
-      'Find files by glob (gitignore-aware, newest first). Prefer over exec find. Not for contents (search_code).',
-    promptGuidelines: [
-      'Batch independent reads and searches. Find paths with search_files, not shell find.',
-    ],
+    leanDescription: 'Find paths by glob, newest first. Not for searching contents (search_code).',
     classification: { singleCallExempt: true, discovery: true },
     noReplay: true,
     sideEffectClass: 'readonly',
@@ -669,7 +665,6 @@ export const searchCodeTool: Tool = {
     'output_mode: content (default, matching lines), files_with_matches (paths only), or count. Filter with glob or type. case_sensitive defaults to true.',
   metadata: {
     leanDescription: 'Search contents by regex or literal. Not for filenames.',
-    promptGuidelines: ['Search content with search_code. Do not use shell grep for code search.'],
     classification: { singleCallExempt: true, discovery: true },
     noReplay: true,
     sideEffectClass: 'readonly',

@@ -442,9 +442,6 @@ export const writeFileTool: Tool = {
     relatedFiles,
   metadata: {
     leanDescription: 'Write one whole file. Call read_file before overwriting. ' + relatedFiles,
-    promptGuidelines: [
-      'After a successful file write or edit, do not re-read merely to confirm the write. Run the changed behavior.',
-    ],
     classification: { singleCallExempt: true, fileMutation: true },
     maxResultTokens: 10_000,
     sideEffectClass: 'local_write',
@@ -955,11 +952,8 @@ export const editFileTool: Tool = {
     relatedFiles,
   metadata: {
     leanDescription:
-      'Call read_file first. Match unique text. Never mix edits[] and top-level edits. ' +
+      'Use read_file first. Match unique text. Never mix edits[] and top-level edits. ' +
       relatedFiles,
-    promptGuidelines: [
-      'After a successful file write or edit, do not re-read merely to confirm the write. Run the changed behavior.',
-    ],
     classification: { singleCallExempt: true, surgicalEdit: true, fileMutation: true },
     maxResultTokens: 10_000,
     sideEffectClass: 'local_write',
@@ -1063,7 +1057,7 @@ export const multiEditTool: Tool = {
     'Call read_file for each target first. Apply ordered replacements. All matches are checked before writing. Use one edit_file per file for separate review. Not for creating files (write_file).',
   metadata: {
     leanDescription:
-      'Call read_file for each target first. Apply ordered replacements. Use edit_file for separate review.',
+      'Call read_file for each target first. Apply ordered replacements. Not for creating files.',
     hiddenFromModel: true,
     classification: { surgicalEdit: true, fileMutation: true },
     maxResultTokens: 10_000,

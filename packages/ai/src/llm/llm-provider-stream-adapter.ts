@@ -22,7 +22,11 @@ import type {
 } from './llm-provider.js';
 import { describeError } from '../provider/errors.js';
 import { isOutputLimitStopReason } from '../provider/output-limit.js';
-import { isMossError, mossErrorToOutcome } from '@rdk-moss/foundation/errors.js';
+import {
+  isMossError,
+  mossErrorFromOutcome,
+  mossErrorToOutcome,
+} from '@rdk-moss/foundation/errors.js';
 import { createAssistantMessageEventStream } from '../provider/event-stream.js';
 import {
   createInlineThinkingRouter,
@@ -441,6 +445,8 @@ export function createStreamFunctionFromLlmProvider(
         const response = envelopeTool
           ? unwrapToolEnvelope(providerResponse, envelopeTool.name)
           : providerResponse;
+        if (response.incomplete?.errorDetails)
+          throw mossErrorFromOutcome(response.incomplete.errorDetails);
         const invalidToolCall = response.incomplete?.reason === 'invalid_tool_arguments';
         if (response.incomplete && !invalidToolCall) {
           throw new Error(`LLM stream incomplete: ${response.incomplete.reason}`);

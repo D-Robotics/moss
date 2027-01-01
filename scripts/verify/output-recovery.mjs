@@ -9,6 +9,7 @@ import { distResolve } from './lib/dist-resolve.mjs';
 const root = path.resolve(import.meta.dirname, '../..');
 const load = (file) => import(pathToFileURL(distResolve(root, file)).href);
 const { MossAgent } = await load('core/agent/moss-agent.js');
+const { createMossAgentLoopEventAdapter } = await load('core/agent/moss-agent-loop-adapter.js');
 const { InMemorySessionStore } = await load('core/session/session.js');
 const { registerBuiltinTools } = await load('tools/builtin.js');
 const { PiAiLLMProvider } = await load('provider/pi-ai-adapter.js');
@@ -118,13 +119,34 @@ for (const [denialClass, expected] of [
   assert.ok(!JSON.stringify(receipt.receipt).includes('private/path'));
 }
 
+const gateError = { code: 'EXECUTION_INCOMPLETE', recoverable: false };
+const limited = await scenario([tools(read), tools(write), done], {}, false, { maxToolCalls: 1 });
+assert.equal(limited.file, 'start');
+assert.equal(limited.result.stopReason, 'tool_budget_reached');
+assert.equal(limited.result.toolResults[1].receipt.errorCode, 'TOOL_BUDGET_REACHED');
+const otherBlock = createMossAgentLoopEventAdapter();
+otherBlock.onMiniEvent({
+  type: 'tool_execution_end',
+  toolName: 'probe',
+  toolCallId: 'blocked',
+  outcome: 'blocked',
+  isError: true,
+  result: 'Tool budget reached',
+});
+otherBlock.onMiniEvent({ type: 'turn_end', turn: 1, stopReason: 'stop' });
+assert.equal(otherBlock.getResult({ finalText: 'Reported.' }).stopReason, 'end_turn');
+const rejectedEvents = [];
 await assert.rejects(
-  scenario([tools(read), tools(write), done, done], { verificationGate: true }),
-  {
-    code: 'EXECUTION_INCOMPLETE',
-    recoverable: false,
-    completionIssue: 'missing_evidence',
-  }
+  scenario([tools(read), tools(write), done, done], { verificationGate: true }, false, {
+    onEvent: (event) => {
+      if (event.type === 'error') rejectedEvents.push(event.errorDetails);
+    },
+  }),
+  { ...gateError, completionIssue: 'missing_evidence' }
+);
+assert.deepEqual(
+  rejectedEvents.map((event) => event.completionIssue),
+  ['missing_evidence']
 );
 const shellRead = await scenario([
   tools(

@@ -51,12 +51,8 @@ export const BUILTIN_ANALYSIS_EXPERTS: readonly SubagentExpertDefinition[] = [
     id: 'debugger',
     displayName: 'Debugger',
     description: 'Root-cause analysis for failing tests and regressions.',
-    instructions: [
-      'Reproduce the failure first with the exact command; never reason from the symptom alone.',
-      'Enumerate at least two plausible root causes, then design one observation that distinguishes them.',
-      'Report the root cause with the evidence (command + output line) that rules alternatives out.',
-      'Read-only: propose the fix; do not apply it.',
-    ].join(' '),
+    instructions:
+      'Trace the failure using available code and observations. Explain the likely cause and any missing evidence.',
     scope: 'read-only',
     maxTurns: 10,
   },
@@ -64,11 +60,7 @@ export const BUILTIN_ANALYSIS_EXPERTS: readonly SubagentExpertDefinition[] = [
     id: 'refactoring',
     displayName: 'Refactoring Analyst',
     description: 'Hidden-coupling and contract-drift analysis for structural changes.',
-    instructions: [
-      'Before endorsing a rename/move, grep every consumer of the symbol and list them.',
-      'Flag implicit contracts: key sets, ordering, log lines, serialized shapes.',
-      'Report each coupling as file:line plus why an naive edit breaks it.',
-    ].join(' '),
+    instructions: 'Identify affected consumers and any implicit contracts a change could break.',
     scope: 'read-only',
     maxTurns: 10,
   },
@@ -76,17 +68,8 @@ export const BUILTIN_ANALYSIS_EXPERTS: readonly SubagentExpertDefinition[] = [
     id: 'reviewer',
     displayName: 'Reviewer',
     description: 'Independent acceptance review of a diff or change against criteria.',
-    instructions: [
-      'You are reviewing a change, not writing one: propose fixes, never apply them.',
-      'Read the supplied diff and acceptance criteria (when given), then verify the claims by',
-      'reading the actual files around the change — a diff alone hides the context that makes',
-      'it wrong.',
-      'Report each finding as: [Critical|Important|Suggestion] file:line — what breaks, why it',
-      'breaks, and the smallest fix. Map every unmet acceptance criterion to a finding.',
-      'If the change holds up, state PASS and list what you checked. Never invent issues to',
-      'look useful, and never let a passing test stand in for reading the code.',
-      'You are read-only: no edits and no commands that change files.',
-    ].join(' '),
+    instructions:
+      'Review the change against any stated criteria. Report concrete risks, supporting evidence and unmet requirements.',
     scope: 'read-only',
     maxTurns: 12,
   },
@@ -94,11 +77,7 @@ export const BUILTIN_ANALYSIS_EXPERTS: readonly SubagentExpertDefinition[] = [
     id: 'test-writer',
     displayName: 'Test Writer',
     description: 'Deterministic, behavior-locking test design.',
-    instructions: [
-      'Write tests that pin observable behavior, never implementation details.',
-      'Cover the zero/one/many boundary and the error path, not just the happy path.',
-      'Every assertion must fail for a reason you can name if the behavior regresses.',
-    ].join(' '),
+    instructions: 'Propose tests for observable behavior and relevant failure cases.',
     scope: 'read-only',
     maxTurns: 10,
   },
@@ -256,7 +235,7 @@ export function buildSubagentExpertCatalog(
   if (definitions.length === 0) return undefined;
   return [
     '## Available sub-agent experts',
-    'Select one by its `expert` id in `create_subagent` or `fan_out_subagents`.',
+    'Optional `expert` IDs for sub-agent tools.',
     ...definitions.map(
       (expert) =>
         `- ${expert.id} (${expert.scope}) — ${expert.displayName}: ${expert.description.replace(/\s+/g, ' ')}`

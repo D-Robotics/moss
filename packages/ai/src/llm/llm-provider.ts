@@ -76,7 +76,11 @@ export interface LLMResponse {
     cacheCreationTokens?: number;
   };
 
-  incomplete?: { reason: string };
+  incomplete?: {
+    reason: string;
+    /** Preserve a transport failure even when the provider already delivered text. */
+    errorDetails?: import('@rdk-moss/foundation/errors.js').MossErrorOutcome;
+  };
 
   model?: string;
 

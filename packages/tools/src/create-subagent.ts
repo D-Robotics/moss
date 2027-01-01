@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { defaultMaxTurnsForScope } from '@rdk-moss/core/subagent/subagent-defaults.js';
+import { assessSubagentResult } from '@rdk-moss/core/subagent/subagent-orchestrator.js';
 import { errorMessage } from '@rdk-moss/foundation/errors.js';
 import {
   listSubagentTranscripts,
@@ -14,13 +15,16 @@ import type {
   ToolContext,
 } from '@rdk-moss/core/tools/tool-types.js';
 
+const CHILD_SCOPES = ['read-only', 'device-read', 'full', 'explore', 'plan', 'verify'] as const;
+type ChildScope = (typeof CHILD_SCOPES)[number];
+
 interface CreateSubagentInput {
   task: string;
   writePaths?: string[];
   /** Run this writable worker in an isolated git worktree (lease-patch merge). */
   worktree?: boolean;
   expert?: string;
-  scope?: 'read-only' | 'device-read' | 'full' | 'explore' | 'plan' | 'verify';
+  scope?: ChildScope;
   maxTurns?: number;
   timeoutMs?: number;
   background?: boolean;
@@ -165,17 +169,11 @@ export function normalizeSubagentSuccess(
 
 export const createSubagentTool: Tool<CreateSubagentInput> = {
   name: 'create_subagent',
-  description: [
-    'Spawn a sub-agent with its own tool scope and context.',
-    'Scopes: explore (read-only), plan, verify (read + exec), full (all tools).',
-    'Omitted scope is inferred (fix/implement→full, explore→explore, verify-only→verify, plan→plan; otherwise full).',
-    'maxTurns defaults by scope (explore 20, plan 24, verify 30, full 64).',
-    'Put acceptance and verification in implement/fix tasks. Empty child output is failure.',
-    'Do not use for quick usage, config, or short-answer questions.',
-  ].join(' '),
+  description:
+    'Start one sub-agent with a separate context. Defaults to read-only exploration. Use verify for checks or full with writePaths for edits.',
   metadata: {
     leanDescription:
-      'Spawn a scoped sub-agent (explore/plan/verify/full); state acceptance. Not for quick answers.',
+      'Start one sub-agent. Default explore. Edits require full and writePaths. Not for parallel batches.',
     classification: { discovery: true },
     sideEffectClass: 'subagent',
     planMode: 'allow',
@@ -206,9 +204,8 @@ export const createSubagentTool: Tool<CreateSubagentInput> = {
       },
       scope: {
         type: 'string',
-        enum: ['read-only', 'device-read', 'full', 'explore', 'plan', 'verify'],
-        description:
-          'Tool scope. When omitted, inferred from task text (default full if ambiguous).',
+        enum: [...CHILD_SCOPES],
+        description: 'Defaults to explore unless a registered expert supplies the scope.',
       },
       maxTurns: {
         type: 'number',
@@ -248,7 +245,8 @@ export const createSubagentTool: Tool<CreateSubagentInput> = {
     if (input.expert && !expert) {
       return `Error: unknown or unavailable sub-agent expert: ${input.expert}`;
     }
-    const selectedScope = expert?.scope ?? inferFanOutScope(input.task, input.scope);
+    const selectedScope = expert?.scope ?? input.scope ?? 'explore';
+    if (!CHILD_SCOPES.includes(selectedScope)) return 'Error: invalid sub-agent scope.';
     const selectedMaxTurns =
       expert?.maxTurns ?? input.maxTurns ?? defaultMaxTurnsForScope(selectedScope);
     const selectedTimeoutMs = resolveSubagentTimeoutMs(expert?.timeoutMs ?? input.timeoutMs);
@@ -449,7 +447,7 @@ interface FanOutTaskInput {
   task: string;
   writePaths?: string[];
   expert?: string;
-  scope?: 'read-only' | 'device-read' | 'full' | 'explore' | 'plan' | 'verify';
+  scope?: ChildScope;
   label?: string;
   /** Per-task model override (e.g. a cheap model for exploration, a strong
    *  model for a critical angle). Omit to use the parent's model. */
@@ -472,125 +470,13 @@ const MAX_FAN_OUT_TASKS = 8; // was 6; user requested ≤8 sub-agents
  *  isolated worktrees when set (per-task `worktree` overrides either way). */
 const WORKTREE_ENV_DEFAULT = process.env.MOSS_WORKTREE_SUBAGENTS === '1';
 
-type FanOutScope = NonNullable<FanOutTaskInput['scope']>;
-
-/**
- * Infer a sensible default scope from the task text when the parent omits
- * `scope`. Review/explore stays read-only; implementation/fix verbs upgrade
- * to full/verify so coding slices don't land on explore by accident.
- * Shared by fan_out_subagents and create_subagent.
- * @internal exported for tests
- */
-export function inferFanOutScope(task: string, explicit?: FanOutScope): FanOutScope {
-  if (explicit) return explicit;
-  const t = task.trim();
-  // Verify-only / test-only work
-  if (
-    /(?:\bverify\b|\bvalidate\b|\brun tests?\b|\btypecheck\b|\blint\b|验证|跑测试|类型检查)/iu.test(
-      t
-    ) &&
-    !/(?:\bfix\b|\bimplement\b|\bedit\b|\bwrite\b|修复|实现|改代码)/iu.test(t)
-  ) {
-    return 'verify';
-  }
-  // Implementation / fix / refactor needs write tools
-  if (
-    /(?:\bfix\b|\bbug\b|\bimplement\b|\brefactor\b|\bedit\b|\bwrite\b|\bpatch\b|\badd\b|\bchange\b|修复|实现|重构|修改|改代码)/iu.test(
-      t
-    )
-  ) {
-    return 'full';
-  }
-  // Planning
-  if (
-    /(?:\bplan\b|\broadmap\b|方案|计划|分阶段)/iu.test(t) &&
-    !/(?:\bimplement\b|实现)/iu.test(t)
-  ) {
-    return 'plan';
-  }
-  // Open-ended exploration / architecture questions
-  if (
-    /(?:\bexplore\b|\bhow is\b|\borganized\b|\bstructured\b|\barchitecture\b|\breview\b|\blook for\b|探索|架构|怎么组织|如何组织|审查)/iu.test(
-      t
-    )
-  ) {
-    return 'explore';
-  }
-  // Ambiguous: caller chooses fallback (create_subagent → full, fan_out → explore).
-  return 'full';
-}
-
-/** Fan-out default when task text is ambiguous: read-only explore (parallel review). */
-export function inferFanOutScopeWithExploreDefault(
-  task: string,
-  explicit?: FanOutScope
-): FanOutScope {
-  if (explicit) return explicit;
-  const inferred = inferFanOutScope(task, undefined);
-  // When only the generic full default fired (no implement/verify/plan/explore cues),
-  // parallel fan-out prefers explore so reviews stay read-only.
-  if (inferred === 'full') {
-    const t = task.trim();
-    const hasWriteCue =
-      /(?:\bfix\b|\bbug\b|\bimplement\b|\brefactor\b|\bedit\b|\bwrite\b|\bpatch\b|修复|实现|重构|修改|改代码)/iu.test(
-        t
-      );
-    if (!hasWriteCue) return 'explore';
-  }
-  return inferred;
-}
-
-// ── v0.10 W3: cross-review fleet mode + machine-checkable evidence gate ─────
-
-const EVIDENCE_RE =
-  /(?:`[^`]{3,}`)|(?:[\w./-]+\.(?:ts|js|mjs|cjs|tsx|jsx|py|go|rs|java|md|json))|(?:\b(?:npm|node|pnpm|yarn|python|pytest|jest|vitest|go|cargo)\b[ \t]+\S)/;
-
-/** A child summary counts as evidence-backed only if it cites something
- *  concrete (inline code, a file path, or a command). Prose-only summaries
- *  are surfaced as UNVERIFIED — machine-checked, not vibes. */
-export function summaryHasEvidence(summary: string): boolean {
-  return EVIDENCE_RE.test(summary ?? '');
-}
-
-export function buildReviewerTask(task: FanOutTaskInput): {
-  task: string;
-  scope: FanOutScope;
-  writePaths: string[];
-} {
-  return {
-    task: [
-      `Independent review of a completed implementation task. The implementer worked on:`,
-      '',
-      task.task,
-      '',
-      'Your job (READ-ONLY — do not fix anything yourself):',
-      '1. Re-run the verification command(s) the task specifies and observe the real output.',
-      '2. Check the implementation against the acceptance criteria stated in the task.',
-      '3. Verdict line FIRST in your reply, exactly one of:',
-      '   VERDICT: PASS',
-      '   VERDICT: FAIL — <one-line reason>',
-      '4. Then evidence: the commands you ran and the key output lines you observed.',
-      'Do not trust the implementer summary; verify against the workspace.',
-    ].join('\n'),
-    scope: 'verify',
-    writePaths: [],
-  };
-}
-
 export const fanOutSubagentsTool: Tool<FanOutSubagentsInput> = {
   name: 'fan_out_subagents',
-  description: [
-    `Run 2-${MAX_FAN_OUT_TASKS} independent sub-agents concurrently and return their summaries.`,
-    "Cite each child's paths, commands, and output. A merge without evidence is unverified.",
-    'Omitted scope is inferred per task (review/explore→explore, fix/implement→full, verify→verify, plan→plan).',
-    'Empty child output is FAILED. One task: use create_subagent.',
-    'cross_review=true adds one read-only reviewer per implementation task. It must emit VERDICT: PASS or FAIL. Missing VERDICT or evidence is UNVERIFIED.',
-    'Every child prints its own runId and keeps its conversation, so subagent_resume can continue one angle without re-running the batch.',
-    'Do not use for quick help or one-line answers.',
-  ].join(' '),
+  description:
+    `Run 2-${MAX_FAN_OUT_TASKS} independent tasks concurrently. Each defaults to read-only exploration. ` +
+    'cross_review=true adds a verifier for each full-scope task. Use the returned run IDs with subagent_resume.',
   metadata: {
-    leanDescription:
-      'Run 2-N independent sub-agents and cite their evidence. Not for a single task (create_subagent).',
+    leanDescription: `Run 2-${MAX_FAN_OUT_TASKS} independent tasks. Default explore. Edits require full and writePaths. Not for a single task.`,
     classification: { discovery: true },
     sideEffectClass: 'subagent',
     planMode: 'allow',
@@ -621,9 +507,8 @@ export const fanOutSubagentsTool: Tool<FanOutSubagentsInput> = {
             },
             scope: {
               type: 'string',
-              enum: ['read-only', 'device-read', 'full', 'explore', 'plan', 'verify'],
-              description:
-                'Tool scope. When omitted, inferred from task text (explore for review; full for fix/implement; verify for test-only).',
+              enum: [...CHILD_SCOPES],
+              description: 'Defaults to explore unless a registered expert supplies the scope.',
             },
             label: {
               type: 'string',
@@ -650,7 +535,7 @@ export const fanOutSubagentsTool: Tool<FanOutSubagentsInput> = {
         type: 'number',
         minimum: MIN_SUBAGENT_TIMEOUT_MS,
         maximum: MAX_SUBAGENT_TIMEOUT_MS,
-        description: 'Max runtime per sub-agent in ms (default: 120000, max: 1800000)',
+        description: 'Max runtime per sub-agent in ms (default 600000, max 1800000).',
       },
     },
     required: ['tasks'],
@@ -668,46 +553,29 @@ export const fanOutSubagentsTool: Tool<FanOutSubagentsInput> = {
       return `Error: maximum spawn depth (${ctx.maxSpawnDepth}) reached; cannot spawn nested sub-agents.`;
     }
 
-    const tasks = (Array.isArray(input.tasks) ? input.tasks : [])
-      .filter((t) => t && typeof t.task === 'string' && t.task.trim())
-      .slice(0, MAX_FAN_OUT_TASKS);
+    const tasks = (Array.isArray(input.tasks) ? input.tasks : []).filter(
+      (t) => t && typeof t.task === 'string' && t.task.trim()
+    );
     if (tasks.length < 2) {
       return 'Error: fan_out_subagents needs at least 2 tasks; use create_subagent for a single task.';
     }
-
-    // W3 cross-review: append one independent reviewer per implementation
-    // (non-explore) task; reviewers run in the same concurrent batch.
-    const effectiveTasks = [...tasks].slice(0, MAX_FAN_OUT_TASKS);
-    const reviewedLabelSet = new Set<string>();
-    if (input.cross_review === true) {
-      for (const t of tasks) {
-        const scope = inferFanOutScopeWithExploreDefault(t.task, t.scope);
-        if (scope === 'explore') continue;
-        const reviewer = buildReviewerTask(t);
-        effectiveTasks.push({
-          task: reviewer.task,
-          scope: reviewer.scope,
-          ...(reviewer.writePaths.length > 0 ? { writePaths: reviewer.writePaths } : {}),
-          label: `review:${t.label ?? t.task.slice(0, 24)}`,
-        } as FanOutTaskInput);
-        reviewedLabelSet.add(String(t.label ?? t.task.slice(0, 24)));
-      }
-    }
+    if (tasks.length > MAX_FAN_OUT_TASKS)
+      return `Error: fan_out_subagents accepts at most ${MAX_FAN_OUT_TASKS} tasks.`;
 
     const maxTurns = input.maxTurns ?? DEFAULT_FAN_OUT_MAX_TURNS;
     const timeoutMs = resolveSubagentTimeoutMs(input.timeoutMs);
-    const labelFor = (i: number) => String(effectiveTasks[i].label ?? `task ${i + 1}`).slice(0, 40);
-    const experts = effectiveTasks.map((task) =>
+    const experts = tasks.map((task) =>
       task.expert ? ctx.resolveSubagentExpert?.(task.expert) : undefined
     );
     const unknownExpertIndex = tasks.findIndex((task, index) => task.expert && !experts[index]);
     if (unknownExpertIndex >= 0) {
       return `Error: unknown or unavailable sub-agent expert: ${tasks[unknownExpertIndex].expert}`;
     }
-    const resolvedScopes = effectiveTasks.map(
-      (task, index) =>
-        experts[index]?.scope ?? inferFanOutScopeWithExploreDefault(task.task, task.scope)
+    const resolvedScopes = tasks.map<ChildScope>(
+      (task, index) => experts[index]?.scope ?? task.scope ?? 'explore'
     );
+    if (resolvedScopes.some((scope) => !CHILD_SCOPES.includes(scope)))
+      return 'Error: invalid sub-agent scope.';
     const missingWritePathsIndex = tasks.findIndex(
       (task, index) =>
         resolvedScopes[index] === 'full' &&
@@ -718,6 +586,19 @@ export const fanOutSubagentsTool: Tool<FanOutSubagentsInput> = {
       return `Error: full-scope fan-out task ${missingWritePathsIndex + 1} requires declared writePaths.`;
     }
 
+    const effectiveTasks = [...tasks];
+    if (input.cross_review === true) {
+      for (const [index, task] of tasks.entries()) {
+        if (resolvedScopes[index] !== 'full') continue;
+        effectiveTasks.push({
+          task: `Independently verify this assignment against the workspace. Report the observed evidence and verdict.\n\n${task.task}`,
+          scope: 'verify',
+          label: `review:${task.label ?? index + 1}`,
+        });
+        resolvedScopes.push('verify');
+      }
+    }
+    const labelFor = (i: number) => String(effectiveTasks[i].label ?? `task ${i + 1}`).slice(0, 40);
     // Shared task context once per batch (same live task for every fan-out).
     const fanOutBrief = await withTaskContext(ctx, '').catch(() => '');
     const settled = await Promise.allSettled(
@@ -788,12 +669,11 @@ export const fanOutSubagentsTool: Tool<FanOutSubagentsInput> = {
           !childOk && isEmptySubagentSummary(r.summary)
             ? '\n(empty output treated as failure — do not invent success)'
             : '';
-        const evidenceOk = childOk && summaryHasEvidence(summary);
-        const verdictNote = label.startsWith('review:')
-          ? /VERDICT:\s*(?:PASS|FAIL)/i.test(summary)
-            ? ''
-            : '\n(no VERDICT line — reviewer output is INVALID; treat the reviewed work as UNVERIFIED)'
-          : '';
+        const verdictNote =
+          i >= tasks.length &&
+          (!assessSubagentResult(r).success || !/VERDICT:\s*(?:PASS|FAIL)/i.test(summary))
+            ? '\nUNVERIFIED: missing review verdict or tool evidence.'
+            : '';
         // Each child keeps its own conversation so `subagent_resume` can
         // continue one angle without re-running the whole fan-out.
         const childModel = experts[i]?.model ?? effectiveTasks[i]!.model;
@@ -812,7 +692,7 @@ export const fanOutSubagentsTool: Tool<FanOutSubagentsInput> = {
         }
         const resumeLine = r.runId ? `\nrunId: ${r.runId}` : '';
         sections.push(
-          `### [${label}] ${childOk ? (evidenceOk ? 'SUCCESS' : 'SUCCESS (UNVERIFIED — no concrete evidence cited)') : 'FAILED'} (scope: ${scope})${id ? ` (sub-agent ${id})` : ''}\n${summary}${emptyNote}${verdictNote}${resumeLine}`
+          `### [${label}] ${childOk ? 'SUCCESS' : 'FAILED'} (scope: ${scope})${id ? ` (sub-agent ${id})` : ''}\n${summary}${emptyNote}${verdictNote}${resumeLine}`
         );
         if (!childOk) {
           failedRetries.push(
@@ -838,10 +718,7 @@ export const fanOutSubagentsTool: Tool<FanOutSubagentsInput> = {
     // When any child failed, prefix with Error: so isStringToolFailureResult /
     // is_error / failure-driven completion gates treat the fan-out as a real
     // failure (not a green tool_result with FAILED buried in prose).
-    const header =
-      fail > 0
-        ? `Error: [fan_out_subagents] ${tasks.length} sub-agents ran concurrently — ${ok} ok, ${fail} failed. Do not treat FAILED/empty children as done; merge only successful evidence or re-run failed angles.`
-        : `[fan_out_subagents] ${tasks.length} sub-agents ran concurrently — ${ok} ok, ${fail} failed.`;
+    const header = `${fail ? 'Error: ' : ''}[fan_out_subagents] ${effectiveTasks.length} sub-agents ran concurrently — ${ok} ok, ${fail} failed.`;
 
     const retryBlock =
       failedRetries.length > 0

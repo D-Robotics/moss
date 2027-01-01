@@ -54,10 +54,7 @@ export const applyPatchTool: Tool = {
     'Not for a single replacement (edit_file), a single new file (write_file), or renames (move_file).',
   metadata: {
     leanDescription:
-      'Group related files only. Call read_file for each existing target first. Use unique @@ context.',
-    promptGuidelines: [
-      'After a successful file write or edit, do not re-read merely to confirm the write. Run the changed behavior.',
-    ],
+      'Prefer one patch for related files. Keep independent changes separate. Use read_file first. Give unique @@ context.',
     classification: { singleCallExempt: true, surgicalEdit: true, fileMutation: true },
     maxResultTokens: 10_000,
     sideEffectClass: 'local_write',

@@ -44,13 +44,9 @@ export function formatTodos(todos: TodoItem[]): string {
 export const todoWriteTool: Tool = {
   name: 'todo_write',
   description:
-    'Replace the checklist. Use for 3+ steps; skip a single trivial step. Exactly one item is in_progress. Each call sends the full list. When bound to a task this writes its plan steps (same list, one source of truth). Not for recording acceptance or evidence — that is record_evidence/task_acceptance.',
+    'Replace the entire checklist. For a bound task this updates its plan. Maximum 50 items.',
   metadata: {
-    leanDescription:
-      'Replace the checklist for 3+ steps; one in_progress. Not for a single trivial action.',
-    promptGuidelines: [
-      'For 3+ steps, maintain a visible checklist. Update it as steps complete and keep exactly one in_progress.',
-    ],
+    leanDescription: 'Replace the checklist or bound task plan. Not for recording acceptance.',
     sideEffectClass: 'runtime_state',
     planMode: 'allow',
     retainResult: true,

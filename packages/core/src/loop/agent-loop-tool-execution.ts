@@ -178,9 +178,11 @@ function preflightToolCall(
     return supersededToolOutcome();
   }
   if (ctx.maxToolCalls !== undefined && ctx.metrics.totalToolCalls >= ctx.maxToolCalls) {
+    const text = `Tool budget reached (${ctx.maxToolCalls}); answer with the evidence already gathered instead of calling more tools.`;
     return {
       kind: 'completed',
-      text: `Tool budget reached (${ctx.maxToolCalls}); answer with the evidence already gathered instead of calling more tools.`,
+      text,
+      error: { code: 'TOOL_BUDGET_REACHED', message: text },
       isError: true,
       durationMs: 0,
       outcome: 'blocked',

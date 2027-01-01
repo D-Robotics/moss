@@ -17,7 +17,7 @@ import type { Context as PiContext, Model as PiModel, SimpleStreamOptions } from
 import { buildApiV1Url } from './api-v1-url.js';
 import { providerRejectsImageInput } from './image-capability.js';
 import { fetchWithConnectionContext } from './connection-error.js';
-import { isThinkingHistoryCorruption } from './errors.js';
+import { incompleteStream, isThinkingHistoryCorruption } from './errors.js';
 import { providerStopSignal } from './output-limit.js';
 import {
   ErrorCode,
@@ -735,7 +735,7 @@ async function* streamOpenAiChat(
   }
 
   if (!sawDone && !sawFinishReason) {
-    throw new Error(
+    throw incompleteStream(
       'OpenAI-compatible provider: stream terminated without [DONE] or finish_reason'
     );
   }
@@ -995,10 +995,7 @@ async function* streamAnthropicMessages(
         break;
     }
   }
-  throw new MossError({
-    code: ErrorCode.PROVIDER_UPSTREAM_ERROR,
-    message: 'Anthropic stream ended before message_stop',
-  });
+  throw incompleteStream('Anthropic stream ended before message_stop');
 }
 
 // ─── public factory ──────────────────────────────────────────────────────────

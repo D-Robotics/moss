@@ -1,4 +1,4 @@
-import { isMossError } from '@rdk-moss/foundation/errors.js';
+import { ErrorCode, isMossError, MossError } from '@rdk-moss/foundation/errors.js';
 import { isOverflowMessage } from './overflow-patterns.js';
 
 export type FailoverReason =
@@ -302,6 +302,17 @@ export function isAbortFailure(message?: string): boolean {
     lower.includes('request was aborted') ||
     lower.includes('operation aborted')
   );
+}
+
+/** The transport reached EOF without its protocol's completion signal. */
+export function incompleteStream(message: string) {
+  return new MossError({
+    code: ErrorCode.PROVIDER_UPSTREAM_ERROR,
+    source: 'runtime',
+    providerCode: 'STREAM_INCOMPLETE',
+    message,
+    recoverable: true,
+  });
 }
 
 /**

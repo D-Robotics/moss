@@ -20,12 +20,14 @@ import {
   type PiAiStreamEvent,
 } from './pi-ai-wire-format.js';
 import { lastMessageNeedsToolFollowUp } from './reasoning-policy.js';
+import { incompleteStream } from './errors.js';
 import { processEvent, convertStreamEvent } from './pi-ai-stream-parser.js';
 import { PiAiFirstEventTimeoutError, startFirstEventWatchdog } from './pi-ai-watchdog.js';
 import {
   ErrorCode,
   isMossError,
   MossError,
+  mossErrorToOutcome,
   safeProviderErrorIdentity,
 } from '@rdk-moss/foundation/errors.js';
 import { classifyProviderError, renderProviderErrorSurface } from './error-classify.js';
@@ -35,6 +37,7 @@ const log = providerLogger('provider:pi-ai');
 
 function throwUserFacingProviderError(err: unknown): never {
   const moss = isMossError(err) ? err : undefined;
+  if (moss?.source === 'runtime' && moss.providerCode === 'STREAM_INCOMPLETE') throw moss;
   const status = typeof moss?.context?.status === 'number' ? moss.context.status : undefined;
   const message = moss
     ? moss.hint
@@ -395,7 +398,10 @@ export class PiAiLLMProvider implements LLMProvider {
         model: this.model.id,
         contentBlocks: content.length,
       });
-      incomplete = { reason: streamError.message };
+      incomplete = {
+        reason: streamError.message,
+        ...(isMossError(streamError) && { errorDetails: mossErrorToOutcome(streamError) }),
+      };
     }
 
     const tracePiAiStream =
@@ -517,11 +523,7 @@ export class PiAiLLMProvider implements LLMProvider {
         if (parsed.model) state.responseModel = parsed.model;
       }
       const hasCalls = state.content.some((block) => block.type === 'tool_use');
-      if (hasCalls && !sawTerminal)
-        throw new MossError({
-          code: ErrorCode.PROVIDER_UPSTREAM_ERROR,
-          message: 'Tool stream ended without a terminal event',
-        });
+      if (!sawTerminal) throw incompleteStream('Provider stream ended without a terminal event');
       if (hasCalls && state.stopReason === 'max_tokens') state.invalidToolCall = true;
       if (state.invalidToolCall) {
         state.content = [];

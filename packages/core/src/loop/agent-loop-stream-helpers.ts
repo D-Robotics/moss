@@ -443,12 +443,16 @@ export async function runAgentLoopLlmTurn(
           }
         } catch (streamErr) {
           clearFirstChunkTimer();
-          // AbortSignal.any() and provider SDKs may surface a generic AbortError.
-          // The caller-owned reason is the stable error identity that must cross
-          // the stream boundary (for CLI exit codes and host recovery UX).
-          if (abortSignal.aborted && abortSignal.reason !== undefined) {
+          // Preserve explicit caller reasons. Keep abortable()'s typed USER_ABORTED
+          // for the default AbortController cancellation instead of its DOM text.
+          if (
+            abortSignal.aborted &&
+            abortSignal.reason !== undefined &&
+            !(
+              abortSignal.reason instanceof DOMException && abortSignal.reason.name === 'AbortError'
+            )
+          )
             throw abortSignal.reason;
-          }
           if (firstChunkTimedOut && !abortSignal.aborted) {
             throw new LlmFirstChunkTimeoutError(
               `No response from the model within ${Math.round(firstChunkBudgetMs / 1000)}s (no streaming output, including thinking). Check network/proxy, Base URL, API Key, and that the gateway is reachable.`

@@ -129,13 +129,15 @@ export function createMossAgentLoopEventAdapter(
 
   const getResult = (result: MiniAgentResult): ChatResult => {
     const toolBudgetReached = toolResults.some(
-      (toolResult) =>
-        toolResult.outcome === 'blocked' && /tool budget reached/i.test(toolResult.content)
+      ({ outcome, receipt }) =>
+        outcome === 'blocked' &&
+        receipt?.dispatched === false &&
+        receipt.errorCode === 'TOOL_BUDGET_REACHED'
     );
-    const resolvedStopReason = toolBudgetReached
-      ? 'tool_budget_reached'
-      : options?.isAborted?.()
-        ? 'aborted_by_user'
+    const resolvedStopReason = options?.isAborted?.()
+      ? 'aborted_by_user'
+      : toolBudgetReached
+        ? 'tool_budget_reached'
         : stopReason === 'unknown' && (response || result.finalText)
           ? 'end_turn'
           : stopReason;

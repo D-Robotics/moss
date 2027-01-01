@@ -11,10 +11,7 @@ export const runTestsTool: Tool = {
     'Run one test file or one explicit test command and return pass/fail counts. Pass file for the spec you changed. A call with no file and no command does not start the suite. Pass suite=true only when the user asked for the whole suite or you are delivering. Not for installing dependencies or starting a dev server (exec).',
   metadata: {
     usesCommandExecution: true,
-    leanDescription: 'Run command, file or suite. Prefer on_pass for the final check.',
-    promptGuidelines: [
-      'To finish in one response, send edits followed by run_tests({command, on_pass: "final reply"}) together. They execute in order. Failures return to you.',
-    ],
+    leanDescription: 'Run a test command, file or suite. Not for starting a server.',
     classification: { verifyShell: true },
     sideEffectClass: 'local_write',
     planMode: 'requires_user_confirmation',

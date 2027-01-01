@@ -71,8 +71,17 @@ export function classifyLlmError(error: unknown): LlmErrorClassification {
     return { ...original, retryable: false, message: error.message };
   }
   const message = describeError(error);
-  if (isMossError(error) && error.code === ErrorCode.PROVIDER_CONTEXT_OVERFLOW) {
-    return { category: 'context_overflow', retryable: false, message };
+  if (isMossError(error)) {
+    if (error.code === ErrorCode.PROVIDER_CONTEXT_OVERFLOW)
+      return { category: 'context_overflow', retryable: false, message };
+    if (error.code === ErrorCode.USER_ABORTED)
+      return { category: 'user_abort', retryable: false, message };
+    if (error.code === ErrorCode.PROVIDER_AUTH_FAILED)
+      return { category: 'auth', retryable: false, message };
+    if (error.code === ErrorCode.PROVIDER_RATE_LIMITED)
+      return { category: 'rate_limit', retryable: error.recoverable, message };
+    if (error.source === 'runtime' && error.providerCode === 'STREAM_INCOMPLETE')
+      return { category: 'premature_close', retryable: true, message };
   }
 
   // Avoid relying on provider message text: first-chunk timeout guidance can

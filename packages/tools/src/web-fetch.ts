@@ -635,11 +635,10 @@ export function createWebFetchTool(opts: WebFetchOptions = {}): Tool<{
       'Blocks private / loopback / link-local addresses by default (anti-SSRF). ' +
       'Optional `mode: "inspect"` returns the source HTTP status, final URL and bounded href/anchor JSON ' +
       'instead of text (link auditing; it never fetches the links). ' +
-      'For live JS apps, prefer a headless browser tool. Prefer article/docs URLs over SPA marketing homepages.',
+      'JavaScript is not executed.',
     metadata: {
       leanDescription:
         'Fetch an http(s) URL as readable text; mode:"inspect" returns source status + links. Not for private hosts or JS apps.',
-      promptGuidelines: ['Prefer article and documentation URLs over SPA marketing homepages.'],
       maxResultTokens: 8_000,
       sideEffectClass: 'readonly',
       planMode: 'allow',
