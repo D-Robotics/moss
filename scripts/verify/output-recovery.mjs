@@ -311,6 +311,43 @@ assert.ok(
 const pinned = resolveModelOutputBudget({ modelId: model.id, configured: 8192, pinned: true });
 assert.deepEqual(pinned, { initial: 8192, ceiling: 8192 });
 
+// A host can know the route's real limit even when its model id is an alias.
+// An explicit request is always allowed to set a lower bound on spending.
+const declared = { maxTokens: 4096, maxOutputTokensCeiling: 7000 };
+const admitted = await scenario([tools(read), truncated, tools(write), done], declared);
+assert.deepEqual(
+  admitted.requests.map((r) => r.max_tokens),
+  [4096, 4096, 7000, 7000]
+);
+assert.equal(admitted.file, 'done');
+const bounded = await scenario(
+  [tools(read), truncated, tools(write), done],
+  { ...declared, modelMaxOutputTokens: { [model.id]: 6000 } },
+  false,
+  { maxOutputTokens: 512 }
+);
+assert.deepEqual(
+  bounded.requests.map((r) => r.max_tokens),
+  [512, 512, 512, 512]
+);
+assert.equal(bounded.file, 'done');
+for (const [providerLimit, ceiling] of [
+  [16384, 16384],
+  [256, 256],
+  [0, 8192],
+  [Infinity, 8192],
+]) {
+  assert.deepEqual(
+    resolveModelOutputBudget({
+      modelId: 'qwen-gateway',
+      configured: 8192,
+      providerLimit,
+      contextTokens: 131072,
+    }),
+    { initial: Math.min(8192, ceiling), ceiling }
+  );
+}
+
 for (const buffered of [false, true]) {
   for (const raw of [cut.function.arguments, '{"path":"note.txt"}{}', '[]', 'null', '']) {
     const rejected = await scenario(

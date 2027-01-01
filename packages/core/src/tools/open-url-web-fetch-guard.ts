@@ -1,4 +1,4 @@
-import type { LLMMessage, LLMContentBlock } from '@rdk-moss/ai/llm/llm-provider.js';
+import type { LLMMessage } from '@rdk-moss/ai/llm/llm-provider.js';
 
 let openUrlSuccessMarker = 'open_url_ok';
 let openUrlFailurePattern = /open_url\s*失败|open_url\s*fail/i;
@@ -6,47 +6,6 @@ let openUrlFailurePattern = /open_url\s*失败|open_url\s*fail/i;
 export function setOpenUrlMarkers(opts: { successMarker?: string; failurePattern?: RegExp }): void {
   if (opts.successMarker) openUrlSuccessMarker = opts.successMarker;
   if (opts.failurePattern) openUrlFailurePattern = opts.failurePattern;
-}
-
-const PAGE_TEXT_INTENT_RE =
-  /总结|摘要|正文|抓取|提取|爬取|摘录|全文|读了什么|网页内容|页面内容|主要内容|讲的什么|说了什么|copy\s*paste|复制.{0,4}内容/i;
-
-export function latestUserGoalText(messages: LLMMessage[]): string {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i];
-    if (m.role !== 'user') continue;
-    if (typeof m.content === 'string') {
-      const t = m.content.trim();
-      if (t) return m.content;
-      continue;
-    }
-    const blocks = m.content as LLMContentBlock[];
-    if (blocks.length > 0 && blocks.every((b) => b.type === 'tool_result')) continue;
-    const text = blocks
-      .filter((b): b is { type: 'text'; text: string } => b.type === 'text')
-      .map((b) => b.text)
-      .join('\n')
-      .trim();
-    if (text) return text;
-  }
-  return '';
-}
-
-export function userLikelyWantsPageTextExtracted(goal: string): boolean {
-  return PAGE_TEXT_INTENT_RE.test(String(goal || '').trim());
-}
-
-function normalizeHttpUrl(raw: string): string | null {
-  const s = String(raw || '').trim();
-  if (!s) return null;
-  try {
-    const u = new URL(s);
-    u.hash = '';
-    const path = (u.pathname.replace(/\/$/, '') || '/').toLowerCase();
-    return `${u.protocol}//${u.host.toLowerCase()}${path}`;
-  } catch {
-    return null;
-  }
 }
 
 export function parseUrlsFromOpenUrlToolResult(content: string): string[] {
@@ -61,37 +20,10 @@ export function parseUrlsFromOpenUrlToolResult(content: string): string[] {
   return [m[1].trim()];
 }
 
-function collectOpenedUrlsFromHistory(messages: LLMMessage[]): string[] {
-  const out: string[] = [];
-  for (const m of messages) {
-    if (m.role !== 'user' || typeof m.content === 'string') continue;
-    for (const b of m.content as LLMContentBlock[]) {
-      if (b.type !== 'tool_result' || b.is_error) continue;
-      out.push(...parseUrlsFromOpenUrlToolResult(b.content));
-    }
-  }
-  return out;
-}
-
-/** @deprecated Compatibility helper only. The loop never suppresses a requested fetch based on history. */
+/** @deprecated Consumers should call the requested tool. The compatibility hook never suppresses it. */
 export function maybeSuppressRedundantWebFetchAfterOpenUrl(
-  messages: LLMMessage[],
-  webFetchUrl: string
+  _messages: LLMMessage[],
+  _webFetchUrl: string
 ): string | null {
-  const goal = latestUserGoalText(messages);
-  if (userLikelyWantsPageTextExtracted(goal)) return null;
-
-  const target = normalizeHttpUrl(webFetchUrl);
-  if (!target) return null;
-
-  const opened = collectOpenedUrlsFromHistory(messages)
-    .map(normalizeHttpUrl)
-    .filter(Boolean) as string[];
-  if (!opened.some((u) => u === target)) return null;
-
-  return [
-    `web_fetch_suppressed: the open-URL tool already opened this URL in the previous step.`,
-    `If the user only asked to "open/view the site", reply briefly confirming the URL was opened; do not call web_fetch again for this URL (may cause empty SPA shell results and loops).`,
-    `Only use web_fetch when the user explicitly asks for page text, summary, or excerpts.`,
-  ].join('\n');
+  return null;
 }

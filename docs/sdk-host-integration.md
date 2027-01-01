@@ -18,7 +18,9 @@ File checks are scoped to the operation. A file adapter that refuses a partial r
 
 Use one `createToolFailureGuard()` per run for failure counts. Without a budget it does not inspect tool arguments, recommend an action or refuse retries. The optional budget remains available to hosts with an explicit limit. Keep operational permissions at the actual dispatch boundary.
 
-An existing background service will not hold up the next turn. Calling a browser opener does not suppress a later page read. The compatibility helper `maybeSuppressRedundantWebFetchAfterOpenUrl` is no longer consulted by the loop.
+An existing background service will not hold up the next turn. Calling a browser opener does not suppress a later page read. The deprecated `maybeSuppressRedundantWebFetchAfterOpenUrl` now returns `null`. Page visibility and page contents are separate observations.
+
+When a provider publishes a route limit, pass it as `maxOutputTokensCeiling` on the agent. `maxTokens` sets the initial request. Recovery after an output-limit stop may increase that request up to the declared ceiling and available context, including when an alias has a lower estimate in the built-in table. `maxOutputTokensPinned` or a per-call `maxOutputTokens` prevents increases. An explicit per-model setting never overrides a smaller pin. Invalid provider limits are ignored. An interrupted tool call is discarded, never dispatched or appended as a completed operation.
 
 For a strict verification stop, inspect `errorDetails.completionIssue` on an `EXECUTION_INCOMPLETE` event. The value `missing_evidence` denotes an unconfirmed check. The value `failed_check` records a failed check. When the field is absent, preserve the original error without guessing from its message. Neither value authorizes a repeat operation.
 

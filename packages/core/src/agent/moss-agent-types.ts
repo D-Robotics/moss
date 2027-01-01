@@ -35,10 +35,12 @@ export interface ProviderConfig {
 
   /** When true, `maxTokens` is a user pin and output-limit recovery will not raise it. */
   maxOutputTokensPinned?: boolean;
+  /** Trusted route maximum. Recovery can grow to it without raising the initial request. */
+  maxOutputTokensCeiling?: number;
 
   /**
    * Per-model output ceilings (`agent.models.<id>.maxOutputTokens`).
-   * A match replaces the built-in table and the global pin for that model.
+   * A request pin and an advertised route limit can further reduce this budget.
    */
   modelMaxOutputTokens?: Readonly<Record<string, number>>;
 

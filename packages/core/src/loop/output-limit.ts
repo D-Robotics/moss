@@ -140,7 +140,9 @@ export interface ResolveModelOutputBudgetInput {
   configured?: number;
   /** When true, `configured` is a user pin and recovery will not raise it. */
   pinned?: boolean;
-  /** Per-model config overrides. Wins over the pin and the built-in table. */
+  /** Observed provider maximum, independent of the starting budget. */
+  providerLimit?: number;
+  /** An explicit per-model setting replaces the built-in table. */
   overrides?: Readonly<Record<string, number>>;
 }
 
@@ -149,32 +151,42 @@ export interface ResolvedModelOutputBudget {
   ceiling: number;
 }
 
-/**
- * Starting output cap and the ceiling automatic recovery may escalate to.
- * A per-model config override is both. A user pin is both. Otherwise the
- * start is `configured` when the caller already chose one, and the ceiling
- * is the model's known maximum (or the unknown-gateway ceiling).
- */
+// Declared ceilings bound every attempt. Model name estimates are a fallback.
 export function resolveModelOutputBudget(
   input: ResolveModelOutputBudgetInput
 ): ResolvedModelOutputBudget {
-  const override = lookupModelOutputOverride(input.modelId, input.overrides);
-  if (override !== undefined) {
-    const tokens = clampToContext(override, input.contextTokens);
+  const { modelId, contextTokens, configured, providerLimit } = input;
+  const route =
+    providerLimit && Number.isSafeInteger(providerLimit) && providerLimit > 0
+      ? Math.min(providerLimit, clampToContext(providerLimit, contextTokens))
+      : undefined;
+  const override = lookupModelOutputOverride(modelId, input.overrides);
+  const pinned = input.pinned && configured && configured > 0 ? positive(configured) : undefined;
+  if (override !== undefined || pinned !== undefined) {
+    const tokens = Math.min(
+      route ?? Infinity,
+      pinned ?? Infinity,
+      override === undefined
+        ? Infinity
+        : Math.min(override, clampToContext(override, contextTokens))
+    );
     return { initial: tokens, ceiling: tokens };
   }
-  const known = lookupKnownModelOutputLimit(input.modelId);
-  const tableDefault = known?.defaultTokens ?? UNKNOWN_MODEL_DEFAULT_OUTPUT_TOKENS;
-  const tableMax = known?.maxTokens ?? UNKNOWN_MODEL_MAX_OUTPUT_TOKENS;
-  if (input.configured !== undefined && input.configured > 0) {
-    const initial = positive(input.configured);
-    if (input.pinned) return { initial, ceiling: initial };
-    const ceiling = Math.max(initial, clampToContext(tableMax, input.contextTokens));
-    return { initial, ceiling };
-  }
-  const initial = fitDefaultToContext(tableDefault, input.contextTokens);
-  const ceiling = Math.max(initial, clampToContext(tableMax, input.contextTokens));
-  return { initial, ceiling };
+  const known = lookupKnownModelOutputLimit(modelId);
+  const initial =
+    configured && configured > 0
+      ? positive(configured)
+      : fitDefaultToContext(
+          known?.defaultTokens ?? UNKNOWN_MODEL_DEFAULT_OUTPUT_TOKENS,
+          contextTokens
+        );
+  const ceiling =
+    route ??
+    Math.max(
+      initial,
+      clampToContext(known?.maxTokens ?? UNKNOWN_MODEL_MAX_OUTPUT_TOKENS, contextTokens)
+    );
+  return { initial: Math.min(initial, ceiling), ceiling };
 }
 
 /** Double the cap (at least +4096) without passing the model's ceiling. */

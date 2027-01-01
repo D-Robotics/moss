@@ -95,6 +95,7 @@ export interface AgentLoopProviderInput {
   maxOutputTokens?: number;
   /** When true, maxOutputTokens is a user pin and truncation will not raise it. */
   outputTokensPinned?: boolean;
+  maxOutputTokensCeiling?: number;
   /** Per-model ceilings from `agent.models.<id>.maxOutputTokens`. */
   modelMaxOutputTokens?: Readonly<Record<string, number>>;
 }

@@ -2845,6 +2845,7 @@ ${result.stderr ?? ''}`.trim();
       abortSignal,
       maxOutputTokens,
       outputTokensPinned,
+      maxOutputTokensCeiling: this.config.maxOutputTokensCeiling,
       ...(this.config.modelMaxOutputTokens
         ? { modelMaxOutputTokens: this.config.modelMaxOutputTokens }
         : {}),

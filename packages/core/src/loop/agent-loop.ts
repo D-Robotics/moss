@@ -210,6 +210,7 @@ export function runTurnEngine(
       contextTokens,
       configured: maxOutputTokensParam ?? modelDef.maxTokens,
       pinned: params.outputTokensPinned === true,
+      providerLimit: params.maxOutputTokensCeiling,
       overrides: params.modelMaxOutputTokens,
     });
     state.outputTokenBudget = outputBudget.initial;

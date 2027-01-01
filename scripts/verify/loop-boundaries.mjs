@@ -8,6 +8,7 @@ import {
   createTaskVerdictProvider,
   InMemorySessionStore,
   JsonlSessionStore,
+  maybeSuppressRedundantWebFetchAfterOpenUrl,
   listTaskEvents,
   listTaskStateSnapshots,
   runAgentLoop,
@@ -19,6 +20,15 @@ import { runTaskCommand } from '../../dist/cli/task-run.js';
 import { formatTaskProgressLine } from '../../dist/cli/task-card.js';
 
 const cliPath = path.resolve(import.meta.dirname, '../../dist/cli.js');
+for (const content of ['Continue', '查看页面', 'résumé']) {
+  const url = 'https://example.invalid/page';
+  const history = [
+    { role: 'user', content },
+    { role: 'user', content: [{ type: 'tool_result', content: 'open_url_ok: opened ' + url }] },
+  ];
+  assert.equal(maybeSuppressRedundantWebFetchAfterOpenUrl(history, url), null);
+}
+
 // Opening a page does not give the model its contents. A separate fetch needs
 // a real dispatch, even if a prior tool printed an old host success marker.
 {
