@@ -1,5 +1,11 @@
 # SDK host integration
 
+## Reply completion and verification
+
+In ordinary chat the model can finish after editing a file without running a test. A measured failure gives the model one opportunity to correct the problem. If the answer is delivered, show the actual command outcomes and check receipts alongside it. An `unverified` conclusion carries no claim of success. To require explicit checks, pass acceptance criteria or opt in to the strict completion gate with `verificationGate: true`.
+
+For a device write that failed before dispatch, call `recoveredDeviceWrites(pairToolResults(calls, results, { runId, sessionKey }))` to identify earlier receipts resolved by a later verified write. The returned set contains receipt IDs. It covers only matching device, task revision, absolute path, mode and content with a confirmed digest and byte count. Retain both receipts in history. An unknown write still requires reconciliation before retrying.
+
 New integrations can start with [createMossRuntime and the migration guide](embedded-runtime.md) and the [offline example](../examples/embedded-runtime.mjs). The lower-level ports below remain available. When an acceptance command and `hostOnly` criteria coexist, command success alone cannot settle the task.
 
 Use the package-root API to configure deferred tools, run shell commands and acceptance through host connections, resolve the device target per call, hand MCP server configs to the host MCP API, and fork sessions at stable message boundaries.
