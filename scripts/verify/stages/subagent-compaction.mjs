@@ -119,12 +119,58 @@ export const stage = {
       check(belowThreshold.summary === undefined, 'a short child transcript was compacted anyway');
 
       // Part 2: a real child run over a tiny window asks for a summary.
+      for (const [pinned, selected, expected] of [
+        [true, undefined, [1024, 1024]],
+        [false, undefined, [1024, 2048]],
+        [false, 'other', [1536, 1536]],
+        [true, 'other', [1024, 1024]],
+      ]) {
+        const caps = [];
+        const run = createSubAgentRunner({
+          parentTools: [],
+          workspaceDir: workspace,
+          systemPrompt: 'Complete one explanation.',
+          modelDef: { api: 'test', provider: 'test', id: 'default', name: 'default' },
+          contextTokens: 16000,
+          maxOutputTokens: 1024,
+          outputTokensPinned: pinned,
+          maxOutputTokensCeiling: 2048,
+          modelMaxOutputTokens: { other: 1536 },
+          streamFn(model, _context, options) {
+            check(model.id === (selected ?? 'default'), 'child used the wrong model');
+            caps.push(options.maxTokens);
+            const text = caps.length === 1 ? 'Partial' : ' result.';
+            return streamOf([{ type: 'text_delta', delta: text }], {
+              ...assistantText(text),
+              stopReason: caps.length === 1 ? 'length' : 'stop',
+            });
+          },
+        });
+        await run(
+          {
+            runId: 'cap-' + pinned + selected,
+            parentRunId: 'parent',
+            scope: 'full',
+            task: 'Explain the entry.',
+            model: selected,
+          },
+          new AbortController().signal
+        );
+        check(
+          JSON.stringify(caps) === JSON.stringify(expected),
+          'child limits ' + JSON.stringify({ pinned, selected, caps, expected })
+        );
+      }
       let summaryCalls = 0;
       let turnCalls = 0;
       const streamFn = (_model, streamContext, _options) => {
         const systemPrompt =
           typeof streamContext.systemPrompt === 'string' ? streamContext.systemPrompt : '';
         if (systemPrompt.includes('上下文摘要助手')) {
+          check(
+            _options.maxTokens > 0 && _options.maxTokens <= 256,
+            'summary exceeded pinned output'
+          );
           summaryCalls += 1;
           return streamOf(
             [{ type: 'text_delta', delta: SUMMARY_TEXT }],
@@ -160,6 +206,7 @@ export const stage = {
         modelDef: { api: 'test', provider: 'test', id: 'test-model', name: 'test-model' },
         systemPrompt: 'You are a child agent.',
         maxOutputTokens: 256,
+        outputTokensPinned: true,
         contextTokens: 8_000,
         workspaceDir: workspace,
       });

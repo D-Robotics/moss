@@ -15,7 +15,11 @@ import type { AssistantMessage, Model, StreamFunction } from '@rdk-moss/ai/provi
 import type { Message } from '@rdk-moss/contracts/messages.js';
 
 /** One-shot text answer from the same stream function the loop uses. */
-export function summarizeFromStreamFn(streamFn: StreamFunction, modelDef: Model): SummarizeFn {
+export function summarizeFromStreamFn(
+  streamFn: StreamFunction,
+  modelDef: Model,
+  ceiling = Infinity
+): SummarizeFn {
   return async (request) => {
     const stream = streamFn(
       modelDef,
@@ -24,7 +28,7 @@ export function summarizeFromStreamFn(streamFn: StreamFunction, modelDef: Model)
         messages: [{ role: 'user', content: request.userPrompt, timestamp: Date.now() }],
       },
       {
-        ...(request.maxTokens === undefined ? {} : { maxTokens: request.maxTokens }),
+        maxTokens: Math.min(request.maxTokens ?? 4096, ceiling),
         ...(request.abortSignal ? { signal: request.abortSignal } : {}),
       }
     );

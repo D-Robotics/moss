@@ -29,6 +29,34 @@ const cut = call('cut', 'write_file', '{"path":"note.txt","content":"partial');
 const done = ['stop', { content: 'Finished.' }];
 const tools = (...calls) => ['tool_calls', { reasoning_content: 'tool step', tool_calls: calls }];
 
+{
+  const llmProvider = {
+    id: 'offline',
+    displayName: 'offline',
+    async complete() {
+      throw Error('unused');
+    },
+  };
+  const agent = new MossAgent({
+    llmProvider,
+    model: 'primary',
+    maxOutputTokensCeiling: 8192,
+    maxTokens: 500,
+    maxOutputTokensPinned: true,
+    domainPrompt: false,
+    sessionStore: new InMemorySessionStore(),
+  });
+  try {
+    agent.switchModel({ llmProvider, model: 'second' });
+    assert.equal(agent.config.maxOutputTokensCeiling, undefined);
+    agent.switchModel({ llmProvider, model: 'second', maxOutputTokensCeiling: 2048 });
+    assert.equal(agent.config.maxOutputTokensCeiling, 2048);
+    assert.equal(agent.config.maxOutputTokensPinned, true);
+  } finally {
+    await agent.close();
+  }
+}
+
 async function scenario(replies, settings = {}, buffered = false, chatOptions = {}) {
   const requests = [];
   const workspaceDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'moss-output-')));
@@ -331,6 +359,28 @@ assert.deepEqual(
   [512, 512, 512, 512]
 );
 assert.equal(bounded.file, 'done');
+const discover = tools(call('discover', 'tool_search', JSON.stringify({ group: 'subagent' })));
+const child = call('child', 'create_subagent', JSON.stringify({ task: 'Read the status.' }));
+for (const [options, expected] of [
+  [{ maxOutputTokens: 512 }, [512, 512, 512, 512, 512]],
+  [{}, [4096, 4096, 4096, 7000, 4096]],
+]) {
+  const run = await scenario(
+    [discover, tools(child), truncated, done, done],
+    declared,
+    false,
+    options
+  );
+  assert.deepEqual(
+    run.requests.map((request) => request.max_tokens),
+    expected
+  );
+  assert.deepEqual(
+    run.result.toolResults.map((r) => r.receipt.status),
+    ['succeeded', 'succeeded']
+  );
+  assert.equal(run.file, 'start');
+}
 for (const [providerLimit, ceiling] of [
   [16384, 16384],
   [256, 256],

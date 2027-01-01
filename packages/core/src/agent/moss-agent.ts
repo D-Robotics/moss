@@ -634,6 +634,7 @@ export class MossAgent {
     provider?: string;
     baseUrl?: string;
     llmProvider: MossAgentConfig['llmProvider'];
+    maxOutputTokensCeiling?: number;
     usingBundledDefault?: boolean;
   }): void {
     const model = next.model.trim();
@@ -647,6 +648,7 @@ export class MossAgent {
     if (next.provider !== undefined) this.config.provider = next.provider;
     if (next.baseUrl !== undefined) this.config.baseUrl = next.baseUrl;
     this.config.llmProvider = next.llmProvider;
+    this.config.maxOutputTokensCeiling = next.maxOutputTokensCeiling;
     if (next.usingBundledDefault !== undefined) {
       this.config.usingBundledDefault = next.usingBundledDefault;
     }
@@ -1334,7 +1336,7 @@ export class MossAgent {
   }
 
   private buildSummarizeFn(
-    _context: { sessionKey: string; runId: string },
+    ceiling: number,
     onUsage?: (usage: AgentLoopLlmUsage) => void
   ): SummarizeFn {
     const provider = this.config.llmProvider;
@@ -1344,7 +1346,7 @@ export class MossAgent {
         model,
         systemPrompt: request.system,
         messages: [{ role: 'user', content: request.userPrompt }],
-        maxTokens: request.maxTokens,
+        maxTokens: Math.min(request.maxTokens ?? 4096, ceiling),
         abortSignal: request.abortSignal,
         ...(onUsage ? { reasoning: null } : {}),
       });
@@ -1394,7 +1396,14 @@ export class MossAgent {
     const store = this.config.sessionStore;
     // The startup probe normally supplies this; 32k is the safe fallback for small models.
     const contextTokens = this.config.contextTokens ?? 32_000;
-    const maxOutputTokens = this.config.maxTokens ?? 4096;
+    const { initial: maxOutputTokens, ceiling } = resolveModelOutputBudget({
+      modelId: this.config.model,
+      contextTokens,
+      configured: this.config.maxTokens ?? 4096,
+      pinned: this.config.maxOutputTokensPinned,
+      providerLimit: this.config.maxOutputTokensCeiling,
+      overrides: this.config.modelMaxOutputTokens,
+    });
     const effectiveContextTokens = getEffectiveContextWindowTokens(contextTokens, maxOutputTokens);
     const loaded = (await store.loadMessages(sessionKey)) as unknown as InternalMessage[];
     if (loaded.length === 0) {
@@ -1422,9 +1431,8 @@ export class MossAgent {
             charsPerTokenUnit: resolveContextCharsPerTokenUnit(),
             effectiveContextWindowTokens: effectiveContextTokens,
           }),
-        summarize: this.buildSummarizeFn(
-          { sessionKey, runId: `compact:${sessionKey}:${crypto.randomUUID()}` },
-          (usage) => this.versionedStore?.recordSummaryUsage(sessionKey, 'manual', usage)
+        summarize: this.buildSummarizeFn(ceiling, (usage) =>
+          this.versionedStore?.recordSummaryUsage(sessionKey, 'manual', usage)
         ),
         signal: options.abortSignal ?? this.rootAbortController.signal,
         policyKey: this.contextPolicyKey(),
@@ -1468,10 +1476,7 @@ export class MossAgent {
       };
     }
     const result = await compactHistoryIfNeeded({
-      summarize: this.buildSummarizeFn({
-        sessionKey,
-        runId: `compact:${sessionKey}:${crypto.randomUUID()}`,
-      }),
+      summarize: this.buildSummarizeFn(ceiling),
       messages: sessionMessages,
       contextWindowTokens: effectiveContextTokens,
       pruningSettings: this.config.pruningSettings,
@@ -1668,15 +1673,19 @@ ${result.stderr ?? ''}`.trim();
     const explicitOutputTokens = options?.maxOutputTokens ?? this.config.maxTokens;
     const outputTokensPinned =
       options?.maxOutputTokens !== undefined || this.config.maxOutputTokensPinned === true;
-    const seededOutputTokens =
-      explicitOutputTokens ??
-      resolveModelOutputBudget({
-        modelId,
-        contextTokens,
-        pinned: false,
-        overrides: this.config.modelMaxOutputTokens,
-      }).initial;
-    const maxOutputTokens = Math.max(1, Math.floor(seededOutputTokens));
+    const outputPolicy = {
+      outputTokensPinned,
+      maxOutputTokensCeiling: this.config.maxOutputTokensCeiling,
+      modelMaxOutputTokens: this.config.modelMaxOutputTokens,
+    };
+    const { initial: maxOutputTokens, ceiling: summaryCeiling } = resolveModelOutputBudget({
+      modelId,
+      contextTokens,
+      configured: explicitOutputTokens,
+      pinned: outputTokensPinned,
+      providerLimit: outputPolicy.maxOutputTokensCeiling,
+      overrides: outputPolicy.modelMaxOutputTokens,
+    });
     const effectiveContextTokens = getEffectiveContextWindowTokens(contextTokens, maxOutputTokens);
     // B66/B67: a window too small for the standard surface also drops the
     // sub-agent catalog, which advertises tools this run will not offer.
@@ -2313,6 +2322,7 @@ ${result.stderr ?? ''}`.trim();
       streamFn,
       modelDef,
       systemPrompt,
+      ...outputPolicy,
       maxOutputTokens,
       maxLLMRetries: this.config.maxLLMRetries,
       contextTokens,
@@ -2720,9 +2730,8 @@ ${result.stderr ?? ''}`.trim();
                 signal: input.repairSignal ?? abortSignal,
                 decisionOnly: intentTurn?.isDecisionOnly && !readOnlyIntentSurface,
                 skipModelSummary: Boolean(input.repairSignal),
-                summarize: this.buildSummarizeFn(
-                  { sessionKey, runId: `${runId}:compact` },
-                  (usage) => versionedStore.recordSummaryUsage(sessionKey, runId, usage)
+                summarize: this.buildSummarizeFn(summaryCeiling, (usage) =>
+                  versionedStore.recordSummaryUsage(sessionKey, runId, usage)
                 ),
                 ephemeral: [
                   ...(input.ephemeral ?? []),
@@ -2786,10 +2795,7 @@ ${result.stderr ?? ''}`.trim();
         abortSignal,
       }) => {
         const usage: AgentLoopLlmUsage[] = [];
-        const summarize = this.buildSummarizeFn(
-          { sessionKey, runId: `${runId}:compact` },
-          (entry) => usage.push(entry)
-        );
+        const summarize = this.buildSummarizeFn(summaryCeiling, (entry) => usage.push(entry));
         const compactResult = await compactHistoryIfNeeded({
           summarize,
           messages: compactMessages,
@@ -2844,11 +2850,7 @@ ${result.stderr ?? ''}`.trim();
       toolHooks: this.toolHooks,
       abortSignal,
       maxOutputTokens,
-      outputTokensPinned,
-      maxOutputTokensCeiling: this.config.maxOutputTokensCeiling,
-      ...(this.config.modelMaxOutputTokens
-        ? { modelMaxOutputTokens: this.config.modelMaxOutputTokens }
-        : {}),
+      ...outputPolicy,
       pruningSettings: this.config.pruningSettings,
       compactHooks: this.config.compactHooks,
       platform: {

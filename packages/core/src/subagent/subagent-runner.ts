@@ -4,7 +4,8 @@ import { compactChildHistory, summarizeFromStreamFn } from './child-compaction.j
 import { TOOL_SEARCH_NAME } from '../tools/deferred-tool-offer.js';
 import type { ProtectedPathChangeReport, SubagentRunProgress, Tool } from '../tools/tool-types.js';
 import type { Model, StreamFunction, ThinkingLevel } from '@rdk-moss/ai/provider/pi-ai-types.js';
-import type { AgentLoopPlatformConfig } from '../loop/agent-loop-types.js';
+import type { AgentLoopPlatformConfig, AgentLoopProviderInput } from '../loop/agent-loop-types.js';
+import { resolveModelOutputBudget } from '../loop/output-limit.js';
 import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { LLMSystemPromptParts } from '@rdk-moss/ai/llm/llm-provider.js';
 import {
@@ -34,17 +35,23 @@ const FORCED_FINALIZATION_PROMPT = [
   'State clearly when a conclusion is partial or uncertain. Do not request or call tools.',
 ].join(' ');
 
-export interface SubAgentRunnerDeps extends Pick<
-  ToolContext,
-  | 'executionAdapter'
-  | 'backgroundProcessOwner'
-  | 'requireExecutionAdapter'
-  | 'acceptanceExecutor'
-  | 'acceptanceLocation'
-  | 'execWriteRoots'
-  | 'fileWriteRoots'
-  | 'osSandbox'
-> {
+export interface SubAgentRunnerDeps
+  extends
+    Pick<
+      ToolContext,
+      | 'executionAdapter'
+      | 'backgroundProcessOwner'
+      | 'requireExecutionAdapter'
+      | 'acceptanceExecutor'
+      | 'acceptanceLocation'
+      | 'execWriteRoots'
+      | 'fileWriteRoots'
+      | 'osSandbox'
+    >,
+    Pick<
+      AgentLoopProviderInput,
+      'outputTokensPinned' | 'maxOutputTokensCeiling' | 'modelMaxOutputTokens'
+    > {
   harnessAdapterReceipt?: HarnessAdapterReceipt;
   parentTools: Tool[];
 
@@ -107,18 +114,7 @@ export interface SubAgentRunnerDeps extends Pick<
   }) => Promise<{ approved: boolean; decision: string; reason?: string } | null>;
 }
 
-/**
- * Resolve the model definition a sub-agent run will use. If `config.model` is
- * set, clone the parent's modelDef with the overridden id/name — the provider's
- * stream function routes by `model.id` (see llm-provider-stream-adapter.ts:
- * `request.model = model.id`), so the sub-agent actually runs on the
- * overridden model. Without an override, the parent's modelDef is used as-is.
- *
- * Context-window re-detection for the override is a known follow-up — the
- * parent's contextTokens is used as a fallback, which is wrong if the
- * overridden model has a different window, but the model swap itself works.
- * @internal
- */
+/** The stream routes by model id. The caller supplies any model-specific context window. */
 export function resolveSubagentModelDef(
   deps: SubAgentRunnerDeps,
   config: SubAgentConfig
@@ -166,6 +162,23 @@ export function selectSubagentTools(
 export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
   return async (config: SubAgentConfig, signal: AbortSignal): Promise<SubAgentResult> => {
     const startedAt = Date.now();
+    const modelDef = resolveSubagentModelDef(deps, config);
+    const contextTokens = config.contextTokens ?? deps.contextTokens;
+    const sameModel = modelDef.id === deps.modelDef.id;
+    const { initial, ceiling } = resolveModelOutputBudget({
+      modelId: modelDef.id,
+      contextTokens,
+      configured: sameModel || deps.outputTokensPinned ? deps.maxOutputTokens : undefined,
+      pinned: deps.outputTokensPinned,
+      providerLimit: sameModel ? deps.maxOutputTokensCeiling : undefined,
+      overrides: deps.modelMaxOutputTokens,
+    });
+    const childModel = {
+      modelDef,
+      contextTokens,
+      maxOutputTokens: initial,
+      maxOutputTokensCeiling: ceiling,
+    };
     const childRunId = config.runId;
     const childSessionKey = `subagent:${childRunId}`;
 
@@ -369,12 +382,12 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
           maxSpawnDepth: deps.maxSpawnDepth ?? 1,
           currentSpawnDepth: 1,
         },
-        modelDef: resolveSubagentModelDef(deps, config),
+        ...childModel,
         streamFn: deps.streamFn,
         temperature: deps.temperature,
         reasoning: deps.reasoning,
         maxTurns: config.maxTurns ?? defaultMaxTurnsForScope(config.scope),
-        contextTokens: config.contextTokens ?? deps.contextTokens,
+
         appendMessage: async (_key, msg) => {
           inMemoryMessages.push(msg);
         },
@@ -393,8 +406,8 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
         }) =>
           compactChildHistory({
             messages: compactMessages,
-            summarize: summarizeFromStreamFn(deps.streamFn, resolveSubagentModelDef(deps, config)),
-            contextWindowTokens: config.contextTokens ?? deps.contextTokens,
+            summarize: summarizeFromStreamFn(deps.streamFn, modelDef, ceiling),
+            contextWindowTokens: contextTokens,
             systemPrompt: childSystemPrompt,
             ...(forceCompaction ? { forceCompaction: true } : {}),
             ...(includeThinking ? { includeThinking: true } : {}),
@@ -402,7 +415,7 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
             abortSignal: compactAbortSignal ?? workPhaseController.signal,
           }),
         abortSignal: workPhaseController.signal,
-        maxOutputTokens: deps.maxOutputTokens,
+
         maxLLMRetries: deps.maxLLMRetries,
         platform: deps.platform,
         toolHooks: deps.toolHooks,
@@ -546,7 +559,7 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
             maxSpawnDepth: 0,
             currentSpawnDepth: 0,
           },
-          modelDef: resolveSubagentModelDef(deps, config),
+          ...childModel,
           streamFn: deps.streamFn,
           temperature: deps.temperature,
           // This pass has one job: turn already-collected evidence into a
@@ -555,7 +568,7 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
           // parent with no expert output.
           reasoning: 'off',
           maxTurns: 1,
-          contextTokens: config.contextTokens ?? deps.contextTokens,
+
           appendMessage: async (_key, msg) => {
             finalizationMessages.push(msg);
           },
@@ -564,7 +577,7 @@ export function createSubAgentRunner(deps: SubAgentRunnerDeps): SubAgentRunner {
           },
           prepareCompaction: async () => ({}),
           abortSignal: signal,
-          maxOutputTokens: deps.maxOutputTokens,
+
           maxLLMRetries: deps.maxLLMRetries,
           platform: deps.platform,
           toolHooks: deps.toolHooks,

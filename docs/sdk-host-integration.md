@@ -22,6 +22,8 @@ An existing background service will not hold up the next turn. Calling a browser
 
 When a provider publishes a route limit, pass it as `maxOutputTokensCeiling` on the agent. `maxTokens` sets the initial request. Recovery after an output-limit stop may increase that request up to the declared ceiling and available context, including when an alias has a lower estimate in the built-in table. `maxOutputTokensPinned` or a per-call `maxOutputTokens` prevents increases. An explicit per-model setting never overrides a smaller pin. Invalid provider limits are ignored. An interrupted tool call is discarded, never dispatched or appended as a completed operation.
 
+The same output limits apply to child work, child finalization and history summaries. A child on another model retains a user pin and uses its own model settings. When calling `switchModel`, supply `maxOutputTokensCeiling` for the new route if known. The prior route's ceiling is discarded.
+
 For a strict verification stop, inspect `errorDetails.completionIssue` on an `EXECUTION_INCOMPLETE` event. The value `missing_evidence` denotes an unconfirmed check. The value `failed_check` records a failed check. When the field is absent, preserve the original error without guessing from its message. Neither value authorizes a repeat operation.
 
 In ordinary chat the model can finish after editing a file without running a test. A measured failure gives the model one opportunity to correct the problem. If the answer is delivered, show the actual command outcomes and check receipts alongside it. An `unverified` conclusion carries no claim of success. To require explicit checks, pass acceptance criteria or opt in to the strict completion gate with `verificationGate: true`.
