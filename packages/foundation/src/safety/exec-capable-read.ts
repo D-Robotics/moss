@@ -758,14 +758,30 @@ function isGitArgWord(w: string | undefined): boolean {
   return !!w && /^(?:[^\s'"]*[\\/])?git(?:\.exe)?$/i.test(w);
 }
 
+const SIMPLE_READS = new Set([
+  'pwd',
+  'ls',
+  'tree',
+  'cat',
+  'head',
+  'wc',
+  'stat',
+  'file',
+  'du',
+  'rg',
+  'grep',
+]);
+const DISPLAY = new Set(['echo', 'printf']);
+export function isSimpleReadHead(name: string) {
+  return SIMPLE_READS.has(name);
+}
+
 /** Heads whose arguments are text, not commands (no `git` backstop for them). */
 const TEXT_HEADS = new Set([
-  'echo',
-  'printf',
-  'grep',
+  ...SIMPLE_READS,
+  ...DISPLAY,
   'egrep',
   'fgrep',
-  'rg',
   'ripgrep',
   'ag',
   'man',
@@ -778,25 +794,40 @@ const TEXT_HEADS = new Set([
   '[[',
   // PM r6 B: known read-only commands — a `git` argument is a path/text
   // (`ls git`, `cd git && ls`), not a command position.
-  'ls',
   'dir',
   'cd',
   'pushd',
   'popd',
-  'cat',
-  'head',
   'tail',
-  'wc',
-  'stat',
-  'file',
-  'du',
-  'tree',
   'realpath',
   'readlink',
   'basename',
   'dirname',
-  'pwd',
 ]);
+
+// Command positions cannot start inside a quoted data argument. Keep the original
+// scan for executable arguments, substitutions and non-POSIX quoting.
+export function literalDataRanges(command: string) {
+  const ranges: Array<[number, number]> = [];
+  if (
+    process.platform === 'win32' ||
+    !/["']/.test(command) ||
+    /[\\$\x60\n]|<</.test(command) ||
+    commandHasExecCapableRead(command)
+  )
+    return ranges;
+  let cursor = 0;
+  for (const part of splitRawSegments(command)) {
+    const start = command.indexOf(part, cursor);
+    if (start < 0) return [];
+    cursor = start + part.length;
+    const name = part.trimStart().split(/\s/, 1)[0]!;
+    if (!SIMPLE_READS.has(name) && !DISPLAY.has(name)) continue;
+    for (const m of part.matchAll(/"[^"]*"|'[^']*'/g))
+      ranges.push([start + m.index, start + m.index + m[0].length]);
+  }
+  return ranges;
+}
 
 /**
  * Heads that never run an argument as a program (PM r6 B, C2 "command

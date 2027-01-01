@@ -16,6 +16,7 @@ import { pathToFileURL } from 'node:url';
 const root = path.resolve(import.meta.dirname, '../..');
 const load = (relative) => import(pathToFileURL(path.join(root, relative)).href);
 const { describeApprovalDialog, isReadonlyExecCommand } = await load('dist/cli/approval.js');
+const { isCommandDangerous } = await load('packages/foundation/dist/safety/channel-safety.js');
 const { protectedPathView } = await load('dist/cli/protected-path-prompt.js');
 
 let checks = 0;
@@ -23,6 +24,38 @@ const ok = (name) => {
   checks += 1;
   console.log(`[shell-approval] ok ${name}`);
 };
+
+// Literal search, display and file arguments may contain shell punctuation.
+for (const text of [
+  'a|at noon',
+  'manual; reboot later',
+  'note (mount path)',
+  'count && halt',
+  'time at noon',
+]) {
+  for (const utility of ['printf', 'grep -E', 'cat']) {
+    for (const quote of ["'", '"']) {
+      const command = 'node -v 2>&1 | ' + utility + ' ' + quote + text + quote;
+      assert.equal(isCommandDangerous(command).blocked, process.platform === 'win32', command);
+      assert.equal(isCommandDangerous(command + '; reboot').blocked, true);
+    }
+  }
+}
+for (const literal of [
+  'printf quiet | at noon',
+  'echo done; halt',
+  'cat notes && reboot',
+  'echo today && mount volume',
+  "man -P 'x|at noon'",
+  "rg --pre 'x|at noon'",
+  "export GIT_EXTERNAL_DIFF=custom; grep 'x|at noon'",
+  "grep 'x|at noon' | at noon",
+  'sh -c "echo start; reboot"',
+  'echo "$(reboot)"',
+]) {
+  assert.ok(isCommandDangerous(literal).blocked, literal);
+}
+ok('quoted data keeps its role while actual command boundaries are checked');
 
 // 1. Read-only chains/pipelines skip the prompt.
 for (const command of [

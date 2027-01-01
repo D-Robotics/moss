@@ -7,7 +7,7 @@
  * model chose is not read-only; callers then confirm it.
  */
 import { isCommandDangerous } from './channel-safety.js';
-import { commandHasExecCapableRead } from './exec-capable-read.js';
+import { commandHasExecCapableRead, isSimpleReadHead } from './exec-capable-read.js';
 import { shellCommandHasOpaqueWrite } from './shell-write-sandbox.js';
 
 function tokenizeReadonlyShellCommand(command: string): string[] | undefined {
@@ -47,16 +47,7 @@ function tokenizeReadonlyShellCommand(command: string): string[] | undefined {
       continue;
     }
 
-    if (
-      char === ';' ||
-      char === '&' ||
-      char === '|' ||
-      char === '<' ||
-      char === '>' ||
-      char === '`'
-    ) {
-      return undefined;
-    }
+    if (';&|<>`'.includes(char)) return undefined;
 
     if (/\s/.test(char)) {
       if (token) {
@@ -96,18 +87,9 @@ function isReadonlyTail(tokens: readonly string[]): boolean {
 }
 
 function isReadonlySed(tokens: readonly string[]): boolean {
-  if (
-    tokens.some(
-      (token) =>
-        token === '-i' ||
-        token.startsWith('-i') ||
-        token === '--in-place' ||
-        token.startsWith('--in-place=')
-    )
-  )
-    return false;
-
-  return true;
+  return !tokens.some(
+    (token) => token.startsWith('-i') || token === '--in-place' || token.startsWith('--in-place=')
+  );
 }
 
 function isReadonlyFind(tokens: readonly string[]): boolean {
@@ -234,17 +216,5 @@ export function isReadonlyExecCommand(command: unknown): boolean {
   if (commandName === 'sed') return isReadonlySed(tokens);
   if (commandName === 'find') return isReadonlyFind(tokens);
 
-  return new Set([
-    'pwd',
-    'ls',
-    'tree',
-    'cat',
-    'head',
-    'wc',
-    'stat',
-    'file',
-    'du',
-    'rg',
-    'grep',
-  ]).has(commandName);
+  return isSimpleReadHead(commandName);
 }

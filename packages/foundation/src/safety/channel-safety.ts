@@ -1,3 +1,5 @@
+import { literalDataRanges } from './exec-capable-read.js';
+
 export type ChannelSource = string;
 
 export interface ChannelSafetyResult {
@@ -7,9 +9,21 @@ export interface ChannelSafetyResult {
 
 const CMD =
   '(?:^|[\\n;&|(]|\\|\\||&&|\\$\\(|`|\\bsudo\\s+|\\bnice\\s+(?:-n\\s+-?\\d+\\s+)?|\\btime\\s+|\\bxargs\\s+(?:-[^\\s]+\\s+)*|\\benv\\s+(?:[A-Za-z_]\\w*=\\S*\\s+)*|(?:[A-Za-z_]\\w*=\\S*\\s+)+)\\s*';
-const at = (body: string, flags = 'i'): RegExp => new RegExp(CMD + body, flags);
+const at = (body: string, flags = 'i') => {
+  const pattern = new RegExp(CMD + body, flags + 'g');
+  return {
+    test(text: string) {
+      let data;
+      for (const match of text.matchAll(pattern)) {
+        data ??= literalDataRanges(text);
+        if (!data.some(([start, end]) => match.index >= start && match.index < end)) return true;
+      }
+      return false;
+    },
+  };
+};
 
-const DANGEROUS_COMMAND_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
+const DANGEROUS_COMMAND_PATTERNS: Array<{ pattern: Pick<RegExp, 'test'>; reason: string }> = [
   {
     pattern: /\brm\s+(-[a-zA-Z]*f[a-zA-Z]*\s+)?.*\/(\.ssh|\.config|\/etc)/i,
     reason: '禁止删除关键系统/项目目录',
@@ -100,20 +114,7 @@ const DANGEROUS_COMMAND_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
   { pattern: at('(?:nc|ncat|socat|nmap)\\b'), reason: '禁止网络工具/反弹 shell' },
   { pattern: /\/dev\/tcp\//i, reason: '禁止 bash 反向 shell' },
 
-  // Note: interpreter `-e` / `-c` (e.g. `node -e "..."`, `python -c "..."`) is
-  // NOT hard-blocked. These are legitimate, common coding invocations (quick
-  // scripts, inline tests, debug prints). Hard-blocking them was security
-  // theater: `exec` can write a file and run `node file.mjs` / `python file.py`,
-  // which executes the same arbitrary code under a different invocation. The
-  // approval hook (sideEffectClass: local_write) already gates interpreter
-  // execution the same way it gates any shell command — prompt in ask mode,
-  // auto in full-access — so `node -e` is treated consistently with `node
-  // file.mjs`. grok-build does not block interpreter -e either; it contains
-  // the process at the OS level (Landlock/Seatbelt). If moss gains OS-level
-  // sandboxing, real containment belongs there, not in a per-invocation
-  // blocklist. The genuinely dangerous pattern — download + execute — stays
-  // blocked above (curl|wget | interpreter).
-
+  // Interpreters retain command approval and OS containment. Download pipelines are checked above.
   { pattern: at('crontab\\b(?!\\s+-l\\b)'), reason: '禁止定时任务修改（crontab -l 只读列出除外）' },
   { pattern: at('at\\s+(?!-l\\b)'), reason: '禁止延迟任务执行（at -l/atq 只读除外）' },
 
