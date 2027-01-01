@@ -456,6 +456,39 @@ const assess = (results, calls = [call]) =>
   const recovered = await run(dropped, retry, after);
   assert.equal(recovered.status, 'accepted');
   assert.deepEqual(recovered.evidenceIds, ['retest']);
+  // A host task id is optional and distinct from the run id. Once present,
+  // every receipt used for this device write and its check must agree.
+  const tagged = structuredClone([dropped, retry, after]);
+  for (const [, result] of tagged) {
+    result.receipt.taskId = 'task-A';
+    result.receipt.taskRevision = 1;
+  }
+  assert.equal((await run(...tagged)).status, 'accepted');
+  for (const taskId of ['task-B', undefined]) {
+    const otherCheck = structuredClone(tagged);
+    otherCheck[2][1].receipt.taskId = taskId;
+    const conflict = await run(...otherCheck);
+    assert.equal(conflict.status, 'incomplete');
+    assert.deepEqual(conflict.evidenceIds, []);
+  }
+  const resolved = (first) =>
+    sdk.recoveredDeviceWrites(
+      sdk.pairToolResults(
+        [first[0], retry[0]],
+        [first[1], { ...retry[1], receipt: { ...retry[1].receipt, turn: 2 } }],
+        scope
+      )
+    );
+  assert.deepEqual([...resolved(dropped)], ['dropped']);
+  for (const change of [
+    { _synthetic: 'missing_tool_result' },
+    ...[0, 1, null].map((exitCode) => ({ receipt: { ...dropped[1].receipt, exitCode } })),
+  ]) {
+    const conflict = structuredClone(dropped);
+    Object.assign(conflict[1], change);
+    assert.equal(resolved(conflict).size, 0);
+    assert.equal((await run(conflict, retry, after)).status, 'incomplete');
+  }
   for (const change of [
     { target: 'other' },
     { sessionKey: 'other' },

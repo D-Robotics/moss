@@ -328,8 +328,10 @@ function deviceWriteFacts(rows: readonly DeviceWriteRow[], checkFiles: boolean) 
     const missed =
       r.status === 'not_executed' &&
       r.dispatched === false &&
+      r.exitCode === undefined &&
       r.errorCode === ErrorCode.TOOL_EXECUTION_FAILED &&
       result?.outcome === 'error' &&
+      !result._synthetic &&
       !r.changes?.length &&
       !r.verification &&
       !result.verification;
@@ -464,6 +466,7 @@ export async function evaluateAgentConclusion(
   const verification = new VerificationEvidence(workspaceDir);
   let remote: VerificationEvidence | undefined;
   const deviceWrites = new Set<string | undefined>();
+  const deviceTasks = new Set<string | undefined>();
   const failedWrites = new Set<unknown>();
   const pendingEdits = new Map<string, number>();
   const pendingCommands = new Set<MissingCommand>();
@@ -590,6 +593,9 @@ export async function evaluateAgentConclusion(
       verification.observe(call, index, mutation);
       continue;
     }
+    // Legacy runs consistently omit the host task id. A tagged write cannot
+    // borrow a check from a different or unbound task on the same device.
+    deviceTasks.add(receipt?.taskId);
     if (mutation) deviceWrites.add(receipt?.target);
     if (!receipt || !confirmed.has(receipt.receiptId)) confirmedFilesOnly = false;
     if (tool.name === 'device_file_write') {
@@ -609,7 +615,8 @@ export async function evaluateAgentConclusion(
     stop = 'cancelled';
   if (!stop && reason && reason !== 'end_turn' && reason !== 'stop')
     stop = reason === 'error' ? 'failed' : 'incomplete';
-  if (!stop && calls.size !== result.toolCalls.length) {
+  const taskConflict = deviceWrites.size > 0 && deviceTasks.size > 1;
+  if (!stop && (calls.size !== result.toolCalls.length || taskConflict)) {
     stop = 'incomplete';
     reason = 'missing_evidence';
   }
@@ -659,7 +666,7 @@ export async function evaluateAgentConclusion(
       const receipt = rows[ordinal]?.receipt;
       if (!receipt) continue;
       const metric = verificationMetrics[kind];
-      const onTarget = targetDeviceId && receipt.target === targetDeviceId;
+      const onTarget = !taskConflict && targetDeviceId && receipt.target === targetDeviceId;
       if (device && !implicitDevice && (passed || !onTarget)) continue;
       requireCheck(metric);
       if (device && (!onTarget || receipt.toolName !== 'device_exec' || receipt.exitCode == null))
