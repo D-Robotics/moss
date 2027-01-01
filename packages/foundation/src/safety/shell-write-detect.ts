@@ -168,6 +168,66 @@ export function tokenize(command: string): { tokens: Token[]; balanced: boolean 
   return { tokens, balanced: true };
 }
 
+/** Split only complete, literal stdin programs. Unknown receivers, shell scripts and
+ * incomplete syntax stay in the shell scan. Consumers must still check the source
+ * for protected paths and side effects. Never rewrite the command being executed. */
+export function shellScriptSections(command: string) {
+  const parts: { text: string; program?: boolean; output?: string }[] = [];
+  if (!command.includes('<<')) {
+    parts.push({ text: command });
+    return parts;
+  }
+  const lines = command.split('\n');
+  let start = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const { tokens, balanced } = tokenize(line);
+    if (!balanced || line.endsWith('\\') || line.includes('\x60')) break;
+    if (!tokens.some((t) => t.kind === 'op' && t.text.includes('<<'))) continue;
+    const marker = /<<[ \t]*(['"])([a-zA-Z_]\w*)\1[ \t]*$/.exec(line);
+    if (!marker || tokens.at(-2)?.text !== '<<' || line.includes('#')) break;
+    const end = lines.indexOf(marker[2]!, i + 1);
+    if (end < 0) break;
+    const cmd = line.slice(0, marker.index).trim();
+    const sep = cmd.lastIndexOf('&&');
+    const prefix = sep < 0 ? '' : cmd.slice(0, sep).trim();
+    const temp = /^(\w+)=\$\(mktemp[ \t]+-d\)$/.exec(prefix);
+    if (prefix && !temp && !/^[\w./:@-]+(?:[ \t]+[\w./:@-]+)*$/.test(prefix)) break;
+    const head = (sep < 0 ? cmd : cmd.slice(sep + 2).trim()).replace(
+      /^(?:[A-Za-z_]\w*=[\w./-]+[ \t]+)+/,
+      ''
+    );
+    const { tokens: args, balanced: ok } = tokenize(head);
+    if (!ok || !args.length) break;
+    let exe = args[0]!.text;
+    // Resolve only an adjacent literal assignment, never an environment lookup.
+    const assignment = /^([A-Za-z_]\w*)=(\/[\w.@/+:-]+)$/.exec(lines[i - 1] ?? '');
+    if (assignment && exe === '$' + assignment[1] && head[0] === '"') exe = assignment[2]!;
+    const flags = args.slice(1);
+    const stdin = flags.findIndex((arg) => arg.text === '-');
+    const interpreter =
+      /^(?:\/[\w.@+/-]+\/)?(?:node(?:js)?|python(?:\d+(?:\.\d+)?)?)$/.test(exe) &&
+      args.every((a) => a.kind === 'word') &&
+      (stdin < 0 ? flags : flags.slice(0, stdin)).every((a) => a.text === '-B');
+    const dest = /^cat[ \t]+>[ \t]*(.+)$/.exec(head)?.[1];
+    const child = dest && /^"\$(\w+)\/([\w.-]+)"$/.exec(dest);
+    const output = child ? child[2] : dest;
+    if (
+      !interpreter &&
+      (!output || !/^[\w./-]+\.(?:py|[cm]?js)$/.test(output) || (child && child[1] !== temp?.[1]))
+    )
+      break;
+    parts.push(
+      { text: lines.slice(start, i + 1).join('\n'), output: child ? undefined : dest },
+      { text: lines.slice(i + 1, end).join('\n'), program: true }
+    );
+    i = end;
+    start = end + 1;
+  }
+  if (start < lines.length) parts.push({ text: lines.slice(start).join('\n') });
+  return parts;
+}
+
 function expandHome(p: string): string {
   if (p === '~') return os.homedir();
   if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));

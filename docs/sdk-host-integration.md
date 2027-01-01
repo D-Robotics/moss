@@ -131,6 +131,19 @@ The completion gate reads only the exact `sessionKey` and `runId`. PASS and PART
 
 ## Run shell commands through the host
 
+An adapter can implement `prepareCommand(spec)` for asynchronous environment discovery and
+authorization in foreground and background exec. Return a one-use executor bound to the
+checked command, directory and purpose. Preparation must not launch the command or allocate a
+background job. Rejection or cancellation here leaves the call undispatched. Use the live
+signal and output callback at launch. Adapters implementing only `execute` still work.
+
+Use `shellScriptSections(command)` to distinguish inline program syntax from shell operators
+when checking a command. Each section has `text`. A complete, quoted program input also
+has `program: true`. A recognized literal file redirection can supply `output`. Unknown
+receivers and incomplete input stay in the shell scan. Check the program for protected
+paths too. This helper never executes code or grants permission. Send the unchanged
+original command to the adapter and enforce the actual filesystem and network policy there.
+
 ```ts
 import type { CommandExecutionAdapter } from '@rdk-moss/agent';
 

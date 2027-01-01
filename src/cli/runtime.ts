@@ -204,6 +204,18 @@ export async function runAgentCommand(
     parsedArgs.configOverrides,
     loadedConfig
   );
+  if (parsedArgs.mock) {
+    // No live provider, key selection or model-catalog request in an offline run.
+    resolvedConfig = {
+      ...resolvedConfig,
+      baseUrl: '',
+      apiKey: '',
+      ignoredModelEnvVars: [],
+      apiKeyEnvUnset: false,
+      envProviderCandidates: undefined,
+      autoEnvNotice: undefined,
+    };
+  }
   // A named apiKeyEnv that is unset must not fall through to a stored key,
   // an official provider key, or the setup wizard (including on a TTY).
   if (resolvedConfig.apiKeyEnvUnset && resolvedConfig.apiKeyEnv) {

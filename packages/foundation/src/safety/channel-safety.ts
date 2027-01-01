@@ -168,36 +168,13 @@ export function stripShellPrefixBeforeHeredoc(command: string): string {
   return command.slice(0, idx);
 }
 
-function matchesDangerousPatterns(text: string): boolean {
-  for (const { pattern } of DANGEROUS_COMMAND_PATTERNS) {
-    if (pattern.test(text)) return true;
-  }
-  return false;
-}
-
 export function isCommandDangerous(command: string): ChannelSafetyResult {
-  const shellOnly = stripShellPrefixBeforeHeredoc(command);
-
-  if (matchesDangerousPatterns(shellOnly)) {
-    for (const { pattern, reason } of DANGEROUS_COMMAND_PATTERNS) {
-      if (pattern.test(shellOnly)) return { blocked: true, reason };
-    }
-  }
-
-  const heredocMatch = command.match(/<<-?\s*['"]?(\w+)['"]?\s*\n([\s\S]*?)\n\1/);
-  if (heredocMatch) {
-    const heredocBody = heredocMatch[2];
-    if (matchesDangerousPatterns(heredocBody)) {
-      for (const { pattern, reason } of DANGEROUS_COMMAND_PATTERNS) {
-        if (pattern.test(heredocBody)) return { blocked: true, reason };
-      }
-    }
-    const afterHeredoc = command.slice(heredocMatch.index! + heredocMatch[0].length);
-    if (afterHeredoc && matchesDangerousPatterns(afterHeredoc)) {
-      for (const { pattern, reason } of DANGEROUS_COMMAND_PATTERNS) {
-        if (pattern.test(afterHeredoc)) return { blocked: true, reason };
-      }
-    }
+  // Scan the whole command, including every heredoc and trailing statement.
+  // Retain the head check for a command terminated directly by a redirect.
+  const head = stripShellPrefixBeforeHeredoc(command);
+  for (const text of head === command ? [command] : [head, command]) {
+    const hit = DANGEROUS_COMMAND_PATTERNS.find(({ pattern }) => pattern.test(text));
+    if (hit) return { blocked: true, reason: hit.reason };
   }
   return { blocked: false };
 }
@@ -210,60 +187,22 @@ export function isPathProtected(targetPath: string): boolean {
   });
 }
 
-const APPROVAL_KEYWORDS_ALLOW: string[] = [
-  '允许',
-  '同意',
-  '好的',
-  '可以',
-  '确认',
-  '批准',
-  'ok',
-  'yes',
-  'approve',
-  '通过',
-  '行',
-  '没问题',
-  '继续',
-  '执行吧',
-  'go',
-  '好',
-  '嗯',
-  '对',
-];
-
-const APPROVAL_KEYWORDS_DENY: string[] = [
-  '拒绝',
-  '不行',
-  '不要',
-  '取消',
-  '停止',
-  '不可以',
-  '不允许',
-  '不同意',
-  'no',
-  'deny',
-  'reject',
-  '算了',
-  '别执行',
-  'stop',
-  'cancel',
-];
+const approvalWords = new Set(
+  '允许 同意 好的 可以 确认 批准 ok yes approve 通过 行 没问题 继续 执行吧 go 好 嗯 对'.split(' ')
+);
+const denialWords = new Set(
+  '拒绝 不行 不要 取消 停止 不可以 不允许 不同意 no deny reject 算了 别执行 stop cancel'.split(' ')
+);
 
 export type TextApprovalResult =
   | { matched: true; decision: 'allow_once' | 'deny' }
   | { matched: false };
 
+/** @deprecated Legacy UI hint only. Authorization requires the host's identified decision. */
 export function matchTextApproval(text: string): TextApprovalResult {
-  const trimmed = text.trim().toLowerCase();
-  if (!trimmed) return { matched: false };
-
-  if (APPROVAL_KEYWORDS_ALLOW.some((kw) => trimmed === kw)) {
-    return { matched: true, decision: 'allow_once' };
-  }
-  if (APPROVAL_KEYWORDS_DENY.some((kw) => trimmed === kw)) {
-    return { matched: true, decision: 'deny' };
-  }
-
+  const value = text.trim().toLowerCase();
+  if (approvalWords.has(value)) return { matched: true, decision: 'allow_once' };
+  if (denialWords.has(value)) return { matched: true, decision: 'deny' };
   return { matched: false };
 }
 

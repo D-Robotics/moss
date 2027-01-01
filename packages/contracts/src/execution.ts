@@ -48,6 +48,10 @@ export interface CommandExecutionAdapter {
   /** Stable non-secret identifier for the execution environment. */
   readonly target?: string;
   execute(spec: CommandExecutionSpec): Promise<CommandExecutionResult>;
+  /** Optional preflight for exec and background commands. Do not launch or
+   * reserve a job here. Bind the returned function to the checked request.
+   * The caller supplies live output and cancellation when dispatch starts. */
+  prepareCommand?(spec: CommandExecutionSpec): Promise<CommandExecutionAdapter['execute']>;
   /** Optional authoritative test plan for a remote workspace. An empty plan runs nothing. */
   discoverTests?(
     spec: Pick<CommandExecutionSpec, 'workspaceDir' | 'signal' | 'timeoutMs'> & { file?: string }

@@ -166,13 +166,22 @@ const cli = spawnSync(
   [path.join(root, 'dist/cli.js'), '-p', '--mock', 'say hi'],
   {
     cwd: workspace,
-    env: { ...process.env, HOME: home, MOSS_NO_RDK_DOCS: '1', MOSS_POLICY_FILE: policyFile },
+    env: {
+      PATH: process.env.PATH,
+      HOME: home,
+      USERPROFILE: home,
+      MOSS_NO_RDK_DOCS: '1',
+      MOSS_POLICY_FILE: policyFile,
+      DEEPSEEK_API_KEY: 'offline-first',
+      DASHSCOPE_API_KEY: 'offline-second',
+    },
     encoding: 'utf8',
     timeout: 120_000,
   }
 );
 assert.equal(cli.status, 0, cli.stderr);
 assert.match(cli.stderr, /\[policy\] organization policy loaded from/);
+assert.doesNotMatch(cli.stderr, /DEEPSEEK_API_KEY|DASHSCOPE_API_KEY|offline-first|offline-second/);
 ok('the real CLI startup announces the loaded organization policy');
 
 fs.rmSync(workspace, { recursive: true, force: true });

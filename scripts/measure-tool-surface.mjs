@@ -160,33 +160,29 @@ function check() {
   if (names('main-qa').has('task_define'))
     throw new Error('task ledger tool declared in plain Q&A');
 
-  // B08: a description that only says how to use a tool cannot prevent the
-  // wrong-tool call. The high-traffic and mutating tools name the sibling that
-  // should have been used instead, and the added guidance stays inside a budget
-  // so it cannot quietly double the declaration cost.
-  const NEGATIVE_GUIDANCE = {
-    read_file: [/not for/i, /list_directory/, /read_image/, /search_code/],
-    exec: [/not for/i, /read_file/, /edit_file/, /search_code/],
-    search_code: [/not for/i, /read_file/, /list_directory/],
-    search_files: [/not for/i, /search_code/, /list_directory/],
-    write_file: [/not for/i, /edit_file/],
-    edit_file: [/not for/i, /write_file/, /apply_patch/],
-    multi_edit: [/not for/i, /write_file/, /edit_file/],
-    apply_patch: [/not for/i, /edit_file/, /write_file/],
-    move_file: [/not for/i, /edit_file/],
-    list_directory: [/not for/i, /search_files/, /search_code/],
-    read_image: [/not for/i, /read_file/],
+  // Check links to related tools and the declaration budget without requiring
+  // a particular English sentence or prescribing a tool sequence.
+  const RELATED_TOOLS = {
+    read_file: [/list_directory/, /read_image/, /search_code/],
+    exec: [/read_file/, /edit_file/, /search_code/, /run_in_background/, /exec_logs/, /exec_stop/],
+    search_code: [/read_file/, /list_directory/],
+    search_files: [/search_code/, /list_directory/],
+    write_file: [/edit_file/],
+    edit_file: [/write_file/, /apply_patch/],
+    multi_edit: [/write_file/, /edit_file/],
+    apply_patch: [/edit_file/, /write_file/],
+    move_file: [/edit_file/],
+    list_directory: [/search_files/, /search_code/],
+    read_image: [/read_file/],
   };
   const MAX_DESCRIPTION_CHARS = 1_200;
-  for (const [name, patterns] of Object.entries(NEGATIVE_GUIDANCE)) {
+  for (const [name, patterns] of Object.entries(RELATED_TOOLS)) {
     const tool = builtinTools.find((candidate) => candidate.name === name);
     if (!tool) throw new Error(`tool ${name} is not registered`);
     const description = String(tool.description ?? '');
     for (const pattern of patterns) {
       if (!pattern.test(description)) {
-        throw new Error(
-          `${name} description does not match ${pattern} (missing negative guidance)`
-        );
+        throw new Error(`${name} description does not match ${pattern} (missing tool reference)`);
       }
     }
     if (description.length > MAX_DESCRIPTION_CHARS) {
@@ -219,9 +215,7 @@ function check() {
         `${tool.name} lean description is ${lean.length} chars (needs >=20 chars less than ${full.length})`
       );
     }
-    // D3: the lean tier is one sentence plus the "not for" hint; anything
-    // longer is the full description with a shorter wrapper and defeats the
-    // point of a small-window surface.
+    // Keep model-facing text small even when the full description grows.
     if (lean.length > 120) {
       throw new Error(`${tool.name} lean description is ${lean.length} chars (budget 120)`);
     }

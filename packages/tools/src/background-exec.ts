@@ -7,6 +7,7 @@ import {
 import { hostShellChildEnv, resolveHostShell } from '@rdk-moss/foundation/utils/host-shell.js';
 import { backgroundShellInvocation } from './windows-background-job.js';
 import { withWindowsSystemRoot } from '@rdk-moss/foundation/utils/system-root.js';
+import { beginShellDispatch } from './shell-dispatch.js';
 import { isCommandDangerous } from '@rdk-moss/foundation/safety/channel-safety.js';
 import { assertShellWritesWithinRoots } from '@rdk-moss/foundation/safety/shell-write-sandbox.js';
 import { buildOsSandboxPlan, type SandboxPlan } from '@rdk-moss/foundation/safety/os-sandbox.js';
@@ -14,23 +15,17 @@ import { errorMessage, ErrorCode, isMossError } from '@rdk-moss/foundation/error
 import { deviceEnvFootnote } from '@rdk-moss/foundation/utils/safe-child-env.js';
 import { commandMentionsMossCredential } from '@rdk-moss/foundation/safety/read-scope.js';
 import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
-import {
-  extractShellMutationPaths,
-  shellCommandHasWriteAction,
-} from '@rdk-moss/context/stale-read-invalidate.js';
+import { shellCommandHasWriteAction } from '@rdk-moss/context/stale-read-invalidate.js';
 import {
   filesWithIncreasedPlaceholderCount,
   formatRedactedWritebackWarning,
-  includeProtectedPathsInMutationSnap,
   redactedShellWriteRefusal,
-  snapshotMutationFiles,
 } from '@rdk-moss/foundation/safety/redacted-writeback.js';
 import {
   diffProtectedPathSnapshots,
   filterExpectedGitMetadataChanges,
   formatProtectedPathModifiedNotice,
   PROTECTED_PATHS_UNVERIFIED,
-  takeProtectedPathSnapshot,
   takeProtectedPathSnapshotAfter,
   restoreProtectedPathChanges,
   disposeProtectedPathSnapshot,
@@ -106,6 +101,7 @@ function publishRedactedOutput(proc: BackgroundProc, text: string): void {
 
 export const execBackgroundTool: Tool = {
   name: 'exec_background',
+  dispatchBoundary: 'host',
   description:
     'Start a long-running command and return a handle. Outside /goal it returns after settle_ms. During a goal it waits until exit or timeout_ms unless settle_ms is set or wait is false. Read output with exec_logs; stop with exec_stop. An immediate crash is reported inline.',
   metadata: {
@@ -174,25 +170,7 @@ export const execBackgroundTool: Tool = {
     if (danger.blocked) return `Command blocked: ${danger.reason}`;
     const redactedWrite = redactedShellWriteRefusal(command, shellCommandHasWriteAction(command));
     if (redactedWrite) return redactedWrite;
-    const mutationSnap = snapshotMutationFiles(
-      ctx.workspaceDir || process.cwd(),
-      extractShellMutationPaths(command)
-    );
-    // O108 / O101 layer 3: snapshot before spawn; diff on full process exit
-    // (close/error), not when this tool returns the job id while still running.
     const workspaceDir = ctx.workspaceDir || process.cwd();
-    const protectedSnapBefore = takeProtectedPathSnapshot(workspaceDir, {
-      home: process.env.HOME,
-      ...(ctx.protectedConfigPaths ? { configPaths: ctx.protectedConfigPaths } : {}),
-    });
-    // O152 F10: detect [REDACTED] growth on protected paths even for
-    // interpreter writes that extractShellMutationPaths cannot see.
-    includeProtectedPathsInMutationSnap(
-      mutationSnap,
-      [...protectedSnapBefore.display.keys()].filter(
-        (p) => !protectedSnapBefore.configOnlyPaths?.has(p)
-      )
-    );
     const preferZhLocale = (): boolean => {
       const loc = process.env.MOSS_LOCALE || process.env.LANG || '';
       return /^zh\b/i.test(loc);
@@ -248,11 +226,6 @@ export const execBackgroundTool: Tool = {
       }
     };
 
-    const live = [...backgroundProcesses.values()].filter((p) => p.status === 'running').length;
-    if (live >= MAX_PROCS) {
-      return `Error: too many background processes (${live}/${MAX_PROCS}). Stop one with exec_stop first.`;
-    }
-
     const goalWaitMs = goalWaitMsFor(input, ctx);
     const settleMs =
       goalWaitMs ?? Math.min(Math.max(0, Number(input.settle_ms) || DEFAULT_SETTLE_MS), 10_000);
@@ -278,6 +251,19 @@ export const execBackgroundTool: Tool = {
       if ('plan' in resolution) sandbox = resolution.plan;
     }
     let child: ChildProcess | undefined;
+    const launch = await adapter?.prepareCommand?.({
+      command,
+      workspaceDir,
+      purpose: 'background',
+      signal: ctx.abortSignal,
+    });
+    // Capacity can change while another call awaits its host. Register synchronously from here.
+    const live = [...backgroundProcesses.values()].filter((p) => p.status === 'running').length;
+    if (live >= MAX_PROCS) {
+      return `Error: too many background processes (${live}/${MAX_PROCS}). Stop one with exec_stop first.`;
+    }
+
+    const { mutationSnap, protectedSnapBefore } = beginShellDispatch(ctx, command);
     try {
       if (invocation && shell && opened)
         child = spawnProcess(
@@ -295,6 +281,8 @@ export const execBackgroundTool: Tool = {
           }
         );
     } catch (err) {
+      ctx.markResultError?.();
+      disposeProtectedPathSnapshot(protectedSnapBefore);
       let hint = '';
       const code = errnoCode(err);
       if (code === 'ENOENT') {
@@ -487,7 +475,7 @@ export const execBackgroundTool: Tool = {
         void Promise.resolve()
           .then(() => {
             host.controller.signal.throwIfAborted();
-            return adapter.execute({
+            return (launch ?? adapter.execute.bind(adapter))({
               command,
               workspaceDir,
               purpose: 'background',

@@ -38,16 +38,19 @@ const check = async (name, fn) => {
 
 const leanTools = builtinTools.filter((tool) => tool.metadata?.leanDescription);
 
-await check('every lean description is one short sentence plus a "not for" hint', async () => {
+await check('lean descriptions stay concise and retain each tool’s required inputs', async () => {
   assert.ok(leanTools.length >= 30, `only ${String(leanTools.length)} lean descriptions`);
   const tooLong = leanTools
     .filter((tool) => String(tool.metadata.leanDescription).length > 120)
     .map((tool) => `${tool.name}=${String(tool.metadata.leanDescription).length}`);
   assert.deepEqual(tooLong, []);
-  const noHint = leanTools
-    .filter((tool) => !/\bnot for\b|\bprefer\b/i.test(String(tool.metadata.leanDescription)))
-    .map((tool) => tool.name);
-  assert.deepEqual(noHint, []);
+  const concise = buildProviderToolDeclarations(leanTools, { contextWindowTokens: 131072 });
+  const byName = new Map(concise.map((item) => [item.name, item]));
+  for (const tool of leanTools) {
+    const entry = byName.get(tool.name);
+    assert.ok(entry?.description.trim(), tool.name);
+    assert.deepEqual(entry.parameters.required ?? [], tool.inputSchema.required ?? [], tool.name);
+  }
 });
 
 await check('the lean surface is substantially smaller than the full one', async () => {

@@ -9,7 +9,9 @@ import {
 } from '@rdk-moss/foundation/utils/host-shell.js';
 import { windowsMissingCommand } from '@rdk-moss/foundation/utils/windows-missing-command.js';
 import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
+import { beginShellDispatch } from './shell-dispatch.js';
 import { isCommandDangerous } from '@rdk-moss/foundation/safety/channel-safety.js';
+import { shellScriptSections } from '@rdk-moss/foundation/safety/shell-write-detect.js';
 import { assertShellWritesWithinRoots } from '@rdk-moss/foundation/safety/shell-write-sandbox.js';
 import { buildOsSandboxPlan, type SandboxPlan } from '@rdk-moss/foundation/safety/os-sandbox.js';
 import {
@@ -45,24 +47,18 @@ import {
 
 export { looksBinary };
 
-import {
-  extractShellMutationPaths,
-  shellCommandHasWriteAction,
-} from '@rdk-moss/context/stale-read-invalidate.js';
+import { shellCommandHasWriteAction } from '@rdk-moss/context/stale-read-invalidate.js';
 import { deviceEnvFootnote } from '@rdk-moss/foundation/utils/safe-child-env.js';
 import { createRedactingChunkWriter } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import {
   filesWithIncreasedPlaceholderCount,
   formatRedactedWritebackWarning,
-  includeProtectedPathsInMutationSnap,
   redactedShellWriteRefusal,
-  snapshotMutationFiles,
 } from '@rdk-moss/foundation/safety/redacted-writeback.js';
 import {
   diffProtectedPathSnapshots,
   filterExpectedGitMetadataChanges,
   formatProtectedPathModifiedNotice,
-  takeProtectedPathSnapshot,
   takeProtectedPathSnapshotAfter,
   restoreProtectedPathChanges,
   disposeProtectedPathSnapshot,
@@ -93,11 +89,8 @@ export {
 export { askUserQuestionTool } from './ask-user-question.js';
 
 const EXEC_DESCRIPTION_BASE =
-  'Run a shell command in the workspace (cwd does not persist). Not for reading, editing, listing or searching files, or for running the test suite — use read_file, edit_file, list_directory, search_code, search_files and run_tests instead; prefer them over cat/sed/find/grep. ' +
-  'Use absolute paths; do not cd. Chain with && only when the next step must not run if this one fails. ' +
-  'For servers, watchers, or anything that may not exit, set run_in_background, then exec_logs / exec_stop. Before claiming completion, stop what you started unless the user asked it to keep running. ' +
-  'Set event: true when you want each output line as its own event (a probe, a server boot log) instead of one blob at the end. ' +
-  'Reads outside the workspace are allowed. Secret-like output, including Moss config and keys, is removed. Every MOSS_DEVICE_* value is hidden; a footnote lists names that are set — do not claim a hidden variable is unset.';
+  'Run a command in the workspace. Each call starts a new shell. A complete read_file records the version used by edit_file. Shell output and search_code do not record file versions. ' +
+  'Use run_in_background for long-running commands, exec_logs to inspect them and exec_stop to stop them. Set event for line-by-line output. Secret values and device credentials are filtered from the result.';
 
 export function execToolDescription(shell = resolveHostShell()): string {
   return shell.description
@@ -112,7 +105,14 @@ export function execToolDescription(shell = resolveHostShell()): string {
  * @internal exported for tests
  */
 export function usesUntrackedShellBackground(command: string, shellKind: string): boolean {
-  const withoutQuotedText = command
+  const shell =
+    shellKind === 'sh' && command.includes('<<')
+      ? shellScriptSections(command)
+          .filter((part) => !part.program)
+          .map((part) => part.text)
+          .join('\n')
+      : command;
+  const withoutQuotedText = shell
     .replace(/'(?:\\.|[^'\\])*'/g, ' ')
     .replace(/"(?:\\.|[^"\\])*"/g, ' ');
   if (shellKind === 'sh') {
@@ -157,6 +157,7 @@ function redactedWritebackAfterL3(
 
 export const execTool: Tool = {
   name: 'exec',
+  dispatchBoundary: 'host',
   // Resolved on first read (tool-list build or exec), not at import. cli-main
   // imports this module for every subcommand; probing pwsh here blocks startup.
   get description() {
@@ -165,7 +166,7 @@ export const execTool: Tool = {
   metadata: {
     usesCommandExecution: true,
     leanDescription:
-      'Run shell commands. Prefer read_file, edit_file and run_tests for code changes. Pipes can mask failures.',
+      'Workspace shell. Pipes can mask failures. A full read_file records the version for edit_file.',
     promptGuidelines: [
       'For a server, watcher, or anything that may not exit, use run_in_background, then read output with exec_logs or stop it with exec_stop.',
       'Before finishing, stop jobs you started unless the user asked them to stay live.',
@@ -240,6 +241,7 @@ export const execTool: Tool = {
     const { timeoutMs } = resolveForegroundTimeoutMs(input.timeout_ms);
     const shell = ctx.executionAdapter ? undefined : resolveHostShell();
     if (shell && shell.kind !== 'sh' && /\buname\b/i.test(String(input.command ?? ''))) {
+      ctx.markResultError?.();
       return `Command skipped: uname is not available on Windows ${shell.kind}.\n${shell.description}`;
     }
     const safetyCheck = isCommandDangerous(input.command);
@@ -271,23 +273,6 @@ export const execTool: Tool = {
       shellCommandHasWriteAction(commandText)
     );
     if (redactedWrite) return redactedWrite;
-    const mutationSnap = snapshotMutationFiles(
-      ctx.workspaceDir,
-      extractShellMutationPaths(commandText)
-    );
-    // O101 layer 3: metadata snapshot of protected paths (mtime/size/hash only).
-    const protectedSnapBefore = takeProtectedPathSnapshot(ctx.workspaceDir, {
-      home: process.env.HOME,
-      ...(ctx.protectedConfigPaths ? { configPaths: ctx.protectedConfigPaths } : {}),
-    });
-    // O152 F10: detect [REDACTED] growth on protected paths even for
-    // interpreter writes that extractShellMutationPaths cannot see.
-    includeProtectedPathsInMutationSnap(
-      mutationSnap,
-      [...protectedSnapBefore.display.keys()].filter(
-        (p) => !protectedSnapBefore.configOnlyPaths?.has(p)
-      )
-    );
     const preferZhLocale = (): boolean => {
       const loc = process.env.MOSS_LOCALE || process.env.LANG || '';
       return /^zh\b/i.test(loc);
@@ -391,6 +376,14 @@ export const execTool: Tool = {
       }
       if ('plan' in resolution) sandbox = resolution.plan;
     }
+    const launch = await ctx.executionAdapter?.prepareCommand?.({
+      command: commandText,
+      workspaceDir: ctx.workspaceDir,
+      purpose: 'exec',
+      timeoutMs,
+      signal: ctx.abortSignal,
+    });
+    const { paths, mutationSnap, protectedSnapBefore } = beginShellDispatch(ctx, commandText);
     const sandboxNote = sandbox ? `\n\n[os-sandbox] ${sandbox.label}` : '';
     try {
       const adapter =
@@ -408,7 +401,7 @@ export const execTool: Tool = {
       ctx.reportExecutionFacts?.({
         target: target ?? (ctx.executionAdapter ? 'adapter' : 'local'),
       });
-      const result = await adapter.execute({
+      const result = await (launch ?? adapter.execute.bind(adapter))({
         purpose: 'exec',
         command: commandText,
         workspaceDir: ctx.workspaceDir,
@@ -444,7 +437,6 @@ export const execTool: Tool = {
         o101NoticeAfter(commandText)
       );
       if ((result.exitCode ?? 0) === 0) {
-        const paths = extractShellMutationPaths(commandText);
         // Only announce cleared credit for files this run had actually read:
         // writing a brand-new file has nothing to re-read, and the notice used
         // to repeat after every command that touched anything.

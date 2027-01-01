@@ -120,6 +120,63 @@ try {
   }
   assert.match(await execTool.execute({ command }, ctx), /host result/);
   assert.equal(calls.at(-1).purpose, 'exec');
+  let dispatches = 0;
+  const tracked = { ...ctx, beginToolDispatch: () => dispatches++ };
+  for (const source of [
+    "python3 - <<'END'\n# IO & scheduling\nprint(10 & 3)\nEND",
+    'node - <<"SCRIPT"\n// left & right\nconsole.log(2 & 3)\nSCRIPT',
+    "set -eu\npython3 - arg <<'END'\nprint(1 & 2)\nEND\necho done",
+    "printf '%s' 'input & output'",
+  ]) {
+    const before = calls.length;
+    assert.match(await execTool.execute({ command: source }, tracked), /host result/);
+    assert.equal(calls.length, before + 1);
+    assert.equal(calls.at(-1).command, source);
+  }
+  assert.equal(dispatches, 4);
+  for (const source of [
+    'echo task &',
+    "sh <<'SHELL'\necho task &\nSHELL",
+    "node <<'END'\n// x & y\nEND\necho task &",
+    "echo task &\npython3 - <<'END'\nprint(1)\nEND",
+    "python3 - <<'END'\necho unfinished &",
+    "printf 'sample' && nohup echo still-tracked",
+  ]) {
+    const before = calls.length;
+    assert.match(await execTool.execute({ command: source }, tracked), /Command blocked/);
+    assert.equal(calls.length, before);
+  }
+  assert.equal(dispatches, 4, 'preflight refusals cannot claim a dispatch');
+  for (const background of [false, true]) {
+    const requests = [];
+    const controller = new AbortController();
+    const prepared = {
+      ...ctx,
+      abortSignal: controller.signal,
+      beginToolDispatch: () => requests.push('dispatch'),
+      executionAdapter: {
+        ...executionAdapter,
+        async prepareCommand(spec) {
+          requests.push('prepare');
+          assert.equal(spec.purpose, background ? 'background' : 'exec');
+          if (spec.command === 'pause') controller.abort();
+          return async () => {
+            requests.push('launch');
+            return { exitCode: 0, stdout: 'ready', stderr: '', timedOut: false };
+          };
+        },
+      },
+    };
+    const request = { command: 'inline', run_in_background: background };
+    await execTool.execute(request, prepared);
+    assert.deepEqual(requests, ['prepare', 'dispatch', 'launch']);
+    const jobs = listBackgroundProcessSnapshots().length;
+    await assert.rejects(execTool.execute({ ...request, command: 'pause' }, prepared), {
+      name: 'AbortError',
+    });
+    assert.deepEqual(requests, ['prepare', 'dispatch', 'launch', 'prepare']);
+    assert.equal(listBackgroundProcessSnapshots().length, jobs);
+  }
   // A stale stop button for the first job before a host restart must be harmless.
   const prior = await runProcess(process.execPath, {
     cwd: path.resolve(import.meta.dirname, '../..'),
@@ -372,6 +429,13 @@ try {
     assert.equal(calls.at(-1).purpose, 'exec');
     assert.equal(calls.at(-1).command, command);
     const count = calls.length;
+    plan.push({ name: 'exec', input: { command: 'echo held &' } });
+    const held = await agent.chat('foreground-only', 'Inspect the worker', { maxTurns: 3 });
+    const hold = held.toolResults[0].receipt;
+    assert.equal(hold.status, 'not_executed');
+    assert.equal(hold.dispatched, false);
+    assert.equal(hold.exitCode, undefined);
+    assert.equal(calls.length, count);
     exitCode = 3;
     plan.push({ name: 'run_tests', input: { command } }, { name: 'run_tests', input: { command } });
     await agent.chat('auto', 'recheck the project', { maxTurns: 5 });

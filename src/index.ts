@@ -2,6 +2,7 @@ export * from '@rdk-moss/contracts';
 export * from '@rdk-moss/core';
 export { createMossRuntime, mossRuntimeCapabilities } from './embedded-runtime.js';
 export type { MossRuntime, MossRuntimeOptions, MossRuntimeEvent } from './embedded-runtime.js';
+export { shellScriptSections } from '@rdk-moss/foundation/safety/shell-write-detect.js';
 export { withTaskStorage } from '@rdk-moss/foundation/utils/task-storage.js';
 
 export {
