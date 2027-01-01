@@ -198,6 +198,110 @@ const successful = { toolUseId: call.id, outcome: 'ok', receipt: facts, content:
 const assess = (results, calls = [call]) =>
   sdk.evaluateChatConclusion({ toolCalls: calls, toolResults: results }, scope);
 {
+  const proposal = (id, turn) => ({
+    toolUseId: id,
+    outcome: 'blocked',
+    isError: true,
+    content: 'Not permitted',
+    error: { code: 'TOOL_NOT_ALLOWED' },
+    receipt: {
+      ...receipt('exec', id),
+      turn,
+      status: 'not_executed',
+      dispatched: false,
+      mutating: true,
+      errorCode: 'TOOL_NOT_ALLOWED',
+    },
+  });
+  const blocked = proposal('proposal', 1);
+  const read = {
+    toolUseId: 'read',
+    outcome: 'ok',
+    content: 'file',
+    receipt: { ...receipt('read_file', 'read'), turn: 3 },
+  };
+  const evaluate = (toolResults, options = {}, stopReason = 'end_turn') =>
+    sdk.evaluateChatConclusion(
+      {
+        response: 'Report',
+        stopReason,
+        toolResults,
+        toolCalls: toolResults.map(({ receipt: r }) => ({
+          id: r.toolCallId,
+          name: r.toolName,
+          turn: r.turn,
+          input: r.toolName === 'exec' ? call.input : {},
+        })),
+      },
+      { ...scope, ...options }
+    );
+  const resumed = await evaluate([blocked, proposal('other', 2), read]);
+  assert.equal(resumed.status, 'unverified');
+  assert.deepEqual(resumed.evidenceIds, []);
+  assert.equal(blocked.receipt.status, 'not_executed');
+  assert.equal((await evaluate([blocked])).status, 'blocked');
+  const nativeTask = [blocked, read].map((row) => ({
+    ...row,
+    receipt: { ...row.receipt, taskId: 'native' },
+  }));
+  assert.equal((await evaluate(nativeTask)).status, 'blocked');
+  assert.equal((await evaluate([blocked, read], {}, 'max_tokens')).status, 'blocked');
+  assert.equal(
+    (
+      await evaluate([blocked, read], {
+        acceptance: { criteria: [{ metric: 'tests_pass', expected: '==true' }] },
+      })
+    ).status,
+    'blocked'
+  );
+  for (const patch of [
+    { dispatched: true },
+    { denial: { denialClass: 'user' } },
+    { errorCode: 'TOOL_LOOP_GUARD' },
+    { exitCode: 1 },
+    { backgroundId: 'job' },
+    { changes: [{ path: 'file', kind: 'update' }] },
+  ])
+    assert.notEqual(
+      (await evaluate([{ ...blocked, receipt: { ...blocked.receipt, ...patch } }, read])).status,
+      'unverified'
+    );
+  for (const patch of [
+    { turn: 1 },
+    { sessionKey: 'other' },
+    { taskRevision: 2 },
+    { taskId: 'other' },
+    { backgroundId: 'job' },
+    { dispatched: false },
+    { status: 'replayed' },
+  ])
+    assert.equal(
+      (await evaluate([blocked, { ...read, receipt: { ...read.receipt, ...patch } }])).status,
+      'blocked'
+    );
+  const check = { ...successful, receipt: { ...facts, turn: 4 } };
+  assert.equal((await evaluate([blocked, read, check])).status, 'unverified');
+  const failed = {
+    ...check,
+    outcome: 'error',
+    isError: true,
+    receipt: {
+      ...check.receipt,
+      status: 'failed',
+      exitCode: 1,
+      verification: 'failed',
+    },
+  };
+  assert.equal((await evaluate([blocked, failed, read])).status, 'failed');
+  assert.equal((await evaluate([blocked, failed])).status, 'failed');
+  assert.equal(
+    (await evaluate([blocked, { ...read, receipt: { ...read.receipt, status: 'unknown' } }]))
+      .status,
+    'unknown'
+  );
+  assert.equal((await evaluate([{ ...blocked, outcome: 'denied' }, read])).status, 'denied');
+}
+{
   const edit = (id, turn, path, rejected = false) => [
     { id, turn, name: 'edit_file', input: { edits: [{ path }] } },
     {

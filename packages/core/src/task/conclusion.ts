@@ -380,12 +380,16 @@ function deviceWriteFacts(rows: readonly DeviceWriteRow[], checkFiles: boolean) 
   return { recovered, confirmed };
 }
 
-function rejectedBeforeDispatch(row: ToolResult, receipt: Receipt) {
+function rejectedBeforeDispatch(
+  row: ToolResult,
+  receipt: Receipt,
+  code = ErrorCode.USER_INPUT_INVALID
+) {
   return (
     row.outcome === 'blocked' &&
     row.isError === true &&
-    row.error?.code === ErrorCode.USER_INPUT_INVALID &&
-    receipt.errorCode === ErrorCode.USER_INPUT_INVALID &&
+    row.error?.code === code &&
+    receipt.errorCode === code &&
     receipt.status === 'not_executed' &&
     receipt.dispatched === false &&
     !row.execution &&
@@ -470,6 +474,8 @@ export async function evaluateAgentConclusion(
   const failedWrites = new Set<unknown>();
   const pendingEdits = new Map<string, number>();
   const pendingCommands = new Set<MissingCommand>();
+  const pendingProposals = new Set<Receipt>();
+  let changedApproach = false;
   const editKey = (file: string, { taskId, taskRevision }: Receipt) => {
     const target = workspaceDir ? path.resolve(workspaceDir, file) : file;
     return JSON.stringify([taskId, taskRevision, target]);
@@ -482,6 +488,14 @@ export async function evaluateAgentConclusion(
   const fresh = delivery ? result.toolCalls.slice(1) : result.toolCalls;
   const results = delivery ? result.toolResults.slice(1) : result.toolResults;
   const paired = pairToolResults(fresh, results, options);
+  const ordinary =
+    !acceptance &&
+    !delivery &&
+    result.stopReason === 'end_turn' &&
+    !paired.some(
+      ({ name, result }) =>
+        !result || result.receipt?.taskId || name === 'task_define' || name === 'task_acceptance'
+    );
   let confirmedFilesOnly =
     !acceptance &&
     paired.every(
@@ -515,6 +529,12 @@ export async function evaluateAgentConclusion(
         Number.isSafeInteger(receipt.turn) &&
         !!receipt.receiptId;
       const fileMutation = receipt.mutating && isFileMutationTool(tool.name);
+      // A policy refusal before dispatch remains in the transcript. Only a
+      // later turn can have seen it and proceeded with an authorized action.
+      if (ordinary && bound && rejectedBeforeDispatch(row, receipt, ErrorCode.TOOL_NOT_ALLOWED)) {
+        pendingProposals.add(receipt);
+        continue;
+      }
       if (bound && rejectedBeforeDispatch(row, receipt)) {
         const pending = missingCommand(tool, receipt);
         if (pending) {
@@ -534,6 +554,21 @@ export async function evaluateAgentConclusion(
         !receipt.errorCode &&
         !row.error
       ) {
+        for (const prior of pendingProposals) {
+          if (
+            receipt.turn <= prior.turn ||
+            receipt.taskId !== prior.taskId ||
+            receipt.taskRevision !== prior.taskRevision
+          )
+            continue;
+          if (
+            prior.toolName.startsWith('device_') &&
+            (!prior.target || prior.target !== receipt.target || !tool.name.startsWith('device_'))
+          )
+            continue;
+          pendingProposals.delete(prior);
+          changedApproach = true;
+        }
         if (pendingCommands.size && receipt.exitCode === 0) {
           for (const prior of pendingCommands)
             if (correctsCommand(prior, tool, receipt)) pendingCommands.delete(prior);
@@ -755,9 +790,11 @@ export async function evaluateAgentConclusion(
   if (stop) return finish(stop, reason);
   if (verification.failed || (!acceptance && !deviceWrites.size && remote?.failed))
     return finish('failed', 'verification_failed');
+  if (pendingProposals.size) return finish('blocked', ErrorCode.TOOL_NOT_ALLOWED);
   if (transferOnly || (!checks.length && !localWrite && !deviceWrites.size))
     return finish('unverified');
-  if (verdict.verdict === 'pass') return finish('accepted');
+  // A successful alternative does not prove that the refused operation happened.
+  if (verdict.verdict === 'pass') return finish(changedApproach ? 'unverified' : 'accepted');
   if (verdict.verdict === 'partial') return finish('partial', 'missing_evidence');
   if (checks.some((c) => c.required && c.result === 'fail'))
     return finish('failed', 'criterion_failed');

@@ -54,7 +54,8 @@ assert.deepEqual(
   ['abc', 'd', 'x', 'y']
 );
 assert.deepEqual(collectSurgicalEditPathKeys({ patch: 'broken' }), ['patch:6:broken']);
-const { createToolFailureGuard } = await import('../../dist/index.js');
+const { createToolFailureGuard, MossAgent, InMemorySessionStore } =
+  await import('../../dist/index.js');
 const guard = createToolFailureGuard({ identicalLimit: 2, toolLimit: () => 3 });
 const call = { name: 'fetch', input: { data: { b: 1, a: 2 } } };
 const large = {
@@ -214,11 +215,67 @@ console.log('[loop-guard-defaults] ok recency leaves subsequent searches availab
 }
 console.log('[loop-guard-defaults] ok fresh observation budget: 12 of one signature, then stopped');
 
+{
+  let requests = 0;
+  let approvals = 0;
+  let executions = 0;
+  const agent = new MossAgent({
+    domainPrompt: false,
+    taskIntent: false,
+    sessionStore: new InMemorySessionStore(),
+    hooks: {
+      async onBeforeToolExec() {
+        approvals++;
+        return { approved: true };
+      },
+    },
+    llmProvider: {
+      id: 'loop-check',
+      displayName: 'loop-check',
+      capabilities: { streaming: false },
+      async complete() {
+        if (++requests > 2)
+          return { stopReason: 'end_turn', content: [{ type: 'text', text: 'Done.' }] };
+        return {
+          stopReason: 'tool_use',
+          content: [{ type: 'tool_use', id: 'call-' + requests, name: 'observe', input: {} }],
+        };
+      },
+    },
+  });
+  agent.tools.register({
+    name: 'observe',
+    description: 'Offline observation',
+    metadata: { sideEffectClass: 'readonly', noReplay: true },
+    inputSchema: { type: 'object', properties: {} },
+    async execute() {
+      executions++;
+      return 'observed';
+    },
+  });
+  process.env.MOSS_TOOL_LOOP_IDENTICAL_LIMIT = '1';
+  try {
+    const {
+      toolResults: [actual, blocked],
+    } = await agent.chat('guard', 'Observe twice.', { maxTurns: 4 });
+    assert.equal(approvals, 1);
+    assert.equal(executions, 1);
+    assert.equal(actual.receipt.status, 'succeeded');
+    assert.equal(blocked.outcome, 'blocked');
+    assert.equal(blocked.receipt.status, 'not_executed');
+    assert.equal(blocked.receipt.dispatched, false);
+    assert.equal(blocked.receipt.errorCode, 'TOOL_LOOP_GUARD');
+    assert.equal(blocked.error.message, blocked.content);
+    assert.match(blocked.content, /identical input/);
+  } finally {
+    delete process.env.MOSS_TOOL_LOOP_IDENTICAL_LIMIT;
+    await agent.close();
+  }
+}
+
 // Independent reads can run together, but the same query must see a preceding
 // write, even when the model emitted both calls in one response.
 {
-  const { MossAgent } = await load('core/agent/moss-agent.js');
-  const { InMemorySessionStore } = await load('core/session/session.js');
   const { registerBuiltinTools } = await load('tools/builtin.js');
   const workspaceDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'moss-fresh-')));
   const file = 'a.txt';

@@ -204,7 +204,7 @@ function preflightToolCall(
       sessionKey: ctx.sessionKey,
     });
     const text = formatToolLoopGuardMessage(loopReason, call.name);
-    return { kind: 'pre-blocked', text };
+    return { kind: 'pre-blocked', text, error: { code: 'TOOL_LOOP_GUARD', message: text } };
   }
 
   const fetchSuppressed =
