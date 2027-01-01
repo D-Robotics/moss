@@ -1,13 +1,14 @@
 /**
- * Even without a task contract, edits require inspection, verification or
- * disclosure that the result is unverified. A failed check stays open until
- * the same target passes. Each gate has its own correction budget.
+ * Ordinary chat leaves completion to the model. A failed check can prompt
+ * one correction without erasing the answer. Strict runs and device checks
+ * require evidence. Neither policy changes the recorded execution verdict.
  */
 import type { Message } from '@rdk-moss/contracts/messages.js';
 import type { AgentLoopExtensions } from '../loop/agent-loop-types.js';
 import { pendingCommandCheck } from '../task/acceptance-authority.js';
 import {
-  compiledDeviceEdit,
+  compiledDeviceEdits,
+  confirmedDeviceWrite,
   inspectedDeviceOperation,
   verifiedDownload,
 } from './device-inspection.js';
@@ -19,6 +20,7 @@ import {
   executed,
   isMutation,
   collectCalls,
+  successfulReceipt,
   verificationScope,
   type RecordedCall,
 } from './verification-evidence.js';
@@ -103,7 +105,7 @@ export interface VerificationGateDecision {
   /** Which gate held the answer (ledger `gates[]`, B155). */
   gate?: 'verification' | 'review';
   /** Which rule fired; the wrapper bounds the two rules differently. */
-  kind?: 'unverified-change' | 'review-fail' | 'missing-review';
+  kind?: 'unverified-change' | 'review-fail' | 'missing-review' | 'failed-check';
 }
 
 function hold(
@@ -189,6 +191,108 @@ export function evaluateVerificationCompletionGate(request: GateRequest): Verifi
   return evaluateGate(request);
 }
 
+function inScope(call: RecordedCall, request: GateRequest) {
+  const r = call.receipt;
+  return (
+    !!r &&
+    (!request.runId || r.runId === request.runId) &&
+    (!request.sessionKey || r.sessionKey === request.sessionKey)
+  );
+}
+
+function modelCompletion(
+  calls: RecordedCall[],
+  ledger: VerificationEvidence,
+  request: GateRequest
+) {
+  const failed = ledger.pendingCalls.flatMap((n) => {
+    const call = calls[n - 1];
+    const r = call?.receipt;
+    if (
+      !r?.dispatched ||
+      !inScope(call, request) ||
+      r.toolCallId !== call.id ||
+      r.toolName !== call.name ||
+      r.backgroundId ||
+      !['succeeded', 'failed'].includes(r.status)
+    )
+      return [];
+    if (r.exitCode != null && r.exitCode !== 0)
+      return ['call #' + n + ' (exit ' + r.exitCode + ')'];
+    return r.verification === 'failed' ? ['call #' + n + ' (failed check)'] : [];
+  });
+  if (
+    !failed.length ||
+    calls.some(
+      (c) => c.outcome === 'denied' || c.receipt?.denial || c.receipt?.status === 'cancelled'
+    )
+  )
+    return { ok: true, reason: 'ordinary chat completion' };
+  return hold(
+    'failed-check',
+    'a measured check failed',
+    'Unresolved checks: ' +
+      failed.join(', ') +
+      '. Use the tool errors to decide whether to repair and retest or explain the remaining failure. Do not repeat side effects.'
+  );
+}
+
+/** A missing inspection can be repaired by reading the changed files. Only
+ * name paths observed in this run, never guesses from shell code or output. */
+function inspectionCorrection(edits: readonly RecordedCall[], request: GateRequest) {
+  const local = new Set<string>();
+  const device = new Set<string>();
+  const onDevice = (call: RecordedCall) =>
+    call.name === 'device_file_write' || call.name === 'device_exec';
+  for (const call of edits) {
+    const r = call.receipt;
+    if (
+      !r?.mutating ||
+      !r.receiptId ||
+      r.toolCallId !== call.id ||
+      r.toolName !== call.name ||
+      !r.runId ||
+      !r.sessionKey ||
+      !inScope(call, request) ||
+      call.isError ||
+      call.outcome !== 'ok' ||
+      !successfulReceipt(r)
+    )
+      continue;
+    for (const file of r.changes ?? []) {
+      if (
+        !file.afterVersion ||
+        !file.path ||
+        file.path.length > 512 ||
+        local.size + device.size >= 12
+      )
+        continue;
+      if (
+        file.kind === 'device_write' &&
+        r.target &&
+        call.name === 'device_file_write' &&
+        file.path === call.input.path
+      )
+        device.add(file.path);
+      else if (!onDevice(call) && (file.kind === 'create' || file.kind === 'update'))
+        local.add(file.path);
+    }
+  }
+  const list = (paths: Set<string>) =>
+    paths.size ? ' including ' + JSON.stringify([...paths]) + '.' : '.';
+  return [
+    'The last edit has no verification.',
+    edits.some((call) => !onDevice(call)) &&
+      'Read back each changed local file with read_file' + list(local),
+    edits.some(onDevice) &&
+      'On the same device, read back each changed file with device_file_read' + list(device),
+    'For tests, run the suite directly with a complete report. Inline commands do not establish test coverage.',
+    'Do not repeat writes or transfers. If verification is impossible, report what is unverified and why.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 function evaluateGate(request: GateRequest, options?: GateOptions): VerificationGateDecision {
   const recorded = collectCalls(request);
   if (options?.reviewMode === 'auto') {
@@ -225,9 +329,8 @@ function evaluateGate(request: GateRequest, options?: GateOptions): Verification
   const local = new VerificationEvidence(workspaceDir);
   const devices = new Map<string | undefined, VerificationEvidence>();
   let inspected = false;
-  let lastEdit: RecordedCall | undefined;
+  const pendingEdits: RecordedCall[] = [];
   let changed = false;
-  let checkedAfter = false;
   for (const [index, call] of calls.entries()) {
     if (!executed(call.outcome)) continue;
     let evidence = local;
@@ -239,12 +342,10 @@ function evaluateGate(request: GateRequest, options?: GateOptions): Verification
     // A checked download or an observed diagnostic output is not another source edit.
     // Preserve the outstanding check for any earlier, unrelated change.
     const receipt = call.receipt;
-    const inRun =
-      !!receipt &&
-      (!request.runId || receipt.runId === request.runId) &&
-      (!request.sessionKey || receipt.sessionKey === request.sessionKey);
+    const inRun = inScope(call, request);
     if (
       inRun &&
+      receipt &&
       receipt.status === 'not_executed' &&
       !receipt.dispatched &&
       !receipt.mutationOutcome &&
@@ -264,20 +365,30 @@ function evaluateGate(request: GateRequest, options?: GateOptions): Verification
       continue;
     }
     if (mutation) {
-      lastEdit = inRun && (!changed || checkedAfter) ? call : undefined;
+      pendingEdits.push(call);
       changed = true;
-      checkedAfter = false;
     }
     if (
       evidence.observe(call, index + 1, mutation) ||
-      (lastEdit && compiledDeviceEdit(lastEdit, call)) ||
+      (inRun && compiledDeviceEdits(pendingEdits, call)) ||
       (!call.isError && (isFileReadTool(call.name) || CHECK_TOOLS.has(call.name)))
     )
-      checkedAfter = true;
+      pendingEdits.length = 0;
   }
   const ledgers = [local, ...devices.values()];
   const missing = ledgers.filter((entry) => entry.gaps.size);
-  if (!changed && !missing.length && !inspected)
+  const deviceCheck = [...devices.values()].some((entry) => entry.failed || entry.gaps.size);
+  if (
+    options?.modelDecides &&
+    !deviceCheck &&
+    !pendingEdits.some(
+      (call) =>
+        call.name.startsWith('device_') && !(inScope(call, request) && confirmedDeviceWrite(call))
+    ) &&
+    !calls.some((call) => call.name === 'task_define' && !call.isError)
+  )
+    return modelCompletion(calls, local, request);
+  if (!changed && !missing.length && !inspected && !deviceCheck)
     return { ok: true, reason: 'no file mutations in this run' };
   const maskedExit = ledgers.some((entry) => entry.maskedExit);
   const status = maskedExit
@@ -288,7 +399,7 @@ function evaluateGate(request: GateRequest, options?: GateOptions): Verification
   if (ledgers.some((entry) => entry.failed)) {
     const pending = ledgers
       .flatMap((entry) => entry.pendingCalls)
-      .map((n) => 'call #' + n)
+      .map((n) => 'call #' + n + (calls[n - 1]?.name === 'device_exec' ? ' (device)' : ''))
       .join(', ');
     return unverified(
       'a verification failed and has not passed since',
@@ -299,7 +410,7 @@ function evaluateGate(request: GateRequest, options?: GateOptions): Verification
   }
   if (!changed && inspected && !missing.length)
     return { ok: true, reason: 'device operation inspected; no outstanding edit' };
-  if (checkedAfter && !missing.length)
+  if (!pendingEdits.length && !missing.length)
     return { ok: true, reason: 'the change was inspected after the last edit' };
   if (!maskedExit && !missing.length && pendingCommandCheck(workspaceDir, taskId))
     return { ok: true, reason: 'the task runtime will verify this edit' };
@@ -325,7 +436,7 @@ function evaluateGate(request: GateRequest, options?: GateOptions): Verification
   }
   return unverified(
     'files were changed but the result was never checked',
-    'The last edit has no verification. Use read_file on the changed file or run a standalone test command. Do not repeat writes or transfers. If verification is impossible, report what is unverified and why.'
+    inspectionCorrection(pendingEdits, request)
   );
 }
 
@@ -333,6 +444,8 @@ function evaluateGate(request: GateRequest, options?: GateOptions): Verification
 const REVIEW_REPAIR_LIMIT = 3;
 
 interface GateOptions {
+  modelDecides?: boolean;
+  turnLimit?: number;
   reviewMode?: 'off' | 'manual' | 'auto';
   enabled?: boolean;
   taskId?: string;
@@ -340,7 +453,7 @@ interface GateOptions {
   workspaceDir?: string;
 }
 
-/** Exhausting the retry budget cannot clear an outstanding verification. */
+/** Releasing an advisory correction leaves the failed receipt in the verdict. */
 export function createVerificationCompletionGate(
   options: GateOptions = {}
 ): NonNullable<AgentLoopExtensions['completionGate']> {
@@ -350,6 +463,7 @@ export function createVerificationCompletionGate(
     return async () => ({ ok: true as const });
   }
   const remaining = {
+    'failed-check': 1,
     'missing-review': 1,
     'review-fail': REVIEW_REPAIR_LIMIT,
     'unverified-change': 1,
@@ -360,6 +474,8 @@ export function createVerificationCompletionGate(
     const kind = decision.kind ?? 'unverified-change';
     // The loop counts attempts across rules. Each rule owns its own bound.
     const retry = remaining[kind] > 0;
+    if (kind === 'failed-check' && (!retry || request.turn >= (options.turnLimit ?? Infinity)))
+      return { ok: true as const };
     if (retry) remaining[kind]--;
     return {
       ...decision,

@@ -141,6 +141,33 @@ check('a Python -B unittest failure needs a direct same-target retest after repa
   assert.equal(assess(...steps, exec(command)).gate.ok, true);
   assert.equal(assess(writeFile(), exec(command)).gate.ok, true);
 });
+check('a measured unittest retry can disable bytecode writes without changing its target', () => {
+  const suite = '-m unittest -v test_plan.py';
+  const run = (command, turn, exitCode, verification) => {
+    const entry = receipt('exec', command, exitCode ? 'error' : 'ok');
+    entry.result.content[0].receipt = {
+      toolName: 'exec',
+      toolCallId: entry.use.content[0].id,
+      target: 'local',
+      dispatched: true,
+      status: exitCode ? 'failed' : 'succeeded',
+      turn,
+      exitCode,
+      verification,
+    };
+    return entry;
+  };
+  const failed = run('python3 -m py_compile plan.py && python3 ' + suite, 1, 1);
+  const retry = 'python3 -B ' + suite;
+  const steps = [writeFile(), failed, run(retry, 2, 1), writeFile()];
+  for (const cmd of ['python3 -I ' + suite, 'python3.11 -B ' + suite, retry + ' other_test']) {
+    assert.equal(assess(...steps, run(cmd, 3, 0, 'passed')).gate.ok, false);
+  }
+  assert.equal(assess(...steps, run(retry, 3, 0)).gate.ok, false);
+  const result = assess(...steps, run(retry, 3, 0, 'passed'));
+  assert.equal(result.gate.ok, true);
+  assert.equal(result.finish().exitCode, 0);
+});
 check('one real verification after the edit needs no second model answer', () => {
   for (const entry of [testRun(), exec('node test.js'), exec('cd src && node ./foo.test.mjs')]) {
     const r = assess(writeFile(), entry);
@@ -767,6 +794,90 @@ check('a standalone compilation inspects the bound device source only', () => {
   assert.equal(assess(edit, compile).gate.ok, false);
 });
 
+check('device compilation must inspect all pending sources on the same target', () => {
+  function observed(name, input, turn, fields) {
+    const entry = call(name, input);
+    const id = entry.use.content[0].id;
+    Object.assign(entry.result.content[0], {
+      outcome: fields.exitCode ? 'error' : 'ok',
+      is_error: !!fields.exitCode,
+      receipt: {
+        runId: 'run',
+        sessionKey: 'session',
+        taskRevision: 1,
+        turn,
+        toolName: name,
+        toolCallId: id,
+        receiptId: id,
+        target: 'device',
+        status: 'succeeded',
+        dispatched: true,
+        ...fields,
+      },
+    });
+    return entry;
+  }
+  const edit = (path, turn) =>
+    observed('device_file_write', { path }, turn, {
+      mutating: true,
+      changes: [{ kind: 'device_write', path, afterVersion: 'sha256:' + 'a'.repeat(64) + ':41' }],
+    });
+  const a = edit('/app/a.cpp', 1);
+  const b = edit('/app/b.cpp', 2);
+  const build = 'cd /app && g++ -std=c++17 -Wall main.cpp a.cpp b.cpp -o demo';
+  const check = (command, fields = {}) =>
+    observed('device_exec', { command }, 3, { exitCode: 0, ...fields });
+  const smoke = build + ' && ./demo < sample.txt';
+  const local = observed('write_file', { path: 'app.js' }, 1, {
+    target: 'app.js',
+    mutating: true,
+    changes: [{ kind: 'update', path: 'app.js', afterVersion: 'new' }],
+  });
+  const failed = check('python3 -m unittest', { exitCode: 1, status: 'failed', turn: 1 });
+  for (const cmd of [build, smoke]) {
+    assert.equal(assess(a, b, check(cmd)).gate.ok, true);
+    assert.equal(assess(local, a, b, check(cmd)).gate.ok, false);
+    const blocked = assess(failed, a, b, check(cmd)).gate;
+    assert.equal(blocked.ok, false);
+    assert.match(blocked.correction, /call #1 \(device\)/);
+    assert.equal(assess(a, b, check(cmd), edit('/app/b.cpp', 4)).gate.ok, false);
+  }
+  for (const cmd of [
+    smoke.replace('a.cpp ', ''),
+    smoke.replace('/app', '/different'),
+    smoke.replace('./demo', './other'),
+    build + ' || true',
+    build + '; echo OK',
+    build.replace('-Wall', '-###'),
+    'echo ' + build,
+  ])
+    assert.equal(assess(a, b, check(cmd)).gate.ok, false, cmd);
+  for (const facts of [
+    { target: 'other' },
+    { turn: 2 },
+    { runId: 'other' },
+    { taskRevision: 0 },
+    { exitCode: 1 },
+    { status: 'replayed' },
+    { backgroundId: 'job' },
+  ])
+    assert.equal(assess(a, b, check(smoke, facts)).gate.ok, false);
+  const held = assess(a, b, check("python3 -c 'print(1)'")).gate;
+  assert.equal(held.ok, false);
+  assert.match(held.correction, /device_file_read/);
+  assert.match(held.correction, /\/app\/a\.cpp/);
+  assert.match(held.correction, /\/app\/b\.cpp/);
+  const inline = observed('exec', { command: 'node -e "console.log(42)"' }, 2, {
+    target: 'local',
+    exitCode: 0,
+  });
+  const pending = assess(local, inline).gate;
+  assert.equal(pending.ok, false);
+  assert.match(pending.correction, /read_file.*app\.js/);
+  const read = observed('read_file', { path: 'app.js' }, 3, { target: 'app.js' });
+  assert.equal(assess(local, inline, read).gate.ok, true);
+});
+
 check('device Python retests need the same target and a real exit code', () => {
   const board = (target, exitCode, cmd = 'python3 -I -B /tmp/project/check.py') => {
     const pair = receipt('device_exec', cmd, exitCode ? 'error' : 'ok');
@@ -924,6 +1035,21 @@ check('read_file after the last edit passes', () => {
     messages: messages(writeFile(), readFile()),
   });
   assert.equal(decision.ok, true);
+});
+
+check('an inline smoke run after a shell write needs a readback or a measured check', () => {
+  for (const [tool, reader] of [
+    ['exec', 'read_file'],
+    ['device_exec', 'device_file_read'],
+  ]) {
+    const edit = receipt(tool, 'printf value > generated.txt');
+    const inline = receipt(tool, 'python3 -c "print(42)"');
+    const held = assess(edit, inline).gate;
+    assert.equal(held.ok, false);
+    assert.ok(held.correction.includes(reader));
+    assert.equal(held.correction.includes('generated.txt'), false);
+    assert.equal(assess(edit, inline, call(reader, { path: 'generated.txt' })).gate.ok, true);
+  }
 });
 
 check('a test/lint/build command after the edit passes', () => {
@@ -1093,6 +1219,59 @@ check('an unverified change is asked for exactly once', () => {
   assert.equal(second.ok, false);
   assert.equal(second.retryLimit, 0);
 });
+
+{
+  const ordinary = createVerificationCompletionGate({ modelDecides: true });
+  const assessTurn = (...steps) =>
+    ordinary({
+      ...request,
+      messages: messages(...steps),
+      totalToolCalls: steps.length,
+    });
+  const local = receipt('exec', 'node --test --test-name-pattern=missing suite.js');
+  local.result.content[0].verification = 'unknown';
+  assert.equal((await assessTurn(writeFile(), local)).ok, true);
+  assert.equal((await assessTurn(writeFile(), exec('npm test | tail'))).ok, true);
+  const path = '/app/lib.py';
+  const write = call('device_file_write', { path });
+  const id = write.use.content[0].id;
+  const facts = {
+    runId: request.runId,
+    sessionKey: request.sessionKey,
+    target: 'board',
+    turn: 1,
+    receiptId: id,
+    toolName: 'device_file_write',
+    toolCallId: id,
+    status: 'succeeded',
+    dispatched: true,
+    mutating: true,
+    changes: [{ kind: 'device_write', path, afterVersion: 'sha256:' + 'a'.repeat(64) + ':42' }],
+  };
+  Object.assign(write.result.content[0], { outcome: 'ok', receipt: facts });
+  assert.equal((await assessTurn(write)).ok, true, 'verified device write needs no extra suite');
+  const original = facts.changes[0];
+  for (const change of [
+    { ...original, afterVersion: 'unknown' },
+    { ...original, path: '/app/elsewhere.py' },
+  ]) {
+    facts.changes = [change];
+    assert.equal(
+      (await assessTurn(write)).ok,
+      false,
+      'a different or unknown version needs inspection'
+    );
+  }
+  facts.changes = [original];
+  const failed = receipt('device_exec', 'python3 -m unittest', 'error');
+  assert.equal((await assessTurn(write, failed)).ok, false);
+  const masked = receipt('device_exec', 'python3 -m unittest | tail');
+  assert.equal((await assessTurn(write, masked)).ok, false, 'a masked device test needs evidence');
+  facts.changes = [];
+  const missing = await assessTurn(write);
+  assert.equal(missing.ok, false, 'unconfirmed device changes still require inspection');
+  assert.match(missing.correction, /device_file_read/);
+}
 
 const reviewWrapper = createVerificationCompletionGate();
 const reviewRequest = {

@@ -147,6 +147,7 @@ export {
   taskConclusion,
   evaluateChatConclusion,
   pairToolResults,
+  recoveredDeviceWrites,
   hasSuccessfulToolOutcome,
   verificationMetrics,
   verifiedToolEvidence,

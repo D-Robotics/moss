@@ -8,7 +8,7 @@ import {
   parsePatch,
 } from '@rdk-moss/foundation/utils/apply-patch-core.js';
 import { atomicWriteFile } from '@rdk-moss/foundation/utils/atomic-write.js';
-import { errorMessage } from '@rdk-moss/foundation/errors.js';
+import { ErrorCode, errorMessage, isMossError } from '@rdk-moss/foundation/errors.js';
 import { fileState, safePath } from './tool-helpers.js';
 import { redactedPlaceholderPatchLineError } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 
@@ -50,11 +50,11 @@ export const applyPatchTool: Tool = {
   name: 'apply_patch',
   description:
     'Prefer one complete patch for related files so they can be reviewed together. Keep independent changes separate. ' +
-    'Read existing files first. Give each update unique, exact context. All hunks are checked before writing. ' +
+    'Call read_file for each existing target first. Give each update unique, exact context. All hunks are checked before writing. ' +
     'Not for a single replacement (edit_file), a single new file (write_file), or renames (move_file).',
   metadata: {
     leanDescription:
-      'Prefer one patch for related files. Keep independent changes separate. Read existing files first. Use unique @@ context.',
+      'Group related files only. Call read_file for each existing target first. Use unique @@ context.',
     promptGuidelines: [
       'After a successful file write or edit, do not re-read merely to confirm the write. Run the changed behavior.',
     ],
@@ -233,6 +233,7 @@ export const applyPatchTool: Tool = {
         },
       };
     } catch (err) {
+      if (isMossError(err) && err.code === ErrorCode.TOOL_NOT_ALLOWED) throw err;
       return `Error: Patch failed: ${errorMessage(err)}`;
     }
   }),

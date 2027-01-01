@@ -438,10 +438,10 @@ const relatedFiles = 'Prefer one apply_patch for related files.';
 export const writeFileTool: Tool = {
   name: 'write_file',
   description:
-    'Create or overwrite one complete workspace file, creating parent directories. Read an existing target first. Not for partial replacements (edit_file). ' +
+    'Create or overwrite one complete workspace file, creating parent directories. Call read_file before overwriting. Use edit_file for partial replacements. ' +
     relatedFiles,
   metadata: {
-    leanDescription: 'Write one whole file. Read before overwriting. ' + relatedFiles,
+    leanDescription: 'Write one whole file. Call read_file before overwriting. ' + relatedFiles,
     promptGuidelines: [
       'After a successful file write or edit, do not re-read merely to confirm the write. Run the changed behavior.',
     ],
@@ -950,12 +950,13 @@ async function applyEditBatch(
 export const editFileTool: Tool = {
   name: 'edit_file',
   description:
-    'Read the file first. Match old_string exactly, including whitespace, without line numbers. Use replace_all for repeated matches. Empty new_string deletes the match. ' +
+    'Call read_file first. Match old_string exactly, including whitespace, without line numbers. Use replace_all for repeated matches. Empty new_string deletes the match. ' +
     'For several replacements in one file use edits[] without top-level replacement fields. Not for creating a new file (write_file). ' +
     relatedFiles,
   metadata: {
     leanDescription:
-      'Read first. Match unique text. Never mix edits[] and top-level edits. ' + relatedFiles,
+      'Call read_file first. Match unique text. Never mix edits[] and top-level edits. ' +
+      relatedFiles,
     promptGuidelines: [
       'After a successful file write or edit, do not re-read merely to confirm the write. Run the changed behavior.',
     ],
@@ -1059,10 +1060,10 @@ export const editFileTool: Tool = {
 export const multiEditTool: Tool = {
   name: 'multi_edit',
   description:
-    'Apply ordered replacements. All matches are checked before writing. Use one edit_file per file for separate review. Not for creating files (write_file).',
+    'Call read_file for each target first. Apply ordered replacements. All matches are checked before writing. Use one edit_file per file for separate review. Not for creating files (write_file).',
   metadata: {
     leanDescription:
-      'Apply ordered replacements. Prefer one edit_file per file for separate review.',
+      'Call read_file for each target first. Apply ordered replacements. Use edit_file for separate review.',
     hiddenFromModel: true,
     classification: { surgicalEdit: true, fileMutation: true },
     maxResultTokens: 10_000,

@@ -90,7 +90,12 @@ try {
     const run = await executeChecks([[cmd, output]]);
     assert.equal(run.toolResults[0].receipt.exitCode, 0);
     assert.equal(run.toolResults[0].receipt.verification, 'unknown', cmd);
-    assert.equal(run.conclusion.status, 'incomplete', JSON.stringify(run.conclusion));
+    assert.equal(run.conclusion.status, 'unverified', JSON.stringify(run.conclusion));
+    const requested = await sdk.evaluateChatConclusion(run, {
+      ...scope,
+      acceptance: { criteria: [{ metric: 'tests_pass', expected: '==true' }] },
+    });
+    assert.equal(requested.status, 'incomplete', cmd);
     assert.equal(run.conclusion.verificationGaps[0].reason, 'missing_report');
     assert.deepEqual(run.conclusion.evidenceIds, []);
     const measured = await runTestsTool.executeStructured(
@@ -259,7 +264,8 @@ try {
     [pair.join(' && '), result(success)],
     [pair[0], result(success)],
   ]);
-  assert.equal(partial.conclusion.status, 'incomplete');
+  assert.equal(partial.conclusion.status, 'unverified');
+  assert.equal(partial.conclusion.verificationGaps[0].reason, 'missing_report');
   const separated = await executeChecks([
     [pair.join(' && '), result(success)],
     ...pair.map((cmd) => [cmd, result(success)]),
@@ -279,7 +285,8 @@ try {
     },
     scope
   );
-  assert.equal(wrong.status, 'incomplete');
+  assert.equal(wrong.status, 'unverified');
+  assert.deepEqual(wrong.evidenceIds, []);
   const prior = structuredClone(repaired.toolResults[2]);
   delete prior.receipt.verification;
   delete prior.verification;
@@ -287,7 +294,8 @@ try {
     { ...repaired, toolCalls: [repaired.toolCalls[2]], toolResults: [prior] },
     scope
   );
-  assert.equal(legacy.status, 'incomplete');
+  assert.equal(legacy.status, 'unverified');
+  assert.deepEqual(legacy.evidenceIds, []);
   for (const prefix of [
     'time',
     'cmake -E env FOO=1',

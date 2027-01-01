@@ -255,6 +255,15 @@ export function checksForCommand(command: string): VerificationCheck[] {
 }
 
 function normalizedWords(words: string[]) {
+  // -B only suppresses bytecode writes. Keep the interpreter, test selection
+  // and all flags that change imports or execution in the retry identity.
+  if (
+    /^python(?:3(?:\.\d+)?)?$/.test(words[0] ?? '') &&
+    words[1] === '-B' &&
+    words[2] === '-m' &&
+    words[3] === 'unittest'
+  )
+    return [words[0]!, ...words.slice(2)];
   const index = words[0] === 'node' && words[1] === '--test' ? 2 : 1;
   if ((words[0] === 'node' || words[0] === 'cd') && words.length === index + 1)
     return [...words.slice(0, index), words[index]!.replace(/^\.\/(?=[^/-])/, '')];

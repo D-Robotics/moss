@@ -2596,8 +2596,14 @@ ${result.stderr ?? ''}`.trim();
       : async () => ({ ok: true as const });
     const acceptanceGate: NonNullable<AgentLoopParams['completionGate']> = (request) =>
       steeringIntent?.revisedIntent() ? Promise.resolve({ ok: true }) : taskAcceptanceGate(request);
+    const turnLimit = Math.min(maxTurns ?? Infinity, this.config.budget?.maxTurns ?? Infinity);
     const verificationGate = createVerificationCompletionGate({
       taskId: nativeTaskId,
+      modelDecides:
+        this.config.verificationGate === undefined &&
+        !options?.acceptance?.criteria.length &&
+        !options?.goalExecWait,
+      turnLimit,
       ...(this.config.reviewMode ? { reviewMode: this.config.reviewMode } : {}),
       ...(this.config.verificationGate === false ? { enabled: false } : {}),
       ...(this.config.workspaceDir ? { workspaceDir: this.config.workspaceDir } : {}),
@@ -2642,7 +2648,6 @@ ${result.stderr ?? ''}`.trim();
         recordGate(name, request.turn, result);
         if (!result.ok) return result;
       }
-      const turnLimit = Math.min(maxTurns ?? Infinity, this.config.budget?.maxTurns ?? Infinity);
       const decision =
         request.turn < turnLimit
           ? await runtimeJudge?.completion(request.response, request.turn)

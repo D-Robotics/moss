@@ -253,7 +253,8 @@ export interface MossAgentConfig
   /** Independent-review policy; `auto` makes the loop require a review after edits. */
   reviewMode?: 'off' | 'manual' | 'auto';
 
-  /** L1 completion gate switch; `false` disables it (default true). */
+  /** Omit for model-led completion with bounded failure feedback.
+   * Set true for strict post-edit checks, false to disable this gate. */
   verificationGate?: boolean;
 
   /** v0.10 W4: reasoning budget policy. Default 'adaptive'. */

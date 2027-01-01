@@ -389,7 +389,7 @@ assert.equal((await run([crash, { ...quiet, command: 'node --version' }])).statu
 const saved = { name: 'write_file' };
 const read = { name: 'read_file' };
 const progress = await run([saved, crash, read, quiet]);
-assert.equal(progress.status, 'incomplete');
+assert.equal(progress.status, 'unverified');
 assert.deepEqual(progress.criteria, []);
 assert.deepEqual(progress.evidenceIds, []);
 assert.equal(gate([saved, crash, read, quiet]), true);
@@ -445,8 +445,13 @@ for (const seq of [
   ["bash -lc 'npm test | tail'", 'npm test'],
 ]) {
   const c = await run(seq);
-  assert.equal(c.status, 'incomplete', JSON.stringify(seq));
-  assert.equal(c.reason, 'missing_evidence');
+  assert.equal(c.status, 'unverified', JSON.stringify(seq));
+  assert.equal(c.reason, undefined);
+  const requested = await run(seq, {
+    acceptance: { criteria: [{ metric: 'tests_pass', scope: 'local', expected: '==true' }] },
+  });
+  assert.equal(requested.status, 'incomplete', JSON.stringify(seq));
+  assert.equal(requested.reason, 'missing_evidence');
   assert.equal(c.unmet[0].result, 'no-evidence');
   assert.deepEqual(c.evidenceIds, []);
   assert.equal(c.verificationGaps[0].metric, 'tests_pass');

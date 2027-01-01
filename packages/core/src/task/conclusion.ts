@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { EvidenceRecord } from '@rdk-moss/contracts/evidence.js';
 import { ErrorCode } from '@rdk-moss/foundation/errors.js';
 import { editEntryPath } from '@rdk-moss/foundation/safety/sandbox-paths.js';
+import { parsePatch } from '@rdk-moss/foundation/utils/apply-patch-core.js';
 import {
   evaluateAcceptance,
   type AcceptanceCriterion,
@@ -136,11 +138,15 @@ type ToolCall = ChatResult['toolCalls'][number];
 
 /** A rejected proposal never wrote anything. Only later readback of every target resolves it. */
 function rejectedEditPaths(call: ToolCall, row: ToolResult): string[] {
-  if (
-    row.error?.context?.filePreflight !== true ||
-    !['edit_file', 'multi_edit', 'write_file'].includes(call.name)
-  )
-    return [];
+  if (row.error?.context?.filePreflight !== true) return [];
+  if (call.name === 'apply_patch') {
+    if (typeof call.input.patch !== 'string') return [];
+    const { hunks, errors } = parsePatch(call.input.patch);
+    // A later create/update cannot settle a proposed deletion.
+    if (errors.length || hunks.some((hunk) => !hunk.path || hunk.type === 'delete')) return [];
+    return hunks.map((hunk) => hunk.path);
+  }
+  if (!['edit_file', 'multi_edit', 'write_file'].includes(call.name)) return [];
   const { edits } = call.input;
   const fallback = call.input.path ?? call.input.file_path ?? call.input.filePath;
   // A rejected mixed proposal can name a separate file in its single edit.
@@ -271,12 +277,110 @@ type EvaluationOptions = Scope & {
 };
 
 type Receipt = NonNullable<ToolResult['receipt']>;
+type DeviceWriteRow = { name: string; call: { input?: unknown }; result?: Observation };
+
+/** Match paired attempts only. A readback settles an undelivered proposal,
+ * never an unknown mutation or the task's remaining verification criteria. */
+export function recoveredDeviceWrites(rows: readonly DeviceWriteRow[]): Set<string> {
+  return deviceWriteFacts(rows, false).recovered;
+}
+
+function deviceWriteFacts(rows: readonly DeviceWriteRow[], checkFiles: boolean) {
+  const pending = new Map<string, Receipt[]>();
+  const recovered = new Set<string>();
+  const confirmed = new Set<string>();
+  for (const { name, call, result } of rows) {
+    const r = result?.receipt;
+    if (
+      name !== 'device_file_write' ||
+      !r?.mutating ||
+      !r.target ||
+      !r.sessionKey ||
+      !r.runId ||
+      !r.receiptId ||
+      !Number.isSafeInteger(r.turn) ||
+      r.mutationOutcome ||
+      r.denial ||
+      result?.aborted ||
+      result?.denial ||
+      result?.execution ||
+      r.backgroundId
+    )
+      continue;
+    const input = call.input as Record<string, unknown> | undefined;
+    if (
+      typeof input?.path !== 'string' ||
+      !input.path.startsWith('/') ||
+      typeof input.content !== 'string' ||
+      input.local_path !== undefined
+    )
+      continue;
+    const missed =
+      r.status === 'not_executed' &&
+      r.dispatched === false &&
+      r.errorCode === ErrorCode.TOOL_EXECUTION_FAILED &&
+      result?.outcome === 'error' &&
+      !r.changes?.length &&
+      !r.verification &&
+      !result.verification;
+    if (
+      !missed &&
+      ((!checkFiles && !pending.size) ||
+        result?.outcome !== 'ok' ||
+        !r.dispatched ||
+        r.status !== 'succeeded' ||
+        r.errorCode ||
+        !hasSuccessfulToolOutcome(result))
+    )
+      continue;
+    const digest = createHash('sha256').update(input.content).digest('hex');
+    const version = `sha256:${digest}:${Buffer.byteLength(input.content)}`;
+    const key = JSON.stringify([
+      r.runId,
+      r.sessionKey,
+      r.taskId,
+      r.taskRevision,
+      r.target,
+      input.path,
+      input.mode,
+      version,
+    ]);
+    if (missed) {
+      const group = pending.get(key) ?? [];
+      group.push(r);
+      pending.set(key, group);
+    } else {
+      const change = r.changes?.[0];
+      if (
+        r.changes?.length !== 1 ||
+        change?.kind !== 'device_write' ||
+        change.path !== input.path ||
+        change.afterVersion !== version
+      )
+        continue;
+      confirmed.add(r.receiptId);
+      for (const prior of pending.get(key) ?? []) {
+        if (prior.turn < r.turn) recovered.add(prior.receiptId);
+      }
+      pending.delete(key);
+    }
+  }
+  return { recovered, confirmed };
+}
+
 function rejectedBeforeDispatch(row: ToolResult, receipt: Receipt) {
   return (
     row.outcome === 'blocked' &&
+    row.isError === true &&
     row.error?.code === ErrorCode.USER_INPUT_INVALID &&
+    receipt.errorCode === ErrorCode.USER_INPUT_INVALID &&
     receipt.status === 'not_executed' &&
-    !receipt.dispatched &&
+    receipt.dispatched === false &&
+    !row.execution &&
+    receipt.exitCode === undefined &&
+    !receipt.backgroundId &&
+    !receipt.verification &&
+    !receipt.changes?.length &&
     !receipt.denial &&
     !receipt.mutationOutcome &&
     !row.denial &&
@@ -293,11 +397,7 @@ type MissingCommand = {
 
 /** Only the original validator can attest a missing admission field. Legacy
  * errors and failures after a hook or approval rewrite stay terminal. */
-function missingCommand(
-  call: ToolCall,
-  row: ToolResult,
-  receipt: Receipt
-): MissingCommand | undefined {
+function missingCommand(call: ToolCall, receipt: Receipt): MissingCommand | undefined {
   const binding = receipt.commandBinding;
   if (
     !binding?.target ||
@@ -305,14 +405,6 @@ function missingCommand(
     !Array.isArray(binding.missing) ||
     !binding.missing.length ||
     (receipt.target !== undefined && receipt.target !== binding.target) ||
-    row.isError !== true ||
-    receipt.errorCode !== ErrorCode.USER_INPUT_INVALID ||
-    receipt.dispatched !== false ||
-    row.execution ||
-    receipt.exitCode !== undefined ||
-    receipt.backgroundId ||
-    receipt.verification ||
-    receipt.changes?.length ||
     typeof call.input.command !== 'string' ||
     !call.input.command.trim() ||
     call.input.run_in_background ||
@@ -376,8 +468,15 @@ export async function evaluateAgentConclusion(
   if (delivery) calls.set(delivery.result, delivery.call);
   const fresh = delivery ? result.toolCalls.slice(1) : result.toolCalls;
   const results = delivery ? result.toolResults.slice(1) : result.toolResults;
-  for (const row of pairToolResults(fresh, results, options))
-    if (row.result) calls.set(row.result, row.call);
+  const paired = pairToolResults(fresh, results, options);
+  let confirmedFilesOnly =
+    !acceptance &&
+    paired.every(
+      ({ name, result }) =>
+        name === 'device_file_write' || (name !== 'device_exec' && !result?.receipt?.mutating)
+    );
+  const { recovered, confirmed } = deviceWriteFacts(paired, confirmedFilesOnly);
+  for (const row of paired) if (row.result) calls.set(row.result, row.call);
   const { revision, matches } = verificationScope(
     calls.keys(),
     acceptance?.revision ?? options.intentRevision
@@ -393,17 +492,18 @@ export async function evaluateAgentConclusion(
     const tool = calls.get(row);
     const receipt = row.receipt;
     const current = matches(receipt);
+    if (tool && current && receipt && recovered.has(receipt.receiptId)) continue;
     const succeeded = tool && current && hasSuccessfulToolOutcome(row);
     if (!stop && tool && receipt?.runId === taskId) {
-      const commandBound =
+      const bound =
         current &&
         receipt.sessionKey === sessionKey &&
         tool.turn === receipt.turn &&
         Number.isSafeInteger(receipt.turn) &&
         !!receipt.receiptId;
       const fileMutation = receipt.mutating && isFileMutationTool(tool.name);
-      if (rejectedBeforeDispatch(row, receipt)) {
-        const pending = commandBound && missingCommand(tool, row, receipt);
+      if (bound && rejectedBeforeDispatch(row, receipt)) {
+        const pending = missingCommand(tool, receipt);
         if (pending) {
           pendingCommands.add(pending);
           continue;
@@ -413,16 +513,15 @@ export async function evaluateAgentConclusion(
           for (const file of targets) pendingEdits.set(editKey(file, receipt), receipt.turn);
           continue;
         }
-      } else if (succeeded) {
-        if (
-          pendingCommands.size &&
-          commandBound &&
-          row.outcome === 'ok' &&
-          receipt.exitCode === 0 &&
-          !receipt.backgroundId &&
-          !receipt.errorCode &&
-          !row.error
-        ) {
+      } else if (
+        bound &&
+        succeeded &&
+        row.outcome === 'ok' &&
+        !receipt.backgroundId &&
+        !receipt.errorCode &&
+        !row.error
+      ) {
+        if (pendingCommands.size && receipt.exitCode === 0) {
           for (const prior of pendingCommands)
             if (correctsCommand(prior, tool, receipt)) pendingCommands.delete(prior);
         }
@@ -482,6 +581,7 @@ export async function evaluateAgentConclusion(
       continue;
     }
     if (mutation) deviceWrites.add(receipt?.target);
+    if (!receipt || !confirmed.has(receipt.receiptId)) confirmedFilesOnly = false;
     if (tool.name === 'device_file_write') {
       const path = tool.input.path;
       if (!receipt || call.isError) failedWrites.add(path);
@@ -511,9 +611,11 @@ export async function evaluateAgentConclusion(
     acceptance?.targetDeviceId ??
     (!acceptance && deviceWrites.size === 1 ? deviceWrites.values().next().value : undefined);
   const implicitDevice = !acceptance && deviceWrites.size > 0;
+  const transferOnly = implicitDevice && !!targetDeviceId && confirmedFilesOnly && !localWrite;
   if (
     !stop &&
     implicitDevice &&
+    !transferOnly &&
     (!targetDeviceId ||
       failedWrites.size ||
       (localWrite && !verification.results.size) ||
@@ -635,10 +737,19 @@ export async function evaluateAgentConclusion(
     conclude(taskId, revision, status, checks, recovery, cause, verificationGaps);
   if (stop) return finish(stop, reason);
   if (verification.failed) return finish('failed', 'verification_failed');
-  if (!checks.length && !localWrite && !deviceWrites.size) return finish('unverified');
+  if (transferOnly || (!checks.length && !localWrite && !deviceWrites.size))
+    return finish('unverified');
   if (verdict.verdict === 'pass') return finish('accepted');
   if (verdict.verdict === 'partial') return finish('partial', 'missing_evidence');
   if (checks.some((c) => c.required && c.result === 'fail'))
     return finish('failed', 'criterion_failed');
+  // Missing local checks are observations, not an implicit acceptance contract.
+  if (
+    !acceptance?.criteria.length &&
+    !targetDeviceId &&
+    !deviceWrites.size &&
+    checks.every((check) => check.scope === 'local')
+  )
+    return finish('unverified');
   return finish('incomplete', 'missing_evidence');
 }

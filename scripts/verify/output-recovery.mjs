@@ -28,7 +28,7 @@ const cut = call('cut', 'write_file', '{"path":"note.txt","content":"partial');
 const done = ['stop', { content: 'Finished.' }];
 const tools = (...calls) => ['tool_calls', { reasoning_content: 'tool step', tool_calls: calls }];
 
-async function scenario(replies, settings = {}, buffered = false) {
+async function scenario(replies, settings = {}, buffered = false, chatOptions = {}) {
   const requests = [];
   const workspaceDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'moss-output-')));
   const original = globalThis.fetch;
@@ -79,7 +79,10 @@ async function scenario(replies, settings = {}, buffered = false) {
   registerBuiltinTools(agent);
   try {
     await fs.writeFile(path.join(workspaceDir, 'note.txt'), 'start');
-    const result = await agent.chat('recovery', 'Update note.txt.', { maxTurns: 8 });
+    const result = await agent.chat('recovery', 'Update note.txt.', {
+      maxTurns: 8,
+      ...chatOptions,
+    });
     return {
       requests,
       result,
@@ -152,6 +155,37 @@ const putTest = call(
       "require('node:test')('note reflects the edit', () => require('node:assert/strict').equal(require('node:fs').readFileSync('note.txt','utf8'),'done'));",
   })
 );
+const automatic = { verificationGate: undefined };
+const editOnly = [tools(read), tools(write), done];
+const ordinary = await scenario(editOnly, automatic);
+assert.equal(ordinary.requests.length, 3);
+assert.equal(ordinary.result.response, 'Finished.');
+assert.equal(ordinary.file, 'done');
+assert.notEqual(ordinary.result.conclusion.status, 'accepted');
+await assert.rejects(
+  scenario(editOnly, automatic, false, {
+    acceptance: { criteria: [{ metric: 'tests_pass', expected: '==true', scope: 'local' }] },
+  }),
+  { code: 'EXECUTION_INCOMPLETE' }
+);
+const red = [tools(read), tools(putTest), tools(verifyWrite), done];
+const explain = [
+  'stop',
+  { content: 'The note check failed. The requested edit is still outstanding.' },
+];
+const unresolved = await scenario([...red, explain], automatic);
+assert.equal(unresolved.requests.length, 5);
+assert.equal(unresolved.result.response, explain[1].content);
+assert.equal(unresolved.result.conclusion.status, 'failed');
+assert.equal(unresolved.result.toolResults.length, 3, 'the gate never dispatches a retry');
+assert.match(JSON.stringify(unresolved.requests.at(-1).messages), /call #3.*exit 1/);
+const repaired = await scenario([...red, tools(write), tools(verifyWrite), done], automatic);
+assert.equal(repaired.requests.length, 7);
+assert.equal(repaired.result.conclusion.status, 'accepted');
+assert.equal(repaired.file, 'done');
+const atLimit = await scenario(red, automatic, false, { maxTurns: 4 });
+assert.equal(atLimit.result.response, done[1].content);
+assert.equal(atLimit.result.conclusion.status, 'failed');
 const batched = await scenario([tools(read), tools(write, putTest, verifyWrite), done], {
   verificationGate: true,
 });

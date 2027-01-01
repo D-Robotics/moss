@@ -244,6 +244,59 @@ try {
   assert.equal(await readFile(file, 'utf8'), 'new\nend\n');
   assert.equal(corrected.conclusion.status, 'accepted');
   assert.deepEqual(corrected.conclusion.evidenceIds, ['both-replacements']);
+  decision = async () => ({ approved: true });
+  for (const name of ['write_file', 'apply_patch']) {
+    const target = name + '.txt';
+    const targetPath = path.join(root, target);
+    await writeFile(targetPath, 'before\n');
+    const input =
+      name === 'write_file'
+        ? { path: target, content: 'after\n' }
+        : {
+            patch: `*** Begin Patch\n*** Update File: ${target}\n@@\n-before\n+after\n*** End Patch`,
+          };
+    const write = { type: 'tool_use', name, input };
+    const priorRequests = requests.length;
+    proposals.push(
+      { ...write, id: 'id-' + ++id },
+      { type: 'tool_use', id: 'id-' + ++id, name: 'read_file', input: { path: target } },
+      { ...write, id: 'id-' + ++id }
+    );
+    const retry = await agent.chat(key, 'Read and retry ' + name, {
+      taskFlow: false,
+      acceptance: {
+        criteria: [{ metric: 'readback', expected: '==true' }],
+        collectEvidence: async ({ taskId, revision }) => [
+          {
+            taskId,
+            taskRevision: revision,
+            source: 'external',
+            metric: 'readback',
+            observed: (await readFile(targetPath, 'utf8')) === 'after\n',
+            timestamp: Date.now(),
+            evidenceId: 'retry-' + name,
+          },
+        ],
+      },
+    });
+    assert.deepEqual(
+      retry.toolResults.map(({ receipt }) => receipt.status),
+      ['not_executed', 'succeeded', 'succeeded']
+    );
+    assert.equal(retry.toolResults[0].receipt.dispatched, false);
+    assert.equal(retry.toolResults[0].error.context.filePreflight, true);
+    assert.equal(requests.slice(priorRequests).filter((req) => req.fileChanges).length, 1);
+    assert.equal(await readFile(targetPath, 'utf8'), 'after\n');
+    assert.equal(retry.conclusion.status, 'accepted', name);
+    assert.deepEqual(retry.conclusion.evidenceIds, ['retry-' + name]);
+  }
+  decision = async () => ({ approved: false });
+  await attempt(
+    { patch: '*** Begin Patch\n*** Add File: ../forbidden.txt\n+blocked\n*** End Patch' },
+    'apply_patch'
+  );
+  assert.equal(receipts.at(-1).dispatched, false);
+  assert.equal(receipts.at(-1).errorCode, 'TOOL_NOT_ALLOWED');
   // Two related files from one model proposal. No cached decision is involved.
   const paths = ['program.txt', 'checks.txt'];
   const lines = paths.map((_, i) => Array.from({ length: i ? 3 : 5 }, (_, n) => 'original-' + n));

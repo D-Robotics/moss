@@ -224,6 +224,17 @@ const assess = (results, calls = [call]) =>
       steps.map((step) => step[1]),
       steps.map((step) => step[0])
     );
+  const ordinary = await evaluate(repaired);
+  assert.equal(ordinary.status, 'unverified');
+  assert.equal(ordinary.reason, undefined);
+  assert.deepEqual(ordinary.criteria, []);
+  assert.deepEqual(ordinary.evidenceIds, []);
+  const requested = await sdk.evaluateChatConclusion(
+    { toolCalls: [repaired[0]], toolResults: [repaired[1]] },
+    { ...scope, acceptance: { criteria: [{ metric: 'tests_pass', expected: '==true' }] } }
+  );
+  assert.equal(requested.status, 'incomplete');
+  assert.equal(requested.unmet[0].result, 'no-evidence');
   assert.equal((await evaluate(rejected, repaired, check)).status, 'accepted');
   const batch = structuredClone(rejected);
   batch[0].input.edits.push({ file_path: 'b.py' });
@@ -263,7 +274,55 @@ const assess = (results, calls = [call]) =>
   wrongVersion[1].receipt.version = 'v3';
   const otherTask = structuredClone(repaired);
   otherTask[1].receipt.taskId = 'other';
+  const patch = edit('patch', 1, 'a.py', true);
+  patch[0].name = patch[1].receipt.toolName = 'apply_patch';
+  patch[0].input = {
+    patch: [
+      '*** Begin Patch',
+      '*** Update File: a.py',
+      '@@',
+      '-old',
+      '+new',
+      '*** Add File: b.py',
+      '+new',
+      '*** End Patch',
+    ].join('\n'),
+  };
+  const overwrite = structuredClone(other);
+  overwrite[0].name = overwrite[1].receipt.toolName = 'write_file';
+  overwrite[0].input = { path: 'b.py', content: 'new' };
+  const fixed = await evaluate(patch, repaired, overwrite, check);
+  assert.equal(fixed.status, 'accepted');
+  assert.deepEqual(fixed.evidenceIds, ['test-result']);
+  const deletion = structuredClone(patch);
+  deletion[0].input.patch = '*** Begin Patch\n*** Delete File: a.py\n*** End Patch';
+  const policy = structuredClone(patch);
+  policy[1].receipt.errorCode = 'TOOL_NOT_ALLOWED';
+  const failedCheck = structuredClone(check);
+  Object.assign(failedCheck[1].receipt, { status: 'failed', verification: 'failed', exitCode: 1 });
+  failedCheck[1].outcome = 'error';
+  assert.equal((await evaluate(patch, repaired, overwrite, failedCheck)).status, 'failed');
+  const unchanged = structuredClone(repaired);
+  unchanged[1].receipt.changes[0].afterVersion = 'v1';
+  const attempted = structuredClone(patch);
+  attempted[1].receipt.dispatched = true;
+  const unknown = structuredClone(repaired);
+  unknown[1].receipt.mutationOutcome = 'unknown';
+  assert.equal((await evaluate(patch, unknown, overwrite, check)).status, 'unknown');
+  assert.equal((await evaluate(patch, denied, repaired, overwrite, check)).status, 'denied');
   for (const steps of [
+    [patch, repaired, check],
+    [patch, overwrite, check],
+    [patch, repaired, overwrite],
+    [patch, foreign, overwrite, check],
+    [patch, newer, overwrite, check],
+    [patch, replay, overwrite, check],
+    [patch, wrongVersion, overwrite, check],
+    [patch, unchanged, overwrite, check],
+    [patch, repaired, overwrite, staleCheck],
+    [attempted, repaired, overwrite, check],
+    [policy, repaired, overwrite, check],
+    [deletion, repaired, check],
     [rejected, check],
     [rejected, other, check],
     [batch, repaired, check],
@@ -320,6 +379,83 @@ const assess = (results, calls = [call]) =>
   const stale = board('newer', 'device_file_write');
   const failedEdit = board('bad-write', 'device_file_write', 1);
   assert.equal((await run(failedEdit, edit, after)).status, 'accepted');
+  const retry = board('retry', 'device_file_write');
+  const dropped = board('dropped', 'device_file_write', 1);
+  for (const [request, result] of [retry, dropped]) {
+    request.input.content = 'data';
+    result.receipt.mutating = true;
+    delete result.receipt.exitCode;
+  }
+  Object.assign(dropped[1].receipt, {
+    dispatched: false,
+    status: 'not_executed',
+    errorCode: 'TOOL_EXECUTION_FAILED',
+  });
+  const proof = {
+    kind: 'device_write',
+    path: retry[0].input.path,
+    afterVersion: 'sha256:3a6eb0790f39ac87c94f3856b2dd2c5d110e6811602261a9a923d3bb23adc8b7:4',
+  };
+  retry[1].receipt.changes = [proof];
+  for (const sequence of [[retry], [dropped, retry]]) {
+    const transfer = await run(...sequence);
+    assert.equal(transfer.status, 'unverified');
+    assert.deepEqual(transfer.evidenceIds, []);
+    assert.deepEqual(transfer.criteria, []);
+  }
+  const required = await sdk.evaluateChatConclusion(
+    { toolCalls: [retry[0]], toolResults: [retry[1]] },
+    {
+      ...scope,
+      acceptance: { targetDeviceId: 'lab', criteria: [{ metric: 'booted', expected: '==true' }] },
+    }
+  );
+  assert.equal(required.status, 'incomplete');
+  assert.equal(required.unmet[0].metric, 'booted');
+  assert.equal(
+    (await run(retry, board('exec', 'device_exec', 0, 'lab', 'true'))).status,
+    'incomplete'
+  );
+  assert.equal((await run(retry, stale)).status, 'incomplete');
+  assert.equal((await run(retry, board('local', 'write_file'))).status, 'incomplete');
+  const second = structuredClone(retry);
+  second[0].id =
+    second[1].toolUseId =
+    second[1].receipt.toolCallId =
+    second[1].receipt.receiptId =
+      'second';
+  second[0].input.path = second[1].receipt.changes[0].path = '/tmp/project/other.json';
+  assert.equal((await run(retry, second)).status, 'unverified');
+  second[1].receipt.target = 'other';
+  assert.equal((await run(retry, second)).status, 'incomplete');
+  const recovered = await run(dropped, retry, after);
+  assert.equal(recovered.status, 'accepted');
+  assert.deepEqual(recovered.evidenceIds, ['retest']);
+  for (const change of [
+    { target: 'other' },
+    { sessionKey: 'other' },
+    { taskRevision: 9 },
+    { dispatched: true, status: 'unknown' },
+    { status: 'denied' },
+    { errorCode: 'TOOL_NOT_ALLOWED' },
+  ]) {
+    const rejected = structuredClone(dropped);
+    Object.assign(rejected[1].receipt, change);
+    assert.notEqual((await run(rejected, retry, after)).status, 'accepted');
+  }
+  for (const change of [{ path: '/other' }, { afterVersion: 'unconfirmed' }]) {
+    const wrong = structuredClone(retry);
+    Object.assign(wrong[1].receipt.changes[0], change);
+    assert.equal((await run(wrong)).status, 'incomplete');
+    assert.equal((await run(dropped, wrong)).status, 'incomplete');
+    assert.notEqual((await run(dropped, wrong, after)).status, 'accepted');
+  }
+  const differentPayload = structuredClone(dropped);
+  differentPayload[0].input.content = 'other';
+  assert.equal((await run(differentPayload, retry)).status, 'incomplete');
+  assert.notEqual((await run(differentPayload, retry, after)).status, 'accepted');
+  assert.notEqual((await run(retry, dropped, after)).status, 'accepted');
+  assert.notEqual((await run(dropped, retry)).status, 'accepted');
   assert.equal((await run(edit)).reason, 'missing_evidence');
   for (const seq of [
     [failedEdit, after],

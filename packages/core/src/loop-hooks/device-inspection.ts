@@ -159,30 +159,65 @@ export function inspectedDeviceOperation(change: RecordedCall, later: readonly R
   });
 }
 
-/** A compile-only check inspects the exact Python source, never a test suite.
- * Bind it to the latest edit, not just the current working directory. */
-export function compiledDeviceEdit(change: RecordedCall, check: RecordedCall) {
+/** A direct compiler invocation can inspect multiple sources. A trailing run
+ * must use that binary and preserve its status. Never infer a test verdict. */
+function compiledSources(command: string) {
+  const python = /^(?:\/usr\/bin\/)?python3(?:\.\d+)? +-m +py_compile +(\/[\w./-]+\.py)$/.exec(
+    command
+  );
+  if (python) return new Set([python[1]!]);
+
+  const [cd, build, run, extra] = command.split(/[ \t]*&&[ \t]*/);
+  const root = /^cd +(\/[\w./-]+)$/.exec(cd)?.[1];
+  if (!root || !build || extra !== undefined) return;
+  const [compiler, ...args] = build.split(/[ \t]+/);
+  if (!/^(?:\/usr\/bin\/)?(?:g\+\+|gcc|clang\+\+|clang|c\+\+|cc)$/.test(compiler)) return;
+  const output = args.pop();
+  if (!output || !/^[\w][\w.-]*$/.test(output) || args.pop() !== '-o') return;
+  if (run !== undefined) {
+    const launch = /^\.\/([\w.-]+)(?:[ \t]*<[ \t]*[\w.-]+)?$/.exec(run);
+    if (launch?.[1] !== output) return;
+  }
+  const sources = new Set<string>();
+  for (const arg of args) {
+    if (/^-(?:std=(?:gnu|c)(?:\+\+)?\d+|W(?:all|extra|error)|O[0-3sg]|g|pedantic)$/.test(arg))
+      continue;
+    if (!/^\w[\w.-]*\.(?:cpp|cc|cxx|c|C)$/.test(arg) || arg === output) return;
+    sources.add(root + '/' + arg);
+  }
+  return sources;
+}
+
+/** The device adapter records the version it read back after this exact write. */
+export function confirmedDeviceWrite(change: RecordedCall) {
+  const r = bound(change);
+  const files = r?.changes;
+  return change.name === 'device_file_write' &&
+    r?.mutating &&
+    files?.length === 1 &&
+    files[0].kind === 'device_write' &&
+    files[0].path === change.input.path &&
+    /^sha256:[a-f0-9]{64}:(?:0|[1-9]\d{0,14})$/.test(files[0].afterVersion ?? '')
+    ? files[0].path
+    : undefined;
+}
+
+export function compiledDeviceEdits(changes: readonly RecordedCall[], check: RecordedCall) {
   if (
-    change.name !== 'device_file_write' ||
+    !changes.length ||
     check.name !== 'device_exec' ||
-    !sameDevice(change, check) ||
     !successfulReceipt(check.receipt) ||
     check.input.run_in_background ||
     check.input.background ||
     check.receipt?.changes?.length
   )
     return false;
-  const files = change.receipt?.changes;
-  if (
-    files?.length !== 1 ||
-    files[0].kind !== 'device_write' ||
-    files[0].path !== change.input.path ||
-    !files[0].afterVersion
-  )
-    return false;
-  const command = String(check.input.command).trim();
-  const match = /^(?:\/usr\/bin\/)?python3(?:\.\d+)? +-m +py_compile +(\/[\w./-]+\.py)$/.exec(
-    command
+  const sources = compiledSources(String(check.input.command).trim());
+  return (
+    !!sources &&
+    changes.every((change) => {
+      const file = confirmedDeviceWrite(change);
+      return !!file && sameDevice(change, check) && sources.has(file);
+    })
   );
-  return !!match && match[1] === files[0].path;
 }
