@@ -1,4 +1,8 @@
-import { detectShellWriteTargets } from '@rdk-moss/foundation/safety/shell-write-detect.js';
+import { posix } from 'node:path';
+import {
+  detectShellWriteTargets,
+  tokenize,
+} from '@rdk-moss/foundation/safety/shell-write-detect.js';
 import { successfulReceipt, type RecordedCall } from './verification-evidence.js';
 
 function bound(call: RecordedCall) {
@@ -159,32 +163,68 @@ export function inspectedDeviceOperation(change: RecordedCall, later: readonly R
   });
 }
 
-/** A direct compiler invocation can inspect multiple sources. A trailing run
- * must use that binary and preserve its status. Never infer a test verdict. */
+/** Only exact foreground invocations can inspect edited inputs. Shell words
+ * come from the shared tokenizer. Never infer that a test suite passed. */
 function compiledSources(command: string) {
-  const python = /^(?:\/usr\/bin\/)?python3(?:\.\d+)? +-m +py_compile +(\/[\w./-]+\.py)$/.exec(
-    command
-  );
-  if (python) return new Set([python[1]!]);
-
-  const [cd, build, run, extra] = command.split(/[ \t]*&&[ \t]*/);
-  const root = /^cd +(\/[\w./-]+)$/.exec(cd)?.[1];
-  if (!root || !build || extra !== undefined) return;
-  const [compiler, ...args] = build.split(/[ \t]+/);
-  if (!/^(?:\/usr\/bin\/)?(?:g\+\+|gcc|clang\+\+|clang|c\+\+|cc)$/.test(compiler)) return;
-  const output = args.pop();
-  if (!output || !/^[\w][\w.-]*$/.test(output) || args.pop() !== '-o') return;
-  if (run !== undefined) {
-    const launch = /^\.\/([\w.-]+)(?:[ \t]*<[ \t]*[\w.-]+)?$/.exec(run);
-    if (launch?.[1] !== output) return;
+  const { tokens, balanced } = tokenize(command);
+  if (!balanced || !tokens.length) return;
+  const commands: string[][] = [[]];
+  for (const [index, token] of tokens.entries()) {
+    if (token.kind === 'word') {
+      if (!token.text || /[$*?{}[\]`\\\n]/.test(token.text)) return;
+      commands.at(-1)!.push(token.text);
+    } else if (token.text === '&&' && commands.at(-1)!.length && commands.length < 3) {
+      commands.push([]);
+    } else if (
+      token.text === '<' &&
+      index === tokens.length - 2 &&
+      commands.at(-1)!.length === 1 &&
+      tokens[index + 1]?.kind === 'word'
+    ) {
+      // A final stdin redirect does not change the executable's exit code.
+      break;
+    } else return;
   }
+  let root: string | undefined;
+  if (commands[0]?.[0] === 'cd') {
+    const cd = commands.shift()!;
+    root = cd[1];
+    if (cd.length !== 2 || !root?.startsWith('/') || root.split('/').includes('..')) return;
+  }
+  const [build, run] = commands;
+  if (!build?.length || commands.length > 2) return;
+  const [program, ...args] = build;
+  const resolve = (file: string) => {
+    if (file.startsWith('-') || file.split('/').includes('..')) return;
+    if (file.startsWith('/')) return posix.normalize(file);
+    return root ? posix.join(root, file) : undefined;
+  };
   const sources = new Set<string>();
-  for (const arg of args) {
-    if (/^-(?:std=(?:gnu|c)(?:\+\+)?\d+|W(?:all|extra|error)|O[0-3sg]|g|pedantic)$/.test(arg))
+  const python = /^(?:\/usr\/bin\/)?python3(?:\.\d+)?$/.test(program!);
+  if (python) {
+    if (args[0] === '-B') args.shift();
+    if (args.shift() !== '-m' || args.shift() !== 'py_compile' || run) return;
+  } else if (!/^(?:\/usr\/bin\/)?(?:g\+\+|gcc|clang\+\+|clang|c\+\+|cc)$/.test(program!)) return;
+  let output: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (!python && arg === '-o') {
+      if (output || !args[i + 1]) return;
+      output = resolve(args[++i]!);
+      if (!output) return;
       continue;
-    if (!/^\w[\w.-]*\.(?:cpp|cc|cxx|c|C)$/.test(arg) || arg === output) return;
-    sources.add(root + '/' + arg);
+    }
+    if (
+      !python &&
+      /^-(?:std=(?:gnu|c)(?:\+\+)?\d+|W(?:all|extra|error)|O[0-3sg]|g|pedantic)$/.test(arg)
+    )
+      continue;
+    const file = resolve(arg);
+    if (!file || !(python ? file.endsWith('.py') : /\.(?:cpp|cc|cxx|c|C)$/.test(file))) return;
+    sources.add(file);
   }
+  if (!python && (!output || sources.has(output))) return;
+  if (run && (run.length !== 1 || !run[0]?.includes('/') || resolve(run[0]) !== output)) return;
   return sources;
 }
 
@@ -207,6 +247,7 @@ export function compiledDeviceEdits(changes: readonly RecordedCall[], check: Rec
     !changes.length ||
     check.name !== 'device_exec' ||
     !successfulReceipt(check.receipt) ||
+    check.receipt?.exitCode !== 0 ||
     check.input.run_in_background ||
     check.input.background ||
     check.receipt?.changes?.length

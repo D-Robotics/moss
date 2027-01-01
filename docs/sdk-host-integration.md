@@ -2,6 +2,8 @@
 
 ## Reply completion and verification
 
+For a strict verification stop, inspect `errorDetails.completionIssue` on an `EXECUTION_INCOMPLETE` event. The value `missing_evidence` denotes an unconfirmed check. The value `failed_check` records a failed check. When the field is absent, preserve the original error without guessing from its message. Neither value authorizes a repeat operation.
+
 In ordinary chat the model can finish after editing a file without running a test. A measured failure gives the model one opportunity to correct the problem. If the answer is delivered, show the actual command outcomes and check receipts alongside it. An `unverified` conclusion carries no claim of success. To require explicit checks, pass acceptance criteria or opt in to the strict completion gate with `verificationGate: true`.
 
 For a device write that failed before dispatch, call `recoveredDeviceWrites(pairToolResults(calls, results, { runId, sessionKey }))` to identify earlier receipts resolved by a later verified write. The returned set contains receipt IDs. It covers only matching device, task revision, absolute path, mode and content with a confirmed digest and byte count. Retain both receipts in history. An unknown write still requires reconciliation before retrying.

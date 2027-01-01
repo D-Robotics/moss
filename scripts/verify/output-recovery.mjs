@@ -120,7 +120,11 @@ for (const [denialClass, expected] of [
 
 await assert.rejects(
   scenario([tools(read), tools(write), done, done], { verificationGate: true }),
-  { code: 'EXECUTION_INCOMPLETE', recoverable: false }
+  {
+    code: 'EXECUTION_INCOMPLETE',
+    recoverable: false,
+    completionIssue: 'missing_evidence',
+  }
 );
 const shellRead = await scenario([
   tools(

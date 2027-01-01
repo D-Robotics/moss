@@ -261,7 +261,7 @@ function normalizedWords(words: string[]) {
     /^python(?:3(?:\.\d+)?)?$/.test(words[0] ?? '') &&
     words[1] === '-B' &&
     words[2] === '-m' &&
-    words[3] === 'unittest'
+    words[3]
   )
     return [words[0]!, ...words.slice(2)];
   const index = words[0] === 'node' && words[1] === '--test' ? 2 : 1;

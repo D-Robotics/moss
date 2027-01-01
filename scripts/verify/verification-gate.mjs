@@ -835,7 +835,13 @@ check('device compilation must inspect all pending sources on the same target', 
     changes: [{ kind: 'update', path: 'app.js', afterVersion: 'new' }],
   });
   const failed = check('python3 -m unittest', { exitCode: 1, status: 'failed', turn: 1 });
-  for (const cmd of [build, smoke]) {
+  for (const cmd of [
+    build,
+    smoke,
+    'cd /app && g++ -o demo a.cpp b.cpp',
+    'cd /app && g++ ./a.cpp ./b.cpp -o demo',
+    'cd /app && g++ "a.cpp" -o demo /app/b.cpp && ./demo',
+  ]) {
     assert.equal(assess(a, b, check(cmd)).gate.ok, true);
     assert.equal(assess(local, a, b, check(cmd)).gate.ok, false);
     const blocked = assess(failed, a, b, check(cmd)).gate;
@@ -850,6 +856,9 @@ check('device compilation must inspect all pending sources on the same target', 
     build + ' || true',
     build + '; echo OK',
     build.replace('-Wall', '-###'),
+    build + ' -o other',
+    build + ' && ./demo | cat',
+    'cd /app && g++ -o demo a.cpp ../wrong/b.cpp',
     'echo ' + build,
   ])
     assert.equal(assess(a, b, check(cmd)).gate.ok, false, cmd);
@@ -940,7 +949,7 @@ check('a mixed run must recover masked test exits on the execution target that l
       response: 'Local tests unverified.',
       messages: messages(...first),
     }).ok,
-    true
+    false
   );
 });
 
@@ -1069,12 +1078,12 @@ check('a non-check command does not count', () => {
   assert.equal(decision.ok, false);
 });
 
-check('an explicit unverified disclosure passes', () => {
+check('wording cannot override an explicit evidence requirement', () => {
   const decision = evaluateVerificationCompletionGate({
     response: 'The change is unverified — I did not run anything after writing it.',
     messages: messages(writeFile()),
   });
-  assert.equal(decision.ok, true);
+  assert.equal(decision.ok, false);
 });
 
 check('an unaddressed review FAIL is held', () => {

@@ -385,6 +385,12 @@ export async function processLlmResponse(
       throw new MossError({
         code: ErrorCode.EXECUTION_INCOMPLETE,
         message: `Completion rejected: ${decision.reason}`,
+        ...(decision.gate === 'verification' &&
+          decision.kind === 'unverified-change' && {
+            completionIssue: 'missing_evidence' as const,
+          }),
+        ...(decision.gate === 'verification' &&
+          decision.kind === 'failed-check' && { completionIssue: 'failed_check' as const }),
         recoverable: false,
       });
     }

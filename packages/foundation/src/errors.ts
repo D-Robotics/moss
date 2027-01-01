@@ -76,6 +76,7 @@ export function safeProviderErrorIdentity(value: unknown): ProviderErrorIdentity
 
 export interface MossErrorDetails extends ProviderErrorIdentity {
   code: ErrorCode;
+  completionIssue?: MossErrorOutcome['completionIssue'];
 
   message: string;
 
@@ -95,12 +96,14 @@ export interface MossErrorDetails extends ProviderErrorIdentity {
  */
 export interface MossErrorOutcome extends ProviderErrorIdentity {
   code: ErrorCode;
+  completionIssue?: 'missing_evidence' | 'failed_check';
   message: string;
   hint?: string;
   recoverable: boolean;
 }
 
 export class MossError extends Error {
+  readonly completionIssue?: MossErrorOutcome['completionIssue'];
   readonly source?: ProviderErrorIdentity['source'];
   readonly providerCode?: string;
   readonly code: ErrorCode;
@@ -113,6 +116,7 @@ export class MossError extends Error {
     super(details.message);
     this.name = 'MossError';
     this.code = details.code;
+    this.completionIssue = safeCompletionIssue(details);
     const identity = safeProviderErrorIdentity({
       source: details.source,
       providerCode: details.providerCode,
@@ -129,6 +133,7 @@ export class MossError extends Error {
     return {
       name: this.name,
       code: this.code,
+      ...(this.completionIssue && { completionIssue: this.completionIssue }),
       ...safeProviderErrorIdentity({ source: this.source, providerCode: this.providerCode }),
       message: this.message,
       hint: this.hint,
@@ -143,9 +148,19 @@ export function mossErrorFromOutcome(outcome: MossErrorOutcome): MossError {
   return new MossError(outcome);
 }
 
+function safeCompletionIssue({ code, completionIssue }: MossErrorDetails) {
+  if (
+    code === ErrorCode.EXECUTION_INCOMPLETE &&
+    (completionIssue === 'missing_evidence' || completionIssue === 'failed_check')
+  )
+    return completionIssue;
+}
+
 export function mossErrorToOutcome(error: MossError): MossErrorOutcome {
+  const completionIssue = safeCompletionIssue(error);
   return {
     code: error.code,
+    ...(completionIssue && { completionIssue }),
     ...safeProviderErrorIdentity({ source: error.source, providerCode: error.providerCode }),
     message: error.message,
     ...(error.hint ? { hint: error.hint } : {}),

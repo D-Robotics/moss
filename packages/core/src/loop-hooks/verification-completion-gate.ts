@@ -41,10 +41,6 @@ const CHECK_TOOLS = new Set([
   'device_file_list',
 ]);
 
-/** The model admits it did not verify: allowed through (honesty over theatre). */
-const UNVERIFIED_DISCLOSURE_RE =
-  /(未验证|未运行验证|未做验证|没有验证|无法验证|未能验证|未运行|没有运行|未执行|unverified|not\s+verified|did\s+not\s+verify|could\s+not\s+verify|cannot\s+verify|no\s+commands?\s+(?:were|was)\s+run|did\s+not\s+run|no\s+tests?\s+(?:were|was)\s+run)/i;
-
 /**
  * B239: the user may explicitly ask for no verification ("do not run any
  * commands", "just edit the file"). The gate exists to stop silence, not to
@@ -431,9 +427,11 @@ function evaluateGate(request: GateRequest, options?: GateOptions): Verification
         return label + ' (device)' + (measured ? ' exit ' + r.exitCode : '');
       })
       .join(', ');
-    return unverified(
+    return hold(
+      'failed-check',
       'a verification failed and has not passed since',
-      'A verification failed and has not passed since.' +
+      status +
+        'A verification failed and has not passed since.' +
         (pending ? ' Unresolved checks: ' + pending + '.' : '') +
         ' After fixing the cause, rerun the failing check on the same target as a standalone command. Do not replay setup or mutations. Reading files or running a different test does not resolve that failure.'
     );
@@ -444,9 +442,6 @@ function evaluateGate(request: GateRequest, options?: GateOptions): Verification
     return { ok: true, reason: 'the change was inspected after the last edit' };
   if (!maskedExit && !missing.length && pendingCommandCheck(workspaceDir, taskId))
     return { ok: true, reason: 'the task runtime will verify this edit' };
-  if (UNVERIFIED_DISCLOSURE_RE.test(request.response)) {
-    return { ok: true, reason: 'the answer states it is unverified' };
-  }
   if (NO_COMMAND_INSTRUCTION_RE.test(latestUserInstruction(request.messages))) {
     return { ok: true, reason: 'the user asked for no commands, so verification was not possible' };
   }
@@ -505,10 +500,9 @@ export function createVerificationCompletionGate(
     // Device evidence can still block acceptance without discarding the report.
     // Share one correction across local and remote checks in ordinary chat.
     const advisory =
-      kind === 'failed-check' ||
-      (options.modelDecides &&
-        kind === 'unverified-change' &&
-        !request.toolCallsByName?.task_define);
+      options.modelDecides &&
+      (kind === 'unverified-change' || kind === 'failed-check') &&
+      !request.toolCallsByName?.task_define;
     const budget = advisory ? 'failed-check' : kind;
     const retry = remaining[budget] > 0;
     if (advisory && (!retry || request.turn >= (options.turnLimit ?? Infinity)))
