@@ -1,4 +1,5 @@
 /** Bilingual terminal outcomes. Only completed exits successfully. */
+import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import { ExitCode } from './exit-codes.js';
 import {
   createRunCompletionTracker,
@@ -163,15 +164,7 @@ export function resolveRunOutcome(input: ResolveRunOutcomeInput): RunOutcome {
   // read gates alone get their own reason without a misleading blocked label.
   let protectedBlockStuck = false;
   let skipBlockedHalf = false;
-  const blocks: SafetyBlock[] =
-    tracker.safetyBlocks && tracker.safetyBlocks.length > 0
-      ? tracker.safetyBlocks
-      : (tracker.protectedPathBlocks ?? []).map((b) => ({
-          kind: 'protected' as const,
-          step: b.step,
-          en: b.what,
-          zh: b.what,
-        }));
+  const blocks = tracker.safetyBlocks ?? [];
   if (blocks.length > 0) {
     status = status ?? 'incomplete';
     const safety = blocks.find((b) => !b.resolvable);
@@ -211,6 +204,21 @@ export function resolveRunOutcome(input: ResolveRunOutcomeInput): RunOutcome {
       stuckAt = guard.en ?? guard.step;
       stuckAtZh = guard.zh ?? guard.step;
     }
+  }
+
+  if (!status && !input.runError && tracker.interruption) {
+    const cause = tracker.interruption;
+    status = cause === 'denied' || cause === 'blocked' ? 'blocked' : 'incomplete';
+    const copy = {
+      incomplete: ['the run ended before execution was complete', '运行提前结束'],
+      unknown: ['the execution outcome is unknown', '执行端没有返回确定结果'],
+      cancelled: ['the run was cancelled', '运行已取消'],
+      blocked: ['the run is blocked', '运行受阻'],
+      denied: ['an action was denied', '操作被拒绝'],
+    } as const;
+    reasonsEn.push(copy[cause][0]);
+    reasonsZh.push(copy[cause][1]);
+    skipBlockedHalf = true;
   }
 
   // Authoritative VERIFY_CMD success: the accept loop is the completion signal.
@@ -268,7 +276,7 @@ export function resolveRunOutcome(input: ResolveRunOutcomeInput): RunOutcome {
   // stay 「卡在」 even when a blocked tool also ran (do not mislabel budget).
   let stuckWasBlocked = false;
   if (!stuckAt) {
-    const blockedStep = tracker.lastBlockedStep;
+    const blockedStep = blocks.at(-1)?.step;
     const step = tracker.lastFailedStep ?? tracker.lastStep;
     const cls = input.runError ? stuckClassFromUnfinished(input.runError) : undefined;
     if (cls && step) {
@@ -359,7 +367,7 @@ export function formatOutcomeLine(outcome: RunOutcome, lang: OutcomeLang): strin
     blocked: zh ? '被拦' : 'Blocked',
     incomplete: zh ? '未完成' : 'Incomplete',
   };
-  const clean = (value?: string) => value?.replace(/\s+/g, ' ').trim();
+  const clean = (value?: string) => value && redactEgress(value).replace(/\s+/g, ' ').trim();
   const reason = clean(zh ? outcome.reasonZh : outcome.reason);
   const label = labels[outcome.status] ?? labels.incomplete;
   const base = reason ? label + (zh ? '：' : ': ') + reason : label;

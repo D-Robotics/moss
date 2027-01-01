@@ -21,6 +21,7 @@
  * (over-approximation is safe: a false block is a nuisance, a false escape
  * is a bug).
  */
+import { shellScriptSections } from './shell-write-detect.js';
 import { assertSandboxPath } from './sandbox-paths.js';
 
 const ALLOWED_SPECIAL_TARGETS = [/^\/dev\/(null|stdout|stderr|tty|fd\/\d+)$/i];
@@ -278,7 +279,9 @@ export function extractShellWriteTargets(command: string): string[] {
       }
     }
   };
-  visit(command, 0);
+  // Compare and redirect operators belong to different grammars. The OS sandbox
+  // and approval checks still govern interpreter writes, as for inline code.
+  for (const section of shellScriptSections(command)) if (!section.program) visit(section.text, 0);
   return [...out];
 }
 

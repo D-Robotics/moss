@@ -405,6 +405,105 @@ try {
     domainPrompt: false,
     maxLLMRetries: 0,
   };
+  const {
+    createRunCompletionTracker,
+    noteRunCompletionEvent,
+    resolveRunOutcome,
+    formatOutcomeLine,
+  } = await import('../../dist/cli/run-outcome.js');
+  const { createHeadlessPrintState, formatHeadlessStreamEvent } =
+    await import('../../dist/cli/print.js');
+  {
+    const tracker = createRunCompletionTracker(root);
+    const token = 'EXAMPLE_TEST_ONLY_' + 'x'.repeat(22);
+    const ref = { toolCallId: 'denied', toolName: 'exec' };
+    noteRunCompletionEvent(tracker, {
+      ...ref,
+      type: 'tool_start',
+      input: { command: 'Authorization: Bearer ' + token },
+    });
+    noteRunCompletionEvent(tracker, {
+      ...ref,
+      type: 'tool_end',
+      outcome: 'denied',
+      isError: true,
+      result: 'Tool execution denied',
+    });
+    const outcome = resolveRunOutcome({ tracker });
+    assert.equal(outcome.exitCode, 9);
+    for (const lang of ['zh', 'en']) {
+      const line = formatOutcomeLine(outcome, lang);
+      assert.ok(!line.includes(token));
+      const state = createHeadlessPrintState({ sessionId: 'denied' });
+      state.safetyBlockConclusion = () => line;
+      const result = formatHeadlessStreamEvent(state, {
+        type: 'done',
+        result: { response: 'Access denied.', stopReason: 'end_turn' },
+      }).at(-1);
+      assert.equal(result.result, 'Access denied.');
+      assert.equal(result.is_error, true);
+      assert.ok(!JSON.stringify(result).includes(token));
+    }
+  }
+  for (const retry of [false, true]) {
+    const isolated = createAgent({
+      ...agentOptions,
+      execWriteRoots: [root],
+      hooks: {
+        async onBeforeToolExec() {
+          return { approved: true };
+        },
+      },
+    });
+    registerBuiltinTools(isolated);
+    try {
+      const tracker = createRunCompletionTracker(root);
+      const state = createHeadlessPrintState({ sessionId: 'repair' });
+      state.safetyBlockConclusion = () =>
+        resolveRunOutcome({ tracker }).exitCode ? 'The requested action was blocked.' : undefined;
+      const seen = calls.length;
+      plan.push({ name: 'exec', input: { command: 'echo data > ../not-in-project.txt' } });
+      if (retry) plan.push({ name: 'exec', input: { command } });
+      let summary, result;
+      for await (const event of isolated.streamChat('repair', 'Check the project', {
+        maxTurns: 4,
+      })) {
+        noteRunCompletionEvent(tracker, event);
+        for (const item of formatHeadlessStreamEvent(state, event))
+          if (item.type === 'result') summary = item;
+        if (event.type === 'done') result = event.result;
+      }
+      const refused = result.toolResults[0].receipt;
+      assert.equal(refused.dispatched, false);
+      assert.equal(refused.status, 'not_executed');
+      assert.equal(refused.errorCode, 'TOOL_NOT_ALLOWED');
+      assert.equal(calls.length, seen + Number(retry));
+      assert.equal(result.conclusion.status, retry ? 'unverified' : 'blocked');
+      assert.equal(resolveRunOutcome({ tracker }).exitCode, retry ? 0 : 9);
+      assert.equal(summary.is_error, !retry);
+      assert.ok(result.response);
+      assert.equal(summary.result, result.response);
+      if (!retry) assert.ok(summary.error);
+      else
+        for (const status of ['unknown', 'blocked', 'denied', 'cancelled', 'incomplete']) {
+          const done = {
+            type: 'done',
+            result: { ...result, conclusion: { ...result.conclusion, status } },
+          };
+          noteRunCompletionEvent(tracker, done);
+          const terminal = resolveRunOutcome({ tracker });
+          assert.notEqual(terminal.exitCode, 0, status);
+          assert.doesNotMatch(terminal.reason, /write outside|safety check refused/);
+          const next = createHeadlessPrintState({ sessionId: 'repair' });
+          next.safetyBlockConclusion = () => terminal.reason;
+          const output = formatHeadlessStreamEvent(next, done).at(-1);
+          assert.equal(output.is_error, true);
+          assert.equal(output.result, result.response);
+        }
+    } finally {
+      await isolated.close();
+    }
+  }
   const agent = createAgent(agentOptions);
   registerBuiltinTools(agent);
   try {

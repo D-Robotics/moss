@@ -16,7 +16,7 @@ import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const load = (relative) => import(pathToFileURL(path.join(root, relative)).href);
-const { findShellWriteEscape, assertShellWritesWithinRoots } = await load(
+const { findShellWriteEscape, assertShellWritesWithinRoots, extractShellWriteTargets } = await load(
   'packages/foundation/dist/safety/shell-write-sandbox.js'
 );
 
@@ -42,6 +42,20 @@ try {
 
   const escape = (command, cwd, roots) =>
     findShellWriteEscape(command, { cwd, roots, extraRoots: [] });
+
+  for (const name of ['...work', '..notes', '..folder/file', 'sub/..config']) {
+    assert.equal(await escape('echo ok > ' + name, realWs, [realWs]), null);
+  }
+  for (const name of ['..', '../outside', 'escape-link/file']) {
+    assert.ok(await escape('echo ok > ' + name, realWs, [realWs]));
+  }
+  const script = "node --input-type=module <<'JS'\n// second > first\nconsole.log(4 > 3);\nJS";
+  assert.deepEqual(extractShellWriteTargets(script), []);
+  assert.ok(await escape(script + '\necho sample > ../outside/sample', realWs, [realWs]));
+  assert.ok(
+    await escape("sh <<'SCRIPT'\necho sample > ../outside/sample\nSCRIPT", realWs, [realWs])
+  );
+  ok('shell redirects, program comparisons and parent directory components are distinct');
 
   // 1. The workspace root is opened through the symlink; the write names the
   //    real path. This is the B91 bug: it used to be refused lexically.

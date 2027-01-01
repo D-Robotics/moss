@@ -237,9 +237,17 @@ const assess = (results, calls = [call]) =>
     );
   const resumed = await evaluate([blocked, proposal('other', 2), read]);
   assert.equal(resumed.status, 'unverified');
+  assert.deepEqual(resumed.recovery.supersededProposalIds, ['proposal', 'other']);
   assert.deepEqual(resumed.evidenceIds, []);
   assert.equal(blocked.receipt.status, 'not_executed');
   assert.equal((await evaluate([blocked])).status, 'blocked');
+  const unsettled = {
+    ...blocked,
+    error: { ...blocked.error, context: { unsettledMutation: true } },
+  };
+  const unresolved = await evaluate([unsettled, read]);
+  assert.equal(unresolved.status, 'blocked');
+  assert.equal(unresolved.recovery.supersededProposalIds, undefined);
   const nativeTask = [blocked, read].map((row) => ({
     ...row,
     receipt: { ...row.receipt, taskId: 'native' },

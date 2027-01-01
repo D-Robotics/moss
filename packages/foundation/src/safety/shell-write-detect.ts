@@ -205,10 +205,12 @@ export function shellScriptSections(command: string) {
     if (assignment && exe === '$' + assignment[1] && head[0] === '"') exe = assignment[2]!;
     const flags = args.slice(1);
     const stdin = flags.findIndex((arg) => arg.text === '-');
+    const options = stdin < 0 ? flags : flags.slice(0, stdin);
+    const inline = INTERPRETERS[path.basename(exe)] ?? [];
     const interpreter =
       /^(?:\/[\w.@+/-]+\/)?(?:node(?:js)?|python(?:\d+(?:\.\d+)?)?)$/.test(exe) &&
       args.every((a) => a.kind === 'word') &&
-      (stdin < 0 ? flags : flags.slice(0, stdin)).every((a) => a.text === '-B');
+      options.every((a) => a.text.startsWith('-') && !inline.includes(a.text.split('=')[0]!));
     const dest = /^cat[ \t]+>[ \t]*(.+)$/.exec(head)?.[1];
     const child = dest && /^"\$(\w+)\/([\w.-]+)"$/.exec(dest);
     const output = child ? child[2] : dest;

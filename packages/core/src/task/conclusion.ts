@@ -53,6 +53,8 @@ export interface TaskConclusion {
     needsReplan: boolean;
     sessionKey?: string;
     continuationId?: string;
+    /** Earlier unexecuted policy proposals superseded by a later authorized action. */
+    supersededProposalIds?: string[];
   };
 }
 
@@ -397,6 +399,7 @@ export function rejectedBeforeDispatch(
     row.outcome === 'blocked' &&
     row.isError === true &&
     row.error?.code === code &&
+    !row.error.context?.unsettledMutation &&
     receipt.errorCode === code &&
     receipt.status === 'not_executed' &&
     receipt.dispatched === false &&
@@ -483,7 +486,7 @@ export async function evaluateAgentConclusion(
   const pendingEdits = new Map<string, number>();
   const pendingCommands = new Set<MissingCommand>();
   const pendingProposals = new Set<Receipt>();
-  let changedApproach = false;
+  const supersededProposalIds: string[] = [];
   const editKey = (file: string, { taskId, taskRevision }: Receipt, deletion: boolean) => {
     const target = workspaceDir ? path.resolve(workspaceDir, file) : file;
     return JSON.stringify([taskId, taskRevision, target, deletion]);
@@ -578,7 +581,7 @@ export async function evaluateAgentConclusion(
           )
             continue;
           pendingProposals.delete(prior);
-          changedApproach = true;
+          supersededProposalIds.push(prior.receiptId);
         }
         if (pendingCommands.size && receipt.exitCode === 0) {
           for (const prior of pendingCommands)
@@ -832,6 +835,7 @@ export async function evaluateAgentConclusion(
     resumable: !!suspended,
     sessionKey,
     needsReplan: reason === 'intent_revised',
+    ...(supersededProposalIds.length && { supersededProposalIds }),
     ...(suspended ? { continuationId: suspended.continuationId } : {}),
   };
   const finish = (status: TaskConclusion['status'], cause?: string) =>
@@ -843,7 +847,8 @@ export async function evaluateAgentConclusion(
   if (transferOnly || (!checks.length && !localWrite && !deviceWrites.size))
     return finish('unverified');
   // A successful alternative does not prove that the refused operation happened.
-  if (verdict.verdict === 'pass') return finish(changedApproach ? 'unverified' : 'accepted');
+  if (verdict.verdict === 'pass')
+    return finish(supersededProposalIds.length ? 'unverified' : 'accepted');
   if (verdict.verdict === 'partial') return finish('partial', 'missing_evidence');
   if (checks.some((c) => c.required && c.result === 'fail'))
     return finish('failed', 'criterion_failed');

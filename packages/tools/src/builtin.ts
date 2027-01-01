@@ -9,10 +9,9 @@ import {
 } from '@rdk-moss/foundation/utils/host-shell.js';
 import { windowsMissingCommand } from '@rdk-moss/foundation/utils/windows-missing-command.js';
 import type { Tool } from '@rdk-moss/core/tools/tool-types.js';
-import { beginShellDispatch } from './shell-dispatch.js';
+import { beginShellDispatch, checkShellRoots } from './shell-dispatch.js';
 import { isCommandDangerous } from '@rdk-moss/foundation/safety/channel-safety.js';
 import { shellScriptSections } from '@rdk-moss/foundation/safety/shell-write-detect.js';
-import { assertShellWritesWithinRoots } from '@rdk-moss/foundation/safety/shell-write-sandbox.js';
 import { buildOsSandboxPlan, type SandboxPlan } from '@rdk-moss/foundation/safety/os-sandbox.js';
 import {
   createSubagentTool,
@@ -89,7 +88,7 @@ export {
 export { askUserQuestionTool } from './ask-user-question.js';
 
 const EXEC_DESCRIPTION_BASE =
-  'Run a command in the workspace. Each call starts a new shell. A complete read_file records the version used by edit_file. Shell output and search_code do not record file versions. ' +
+  'Run a command in the workspace. Each call starts a new shell. A complete read_file records the version used by edit_file and apply_patch. Shell output and search_code do not record file versions. ' +
   'Use run_in_background for long-running commands, exec_logs to inspect them and exec_stop to stop them. Set event for line-by-line output. Secret values and device credentials are filtered from the result.';
 
 export function execToolDescription(shell = resolveHostShell()): string {
@@ -166,7 +165,7 @@ export const execTool: Tool = {
   metadata: {
     usesCommandExecution: true,
     leanDescription:
-      'Workspace shell. Pipes can mask failures. A full read_file records the version for edit_file.',
+      'Workspace shell. Pipes can mask failures. A full read_file records the version for edit_file and apply_patch.',
     promptGuidelines: [
       'For a server, watcher, or anything that may not exit, use run_in_background, then read output with exec_logs or stop it with exec_stop.',
       'Before finishing, stop jobs you started unless the user asked them to stay live.',
@@ -248,19 +247,8 @@ export const execTool: Tool = {
     if (safetyCheck.blocked) {
       return `Command blocked: ${safetyCheck.reason}`;
     }
-    if (ctx.execWriteRoots && ctx.execWriteRoots.length > 0) {
-      try {
-        await assertShellWritesWithinRoots(input.command, {
-          cwd: ctx.workspaceDir,
-          roots: ctx.execWriteRoots,
-        });
-      } catch (err) {
-        return (
-          `Command blocked: shell write escapes the workspace sandbox (${err instanceof Error ? err.message : String(err)}). ` +
-          'Write to a path inside the workspace instead, or use write_file/edit_file (they enforce the same boundary).'
-        );
-      }
-    }
+    const outside = await checkShellRoots(ctx, input.command);
+    if (outside) return outside;
     const commandText = String(input.command ?? '');
     if (usesUntrackedShellBackground(commandText, shell?.kind ?? 'sh')) {
       return (

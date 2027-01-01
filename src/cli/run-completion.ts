@@ -15,6 +15,7 @@ import {
   isFileMutationTool,
   isSurgicalEditTool,
 } from '@rdk-moss/core/tools/tool-classes.js';
+import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import { parseProtectedPathModMarker } from '@rdk-moss/foundation/safety/protected-path-snapshot.js';
 import path from 'node:path';
 import { canonicalPath } from '@rdk-moss/foundation/safety/shell-write-detect.js';
@@ -32,15 +33,11 @@ export interface GoalVerifyResult {
 
 export interface RunCompletionTracker {
   verification: VerificationEvidence;
+  interruption?: 'unknown' | 'blocked' | 'denied' | 'cancelled' | 'incomplete';
   /** Only contracts observed in this run. A new definition invalidates the previous verdict. */
   unresolvedTasks?: Map<string, 'PENDING' | 'FAIL' | 'PARTIAL' | 'BLOCKED'>;
   /** Last failed tool step, e.g. `exec: npm run check`. */
   lastFailedStep?: string;
-  /**
-   * O113: last tool step blocked by safety / approval (not a normal tool fail).
-   * When set, the incomplete last line uses 「被拦：…」 / `Blocked by: …`.
-   */
-  lastBlockedStep?: string;
   /** Last tool step that started, e.g. `multi_edit: src/cli/hooks.ts`. */
   lastStep?: string;
   /** Latest MOSS_GOAL_VERIFY_CMD result (O98 — must feed the tracker). */
@@ -57,24 +54,9 @@ export interface RunCompletionTracker {
     reason?: string;
     restoreOutcome?: string;
   }>;
-  /**
-   * O103: protected-path writes the approval gate refused before they ran
-   * (`-p` deny or user said no). Drives the outcome on its own — a run with a
-   * refused protected write is never「完成」, whatever the final answer says.
-   */
-  protectedPathBlocks?: Array<{ step: string; what: string }>;
-  /**
-   * O121: every safety / approval refusal of this run (dangerous command,
-   * protected path, partial-read edit, hook, loop-guard, -p approval deny …),
-   * in order. Any entry makes the run 「未完成」 exit 9, whatever the final
-   * answer claims. User-approved actions never land here (they were not
-   * refused). `en`/`zh` name what was refused for the last line.
-   */
+  /** Refusals that still need to be reported. Recovered proposals remain in the transcript. */
   safetyBlocks?: SafetyBlock[];
-  /**
-   * O121 (PM ruling): loop-guard short-circuits are NOT safety blocks. They
-   * still end the run 「未完成」 exit 9, but as 「卡在」/`stuck at`, never 被拦.
-   */
+  /** Stop before retrying a repeated tool failure. */
   loopGuardStops?: Array<{ step: string; en: string; zh: string }>;
   /** @internal pending tool_start inputs keyed by toolCallId. */
   pending: Map<string, { toolName: string; input: Record<string, unknown> }>;
@@ -94,6 +76,7 @@ export type SafetyBlockKind =
   | 'other';
 
 export interface SafetyBlock {
+  proposalId?: string;
   kind: SafetyBlockKind;
   /** Tool step, e.g. `exec: rm -rf /`. */
   step: string;
@@ -127,7 +110,10 @@ export function createRunCompletionTracker(workspaceDir?: string): RunCompletion
 function describeStep(toolName: string, input: Record<string, unknown>): string {
   const command = typeof input.command === 'string' ? input.command : undefined;
   const filePath = typeof input.path === 'string' ? input.path : undefined;
-  const detail = (command ?? filePath ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const detail = redactEgress(command ?? filePath ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
   return detail ? `${toolName}: ${detail}` : toolName;
 }
 
@@ -135,20 +121,10 @@ function execFailed(result: string): boolean {
   return /\bexit(?:ed)?(?:\s+code)?[\s:=]+[1-9]\d*\b/i.test(result);
 }
 
-/**
- * O113: true when a tool_end result is a safety / approval / policy block
- * (not a normal tool failure like exit 1 or missing file).
- */
-export function isSafetyOrApprovalBlockResult(result: string | undefined): boolean {
-  if (!result) return false;
-  const head = result.slice(0, 600);
-  return (
-    /^\s*Command blocked:/i.test(head) ||
-    /^\s*Blocked dangerous command:/i.test(head) ||
-    /^\s*已拦截/u.test(head) ||
-    /^\s*Blocked\b/i.test(head) ||
-    /^\s*Tool execution denied\b/i.test(head) ||
-    /^\s*Operation blocked by workspace policy\b/i.test(head)
+/** Compatibility for tools that predate structured refusal events. */
+function isSafetyOrApprovalBlockResult(result: string): boolean {
+  return /^\s*(?:Command blocked:|已拦截|Blocked\b|Tool execution denied\b|Operation blocked by workspace policy\b)/i.test(
+    result.slice(0, 600)
   );
 }
 
@@ -157,7 +133,7 @@ const PROTECTED_BLOCK_TEXT =
   /受保护路径|protected path|会改 git 钩子目录|would redirect git hooks|会执行外部程序|would run an external program|下载目标由变量\/命令替换拼出|download target built from a variable/i;
 
 /** Short "what was refused" from a protected-path block result. */
-export function protectedBlockSummary(result: string): string | undefined {
+function protectedBlockSummary(result: string): string | undefined {
   if (!isSafetyOrApprovalBlockResult(result)) return undefined;
   const head = result.slice(0, 600);
   if (!PROTECTED_BLOCK_TEXT.test(head)) return undefined;
@@ -211,14 +187,15 @@ export function classifySafetyBlock(
   toolName: string,
   input: Record<string, unknown>,
   result: string | undefined,
-  outcome: string | undefined
+  outcome: string | undefined,
+  proposalId?: string
 ): SafetyBlock | undefined {
   const text = result ?? '';
   const head = text.slice(0, 600);
   const step = describeStep(toolName, input);
   const command =
     typeof input.command === 'string'
-      ? input.command.replace(/\s+/g, ' ').trim().slice(0, 120)
+      ? redactEgress(input.command).replace(/\s+/g, ' ').trim().slice(0, 120)
       : undefined;
   const filePath = typeof input.path === 'string' ? input.path : undefined;
   const make = (kind: SafetyBlockKind, subject: string, extra: Partial<SafetyBlock> = {}) => ({
@@ -231,6 +208,7 @@ export function classifySafetyBlock(
   // A host denial is final. Its wording may refine the display label, but
   // must never turn it into a recoverable tool error.
   if (outcome === 'hook-blocked') return make('hook', step);
+  if (proposalId) return make('policy', step, { proposalId });
   const denied = outcome === 'denied';
   if (!denied) {
     // O97: edit refused because only a partial window was read (edit tools
@@ -298,6 +276,26 @@ function loopGuardStuck(toolName: string, text: string, step: string): { en: str
 
 /** Feed one agent event into the tracker. Safe to call for every event. */
 export function noteRunCompletionEvent(tracker: RunCompletionTracker, event: MossAgentEvent): void {
+  if (event.type === 'done') {
+    const status = event.result.conclusion?.status;
+    if (
+      status === 'incomplete' ||
+      status === 'unknown' ||
+      status === 'blocked' ||
+      status === 'denied' ||
+      status === 'cancelled'
+    )
+      tracker.interruption = status;
+    else delete tracker.interruption;
+    const superseded = event.result.conclusion?.recovery.supersededProposalIds;
+    if (superseded?.length && tracker.safetyBlocks) {
+      const resolved = new Set(superseded);
+      tracker.safetyBlocks = tracker.safetyBlocks.filter(
+        (block) => !block.proposalId || !resolved.has(block.proposalId)
+      );
+    }
+    return;
+  }
   if (event.type === 'tool_start') {
     tracker.pending.set(event.toolCallId, { toolName: event.toolName, input: event.input ?? {} });
     tracker.lastStep = describeStep(event.toolName, event.input ?? {});
@@ -320,7 +318,16 @@ export function noteRunCompletionEvent(tracker: RunCompletionTracker, event: Mos
     typeof event.execution === 'object' && outcome !== 'denied' && outcome !== 'blocked'
       ? undefined
       : event.result;
-  const block = classifySafetyBlock(toolName, input, diagnostic, outcome);
+  const r = event.receipt;
+  const proposalId =
+    outcome === 'blocked' &&
+    r?.status === 'not_executed' &&
+    r.dispatched === false &&
+    r.errorCode === 'TOOL_NOT_ALLOWED' &&
+    !r.denial
+      ? r.receiptId
+      : undefined;
+  const block = classifySafetyBlock(toolName, input, diagnostic, outcome, proposalId);
   if (block?.kind === 'loop-guard') {
     tracker.loopGuardStops = [
       ...(tracker.loopGuardStops ?? []),
@@ -328,7 +335,6 @@ export function noteRunCompletionEvent(tracker: RunCompletionTracker, event: Mos
     ];
   } else if (block) {
     tracker.safetyBlocks = [...(tracker.safetyBlocks ?? []), block];
-    tracker.lastBlockedStep = block.step;
   }
   // O128 (PM): a gate-type block is resolved once the same file (realpath)
   // is changed successfully through the gate's prescribed tools.
@@ -340,18 +346,7 @@ export function noteRunCompletionEvent(tracker: RunCompletionTracker, event: Mos
         !(b.resolvable && b.pathKey && keys.has(b.pathKey) && resolvesSafetyBlock(b.kind, toolName))
     );
   }
-  if (failed || block) {
-    const step = describeStep(toolName, input);
-    tracker.lastFailedStep = step;
-    // O113: remember safety/approval blocks separately so the last line can say 被拦.
-    if (diagnostic && block?.kind !== 'loop-guard' && isSafetyOrApprovalBlockResult(diagnostic)) {
-      tracker.lastBlockedStep = step;
-      const what = protectedBlockSummary(diagnostic);
-      if (what) {
-        tracker.protectedPathBlocks = [...(tracker.protectedPathBlocks ?? []), { step, what }];
-      }
-    }
-  }
+  if (failed || block) tracker.lastFailedStep = describeStep(toolName, input);
 
   if (performed) {
     const call = {

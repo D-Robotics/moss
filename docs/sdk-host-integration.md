@@ -36,6 +36,12 @@ Use the package-root API to configure deferred tools, run shell commands and acc
 
 The public import path is `@rdk-moss/agent`. The internal workspace packages are bundled implementation details, not separate packages a host needs to install.
 
+If the model follows a rejected, undispatched proposal with an authorized alternative,
+`conclusion.recovery.supersededProposalIds` lists the original receipt IDs. Keep those
+receipts as undispatched. A different action cannot establish success for the rejected one.
+The CLI retains the redacted reply in JSON `result` and reports any outstanding failure in
+`is_error`, `error` and the exit status.
+
 ## Choose an integration point
 
 | Host requirement                                              | Public API / contract                                                          |

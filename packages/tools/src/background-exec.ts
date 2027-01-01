@@ -7,9 +7,8 @@ import {
 import { hostShellChildEnv, resolveHostShell } from '@rdk-moss/foundation/utils/host-shell.js';
 import { backgroundShellInvocation } from './windows-background-job.js';
 import { withWindowsSystemRoot } from '@rdk-moss/foundation/utils/system-root.js';
-import { beginShellDispatch } from './shell-dispatch.js';
+import { beginShellDispatch, checkShellRoots } from './shell-dispatch.js';
 import { isCommandDangerous } from '@rdk-moss/foundation/safety/channel-safety.js';
-import { assertShellWritesWithinRoots } from '@rdk-moss/foundation/safety/shell-write-sandbox.js';
 import { buildOsSandboxPlan, type SandboxPlan } from '@rdk-moss/foundation/safety/os-sandbox.js';
 import { errorMessage, ErrorCode, isMossError } from '@rdk-moss/foundation/errors.js';
 import { deviceEnvFootnote } from '@rdk-moss/foundation/utils/safe-child-env.js';
@@ -153,19 +152,8 @@ export const execBackgroundTool: Tool = {
     if (ctx.requireExecutionAdapter && !ctx.executionAdapter)
       return 'Command blocked: a host execution adapter is required.';
 
-    if (ctx.execWriteRoots && ctx.execWriteRoots.length > 0) {
-      try {
-        await assertShellWritesWithinRoots(command, {
-          cwd: ctx.workspaceDir,
-          roots: ctx.execWriteRoots,
-        });
-      } catch (err) {
-        return (
-          `Error: shell write escapes the workspace sandbox (${err instanceof Error ? err.message : String(err)}). ` +
-          'Write to a path inside the workspace instead.'
-        );
-      }
-    }
+    const outside = await checkShellRoots(ctx, command);
+    if (outside) return outside;
     const danger = isCommandDangerous(command);
     if (danger.blocked) return `Command blocked: ${danger.reason}`;
     const redactedWrite = redactedShellWriteRefusal(command, shellCommandHasWriteAction(command));

@@ -121,15 +121,10 @@ async function assertRootIsNotSymlink(root: string): Promise<void> {
 }
 
 function isUnderRoot(resolved: string, root: string): { ok: boolean; relative: string } {
-  const rootResolved = path.resolve(root);
-  const relative = path.relative(rootResolved, resolved);
-  if (!relative || relative === '') {
-    return { ok: true, relative: '' };
-  }
-  if (relative.startsWith('..') || path.isAbsolute(relative)) {
-    return { ok: false, relative };
-  }
-  return { ok: true, relative };
+  const relative = path.relative(path.resolve(root), resolved);
+  const outside =
+    relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative);
+  return { ok: !outside, relative };
 }
 
 export function resolveSandboxPath(params: {
@@ -195,8 +190,8 @@ async function resolveSandboxPathAfterRealpath(
     } catch {
       continue;
     }
-    const relative = path.relative(realRoot, realCandidate);
-    if (relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))) {
+    const { relative, ok } = isUnderRoot(realCandidate, realRoot);
+    if (ok) {
       return { resolved: candidate, relative, matchedRoot: realRoot };
     }
   }

@@ -4,7 +4,7 @@ import { redactSensitiveData } from '@rdk-moss/foundation/safety/redact.js';
 import { OUTPUT_CONTINUATION_NOTICE, OUTPUT_LIMIT_EXHAUSTED_NOTICE, tui } from './ui-copy.js';
 import {
   createStreamingTextRedactor,
-  redactEgress,
+  redactEgress as redactText,
 } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import {
   MossError,
@@ -237,12 +237,8 @@ export interface HeadlessPrintState {
   pricingOverrides?: Readonly<Record<string, ModelPrice>>;
   /** Official-host gate for built-in prices. Gateways stay unpriced. */
   baseUrl?: string;
-  /**
-   * O121: conclusion line when the run's block record is non-empty (a safety /
-   * approval refusal happened). The JSON result then reports is_error +
-   * recoverable: false with the same wording as the text last line.
-   */
-  safetyBlockConclusion?: (resultText: string) => string | undefined;
+  /** Project the recorded run status independently of the reply. */
+  safetyBlockConclusion?: () => string | undefined;
   /** O121: set when the result event was failed by {@link safetyBlockConclusion}. */
   outcomeConcluded?: boolean;
 }
@@ -327,10 +323,6 @@ function normalizeError(error: unknown): string {
     if (typeof record.message === 'string') return record.message;
   }
   return String(error);
-}
-
-function redactText(value: string): string {
-  return redactEgress(value);
 }
 
 const streamRedactors = new WeakMap<
@@ -470,7 +462,7 @@ function formatResult(
   const baseError = Boolean(errorMessage) || isErrorStopReason(result?.stopReason);
   // O121: only for runs that otherwise look successful; real errors (budget,
   // stall, max turns) keep their own subtype / error / exit code.
-  const blockLine = baseError ? undefined : state.safetyBlockConclusion?.(resultText);
+  const blockLine = baseError ? undefined : state.safetyBlockConclusion?.();
   const isError = baseError || Boolean(blockLine);
   const subtype: HeadlessResultSubtype = !isError
     ? 'success'
@@ -523,12 +515,10 @@ function formatResult(
   }
   if (blockLine) {
     // O121: a refused action is never a success, whatever the answer says.
-    event.error = blockLine;
+    event.error = redactText(blockLine);
     state.outcomeConcluded = true;
     event.recoverable = false;
-    // O152 / O133 F: result must not keep a model "完成"/done claim when the
-    // run is incomplete because of a safety block or L3 protected-path hit.
-    event.result = blockLine;
+    // Keep the redacted reply in result. The refusal belongs in error and the exit status.
   }
   if (!isError && state.structuredOutputRequested) {
     const structuredOutput = parseStructuredOutput(resultText);
