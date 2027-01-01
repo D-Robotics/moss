@@ -488,6 +488,7 @@ export const writeFileTool: Tool = {
       if (existed) {
         const unread = await fileState(ctx).requirePriorReadError(filePath, displayPath, {
           toolName: 'write_file',
+          reportPartialReadRefusal: ctx.reportPartialReadRefusal,
           workspaceDir: ctx.workspaceDir,
         });
         if (unread) {
@@ -811,6 +812,7 @@ async function loadEditableFile(
       (await state.staleWriteError(filePath, displayPath)) ||
       (await state.requirePriorReadError(filePath, displayPath, {
         toolName,
+        reportPartialReadRefusal: ctx.reportPartialReadRefusal,
         workspaceDir: ctx.workspaceDir,
       }));
     return error ? prefix + error : { filePath, displayPath, content, original: content, encoding };
@@ -1137,6 +1139,7 @@ export const moveFileTool: Tool = {
       if (destExists && input.overwrite) {
         const unread = await fileState(ctx).requirePriorReadError(dest, destDisplay, {
           toolName: 'move_file',
+          reportPartialReadRefusal: ctx.reportPartialReadRefusal,
           workspaceDir: ctx.workspaceDir,
         });
         if (unread) {

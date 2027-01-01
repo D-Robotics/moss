@@ -26,9 +26,12 @@ const { MossAgent } = await load('core/agent/moss-agent.js');
 const { InMemorySessionStore } = await load('core/session/session.js');
 const { registerBuiltinTools } = await load('tools/builtin.js');
 const { readFileTool, editFileTool, applyPreciseEditToContent } = await load('tools/file-tools.js');
-const { createToolLoopGuardState, recordToolLoopOutcome, shouldShortCircuitToolCall } = await load(
-  'core/tools/tool-loop-guard.js'
-);
+const {
+  createToolLoopGuardState,
+  recordToolLoopOutcome,
+  recordPartialReadRefusal,
+  shouldShortCircuitToolCall,
+} = await load('core/tools/tool-loop-guard.js');
 const { FILE_UNCHANGED_TRUNCATED_STUB } = await load('contracts/file-read-observation.js');
 const workspaceDir = await fs.realpath(
   await fs.mkdtemp(path.join(os.tmpdir(), 'moss-edit-recovery-'))
@@ -212,8 +215,18 @@ try {
       state,
       { toolName: 'edit_file', status: 'failed' },
       { path: file, old_string: 'a', new_string: 'b' },
-      `You only read a partial window of ${file}. Read the whole file, then edit again.`
+      'Error: descriptive text quoting You only read a partial window of a different file.'
     );
+    assert.equal(state.readScopeLockedPaths.size, 0, 'error prose cannot create a path lock');
+    const editCtx = {
+      workspaceDir,
+      sessionKey: 'window',
+      fileReadScope: {},
+      reportPartialReadRefusal: (path) => recordPartialReadRefusal(state, path),
+    };
+    await readFileTool.execute({ path: file, limit: 1 }, editCtx);
+    await editFileTool.execute(undo, editCtx);
+    assert.equal(state.readScopeLockedPaths.size, 1);
     assert.match(
       shouldShortCircuitToolCall(state, 'exec', { command: `echo x > ${file}` }) ?? '',
       /^shell write to edit-locked file /,
@@ -238,11 +251,12 @@ try {
   // A partial-read refusal can happen in prepareFileChanges, before dispatch.
   {
     const state = createToolLoopGuardState({ workspaceDir });
+    recordPartialReadRefusal(state, file);
     recordToolLoopOutcome(
       state,
       { toolName: 'edit_file', status: 'not_executed' },
       { path: file },
-      `Error: You only read a partial window of ${file}.`
+      '请先完整读取。'
     );
     recordToolLoopOutcome(
       state,
@@ -259,6 +273,31 @@ try {
   process.env.MOSS_TOOL_LOOP_IDENTICAL_LIMIT = '3';
   process.env.MOSS_TOOL_LOOP_EDIT_PATH_FAILURE_LIMIT = '3';
   try {
+    // Hosts with approval perform the edit preflight before dispatch. An opted-in
+    // per-path retry budget must work there too, without charging denials as edits.
+    {
+      const state = createToolLoopGuardState({ workspaceDir });
+      const record = (errorCode) =>
+        recordToolLoopOutcome(
+          state,
+          { toolName: 'apply_patch', status: 'not_executed', errorCode },
+          wrong,
+          'localized detail'
+        );
+      const blocked = () => shouldShortCircuitToolCall(state, 'apply_patch', correct);
+      for (let i = 0; i < 3; i++) record('TOOL_NOT_ALLOWED');
+      assert.equal(blocked(), null);
+      for (let i = 0; i < 3; i++) record('USER_INPUT_INVALID');
+      assert.match(blocked() ?? '', /^edit thrash/);
+      assert.equal(state.byToolFailure.has('apply_patch'), false);
+      recordToolLoopOutcome(
+        state,
+        { toolName: 'read_file', status: 'succeeded' },
+        { path: file },
+        ORIGINAL
+      );
+      assert.equal(blocked(), null);
+    }
     // --- Opt-in: the edit-thrash lock, unlocked by a complete read ---
     await fs.writeFile(fullPath, ORIGINAL);
     const locked = await runPatches('edit-recovery', [

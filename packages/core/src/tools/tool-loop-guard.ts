@@ -9,6 +9,7 @@ import {
   isVerifyShellTool,
 } from './tool-classes.js';
 import { createHash } from 'node:crypto';
+import { ErrorCode } from '@rdk-moss/foundation/errors.js';
 import { readEnv } from '@rdk-moss/foundation/utils/env-compat.js';
 import type { ToolExecutionReceipt } from '@rdk-moss/contracts/messages.js';
 import path from 'node:path';
@@ -183,6 +184,10 @@ function lockKey(state: ToolLoopGuardState, raw: string): string {
   return canonicalPath(path.resolve(state.workspaceDir ?? process.cwd(), raw));
 }
 
+export function recordPartialReadRefusal(state: ToolLoopGuardState, file: string) {
+  state.readScopeLockedPaths.add(lockKey(state, file));
+}
+
 function trackReadScopeLocks(
   state: ToolLoopGuardState,
   toolName: string,
@@ -217,15 +222,12 @@ function trackReadScopeLocks(
     return;
   }
   if (!isFileMutationTool(toolName)) return;
-  const text = resultText ?? '';
-  const refused = /You only read a partial window of /.test(text);
+  if (!locks.size && !resolveOptionalPositiveIntEnv('MOSS_TOOL_LOOP_EDIT_PATH_FAILURE_LIMIT'))
+    return;
   for (const raw of rawMutationPaths(toolName, input)) {
-    const key = lockKey(state, raw);
     // Remember the real path behind the (lower-cased) thrash counter key.
     state.editPathRaw?.set(normalizePathKey(raw), raw);
-    // O128: an attached body no longer unlocks editing, so every refusal locks.
-    if (refused) locks.add(key);
-    else if (!isError && !refused) locks.delete(key);
+    if (!isError) locks.delete(lockKey(state, raw));
   }
 }
 
@@ -343,7 +345,10 @@ function normalizeShellOutputFingerprint(resultText: string): string {
 
 export function recordToolLoopOutcome(
   state: ToolLoopGuardState,
-  receipt: Pick<ToolExecutionReceipt, 'toolName' | 'status' | 'exitCode' | 'verification'>,
+  receipt: Pick<
+    ToolExecutionReceipt,
+    'toolName' | 'status' | 'exitCode' | 'verification' | 'errorCode' | 'denial'
+  >,
   input: Record<string, unknown>,
   resultText: string,
   outputTruncated = false
@@ -351,13 +356,23 @@ export function recordToolLoopOutcome(
   const { toolName, status, exitCode, verification } = receipt;
   // File preflight can lock a path before dispatch. Only a real success unlocks it.
   trackReadScopeLocks(state, toolName, status !== 'succeeded', resultText, input, outputTruncated);
-  if (
-    status === 'cancelled' ||
-    status === 'replayed' ||
-    status === 'denied' ||
-    status === 'not_executed'
-  )
+  if (status === 'cancelled' || status === 'replayed' || status === 'denied' || receipt.denial)
     return;
+  // With approvals enabled an invalid edit can fail in preflight. It consumes
+  // only the opt-in edit budget, never a dispatch or a general tool failure.
+  const proposal = status === 'not_executed';
+  if (
+    isSurgicalEditTool(toolName) &&
+    status !== 'succeeded' &&
+    (!proposal || receipt.errorCode === ErrorCode.USER_INPUT_INVALID)
+  ) {
+    if (!resolveOptionalPositiveIntEnv('MOSS_TOOL_LOOP_EDIT_PATH_FAILURE_LIMIT')) return;
+    const keys = collectSurgicalEditPathKeys(input);
+    for (const key of keys)
+      state.byEditPathFailure.set(key, (state.byEditPathFailure.get(key) ?? 0) + 1);
+    if (keys.length) return;
+  }
+  if (proposal) return;
   if (isVerifyShellTool(toolName)) {
     const sig = normalizeVerifyCommandSignature(toolName, input);
     // Shell launch failures consume the tool budget. A completed check only
@@ -394,19 +409,6 @@ export function recordToolLoopOutcome(
     // No URL to key on (shouldn't happen for web_fetch) — fall through to the
     // generic tool-level counter rather than silently dropping the signal.
   }
-  // Surgical edit thrash: count EVERY path only (like web_fetch per-URL).
-  // multi_edit / apply_patch may touch several files — all must accumulate.
-  // Do NOT also bump tool-level failure — that would block edits on other
-  // files after three thrashing retries on one path.
-  if (isSurgicalEditTool(toolName)) {
-    const pathKeys = collectSurgicalEditPathKeys(input);
-    if (pathKeys.length > 0) {
-      for (const pathKey of pathKeys) {
-        state.byEditPathFailure.set(pathKey, (state.byEditPathFailure.get(pathKey) ?? 0) + 1);
-      }
-      return;
-    }
-  }
   const failures = state.byToolFailure.get(toolName) ?? { count: 0, timeouts: 0 };
   failures.count++;
   if (status === 'timed_out') failures.timeouts++;
@@ -442,8 +444,7 @@ export function shouldShortCircuitToolCall(
       ? discoveryFailureLimit
       : failureLimit;
 
-  // Per-path edit thrash: block when ANY path in this call is already over the
-  // limit (multi_edit/apply_patch can thrash a later path while the first is clean).
+  // A batch can exceed an explicit limit on any of its paths.
   if (isSurgicalEditTool(toolName) && editPathFailureLimit !== undefined) {
     const pathKeys = collectSurgicalEditPathKeys(input);
     for (const pathKey of pathKeys) {

@@ -126,6 +126,7 @@ export const applyPatchTool: Tool = {
           const error =
             (await files.requirePriorReadError(filePath, hunk.path, {
               toolName: 'apply_patch',
+              reportPartialReadRefusal: ctx.reportPartialReadRefusal,
               workspaceDir: ctx.workspaceDir,
             })) || (await files.staleWriteError(filePath, hunk.path));
           if (error) return `Patch rejected for ${hunk.path}: ${error}`;

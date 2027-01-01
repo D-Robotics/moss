@@ -139,7 +139,7 @@ type ToolResult = ChatResult['toolResults'][number];
 type ToolCall = ChatResult['toolCalls'][number];
 
 /** A rejected proposal never wrote anything. Only later readback of every target resolves it. */
-function rejectedEditPaths(call: ToolCall, row: ToolResult): string[] {
+function rejectedEditPaths(call: ToolCall, row: ToolResult): [path: string, deletion: boolean][] {
   if (row.error?.context?.filePreflight !== true) return [];
   if (call.name === 'apply_patch') {
     if (typeof call.input.patch !== 'string') return [];
@@ -147,16 +147,17 @@ function rejectedEditPaths(call: ToolCall, row: ToolResult): string[] {
     if (errors.length) return [];
     // Only a subsequent Add for the exact path in this proposal denotes a
     // replacement. A separate write cannot resolve a real deletion.
-    const targets = new Set<string>();
-    const deleted = new Set<string>();
+    const targets = new Map<string, boolean>();
     for (const { path, type } of hunks) {
-      if (!path || (type === 'delete' && targets.has(path))) return [];
-      if (type === 'delete') deleted.add(path);
-      else if (type === 'add') deleted.delete(path);
-      else if (deleted.has(path)) return [];
-      targets.add(path);
+      if (
+        !path ||
+        (type === 'delete' && targets.has(path)) ||
+        (targets.get(path) && type !== 'add')
+      )
+        return [];
+      targets.set(path, type === 'delete');
     }
-    return deleted.size ? [] : [...targets];
+    return [...targets];
   }
   if (!['edit_file', 'multi_edit', 'write_file'].includes(call.name)) return [];
   const { edits } = call.input;
@@ -174,7 +175,7 @@ function rejectedEditPaths(call: ToolCall, row: ToolResult): string[] {
     if (!target) return [];
     targets.push(target);
   }
-  return targets;
+  return targets.map((file) => [file, false]);
 }
 
 type Observation = Partial<
@@ -483,9 +484,9 @@ export async function evaluateAgentConclusion(
   const pendingCommands = new Set<MissingCommand>();
   const pendingProposals = new Set<Receipt>();
   let changedApproach = false;
-  const editKey = (file: string, { taskId, taskRevision }: Receipt) => {
+  const editKey = (file: string, { taskId, taskRevision }: Receipt, deletion: boolean) => {
     const target = workspaceDir ? path.resolve(workspaceDir, file) : file;
-    return JSON.stringify([taskId, taskRevision, target]);
+    return JSON.stringify([taskId, taskRevision, target, deletion]);
   };
   let localWrite = false;
   const calls = new Map<ToolResult, ToolCall>();
@@ -552,7 +553,8 @@ export async function evaluateAgentConclusion(
         }
         const targets = fileMutation ? rejectedEditPaths(tool, row) : [];
         if (targets.length) {
-          for (const file of targets) pendingEdits.set(editKey(file, receipt), receipt.turn);
+          for (const [file, deletion] of targets)
+            pendingEdits.set(editKey(file, receipt, deletion), receipt.turn);
           continue;
         }
       } else if (
@@ -584,15 +586,19 @@ export async function evaluateAgentConclusion(
         }
         if (fileMutation && pendingEdits.size) {
           for (const change of receipt.changes ?? []) {
-            const key = editKey(change.path, receipt);
+            const deletion = change.kind === 'delete';
+            const key = editKey(change.path, receipt, deletion);
             const rejectedAt = pendingEdits.get(key);
             if (
               rejectedAt !== undefined &&
               receipt.turn > rejectedAt &&
-              ((change.kind === 'update' && change.beforeVersion) || change.kind === 'create') &&
+              (deletion
+                ? change.beforeVersion && change.afterVersion === undefined
+                : change.afterVersion &&
+                  (change.kind === 'create' ||
+                    (change.kind === 'update' && change.beforeVersion))) &&
               (!receipt.target || receipt.target === change.path) &&
               (!receipt.version || receipt.version === change.afterVersion) &&
-              change.afterVersion &&
               change.beforeVersion !== change.afterVersion
             )
               pendingEdits.delete(key);

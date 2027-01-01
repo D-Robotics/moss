@@ -290,6 +290,82 @@ try {
     assert.equal(retry.conclusion.status, 'accepted', name);
     assert.deepEqual(retry.conclusion.evidenceIds, ['retry-' + name]);
   }
+  // A refused delete can be corrected only by a subsequent confirmed delete
+  // of all its targets. Never reinterpret a write or a missing file as proof.
+  {
+    const files = ['draft.log', 'data.tmp'];
+    for (const name of files) await writeFile(path.join(root, name), 'temporary');
+    const batch = {
+      type: 'tool_use',
+      name: 'apply_patch',
+      input: {
+        patch: [
+          '*** Begin Patch',
+          ...files.map((f) => '*** Delete File: ' + f),
+          '*** End Patch',
+        ].join('\n'),
+      },
+    };
+    proposals.push(
+      { ...batch, id: 'id-' + ++id },
+      ...files.map((path) => ({
+        type: 'tool_use',
+        name: 'read_file',
+        id: 'id-' + ++id,
+        input: { path },
+      })),
+      { ...batch, id: 'id-' + ++id }
+    );
+    const retry = await agent.chat(key, 'Remove both temporary files.', { taskFlow: false });
+    assert.deepEqual(
+      retry.toolResults.map((r) => r.receipt.status),
+      ['not_executed', 'succeeded', 'succeeded', 'succeeded']
+    );
+    const last = retry.toolResults.at(-1).receipt;
+    for (const name of files) await assert.rejects(stat(path.join(root, name)), { code: 'ENOENT' });
+    assert.equal(last.changes.length, 2);
+    assert.ok(last.changes.every((c) => c.kind === 'delete' && c.beforeVersion && !c.afterVersion));
+    assert.equal(retry.conclusion.status, 'unverified');
+    const assess = async (edit) => {
+      const { toolCalls, toolResults } = structuredClone({
+        toolCalls: retry.toolCalls,
+        toolResults: retry.toolResults,
+      });
+      edit(toolResults.at(-1).receipt, toolCalls);
+      return sdk.evaluateChatConclusion(
+        { response: '', stopReason: 'end_turn', toolCalls, toolResults },
+        { runId: last.runId, sessionKey: last.sessionKey, workspaceDir: root }
+      );
+    };
+    for (const edit of [
+      (r) => r.changes.pop(),
+      (r) => {
+        r.changes[0].beforeVersion = undefined;
+      },
+      (r) => {
+        r.changes[1].afterVersion = 'still-there';
+      },
+      (r) => {
+        r.changes[1].path = 'other.tmp';
+      },
+      (r) => {
+        Object.assign(r.changes[0], { kind: 'create', afterVersion: 'different' });
+      },
+      (r) => {
+        r.taskId = 'other';
+      },
+      (r) => {
+        r.taskRevision = 12;
+      },
+      (r) => {
+        r.status = 'replayed';
+      },
+      (r) => {
+        r.dispatched = false;
+      },
+    ])
+      assert.equal((await assess(edit)).status, 'blocked', edit.toString());
+  }
   decision = async () => ({ approved: false });
   await attempt(
     { patch: '*** Begin Patch\n*** Add File: ../forbidden.txt\n+blocked\n*** End Patch' },

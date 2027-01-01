@@ -169,6 +169,8 @@ export interface ToolContext extends CommandExecutionPolicy {
   fileWriteRoots?: string[];
   /** Share an opaque identity with readWorkspaceFile. Defaults to one scope per agent. */
   fileReadScope?: object;
+  /** A partial file observation prevented this operation. Emit only from trusted preflight or execution. */
+  reportPartialReadRefusal?: (resolvedPath: string) => void;
   asyncTaskRegistry?: MossAsyncTaskRegistry;
   toolCallId?: string;
   /** Model turn owning this call. Provider call IDs may recur on later turns. */

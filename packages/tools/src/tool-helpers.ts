@@ -88,6 +88,7 @@ export const PARTIAL_READ_RECOVERY_MAX_CHARS = 100_000;
 
 /** Which tool is rejecting, so the attached body is sized to its output budget. */
 export interface PartialReadAttach {
+  reportPartialReadRefusal?: (resolvedPath: string) => void;
   toolName: string;
   workspaceDir: string;
 }
@@ -237,6 +238,7 @@ export class ToolStateManager {
       );
     }
     if (!seen.readInFull) {
+      attach?.reportPartialReadRefusal?.(resolvedPath);
       const base =
         `You only read a partial window of ${displayPath} (${seen.rangeKey}). ` +
         `Call read_file again without offset/limit (full file) before edit_file/multi_edit/apply_patch, ` +

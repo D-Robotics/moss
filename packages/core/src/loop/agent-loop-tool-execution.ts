@@ -25,6 +25,7 @@ import {
   recordFreshObservationOutcome,
   recordToolLoopOutcome,
   shouldShortCircuitToolCall,
+  recordPartialReadRefusal,
   type ToolLoopGuardState,
 } from '../tools/tool-loop-guard.js';
 import { deliverBackgroundCompletions } from './background-completion.js';
@@ -431,13 +432,14 @@ export async function executeAgentLoopToolCalls(
   const context = {
     ...toolCtx,
     sessionKey,
+    reportPartialReadRefusal: (file: string) => recordPartialReadRefusal(toolLoopGuard, file),
     onInlineBackgroundResult: (id: string) => inline.add(id),
   };
 
   // Message[] -> LLMMessage[]: the two types are structurally compatible but TS cannot
   // infer it because Message is the session-jsonl persistence format and LLMMessage is
   // the LLM provider input format. This takes messages before the assistant turn for
-  // preflight checks (replay/web_fetch suppression).
+  // preflight checks.
   const historyBeforeAssistant = currentMessages.slice(0, -1) as unknown as LLMMessage[];
 
   const preflightCtx: PreflightContext = {

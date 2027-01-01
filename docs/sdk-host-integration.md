@@ -14,6 +14,8 @@ Use `validateSubagentWritePaths` and `planSubagentFanOut` to coordinate parallel
 
 For a verifier, a plain successful lookup supplies no test result. A named custom command can use its own exit status. A recognized test runner must report a result. The latest revision wins, and a later failed check invalidates the earlier success. Explicit cross-review runs in the shared workspace only. A worker on a separate worktree returns its patch for handoff. Where the original lease cannot be restored, use the transcript-only resume option for discussion without tools. Resume rechecks the current expert definition and retains the original tool restrictions.
 
+File checks are scoped to the operation. A file adapter that refuses a partial read calls `ctx.reportPartialReadRefusal?.(resolvedPath)`. The runtime protects that path until a full observation. Failure text never sets the lock. If a host selects `MOSS_TOOL_LOOP_EDIT_PATH_FAILURE_LIMIT`, invalid preflight edits count against that path only. The attempt remains undispatched. An approved later delete can resolve a refused delete of the same targets once changes confirm their prior versions and absence. A write to the same name cannot substitute for a deletion.
+
 Use one `createToolFailureGuard()` per run for failure counts. Without a budget it does not inspect tool arguments, recommend an action or refuse retries. The optional budget remains available to hosts with an explicit limit. Keep operational permissions at the actual dispatch boundary.
 
 An existing background service will not hold up the next turn. Calling a browser opener does not suppress a later page read. The compatibility helper `maybeSuppressRedundantWebFetchAfterOpenUrl` is no longer consulted by the loop.
