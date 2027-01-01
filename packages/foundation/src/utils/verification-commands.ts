@@ -1,4 +1,4 @@
-import { tokenize } from '../safety/shell-write-detect.js';
+import { shellScriptSections, tokenize } from '../safety/shell-write-detect.js';
 import { foregroundCommandOffset } from '../safety/exec-capable-read.js';
 
 /**
@@ -9,7 +9,19 @@ import { foregroundCommandOffset } from '../safety/exec-capable-read.js';
  */
 export function verificationSteps(command: string) {
   const status = { masked: false };
-  const parts = parseSteps(command, status);
+  const [head, source, trailing] = shellScriptSections(command);
+  const stdin = source?.program && source.text.trim() && !head!.output && !trailing;
+  const parts = parseSteps(
+    stdin ? head!.text.slice(0, head!.text.lastIndexOf('<<')).trim() : command,
+    status
+  );
+  if (stdin) {
+    // Only a direct program read from stdin. Flags may select eval, help or syntax-only modes.
+    const [step, extra] = parts;
+    if (step && !extra && (step.words.length === 1 || step.words[1] === '-'))
+      step.identity = [step.words, [source.text]];
+    else status.masked = true;
+  }
   return { parts, masked: status.masked || (!!command && !parts.length) };
 }
 

@@ -177,6 +177,39 @@ try {
     assert.deepEqual(requests, ['prepare', 'dispatch', 'launch', 'prepare']);
     assert.equal(listBackgroundProcessSnapshots().length, jobs);
   }
+  const script =
+    "node - <<'SOURCE'\nconst n = [1, 2].map(v => v + 1);\nif (n[0] !== 2) throw Error();\nSOURCE";
+  const seen = calls.length;
+  const planFacts = {};
+  const invalidPlan = await tests.executeStructured(
+    { command: 'node --test a.js | head' },
+    {
+      ...ctx,
+      reportExecutionFacts(data) {
+        Object.assign(planFacts, data);
+      },
+    }
+  );
+  assert.deepEqual(planFacts, { checkPlanRejected: true, target: 'sandbox' });
+  assert.equal(invalidPlan.verification, 'blocked');
+  assert.equal(calls.length, seen);
+  const stdinCheck = await tests.executeStructured({ command: script }, ctx);
+  assert.equal(stdinCheck.verification, 'passed');
+  assert.equal(calls.at(-1).command, script);
+  for (const invalid of [
+    script + '\necho done',
+    script + '\ntrue',
+    script.slice(0, -1),
+    script.replace('node -', 'node - | head'),
+    script.replace('node -', 'node --check'),
+    script.replace('node -', 'python3.11 -c "print(42)"'),
+  ]) {
+    assert.equal(
+      (await tests.executeStructured({ command: invalid }, ctx)).verification,
+      'blocked'
+    );
+  }
+  assert.equal(calls.length, seen + 1);
   // A stale stop button for the first job before a host restart must be harmless.
   const prior = await runProcess(process.execPath, {
     cwd: path.resolve(import.meta.dirname, '../..'),

@@ -932,6 +932,10 @@ function suiteNotStartedMessage(): string {
   ].join('\n');
 }
 
+function testTarget(ctx: ToolContext) {
+  return ctx.executionAdapter ? (ctx.executionAdapter.target ?? 'adapter') : 'local';
+}
+
 async function planFromInput(
   ctx: ToolContext,
   input: Record<string, unknown> | undefined,
@@ -1012,6 +1016,7 @@ async function planFromInput(
   }
   if (command) {
     const { parts, masked } = verificationSteps(command);
+    if (masked) ctx.reportExecutionFacts?.({ checkPlanRejected: true, target: testTarget(ctx) });
     if (
       masked ||
       parts.every(
@@ -1060,7 +1065,7 @@ export async function runWorkspaceTests(
         outcome.testInputVersion = unchanged.version;
       }
       ctx.reportExecutionFacts?.({
-        target: ctx.executionAdapter ? (ctx.executionAdapter.target ?? 'adapter') : 'local',
+        target: testTarget(ctx),
         ...(outcome.testInputVersion && { version: outcome.testInputVersion }),
       });
     }

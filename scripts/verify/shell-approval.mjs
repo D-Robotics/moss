@@ -25,6 +25,39 @@ const ok = (name) => {
   console.log(`[shell-approval] ok ${name}`);
 };
 
+// Parse the same source independently of the number of literal prefix commands.
+const { shellScriptSections } = await load('packages/foundation/dist/safety/shell-write-detect.js');
+const body = "node - <<'END'\n// input\nconsole.log(4 / 2)\nEND";
+for (const prefix of ["pwd && printf 'unit checks' && date", 'echo "first phase" && pwd']) {
+  const cmd = prefix + ' && ' + body + '\ncat notes.txt';
+  const sections = shellScriptSections(cmd);
+  assert.deepEqual(
+    sections.map((s) => !!s.program),
+    [false, true, false]
+  );
+  assert.ok(sections[0].text.startsWith(prefix));
+  assert.equal(sections[2].text, 'cat notes.txt');
+}
+for (const prefix of [
+  'pwd &&',
+  'echo "$VAR"',
+  'echo $(date)',
+  'pwd | cat',
+  'pwd 1>&2',
+  'cat < in',
+  'pwd > out',
+  'echo a &',
+  'echo one; date',
+  'pwd || cat',
+  'echo unbalanced"',
+]) {
+  assert.equal(
+    shellScriptSections(prefix + ' && ' + body).some((s) => s.program),
+    false
+  );
+}
+ok('literal command lists keep the interpreter input and shell operands separate');
+
 // Literal search, display and file arguments may contain shell punctuation.
 for (const text of [
   'a|at noon',

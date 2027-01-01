@@ -386,6 +386,7 @@ export function createToolReceipt(
         }),
       }),
     }),
+    ...(facts.checkPlanRejected && { checkPlanRejected: true as const }),
     ...(facts.backgroundId ? { backgroundId: facts.backgroundId } : {}),
     ...(facts.version ? { version: facts.version } : {}),
     ...(changes?.length ? { changes: Object.freeze(changes) } : {}),

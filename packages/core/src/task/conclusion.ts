@@ -20,9 +20,13 @@ import {
   executed,
   isMutation,
   verificationScope,
-  successfulReceipt,
+  hasSuccessfulToolOutcome,
+  type ToolObservation as Observation,
+  rejectedCheckPlan,
   type VerificationCheck,
 } from '../loop-hooks/verification-evidence.js';
+
+export { hasSuccessfulToolOutcome };
 
 export interface TaskConclusion {
   taskId: string;
@@ -180,14 +184,6 @@ function rejectedEditPaths(call: ToolCall, row: ToolResult): [path: string, dele
   return targets.map((file) => [file, false]);
 }
 
-type Observation = Partial<
-  Pick<ToolResult, 'receipt' | 'verification' | 'execution' | 'denial' | 'isError'>
-> & {
-  is_error?: boolean;
-  aborted?: unknown;
-  outcome?: unknown;
-  _synthetic?: unknown;
-};
 type Scope = { runId: string; sessionKey: string };
 
 function identified(receipt?: Receipt) {
@@ -236,24 +232,6 @@ export function pairToolResults<
       : !scope;
     return { call, id, name, result: matches ? result : undefined };
   });
-}
-
-/** Legacy results may lack receipts. A replay is never a fresh success. */
-export function hasSuccessfulToolOutcome(result: Observation): boolean {
-  const { receipt, execution, verification, outcome } = result;
-  if (
-    result.isError ||
-    result.is_error ||
-    result._synthetic ||
-    result.aborted ||
-    result.denial ||
-    (outcome !== undefined && outcome !== 'ok') ||
-    (verification && verification !== 'passed')
-  )
-    return false;
-  if (execution && (execution === 'hook-blocked' || execution.timedOut || execution.exitCode !== 0))
-    return false;
-  return successfulReceipt(receipt);
 }
 
 /** Resolve passing criteria against only the caller's authorized tool results. */
@@ -541,6 +519,26 @@ export async function evaluateAgentConclusion(
         tool.turn === receipt.turn &&
         Number.isSafeInteger(receipt.turn) &&
         !!receipt.receiptId;
+      if (
+        ordinary &&
+        bound &&
+        receipt.checkPlanRejected &&
+        !row.execution &&
+        !row.denial &&
+        !row.aborted
+      ) {
+        const plan = {
+          ...tool,
+          receipt,
+          outcome: row.outcome,
+          verification: row.verification,
+          isError: row.isError === true,
+        };
+        if (rejectedCheckPlan(plan)) {
+          verification.observe(plan, index, false);
+          continue;
+        }
+      }
       const fileMutation = receipt.mutating && isFileMutationTool(tool.name);
       // A policy refusal before dispatch remains in the transcript. Only a
       // later turn can have seen it and proceeded with an authorized action.
@@ -658,7 +656,7 @@ export async function evaluateAgentConclusion(
     }
     if (receipt?.target) (remote ??= new VerificationEvidence()).observe(call, index, mutation);
   }
-  if (!stop && (pendingEdits.size || pendingCommands.size)) {
+  if (!stop && (pendingEdits.size || pendingCommands.size || verification.rejectedPlans.size)) {
     stop = 'blocked';
     reason = ErrorCode.USER_INPUT_INVALID;
   }

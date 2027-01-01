@@ -855,6 +855,7 @@ async function executeOneToolCallInner(
           const binding = commandBinding(tool, rpcCtx);
           facts = observed;
           rpcCtx.reportExecutionFacts = (value) => {
+            if (value.checkPlanRejected) observed.checkPlanRejected = true;
             if (value.backgroundId) observed.backgroundId = value.backgroundId;
             if (value.target) observed.target = value.target;
             if (value.version) observed.version = value.version;

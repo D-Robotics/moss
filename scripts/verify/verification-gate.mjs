@@ -127,6 +127,8 @@ function assessInWorkspace(workspaceDir, ...steps) {
       outcome: block.outcome,
       verification: block.verification,
       receipt: block.receipt,
+      error: block.error,
+      execution: block.execution,
     });
   }
   return {
@@ -175,6 +177,32 @@ check('a measured unittest retry can disable bytecode writes without changing it
   const result = assess(...steps, run(retry, 3, 0, 'passed'));
   assert.equal(result.gate.ok, true);
   assert.equal(result.finish().exitCode, 0);
+});
+check('CLI and SDK preserve conflicting execution details on an otherwise good receipt', () => {
+  for (const extra of [
+    { error: { code: 'TOOL_EXECUTION_FAILED', message: 'opaque' } },
+    { execution: { timedOut: false, exitCode: 1 } },
+    { execution: { timedOut: true, exitCode: 0 } },
+  ]) {
+    const entry = testRun();
+    const block = entry.result.content[0];
+    Object.assign(block, extra, {
+      verification: 'passed',
+      receipt: {
+        toolName: 'run_tests',
+        toolCallId: entry.use.content[0].id,
+        target: 'local',
+        dispatched: true,
+        status: 'succeeded',
+        turn: 2,
+        exitCode: 0,
+        verification: 'passed',
+      },
+    });
+    const outcome = assess(writeFile(), entry);
+    assert.equal(outcome.tracker.verification.failed, true);
+    assert.notEqual(outcome.finish().exitCode, 0);
+  }
 });
 check('one real verification after the edit needs no second model answer', () => {
   for (const entry of [testRun(), exec('node test.js'), exec('cd src && node ./foo.test.mjs')]) {

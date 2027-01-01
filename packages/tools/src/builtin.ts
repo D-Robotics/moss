@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { ProcessError } from '@rdk-moss/foundation/utils/run-process.js';
 import { createLocalExecutionAdapter, formatCommandResult } from './execution-adapter.js';
@@ -49,22 +48,7 @@ export { looksBinary };
 import { shellCommandHasWriteAction } from '@rdk-moss/context/stale-read-invalidate.js';
 import { deviceEnvFootnote } from '@rdk-moss/foundation/utils/safe-child-env.js';
 import { createRedactingChunkWriter } from '@rdk-moss/foundation/safety/tool-output-redact.js';
-import {
-  filesWithIncreasedPlaceholderCount,
-  formatRedactedWritebackWarning,
-  redactedShellWriteRefusal,
-} from '@rdk-moss/foundation/safety/redacted-writeback.js';
-import {
-  diffProtectedPathSnapshots,
-  filterExpectedGitMetadataChanges,
-  formatProtectedPathModifiedNotice,
-  takeProtectedPathSnapshotAfter,
-  restoreProtectedPathChanges,
-  disposeProtectedPathSnapshot,
-  PROTECTED_PATHS_UNVERIFIED,
-  type ProtectedPathChange,
-} from '@rdk-moss/foundation/safety/protected-path-snapshot.js';
-import { isProtectedPathApproved } from '@rdk-moss/foundation/safety/protected-path-approvals.js';
+import { redactedShellWriteRefusal } from '@rdk-moss/foundation/safety/redacted-writeback.js';
 
 // Re-export tools from extracted modules for backward compatibility.
 export {
@@ -123,35 +107,6 @@ export function usesUntrackedShellBackground(command: string, shellKind: string)
     return /\bstart-job\b/i.test(withoutQuotedText) || /\bstart\s+\/b\b/i.test(withoutQuotedText);
   }
   return /\bstart\s+\/b\b/i.test(withoutQuotedText);
-}
-
-/** O152 r4: detect placeholder growth, L3-restore, then warn from post-restore state. */
-function redactedWritebackAfterL3(
-  mutationSnap: Map<string, Buffer | null>,
-  l3NoticeFn: () => string
-): { l3Notice: string; writebackWarning: string } {
-  // Capture command effect while disk is still dirty (needed for detection).
-  const hits = filesWithIncreasedPlaceholderCount(mutationSnap);
-  // L3 restore first (r4 / steering).
-  const l3Notice = l3NoticeFn();
-  // Post-restore: split hits into restored vs kept.
-  const restored: string[] = [];
-  const kept: string[] = [];
-  for (const abs of hits) {
-    const before = mutationSnap.get(abs);
-    let now: Buffer | null = null;
-    try {
-      now = fs.readFileSync(abs);
-    } catch {
-      now = null;
-    }
-    if (before && now && before.equals(now)) restored.push(abs);
-    else kept.push(abs);
-  }
-  return {
-    l3Notice,
-    writebackWarning: formatRedactedWritebackWarning(kept, restored),
-  };
 }
 
 export const execTool: Tool = {
@@ -261,70 +216,6 @@ export const execTool: Tool = {
       shellCommandHasWriteAction(commandText)
     );
     if (redactedWrite) return redactedWrite;
-    const preferZhLocale = (): boolean => {
-      const loc = process.env.MOSS_LOCALE || process.env.LANG || '';
-      return /^zh\b/i.test(loc);
-    };
-    const o101NoticeAfter = (cmd: string): string => {
-      try {
-        const after = takeProtectedPathSnapshotAfter(protectedSnapBefore, {
-          home: process.env.HOME,
-        });
-        const changes = filterExpectedGitMetadataChanges(
-          cmd,
-          diffProtectedPathSnapshots(protectedSnapBefore, after)
-        );
-        if (changes.length === 0) {
-          disposeProtectedPathSnapshot(protectedSnapBefore);
-          return '';
-        }
-        // O152 F3: drop paths the user approved (y/a) — do not restore or
-        // mark the run incomplete for those.
-        const reportable = changes.filter((c) => {
-          let abs = [...protectedSnapBefore.display].find(([, d]) => d === c.path)?.[0];
-          if (!abs) abs = path.resolve(protectedSnapBefore.cwd, c.path);
-          return !isProtectedPathApproved(abs);
-        });
-        if (reportable.length === 0) {
-          disposeProtectedPathSnapshot(protectedSnapBefore);
-          return '';
-        }
-        // O152: restore restore-eligible paths before the notice / session
-        // persist, so a wiped `.git` does not also trip a SESSION exit 7.
-        const restores = restoreProtectedPathChanges(protectedSnapBefore, reportable);
-        disposeProtectedPathSnapshot(protectedSnapBefore);
-        // O152 F9b: structured report; the run outcome must not depend on
-        // the marker surviving output truncation.
-        const byRestore = new Map(restores.map((r) => [r.path, r.outcome]));
-        ctx.reportProtectedPathChanges?.(
-          reportable.map((c) => ({
-            path: c.path,
-            kind: c.kind,
-            ...(c.keys ? { keys: [...c.keys] } : {}),
-            ...(c.reason ? { reason: c.reason } : {}),
-            ...(byRestore.get(c.path) ? { restoreOutcome: String(byRestore.get(c.path)) } : {}),
-          }))
-        );
-        return (
-          '\n\n' + formatProtectedPathModifiedNotice(reportable, preferZhLocale(), cmd, restores)
-        );
-      } catch {
-        disposeProtectedPathSnapshot(protectedSnapBefore);
-        // O152 r6 (P1-W): the post-run check itself failed — fail closed so
-        // the run cannot end '完成' over an unverified protected tree.
-        const unknown: ProtectedPathChange[] = [
-          { path: PROTECTED_PATHS_UNVERIFIED, kind: 'modified', reason: 'unreadable' },
-        ];
-        ctx.reportProtectedPathChanges?.(
-          unknown.map((c) => ({ path: c.path, kind: c.kind, reason: 'unreadable' }))
-        );
-        try {
-          return '\n\n' + formatProtectedPathModifiedNotice(unknown, preferZhLocale(), cmd, []);
-        } catch {
-          return '';
-        }
-      }
-    };
     const hideCredentialStream = /\.apikey-key\b/.test(commandText);
     const streamer = hideCredentialStream ? null : createRedactingChunkWriter(ctx.onToolOutput);
     // Qoder Monitor parity: `event: true` turns each whole stdout line into its
@@ -371,7 +262,12 @@ export const execTool: Tool = {
       timeoutMs,
       signal: ctx.abortSignal,
     });
-    const { paths, mutationSnap, protectedSnapBefore } = beginShellDispatch(ctx, commandText);
+    const { paths, finish } = beginShellDispatch(ctx, commandText);
+    const afterCommand = () => {
+      const { changes, notice, writebackWarning } = finish();
+      if (changes.length) ctx.reportProtectedPathChanges?.(changes);
+      return { l3Notice: notice ? '\n\n' + notice : '', writebackWarning };
+    };
     const sandboxNote = sandbox ? `\n\n[os-sandbox] ${sandbox.label}` : '';
     try {
       const adapter =
@@ -421,9 +317,7 @@ export const execTool: Tool = {
       // confidence paths so the next surgical edit must re-read (Claude FileEdit).
       // O152 r4: L3 restore first; then warn from post-restore state
       // ("placeholder written; restored" vs classic kept-file wording).
-      const { l3Notice, writebackWarning } = redactedWritebackAfterL3(mutationSnap, () =>
-        o101NoticeAfter(commandText)
-      );
+      const { l3Notice, writebackWarning } = afterCommand();
       if ((result.exitCode ?? 0) === 0) {
         // Only announce cleared credit for files this run had actually read:
         // writing a brand-new file has nothing to re-read, and the notice used
@@ -459,9 +353,7 @@ export const execTool: Tool = {
         const text = formatExecEventResult(eventCollector);
         return text ? `\n${text}` : '';
       })();
-      const { l3Notice, writebackWarning } = redactedWritebackAfterL3(mutationSnap, () =>
-        o101NoticeAfter(commandText)
-      );
+      const { l3Notice, writebackWarning } = afterCommand();
       if (err instanceof ProcessError) {
         ctx.reportProcessExit?.(err.exitCode, err.timedOut);
         reportTestVerification(ctx, commandText, err);

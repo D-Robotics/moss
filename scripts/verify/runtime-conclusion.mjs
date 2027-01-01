@@ -198,6 +198,110 @@ const successful = { toolUseId: call.id, outcome: 'ok', receipt: facts, content:
 const assess = (results, calls = [call]) =>
   sdk.evaluateChatConclusion({ toolCalls: calls, toolResults: results }, scope);
 {
+  // An unstarted plan has no test result, and only a later direct execution
+  // in its own scope can replace it. A real failing test keeps its own identity.
+  const step = (id, turn, command, changes = {}) => {
+    const refused = id === 'plan';
+    const result = refused ? 'blocked' : 'passed';
+    const r = {
+      ...receipt('run_tests', id),
+      turn,
+      target: 'host-a',
+      verification: result,
+      ...(refused
+        ? { status: 'failed', errorCode: 'TOOL_EXECUTION_FAILED', checkPlanRejected: true }
+        : { exitCode: 0 }),
+      ...changes,
+    };
+    return {
+      call: { id, name: 'run_tests', turn, input: { command } },
+      result: {
+        toolUseId: id,
+        isError: refused,
+        outcome: refused ? 'error' : 'ok',
+        verification: result,
+        receipt: r,
+        content: 'opaque',
+      },
+    };
+  };
+  const run = (...pairs) =>
+    sdk.evaluateChatConclusion(
+      {
+        response: 'Report',
+        stopReason: 'end_turn',
+        toolCalls: pairs.map((p) => p.call),
+        toolResults: pairs.map((p) => p.result),
+      },
+      scope
+    );
+  const plan = step('plan', 2, 'node --test a.js | head');
+  const direct = step('direct', 3, 'node --test a.js');
+  const absent = await run(plan);
+  assert.equal(absent.status, 'blocked');
+  assert.deepEqual(absent.evidenceIds, []);
+  assert.equal((await run(plan, direct)).status, 'accepted');
+  for (const row of [
+    step('elsewhere', 3, 'node --test b.js'),
+    step('same', 2, 'node --test a.js'),
+    step('other', 3, 'node --test a.js', { target: 'host-b' }),
+    step('other', 3, 'node --test a.js', { taskId: 'another' }),
+    step('other', 3, 'node --test a.js', { sessionKey: 'elsewhere' }),
+    step('other', 3, 'node --test a.js', { runId: 'another' }),
+    step('other', 3, 'node --test a.js', { exitCode: undefined }),
+    step('other', 3, 'node --test a.js', { errorCode: 'TOOL_EXECUTION_FAILED' }),
+    step('other', 3, 'node --test a.js', { backgroundId: 'job' }),
+  ])
+    assert.notEqual((await run(plan, row)).status, 'accepted');
+  direct.call.input.cwd = 'other';
+  assert.equal((await run(plan, direct)).status, 'blocked');
+  delete direct.call.input.cwd;
+  for (const patch of [
+    { exitCode: 1 },
+    { checkPlanRejected: undefined },
+    { target: undefined },
+    { mutationOutcome: 'unknown' },
+  ]) {
+    assert.notEqual(
+      (await run(step('plan', 2, 'node --test a.js | head', patch), direct)).status,
+      'accepted'
+    );
+  }
+  const failing = step('real-failure', 2, 'node --test a.js', {
+    status: 'failed',
+    exitCode: 1,
+    verification: 'failed',
+    checkPlanRejected: true,
+  });
+  Object.assign(failing.result, { verification: 'failed', outcome: 'error', isError: true });
+  assert.equal((await run(failing, step('other', 3, 'node --test b.js'))).status, 'failed');
+  for (const patch of [
+    { exitCode: undefined },
+    { exitCode: undefined, verification: undefined },
+    { errorCode: 'TOOL_EXECUTION_FAILED' },
+    { checkPlanRejected: true },
+  ]) {
+    const invalid = step('invalid', 4, 'node --test a.js', patch);
+    assert.notEqual((await run(invalid)).status, 'accepted');
+    assert.equal((await run(failing, invalid)).status, 'failed');
+    assert.ok(!(await run(plan, invalid)).criteria.some((row) => row.result === 'pass'));
+  }
+  const conflict = step('conflict', 3, 'node --test a.js');
+  conflict.result.error = { code: 'TOOL_EXECUTION_FAILED' };
+  assert.notEqual((await run(plan, conflict)).status, 'accepted');
+  const second = step('other-plan', 3, 'node --test b.js', {
+    status: 'failed',
+    verification: 'blocked',
+    exitCode: undefined,
+    checkPlanRejected: true,
+  });
+  Object.assign(second.result, { outcome: 'error', isError: true, verification: 'blocked' });
+  assert.equal((await run(plan, second, step('retry', 4, 'node --test a.js'))).status, 'blocked');
+  const unnamed = step('plan', 2, 'node - | head');
+  assert.equal((await run(unnamed, direct)).status, 'accepted');
+  assert.equal((await run(unnamed, step('check', 3, 'tsc --noEmit'))).status, 'blocked');
+}
+{
   const proposal = (id, turn) => ({
     toolUseId: id,
     outcome: 'blocked',

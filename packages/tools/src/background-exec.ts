@@ -15,23 +15,7 @@ import { deviceEnvFootnote } from '@rdk-moss/foundation/utils/safe-child-env.js'
 import { commandMentionsMossCredential } from '@rdk-moss/foundation/safety/read-scope.js';
 import { redactEgress } from '@rdk-moss/foundation/safety/tool-output-redact.js';
 import { shellCommandHasWriteAction } from '@rdk-moss/context/stale-read-invalidate.js';
-import {
-  filesWithIncreasedPlaceholderCount,
-  formatRedactedWritebackWarning,
-  redactedShellWriteRefusal,
-} from '@rdk-moss/foundation/safety/redacted-writeback.js';
-import {
-  diffProtectedPathSnapshots,
-  filterExpectedGitMetadataChanges,
-  formatProtectedPathModifiedNotice,
-  PROTECTED_PATHS_UNVERIFIED,
-  takeProtectedPathSnapshotAfter,
-  restoreProtectedPathChanges,
-  disposeProtectedPathSnapshot,
-} from '@rdk-moss/foundation/safety/protected-path-snapshot.js';
-import { isProtectedPathApproved } from '@rdk-moss/foundation/safety/protected-path-approvals.js';
-import fs from 'node:fs';
-import path from 'node:path';
+import { redactedShellWriteRefusal } from '@rdk-moss/foundation/safety/redacted-writeback.js';
 import { markBackgroundCompletionReported } from '@rdk-moss/core/loop-hooks/run-agent-loop.js';
 import {
   appendOutput,
@@ -159,61 +143,6 @@ export const execBackgroundTool: Tool = {
     const redactedWrite = redactedShellWriteRefusal(command, shellCommandHasWriteAction(command));
     if (redactedWrite) return redactedWrite;
     const workspaceDir = ctx.workspaceDir || process.cwd();
-    const preferZhLocale = (): boolean => {
-      const loc = process.env.MOSS_LOCALE || process.env.LANG || '';
-      return /^zh\b/i.test(loc);
-    };
-    const applyO101Layer3OnExit = (proc: BackgroundProc): void => {
-      try {
-        // O152 r4: record placeholder growth before L3 restore mutates the disk.
-        placeholderHits = filesWithIncreasedPlaceholderCount(mutationSnap);
-        const after = takeProtectedPathSnapshotAfter(protectedSnapBefore, {
-          home: process.env.HOME,
-        });
-        const changes = filterExpectedGitMetadataChanges(
-          command,
-          diffProtectedPathSnapshots(protectedSnapBefore, after)
-        );
-        if (changes.length === 0) {
-          disposeProtectedPathSnapshot(protectedSnapBefore);
-          return;
-        }
-        const reportable = changes.filter((c) => {
-          let abs = [...protectedSnapBefore.display].find(([, d]) => d === c.path)?.[0];
-          if (!abs) abs = path.resolve(protectedSnapBefore.cwd, c.path);
-          return !isProtectedPathApproved(abs);
-        });
-        if (reportable.length === 0) {
-          disposeProtectedPathSnapshot(protectedSnapBefore);
-          return;
-        }
-        const restores = restoreProtectedPathChanges(protectedSnapBefore, reportable);
-        disposeProtectedPathSnapshot(protectedSnapBefore);
-        const byRestore = new Map(restores.map((r) => [r.path, r.outcome]));
-        proc.protectedPathChanges = reportable.map((c) => ({
-          path: c.path,
-          kind: c.kind,
-          ...(c.keys ? { keys: c.keys } : {}),
-          ...(c.reason ? { reason: c.reason } : {}),
-          ...(byRestore.get(c.path) ? { restoreOutcome: byRestore.get(c.path) } : {}),
-        }));
-        const notice = formatProtectedPathModifiedNotice(
-          reportable,
-          preferZhLocale(),
-          command,
-          restores
-        );
-        if (notice) appendOutput(proc, 'stderr', `\n${notice}\n`);
-      } catch {
-        disposeProtectedPathSnapshot(protectedSnapBefore);
-        // O152 r6 (P1-W): a failed post-run check fails closed (exit 9);
-        // it must never break completion.
-        proc.protectedPathChanges = [
-          { path: PROTECTED_PATHS_UNVERIFIED, kind: 'modified', reason: 'unreadable' },
-        ];
-      }
-    };
-
     const goalWaitMs = goalWaitMsFor(input, ctx);
     const settleMs =
       goalWaitMs ?? Math.min(Math.max(0, Number(input.settle_ms) || DEFAULT_SETTLE_MS), 10_000);
@@ -251,7 +180,7 @@ export const execBackgroundTool: Tool = {
       return `Error: too many background processes (${live}/${MAX_PROCS}). Stop one with exec_stop first.`;
     }
 
-    const { mutationSnap, protectedSnapBefore } = beginShellDispatch(ctx, command);
+    const dispatch = beginShellDispatch(ctx, command);
     try {
       if (invocation && shell && opened)
         child = spawnProcess(
@@ -270,7 +199,7 @@ export const execBackgroundTool: Tool = {
         );
     } catch (err) {
       ctx.markResultError?.();
-      disposeProtectedPathSnapshot(protectedSnapBefore);
+      dispatch.abandon();
       let hint = '';
       const code = errnoCode(err);
       if (code === 'ENOENT') {
@@ -335,27 +264,12 @@ export const execBackgroundTool: Tool = {
       proc.progressInterval = timer;
     }
 
-    let writebackChecked = false;
-    /** Captured before L3 restore so detection sees the command's dirty disk. */
-    let placeholderHits: string[] | undefined;
-    const finishWriteback = () => {
-      if (writebackChecked) return;
-      writebackChecked = true;
-      const hits = placeholderHits ?? filesWithIncreasedPlaceholderCount(mutationSnap);
-      const restored: string[] = [];
-      const kept: string[] = [];
-      for (const abs of hits) {
-        const before = mutationSnap.get(abs);
-        let now: Buffer | null = null;
-        try {
-          now = fs.readFileSync(abs);
-        } catch {
-          now = null;
-        }
-        if (before && now && before.equals(now)) restored.push(abs);
-        else kept.push(abs);
-      }
-      const writebackWarning = formatRedactedWritebackWarning(kept, restored);
+    const finishDispatch = () => {
+      clearTimeout(proc.killTimer);
+      proc.killTimer = undefined;
+      const { changes, notice, writebackWarning } = dispatch.finish();
+      if (changes.length) proc.protectedPathChanges = changes;
+      if (notice) appendOutput(proc, 'stderr', '\n' + notice + '\n');
       if (writebackWarning) appendOutput(proc, 'stderr', writebackWarning);
       rawBackgroundOutput.delete(proc.id);
     };
@@ -394,14 +308,7 @@ export const execBackgroundTool: Tool = {
       // run-process.ts:127.
       const close = (code: number | null, signal: NodeJS.Signals | null) => {
         if (proc.status !== 'running') return;
-        if (proc.killTimer) {
-          clearTimeout(proc.killTimer);
-          proc.killTimer = undefined;
-        }
-        // O152 r2: restore first, then scan for [REDACTED] write-back.
-        // O152 r4: L3 restore first; writeback warning from post-restore state.
-        applyO101Layer3OnExit(proc);
-        finishWriteback();
+        finishDispatch();
         proc.status =
           proc.timedOut || (code === null && !signal)
             ? 'error'
@@ -422,14 +329,7 @@ export const execBackgroundTool: Tool = {
       };
       const fail = (err: unknown) => {
         if (proc.status !== 'running') return;
-        if (proc.killTimer) {
-          clearTimeout(proc.killTimer);
-          proc.killTimer = undefined;
-        }
-        // O152 r2: restore first, then scan for [REDACTED] write-back.
-        // O152 r4: L3 restore first; writeback warning from post-restore state.
-        applyO101Layer3OnExit(proc);
-        finishWriteback();
+        finishDispatch();
         proc.status = 'error';
         const message = redactEgress(errorMessage(err));
         proc.errorMessage = proc.killRequested

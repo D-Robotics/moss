@@ -2,6 +2,7 @@
 import {
   VerificationEvidence,
   checksForCommand,
+  hasSuccessfulToolOutcome,
   executed,
 } from '@rdk-moss/core/loop-hooks/verification-evidence.js';
 import {
@@ -351,9 +352,10 @@ export function noteRunCompletionEvent(tracker: RunCompletionTracker, event: Mos
   if (performed) {
     const call = {
       id: event.toolCallId,
+      outcome: event.outcome,
       name: toolName,
       input,
-      isError: failed,
+      isError: failed || !hasSuccessfulToolOutcome(event),
       ...(event.verification ? { verification: event.verification } : {}),
       ...(event.receipt ? { receipt: event.receipt } : {}),
     };

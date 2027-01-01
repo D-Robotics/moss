@@ -4,6 +4,7 @@ import {
   verificationSteps,
 } from '@rdk-moss/foundation/utils/verification-commands.js';
 import { detectShellWriteTargets } from '@rdk-moss/foundation/safety/shell-write-detect.js';
+import type { ToolResult } from '../tools/tool-types.js';
 import { isFileMutationTool } from '../tools/tool-classes.js';
 
 export type VerificationCheck =
@@ -32,17 +33,53 @@ export function executed(outcome?: ContentBlock['outcome']): boolean {
   return outcome === undefined || outcome === 'ok' || outcome === 'error';
 }
 
-export function successfulReceipt(receipt: VerificationCall['receipt']) {
+export function successfulReceipt(
+  receipt: VerificationCall['receipt'],
+  verification = receipt?.verification
+) {
   return (
     !receipt ||
     (receipt.status === 'succeeded' &&
       receipt.dispatched &&
+      !receipt.errorCode &&
+      !receipt.checkPlanRejected &&
       !receipt.denial &&
       !receipt.mutationOutcome &&
       (!receipt.verification || receipt.verification === 'passed') &&
       (receipt.exitCode === 0 ||
-        (receipt.exitCode === undefined && !SHELL_TOOLS.has(receipt.toolName))))
+        (receipt.exitCode === undefined &&
+          !SHELL_TOOLS.has(receipt.toolName) &&
+          (receipt.toolName !== 'run_tests' || (!verification && !receipt.verification)))))
   );
+}
+
+export type ToolObservation = Partial<
+  Pick<ToolResult, 'receipt' | 'verification' | 'execution' | 'denial' | 'isError'>
+> & {
+  error?: unknown;
+  is_error?: boolean;
+  aborted?: unknown;
+  outcome?: unknown;
+  _synthetic?: unknown;
+};
+
+/** Legacy results may lack receipts. A replay is never a fresh success. */
+export function hasSuccessfulToolOutcome(result: ToolObservation): boolean {
+  const { receipt, execution, verification, outcome } = result;
+  if (
+    result.isError ||
+    result.error ||
+    result.is_error ||
+    result._synthetic ||
+    result.aborted ||
+    result.denial ||
+    (outcome !== undefined && outcome !== 'ok') ||
+    (verification && verification !== 'passed')
+  )
+    return false;
+  if (execution && (execution === 'hook-blocked' || execution.timedOut || execution.exitCode !== 0))
+    return false;
+  return successfulReceipt(receipt, verification);
 }
 
 export interface RecordedCall extends VerificationCall {
@@ -270,6 +307,32 @@ function normalizedWords(words: string[]) {
   return words;
 }
 
+export function rejectedCheckPlan(call: VerificationCall, masked?: boolean) {
+  const r = call.receipt;
+  return (
+    r?.checkPlanRejected === true &&
+    call.name === 'run_tests' &&
+    r.toolName === call.name &&
+    call.id === r.toolCallId &&
+    !!r.target &&
+    r.dispatched &&
+    r.status === 'failed' &&
+    call.isError &&
+    call.outcome === 'error' &&
+    r.verification === 'blocked' &&
+    call.verification === 'blocked' &&
+    !r.denial &&
+    !r.mutationOutcome &&
+    !r.backgroundId &&
+    r.exitCode === undefined &&
+    !r.changes?.length &&
+    typeof call.input.command === 'string' &&
+    !call.input.file &&
+    call.input.suite !== true &&
+    (masked ?? verificationPlan(call.input.command).masked)
+  );
+}
+
 type PendingCheck = {
   ordinal: number;
   kinds: VerificationCheck[];
@@ -366,6 +429,7 @@ export class VerificationEvidence {
   /** A missing exit or report calls for a direct retry without recording a failure. */
   readonly gaps = new Map<string, CheckGap>();
   private readonly openFailures = new Map<string, PendingCheck>();
+  readonly rejectedPlans = new Map<string, number>();
 
   get missingChecks() {
     return new Set([...this.gaps.values()].flatMap(({ kinds }) => kinds));
@@ -417,11 +481,7 @@ export class VerificationEvidence {
     )
       return false;
     const { turn, taskId, taskRevision, target } = receipt ?? {};
-    const passed =
-      successfulReceipt(receipt) &&
-      !call.isError &&
-      outcome !== 'error' &&
-      (!verification || verification === 'passed');
+    const passed = hasSuccessfulToolOutcome(call);
     if (changed) {
       this.rememberEdit(call, passed);
       this.maskedExit = false;
@@ -457,10 +517,11 @@ export class VerificationEvidence {
       masked: obscured,
       sharedReport,
     } = verificationPlan(runner && input.file ? '' : command);
+    const unstarted = rejectedCheckPlan(call, obscured);
     // A masked exit cannot clear a failure.
     if (obscured) {
       this.maskedExit = true;
-      if (runner && !passed) {
+      if (runner && !passed && !unstarted) {
         // A rejected command never ran. Require its check category on retry,
         // without recording a failed test for e.g. a piped typecheck.
         const kinds = verification === 'blocked' ? parts.flatMap((part) => part.kinds) : [];
@@ -551,6 +612,15 @@ export class VerificationEvidence {
         checks.push({ key: keyFor(identity ?? normalizedWords(retry)), kinds });
       }
     }
+    // Keep rejected proposals separate from actual test failures. A named check
+    // retains its identity. A plan with no identifiable target needs a direct test.
+    if (unstarted) {
+      if (turn !== undefined) {
+        for (const { key } of checks.length ? checks : [{ key: keyFor('test') }])
+          this.rejectedPlans.set(key, turn);
+      }
+      return false;
+    }
     // A host test runner can use an arbitrary reporter, a single file, or a suite.
     if (runner && !checks.length) {
       const file = typeof input.file === 'string' ? input.file.trim().replace(/^\.\//, '') : '';
@@ -577,6 +647,20 @@ export class VerificationEvidence {
       return false;
     }
     if (!checks.length) return passed && inspected;
+    if (
+      this.rejectedPlans.size &&
+      passed &&
+      commands === 1 &&
+      outcome === 'ok' &&
+      receipt?.verification === 'passed' &&
+      receipt.exitCode === 0 &&
+      turn !== undefined
+    ) {
+      for (const { key, kinds } of checks) {
+        for (const ref of [key, ...kinds.map((kind) => keyFor(kind))])
+          if ((this.rejectedPlans.get(ref) ?? Infinity) < turn) this.rejectedPlans.delete(ref);
+      }
+    }
 
     // A failed && chain requires proof of each check, never replay of a mutation.
     for (const { key, kinds } of checks)

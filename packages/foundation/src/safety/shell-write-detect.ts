@@ -168,6 +168,17 @@ export function tokenize(command: string): { tokens: Token[]; balanced: boolean 
   return { tokens, balanced: true };
 }
 
+// Keep the actual prefix in the shell scan. Only a list of literal arguments
+// can precede the last command here. tokenize intentionally drops fd redirects.
+function literalPrefix(command: string) {
+  if (/[\\<>]/.test(command)) return false;
+  const literal = (t: Token) => t.kind === 'word' && /^[\w./:@ \t-]+$/.test(t.text);
+  return command.split('&&').every((part) => {
+    const { tokens, balanced } = tokenize(part);
+    return balanced && tokens.length && tokens.every(literal);
+  });
+}
+
 /** Split only complete, literal stdin programs. Unknown receivers, shell scripts and
  * incomplete syntax stay in the shell scan. Consumers must still check the source
  * for protected paths and side effects. Never rewrite the command being executed. */
@@ -192,7 +203,7 @@ export function shellScriptSections(command: string) {
     const sep = cmd.lastIndexOf('&&');
     const prefix = sep < 0 ? '' : cmd.slice(0, sep).trim();
     const temp = /^(\w+)=\$\(mktemp[ \t]+-d\)$/.exec(prefix);
-    if (prefix && !temp && !/^[\w./:@-]+(?:[ \t]+[\w./:@-]+)*$/.test(prefix)) break;
+    if (prefix && !temp && !literalPrefix(prefix)) break;
     const head = (sep < 0 ? cmd : cmd.slice(sep + 2).trim()).replace(
       /^(?:[A-Za-z_]\w*=[\w./-]+[ \t]+)+/,
       ''
@@ -206,7 +217,7 @@ export function shellScriptSections(command: string) {
     const flags = args.slice(1);
     const stdin = flags.findIndex((arg) => arg.text === '-');
     const options = stdin < 0 ? flags : flags.slice(0, stdin);
-    const inline = INTERPRETERS[path.basename(exe)] ?? [];
+    const inline = interpreterFlags(path.basename(exe)) ?? [];
     const interpreter =
       /^(?:\/[\w.@+/-]+\/)?(?:node(?:js)?|python(?:\d+(?:\.\d+)?)?)$/.test(exe) &&
       args.every((a) => a.kind === 'word') &&
@@ -267,6 +278,9 @@ const INTERPRETERS: Record<string, string[]> = {
   perl: ['-e', '-E'],
   lua: ['-e'],
 };
+function interpreterFlags(name: string) {
+  return INTERPRETERS[name] ?? (/^python\d+(?:\.\d+)?$/.test(name) ? ['-c'] : undefined);
+}
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash']);
 const PREFIX_COMMANDS = new Set([
   'sudo',
@@ -346,7 +360,7 @@ function analyzeSimple(words: string[], cwd: string, acc: Acc): void {
     }
     return;
   }
-  const interp = INTERPRETERS[cmd] ?? (/^python3\.\d+$/.test(cmd) ? ['-c'] : undefined);
+  const interp = interpreterFlags(cmd);
   if (cmd === 'perl' && args.some((a) => /^-[a-zA-Z]*i/.test(a))) {
     // perl -i / -pi -e 's///' FILES
     const files = nonOptionArgs(args, new Set(['-e', '-E', '-M', '-I']));

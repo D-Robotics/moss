@@ -10,6 +10,8 @@ export type ToolResultOutcome = 'ok' | 'error' | 'denied' | 'blocked' | 'replaye
 
 /** Metadata observed by a tool. Only supply durable, non-secret identifiers. */
 export interface ToolExecutionFacts {
+  /** The runner rejected the plan before starting a test process. */
+  checkPlanRejected?: true;
   /** Successful dispatch of a background job is not proof of its eventual exit. */
   backgroundId?: string;
   target?: string;
