@@ -257,7 +257,12 @@ export class TaskIntentCoordinator {
     ) {
       throw new TaskDecisionRejection(
         'invalid_field',
-        'turn_decision does not match the captured user input.'
+        'turn_decision does not match the captured user input.',
+        decision.baseRevision !== batch.snapshot.revision
+          ? 'baseRevision'
+          : decision.inputSeq !== batch.snapshot.inputSeq
+            ? 'inputSeq'
+            : 'messageIds'
       );
     }
     const state = applyIntentChanges(batch.snapshot.state, decision.changes, batch.inputs);
@@ -267,19 +272,21 @@ export class TaskIntentCoordinator {
     }
     const corrections = decision.contextCorrections ?? [];
     if (corrections.length && !this.context)
-      throw new TaskDecisionRejection('invalid_field', 'Context corrections are unavailable.');
+      throw new TaskDecisionRejection(
+        'invalid_field',
+        'Context corrections are unavailable.',
+        'contextCorrections'
+      );
     // A single observation can be corrected by several excerpts from the same input.
     // Validate all citations before invalidating the target (including a claim).
     const grouped = new Map<string, ContextCorrection>();
-    for (const correction of corrections) {
-      if (
-        !batch.inputs.some(
-          (entry) => entry.id === correction.messageId && entry.prompt.includes(correction.quote)
-        )
-      ) {
+    for (const [index, correction] of corrections.entries()) {
+      const input = batch.inputs.find((entry) => entry.id === correction.messageId);
+      if (!input || !input.prompt.includes(correction.quote)) {
         throw new TaskDecisionRejection(
           'invalid_field',
-          'Context corrections must cite an exact quote from pending user input.'
+          'Context corrections must cite an exact quote from pending user input.',
+          `contextCorrections[${index}].${input ? 'quote' : 'messageId'}`
         );
       }
       const { messageId, targetId, quote } = correction;
@@ -299,7 +306,8 @@ export class TaskIntentCoordinator {
       if (prior.text.length > 8000)
         throw new TaskDecisionRejection(
           'invalid_field',
-          'Use shorter citations for this correction.'
+          'Use shorter citations for this correction.',
+          `contextCorrections[${index}].quote`
         );
     }
     const changed =
@@ -330,7 +338,8 @@ export class TaskIntentCoordinator {
             throw error;
           throw new TaskDecisionRejection(
             'invalid_field',
-            'Check contextCorrections.targetId against active assistant messages or claims and use a bounded source quote.'
+            'Check contextCorrections.targetId against active assistant messages or claims and use a bounded source quote.',
+            'contextCorrections'
           );
         }
       }

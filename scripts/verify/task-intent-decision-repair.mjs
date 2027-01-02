@@ -347,6 +347,28 @@ await verifyRejection('truncated', [], true);
 await verifyRejection('missing', []);
 await verifyRejection('duplicate', [...call({}), ...call({})]);
 await verifyRejection('invalid_field', call({ disposition: 'RAW_ARGUMENT_SENTINEL' }));
+assert.match(turn.prompt(), /Invalid field: disposition\./);
+await verifyRejection(
+  'invalid_field',
+  call({ disposition: ['execute'], plan: ['Read the fixture'] })
+);
+assert.match(turn.prompt(), /Invalid field: disposition\./);
+for (const [change, path] of [
+  [{ ...goal(), field: ['goal'], quote: 'Read' }, 'changes[0].field'],
+  [{ ...goal(), field: 'constraints', operation: ['add'], quote: 'Read' }, 'changes[0].operation'],
+  [{ ...goal(), field: 'RAW_ARGUMENT_SENTINEL', quote: 'Read' }, 'changes[0].field'],
+  [{ ...goal(), operation: 'remove', quote: 'Read' }, 'changes[0].operation'],
+  [{ ...goal(), messageId: 'wrong', quote: 'Read' }, 'changes[0].messageId'],
+  [goal('RAW_ARGUMENT_SENTINEL'), 'changes[0].quote'],
+]) {
+  await verifyRejection('invalid_field', call(execute([change])));
+  assert.ok(turn.prompt().includes(`Invalid field: ${path}.`));
+}
+await verifyRejection(
+  'invalid_field',
+  call({ disposition: 'answer', contextCorrections: [{ quote: 'Read' }] })
+);
+assert.ok(turn.prompt().includes('Invalid field: contextCorrections[0].targetId.'));
 await verifyRejection('invalid_plan', call({ disposition: 'execute' }));
 await verifyRejection('action_conflict', [
   ...call({ disposition: 'execute', plan: ['Read the fixture'] }),
@@ -410,8 +432,9 @@ const model = (stream) => ({
   stream,
   complete: stream,
 });
-const makeAgent = (stream) =>
+const makeAgent = (stream, onAgentLoopEvent) =>
   new MossAgent({
+    onAgentLoopEvent,
     llmProvider: model(stream),
     sessionStore: new InMemorySessionStore(),
     baseSystemPrompt: 'Use the per-turn decision.',
@@ -459,12 +482,18 @@ const hold = () => {
   let settled = false;
   let repairSignal;
   const session = 'hung-repair';
-  const agent = makeAgent((request) => {
-    if (++requests === 1) return Promise.resolve(noDecision);
-    repairSignal = request.abortSignal;
-    entered.release();
-    return inFlight.result;
-  });
+  const transitions = [];
+  const agent = makeAgent(
+    (request) => {
+      if (++requests === 1) return Promise.resolve(noDecision);
+      repairSignal = request.abortSignal;
+      entered.release();
+      return inFlight.result;
+    },
+    (event) => {
+      if (event.type === 'turn_transition') transitions.push(event);
+    }
+  );
   try {
     const result = agent
       .chat(session, 'Read the file', {
@@ -484,6 +513,10 @@ const hold = () => {
     mock.timers.tick(1);
     assert.equal((await result).stopReason, 'task_intent_unresolved');
     assert.equal(repairSignal.aborted, true);
+    assert.deepEqual(
+      transitions.map((event) => event.decisionRepair),
+      [{ outcome: 'repair_timeout', rejection: 'missing', windowMs: 60_000 }]
+    );
     inFlight.release(answer);
     await nextTick();
     assert.equal(agent.getTaskIntentReceipt(session, 'hung').status, 'pending');

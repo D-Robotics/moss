@@ -120,9 +120,9 @@ export function readTaskIntent(entries: readonly SessionInboxEntry[]): TaskInten
   return snapshot;
 }
 
-function record(value: unknown): Record<string, unknown> {
+function record(value: unknown, path = 'turn_decision'): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TaskDecisionRejection('invalid_field', 'turn_decision must be an object.');
+    throw new TaskDecisionRejection('invalid_field', 'Expected an object.', path);
   }
   return value as Record<string, unknown>;
 }
@@ -135,7 +135,8 @@ function strings(value: unknown, name: string, limit: number): string[] {
   ) {
     throw new TaskDecisionRejection(
       name === 'messageIds' ? 'invalid_field' : 'invalid_plan',
-      `Invalid ${name}.`
+      `Invalid ${name}.`,
+      name === 'messageIds' ? name : undefined
     );
   }
   return value as string[];
@@ -144,67 +145,83 @@ function strings(value: unknown, name: string, limit: number): string[] {
 export function parseTurnDecision(input: unknown, normalizeQuoted = false): TurnDecision {
   const value = record(input);
   const dispositions = ['answer', 'execute', 'clarify', 'cancel'];
-  if (
-    !Number.isSafeInteger(value.baseRevision) ||
-    (value.baseRevision as number) < 0 ||
-    !Number.isSafeInteger(value.inputSeq) ||
-    (value.inputSeq as number) < 1 ||
-    !dispositions.includes(String(value.disposition)) ||
-    !Array.isArray(value.changes) ||
-    value.changes.length > 64
-  ) {
+  if (!Number.isSafeInteger(value.baseRevision) || (value.baseRevision as number) < 0)
     throw new TaskDecisionRejection(
       'invalid_field',
-      'Invalid turn_decision revision, sequence, disposition, or changes.'
+      'Expected a non-negative integer.',
+      'baseRevision'
     );
-  }
+  if (!Number.isSafeInteger(value.inputSeq) || (value.inputSeq as number) < 1)
+    throw new TaskDecisionRejection('invalid_field', 'Expected a positive integer.', 'inputSeq');
+  if (typeof value.disposition !== 'string' || !dispositions.includes(value.disposition))
+    throw new TaskDecisionRejection(
+      'invalid_field',
+      'Choose answer, execute, clarify or cancel.',
+      'disposition'
+    );
+  if (!Array.isArray(value.changes) || value.changes.length > 64)
+    throw new TaskDecisionRejection('invalid_field', 'Expected at most 64 changes.', 'changes');
   const problems: string[] = [];
+  let firstInvalid: string | undefined;
+  function problem(field: string, detail: string) {
+    firstInvalid ??= field;
+    if (problems.length < 6) problems.push(field + ' ' + detail);
+  }
   const changes = value.changes.map((raw, index): TaskIntentChange => {
-    let item = record(raw);
     const location = `changes[${index}]`;
-    const scalar = ['goal', 'target', 'executionSurface'].includes(String(item.field));
-    const list = ['constraints', 'responseRequirements'].includes(String(item.field));
+    let item = record(raw, location);
+    const scalar =
+      typeof item.field === 'string' && ['goal', 'target', 'executionSurface'].includes(item.field);
+    const list =
+      typeof item.field === 'string' &&
+      ['constraints', 'responseRequirements'].includes(item.field);
     if (normalizeQuoted && typeof item.quote === 'string' && item.quote.trim()) {
       if (scalar && item.operation === 'add') item = { ...item, operation: 'set' };
       if (list && item.operation === 'set') item = { ...item, operation: 'add' };
     }
-    if (!scalar && !list) problems.push(`${location}.field must name a task intent field`);
+    if (!scalar && !list) problem(`${location}.field`, 'must name a task intent field');
     if (
       (scalar && item.operation !== 'set') ||
-      (list && !['add', 'remove'].includes(String(item.operation)))
+      (list && item.operation !== 'add' && item.operation !== 'remove')
     ) {
-      problems.push(`${location}.operation: lists require add/remove, scalars require set`);
+      problem(`${location}.operation`, 'lists require add/remove, scalars require set');
     }
     for (const key of ['value', 'messageId', 'quote']) {
       if (typeof item[key] !== 'string' || !(item[key] as string).trim()) {
-        problems.push(`${location}.${key} must be a non-empty string`);
+        problem(`${location}.${key}`, 'must be a non-empty string');
       } else if (key !== 'messageId' && (item[key] as string).length > 4000) {
-        problems.push(`${location}.${key} must contain at most 4000 characters`);
+        problem(`${location}.${key}`, 'must contain at most 4000 characters');
       }
     }
     return item as unknown as TaskIntentChange;
   });
   const rawCorrections = value.contextCorrections ?? [];
   if (!Array.isArray(rawCorrections) || rawCorrections.length > 16)
-    throw new TaskDecisionRejection('invalid_field', 'Invalid context corrections.');
-  const contextCorrections = rawCorrections.map((raw) => {
-    const item = record(raw);
-    if (
-      !['targetId', 'messageId', 'quote'].every(
-        (key) =>
-          typeof item[key] === 'string' &&
-          (item[key] as string).trim() &&
-          (item[key] as string).length <= 4000
-      )
-    )
-      throw new TaskDecisionRejection('invalid_field', 'Invalid context correction source.');
+    throw new TaskDecisionRejection(
+      'invalid_field',
+      'Invalid context corrections.',
+      'contextCorrections'
+    );
+  const contextCorrections = rawCorrections.map((raw, index) => {
+    const path = `contextCorrections[${index}]`;
+    const item = record(raw, path);
+    for (const key of ['targetId', 'messageId', 'quote']) {
+      const part = item[key];
+      if (typeof part !== 'string' || !part.trim() || part.length > 4000)
+        throw new TaskDecisionRejection(
+          'invalid_field',
+          'Invalid context correction source.',
+          `${path}.${key}`
+        );
+    }
     return {
       targetId: item.targetId as string,
       messageId: item.messageId as string,
       quote: item.quote as string,
     };
   });
-  if (problems.length) throw new TaskDecisionRejection('invalid_field', problems.join('. '));
+  if (problems.length)
+    throw new TaskDecisionRejection('invalid_field', problems.join('. '), firstInvalid);
   const plan = strings(value.plan, 'plan', 32);
   if (value.disposition === 'execute' && plan.length === 0) {
     throw new TaskDecisionRejection('invalid_plan', 'execute requires a non-empty plan.');
@@ -235,12 +252,13 @@ export function applyIntentChanges(
   inputs: readonly SessionInboxEntry[]
 ): TaskIntentState {
   const state = structuredClone(current);
-  for (const change of changes) {
+  for (const [index, change] of changes.entries()) {
     const source = inputs.find((entry) => entry.id === change.messageId);
     if (!source || !source.prompt.includes(change.quote)) {
       throw new TaskDecisionRejection(
         'invalid_field',
-        'Task changes must cite an exact quote from a pending user input.'
+        'Task changes must cite an exact quote from a pending user input.',
+        `changes[${index}].${source ? 'quote' : 'messageId'}`
       );
     }
     const citation = { messageId: change.messageId, quote: change.quote };
@@ -279,7 +297,12 @@ export const turnDecisionSchema = {
             type: 'string',
             enum: ['goal', 'target', 'executionSurface', 'constraints', 'responseRequirements'],
           },
-          operation: { type: 'string', enum: ['set', 'add', 'remove'] },
+          operation: {
+            type: 'string',
+            enum: ['set', 'add', 'remove'],
+            description:
+              'goal, target, executionSurface: set only. constraints, responseRequirements: add or remove only.',
+          },
           value: { type: 'string' },
           messageId: { type: 'string' },
           quote: { type: 'string' },

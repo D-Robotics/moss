@@ -287,7 +287,16 @@ export function runTurnEngine(
           '没能确认完成任务所需的依据。'
         );
       }
-      stream.push({ type: 'turn_transition', turn: state.turns, reason });
+      const decisionRepair =
+        reason === 'task_intent_unresolved'
+          ? params.taskIntentTurn?.repair?.timeoutEvidence
+          : undefined;
+      stream.push({
+        type: 'turn_transition',
+        turn: state.turns,
+        reason,
+        ...(decisionRepair && { decisionRepair }),
+      });
     };
 
     try {

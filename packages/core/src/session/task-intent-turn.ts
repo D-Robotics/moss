@@ -231,7 +231,7 @@ export class TaskIntentTurn {
             this.correctionTargets
               ? 'The runtime binds this declaration to the captured user inputs.'
               : 'Copy revision/inputSeq and all pending messageIds in order.',
-            'Propose task changes only with exact quotes from pending inputs. Use set for scalars and add/remove for lists. Use answer for a task amendment or correction requiring no further tools. Use execute whenever answering still requires tools, including read-only search, documentation lookup or file reads, with a concrete plan. Execute selects continuation; it does not grant permissions or replace tool-level approval. Use clarify for genuinely missing user information and cancel to stop. Never use an internal engine prompt to replace the user goal.',
+            'Propose task changes only with exact quotes from pending inputs. Use set for goal, target and executionSurface. Use add/remove for constraints and responseRequirements. Use answer for a task amendment or correction requiring no further tools. Use execute whenever answering still requires tools, including read-only search, documentation lookup or file reads, with a concrete plan. Execute selects continuation; it does not grant permissions or replace tool-level approval. Use clarify for genuinely missing user information and cancel to stop. Never use an internal engine prompt to replace the user goal.',
             'Only execute may include a non-empty plan. For clarify, put the specific question in answer and use an empty plan (or omit plan in the versioned declaration). Omit changes when no task fields need amending; do not restate the user goal as a change.',
             'When removing a previous constraint, quote the current words that authorize the change. The old restriction is not authorization.',
             this.correctionTargets
@@ -286,7 +286,8 @@ export class TaskIntentTurn {
     if (!latest) {
       throw new TaskDecisionRejection(
         'invalid_field',
-        `${location}.quote must copy exact words from a pending user input.`
+        `${location}.quote must copy exact words from a pending user input.`,
+        `${location}.quote`
       );
     }
     if (
@@ -299,7 +300,8 @@ export class TaskIntentTurn {
     ) {
       throw new TaskDecisionRejection(
         'invalid_field',
-        `${location}.messageId is required because the quote matches different pending inputs.`
+        `${location}.messageId is required because the quote matches different pending inputs.`,
+        `${location}.messageId`
       );
     }
     return latest.id;
@@ -642,7 +644,7 @@ export class TaskIntentTurn {
         this.batch!.snapshot.inputSeq,
         () => this.coordinator.read().inputSeq
       );
-      this.repair.reject(runId, rejection.code);
+      this.repair.reject(runId, rejection.code, rejection.field);
       this.rejection = rejection;
       return { results, retry: taskDecisionRepairPrompt(rejection) };
     }

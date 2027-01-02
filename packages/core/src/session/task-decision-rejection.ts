@@ -19,9 +19,10 @@ export class TaskDecisionRejection extends Error {
   // Detail is assigned only at validator sites. Never pass through exception text from hosts.
   constructor(
     readonly code: TaskDecisionRejectionCode,
-    detail?: string
+    detail?: string,
+    readonly field?: string
   ) {
-    super([guidance[code], detail].filter(Boolean).join(' '));
+    super([guidance[code], field && `Invalid field: ${field}.`, detail].filter(Boolean).join(' '));
   }
 }
 
@@ -35,6 +36,6 @@ export function taskDecisionRepairPrompt(
     replyOnly
       ? 'Use answer, clarify, or cancel as the schema allows. Do not submit an executable plan.'
       : 'If tools are still needed, including read-only file reads, search or lookup, choose execute with a concrete plan. It does not grant permissions. Use answer for a complete direct reply, clarify for genuinely missing user information, or cancel to stop.',
-    'Put any requested answer format in the final reply. Submit only one corrected turn_decision now.',
+    'Put requested answer formatting in the final reply. Return one concise corrected turn_decision now. Do not repeat the schema. Stop after this declaration.',
   ].join(' ');
 }

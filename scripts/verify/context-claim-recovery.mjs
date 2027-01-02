@@ -449,7 +449,10 @@ async function loopRecovery(workspace, mode = 'repaired') {
       events.push(event);
     if (cancelled || cancelledRecovery) {
       const failure = events.findLast((event) => event.type === 'error');
-      assert.equal(failure?.errorDetails?.message, controller.signal.reason.message);
+      // The streamed SDK exposes USER_ABORTED for a default DOM abort, not host DOM text.
+      assert.equal(controller.signal.aborted, true);
+      assert.equal(failure?.errorDetails?.code, 'USER_ABORTED');
+      assert.equal(failure?.errorDetails?.message, 'Operation aborted');
       assert.equal(requests, cancelledRecovery ? 4 : 3, 'no model calls may follow cancellation');
       assert.equal(reads, 1);
       assert.equal(writes, 0);

@@ -17,6 +17,8 @@ export class TaskDecisionRepair {
   private requests = 0;
   private closed = false;
   private singleEnvelope = false;
+  private lastRejection?: TaskDecisionRejectionCode;
+  private field?: string;
 
   constructor(
     readonly inputSeq: number,
@@ -37,9 +39,21 @@ export class TaskDecisionRepair {
     return this.singleEnvelope;
   }
 
-  reject(runId: string, code: TaskDecisionRejectionCode): void {
+  reject(runId: string, code: TaskDecisionRejectionCode, field?: string): void {
+    this.field = field;
+    this.lastRejection = code;
     this.singleEnvelope ||= code === 'duplicate';
     this.record(runId, code);
+  }
+
+  get timeoutEvidence() {
+    if (!this.timedOut || !this.lastRejection) return;
+    return {
+      outcome: 'repair_timeout' as const,
+      rejection: this.lastRejection,
+      windowMs: WINDOW_MS,
+      ...(this.field && { field: this.field }),
+    };
   }
 
   get superseded(): boolean {
@@ -107,6 +121,7 @@ export class TaskDecisionRepair {
       requests: this.requests,
       elapsedMs: Math.round(performance.now() - (this.deadline - WINDOW_MS)),
       outcome,
+      ...(this.field && { field: this.field }),
     });
   }
 
