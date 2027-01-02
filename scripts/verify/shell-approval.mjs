@@ -84,6 +84,36 @@ ok('literal command lists keep the interpreter input and shell operands separate
 }
 ok('opaque input stays intact and whole-line comments are separate from executable words');
 
+{
+  const scripts = (s, omitSourceComments = false) =>
+    shellScriptSections(s, { inlinePrograms: true, omitSourceComments });
+  for (const head of ['node --eval', 'node -e', '/usr/bin/python3.11 -c']) {
+    const tail = ' && cat "project files/notes.txt"';
+    const cmd = head + ' "a / b\nnext()"' + tail;
+    const sections = scripts(cmd);
+    assert.deepEqual(
+      sections.map((s) => s.program === true),
+      [false, true]
+    );
+    assert.equal(sections[1].text, 'a / b\nnext()');
+    assert.equal(sections[0].text, head + ' ""' + tail);
+    assert.equal(shellScriptSections(cmd).length, 1, 'existing shell scans retain inline source');
+  }
+  assert.equal(scripts("node -e '// note\nrun()'", true)[1].text.trim(), 'run()');
+  for (const cmd of [
+    'echo -e "code"',
+    'node -e "echo $HOME"',
+    'python3 -c "incomplete',
+    'node -e "foo"bar',
+    'node -e "x\\"y"',
+    'sh -c "echo test"',
+    "env node -e 'x'",
+  ]) {
+    assert.deepEqual(scripts(cmd), [{ text: cmd }]);
+  }
+}
+ok('direct interpreter arguments retain the complete command during path review');
+
 // Literal search, display and file arguments may contain shell punctuation.
 for (const text of [
   'a|at noon',

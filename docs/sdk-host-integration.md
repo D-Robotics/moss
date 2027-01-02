@@ -149,6 +149,8 @@ signal and output callback at launch. Adapters implementing only `execute` still
 
 For command-name review only, `shellScriptSections(command, { omitSourceComments: true })` omits full-line comments in unambiguous, literal JavaScript and Python stdin programs. Keep the original command for path checks, authorization, execution, and the audit trail. This option never grants permission to execute an opaque program.
 
+For a known POSIX shell, `inlinePrograms: true` separates a direct interpreter's literal argument into a program section. The shell section keeps the paired quotes and all following arguments. Review both sections. Execute and log the original command. Leave this option off for Windows command shells. Dynamic arguments remain in the shell scan, and default write detection is unchanged.
+
 Use `shellScriptSections(command)` to distinguish inline program syntax from shell operators
 when checking a command. Each section has `text`. A complete, quoted program input also
 has `program: true`. A recognized literal file redirection can supply `output`. Unknown

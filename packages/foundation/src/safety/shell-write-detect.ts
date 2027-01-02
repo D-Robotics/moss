@@ -192,11 +192,44 @@ function executableLines(source: string, program: string) {
     .join('\n');
 }
 
-/** Split only complete, literal stdin programs. Unknown receivers, shell scripts and
- * incomplete syntax stay in the shell scan. Consumers must still check the source
- * for protected paths and side effects. Never rewrite the command being executed. */
-export function shellScriptSections(command: string, review?: { omitSourceComments?: boolean }) {
-  const parts: { text: string; program?: boolean; output?: string }[] = [];
+type ScriptSection = { text: string; program?: boolean; output?: string };
+type ScriptReview = { omitSourceComments?: boolean; inlinePrograms?: boolean };
+
+const literalInterpreter = (exe: string) =>
+  /^(?:\/[\w.@+/-]+\/)?(?:node(?:js)?|python(?:\d+(?:\.\d+)?)?)$/.test(exe);
+
+// Keep the outer quotes paired for the shell scanner. Computed, concatenated
+// or escaped arguments cannot be separated reliably and stay in the raw scan.
+function inlineSections(command: string, review: ScriptReview): ScriptSection[] | undefined {
+  const start = command.search(/['"]/);
+  if (start <= 0 || !/[ \t]/.test(command[start - 1]!)) return;
+  const head = command.slice(0, start);
+  const { tokens, balanced } = tokenize(head);
+  const [exe, flag] = tokens;
+  if (
+    !balanced ||
+    tokens.length !== 2 ||
+    !exe ||
+    !flag ||
+    !literalInterpreter(exe.text) ||
+    !interpreterFlags(path.basename(exe.text))?.includes(flag.text)
+  )
+    return;
+  const quote = command[start]!;
+  const end = command.indexOf(quote, start + 1);
+  if (end < 0 || (end + 1 < command.length && !/[\s;&|<>]/.test(command[end + 1]!))) return;
+  const source = command.slice(start + 1, end);
+  if (quote === '"' && /[\\$\x60]/.test(source)) return;
+  const text = review.omitSourceComments ? executableLines(source, exe.text) : source;
+  return [{ text: head + quote + command.slice(end) }, { text, program: true }];
+}
+
+/** Split literal stdin programs. Opt in to inline operands for command and
+ * path review. Source still needs checking, and execution must use the original. */
+export function shellScriptSections(command: string, review?: ScriptReview): ScriptSection[] {
+  const parts: ScriptSection[] = [];
+  if (review?.inlinePrograms && !command.includes('<<'))
+    return inlineSections(command, review) ?? [{ text: command }];
   if (!command.includes('<<')) {
     parts.push({ text: command });
     return parts;
@@ -232,7 +265,7 @@ export function shellScriptSections(command: string, review?: { omitSourceCommen
     const options = stdin < 0 ? flags : flags.slice(0, stdin);
     const inline = interpreterFlags(path.basename(exe)) ?? [];
     const interpreter =
-      /^(?:\/[\w.@+/-]+\/)?(?:node(?:js)?|python(?:\d+(?:\.\d+)?)?)$/.test(exe) &&
+      literalInterpreter(exe) &&
       args.every((a) => a.kind === 'word') &&
       options.every((a) => a.text.startsWith('-') && !inline.includes(a.text.split('=')[0]!));
     const dest = /^cat[ \t]+>[ \t]*(.+)$/.exec(head)?.[1];
