@@ -1808,7 +1808,8 @@ ${result.stderr ?? ''}`.trim();
             : undefined,
           this.config.validateTaskIntentDecision,
           this.config.allowInitialToolDecision,
-          this.config.isolateFollowUpDecisions
+          this.config.isolateFollowUpDecisions,
+          this.config.requiredToolForInput
         )
       : undefined;
     await intentTurn?.prepare();

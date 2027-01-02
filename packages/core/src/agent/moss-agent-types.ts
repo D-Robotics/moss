@@ -214,6 +214,9 @@ export interface MossAgentConfig
   allowInitialToolDecision?: boolean;
   /** In versioned sessions, resolve follow-up input before offering business tools. */
   isolateFollowUpDecisions?: boolean;
+  /** Require a decision before answering an explicit current-input tool request.
+   * Does not expose or authorize the tool. The host verifies the actual receipt. */
+  requiredToolForInput?: (inputs: readonly TaskIntentInput[]) => string | undefined;
 
   /**
    * Synchronously check a parsed decision before it commits. Throw a

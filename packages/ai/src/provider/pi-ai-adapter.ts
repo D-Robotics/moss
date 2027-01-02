@@ -671,7 +671,13 @@ export class PiAiLLMProvider implements LLMProvider {
           }
         : {}),
       ...(onPayload ? { onPayload } : {}),
-      ...(options.decisionRepair ? { decisionRepair: true, maxRetries: 0 } : {}),
+      ...(options.decisionRepair
+        ? {
+            decisionRepair: true,
+            decisionRepairRemainingMs: options.decisionRepair.remainingMs,
+            maxRetries: 0,
+          }
+        : {}),
       ...(extraBody ? { extraBody } : {}),
     };
   }

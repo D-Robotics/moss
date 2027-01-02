@@ -689,3 +689,54 @@ console.log(
   }
 }
 console.log('PASS plain chat, rejected payload, settled same-session follow-up and mixed steer');
+
+{
+  const { coordinator } = fixture();
+  const current = new TaskIntentTurn(
+    coordinator,
+    undefined,
+    () => [],
+    undefined,
+    true,
+    true,
+    (inputs) => (inputs.at(-1)?.id === 'inspect' ? 'read_file' : undefined)
+  );
+  coordinator.admit({ id: 'history', text: 'explain' });
+  await current.prepare();
+  assert.equal(
+    (await current.process([], false, undefined, 'previous', true)).plainReply,
+    'answered'
+  );
+  current.settlePlainReply('answered');
+  coordinator.admit({ id: 'inspect', text: 'inspect now' });
+  await current.prepare();
+  assert.equal(current.isDecisionOnly, true);
+  const stale = await current.process([], false, undefined, 'new', true);
+  assert.equal(stale.plainReply, undefined);
+  assert.ok(stale.retry);
+  assert.match(current.prompt(), /read_file/);
+  assert.equal(coordinator.read().pending, true);
+  assert.ok(
+    (
+      await current.process(
+        call({ disposition: 'answer', answer: 'old result' }),
+        false,
+        undefined,
+        'new',
+        true
+      )
+    ).retry
+  );
+  const req = current.repair.forRequest('new', new AbortController().signal);
+  assert.ok(req.remainingMs() <= 60_000 && req.remainingMs() > 0);
+  const result = await current.process(call(execute([])), false, undefined, 'new');
+  assert.equal(result.hold, false);
+  assert.equal(coordinator.read().disposition, 'execute');
+  assert.equal(current.repair, undefined);
+  coordinator.admit({ id: 'next', text: 'What happened?' });
+  await current.prepare();
+  assert.equal((await current.process([], false, undefined, 'why', true)).plainReply, 'answered');
+  console.log(
+    'PASS a fresh evidence request cannot settle from a direct reply or an answer decision'
+  );
+}

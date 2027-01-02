@@ -62,12 +62,24 @@ export class TaskIntentTurn {
       inputs?: readonly TaskIntentInput[]
     ) => void,
     private readonly allowInitialToolDecision = false,
-    private readonly isolateFollowUpDecisions = false
+    private readonly isolateFollowUpDecisions = false,
+    private readonly requiredToolForInput?: (
+      inputs: readonly TaskIntentInput[]
+    ) => string | undefined
   ) {}
+
+  private requiredTool?: string;
 
   async prepare(): Promise<void> {
     this.batch = await this.coordinator.capture(this.taskId);
     this.binding = this.batch.snapshot;
+    this.requiredTool = this.needsDecision
+      ? this.requiredToolForInput?.(
+          this.batch.inputs.map(({ id, prompt }) => ({ id, text: prompt }))
+        )
+      : undefined;
+    if (this.requiredTool !== undefined && !/^[a-zA-Z0-9_.-]{1,128}$/.test(this.requiredTool))
+      throw new TypeError('Invalid required tool name');
     this.correctionAliases.clear();
     this.wholeInputCitation = undefined;
     if (this.repair && this.repair.inputSeq !== this.batch.snapshot.inputSeq) {
@@ -226,7 +238,9 @@ export class TaskIntentTurn {
       this.needsDecision
         ? [
             this.isDecisionOnly
-              ? 'For work needing tools or original tool evidence, call turn_decision alone with execute and a short plan. Business tools and their history become available after commit. For a complete reply needing no task update, answer directly.'
+              ? this.requiredTool
+                ? `This input explicitly requires a fresh ${this.requiredTool} result. Call turn_decision alone with execute and a short plan. Historical results cannot answer this input. Clarify only when information is missing.`
+                : 'For work needing tools or original tool evidence, call turn_decision alone with execute and a short plan. Business tools and their history become available after commit. For a complete reply needing no task update, answer directly.'
               : 'For ordinary conversation, explanations and follow-up questions that need no task update or tools, respond directly in assistant text without calling turn_decision. Call turn_decision exactly once before changing task state or taking business actions.',
             this.correctionTargets
               ? 'The runtime binds this declaration to the captured user inputs.'
@@ -484,6 +498,7 @@ export class TaskIntentTurn {
   ): Promise<TaskIntentResponse> {
     const declarations = calls.filter((call) => call.name === TURN_DECISION_TOOL);
     const canReply =
+      !this.requiredTool &&
       hasTerminalReply &&
       !this.repair?.envelopeOnly &&
       declarations.length < 2 &&
@@ -544,6 +559,12 @@ export class TaskIntentTurn {
       ) {
         throw new TaskDecisionRejection('action_conflict');
       }
+      if (this.requiredTool && decision.disposition === 'answer') {
+        throw new TaskDecisionRejection(
+          'precondition_unmet',
+          'Current execution evidence is required.'
+        );
+      }
       if (this.validateDecision) {
         try {
           const validation: unknown = this.validateDecision(
@@ -575,6 +596,7 @@ export class TaskIntentTurn {
       );
       this.assertCurrent(decision.disposition !== 'execute');
       this.batch = { ...batch, snapshot: this.binding, inputs: [] };
+      this.requiredTool = undefined;
       const hold = decision.disposition !== 'execute';
       const { results, claim } = this.takeClaims(calls, interrupted, {
         readOnly: hold,

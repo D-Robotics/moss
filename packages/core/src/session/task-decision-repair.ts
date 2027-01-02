@@ -144,7 +144,8 @@ export class TaskDecisionRepair {
       this.requests++;
       this.record(runId, fallback ? 'fallback' : 'dispatched');
     };
-    return { check, dispatch, envelopeOnly: this.envelopeOnly };
+    const remainingMs = () => Math.max(0, Math.floor(this.deadline - performance.now()));
+    return { check, dispatch, remainingMs, envelopeOnly: this.envelopeOnly };
   }
 
   dispose(): void {

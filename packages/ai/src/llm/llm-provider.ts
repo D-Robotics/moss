@@ -50,6 +50,8 @@ export interface LLMRequestOptions {
   /** Internal bounded turn_decision request. Only a tool-choice compatibility fallback is allowed. */
   decisionRepair?: {
     check: () => void;
+    /** Remaining shared monotonic repair window, sampled at HTTP dispatch. */
+    remainingMs?: () => number;
     dispatch: (fallback: boolean) => void;
     /** A duplicate decision requires one complete JSON envelope for this input. */
     envelopeOnly?: boolean;
