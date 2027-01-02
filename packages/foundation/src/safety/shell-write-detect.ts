@@ -179,10 +179,23 @@ function literalPrefix(command: string) {
   });
 }
 
+// A command-name review may ignore a complete line comment in literal code.
+// Leave ambiguous multiline syntax, templates and alternate line endings intact.
+function executableLines(source: string, program: string) {
+  if (/[\r\u2028\u2029]|\\\n/.test(source)) return source;
+  const python = path.basename(program).startsWith('python');
+  if (python ? /'{3}|"{3}/.test(source) : /\x60|\/\*|\*\//.test(source)) return source;
+  const marker = python ? '#' : '//';
+  return source
+    .split('\n')
+    .map((line) => (line.trimStart().startsWith(marker) ? '' : line))
+    .join('\n');
+}
+
 /** Split only complete, literal stdin programs. Unknown receivers, shell scripts and
  * incomplete syntax stay in the shell scan. Consumers must still check the source
  * for protected paths and side effects. Never rewrite the command being executed. */
-export function shellScriptSections(command: string) {
+export function shellScriptSections(command: string, review?: { omitSourceComments?: boolean }) {
   const parts: { text: string; program?: boolean; output?: string }[] = [];
   if (!command.includes('<<')) {
     parts.push({ text: command });
@@ -230,9 +243,12 @@ export function shellScriptSections(command: string) {
       (!output || !/^[\w./-]+\.(?:py|[cm]?js)$/.test(output) || (child && child[1] !== temp?.[1]))
     )
       break;
+    const source = lines.slice(i + 1, end).join('\n');
+    const omit =
+      review?.omitSourceComments && interpreter && (!flags.length || flags[0]?.text === '-');
     parts.push(
       { text: lines.slice(start, i + 1).join('\n'), output: child ? undefined : dest },
-      { text: lines.slice(i + 1, end).join('\n'), program: true }
+      { text: omit ? executableLines(source, exe) : source, program: true }
     );
     i = end;
     start = end + 1;

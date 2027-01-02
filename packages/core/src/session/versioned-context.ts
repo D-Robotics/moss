@@ -16,7 +16,10 @@ import type {
 import { ErrorCode, MossError } from '@rdk-moss/foundation/errors.js';
 import type { VersionedSessionStore } from './versioned-session-store.js';
 import { abortable } from '@rdk-moss/foundation/utils/abort-signals.js';
-import { stripThinkingTagsKeepVisible } from '@rdk-moss/ai/llm/inline-thinking-stream.js';
+import {
+  routeInlineThinkingBlocks,
+  stripThinkingTagsKeepVisible,
+} from '@rdk-moss/ai/llm/inline-thinking-stream.js';
 import { CONTEXT_CLAIMS_TOOL } from './context-claim-declaration.js';
 import { TURN_DECISION_TOOL } from '@rdk-moss/contracts/task-intent.js';
 import {
@@ -33,7 +36,7 @@ import {
   dedupeUnchangedReadToolResults,
   invalidateStaleReadToolResults,
 } from '@rdk-moss/context/stale-read-invalidate.js';
-import { isInternalAssistantText, resumeUserText } from './internal-transcript.js';
+import { resumeUserText } from './internal-transcript.js';
 import { withProcessExit } from '../tools/message-convert.js';
 
 const SUMMARY_PROMPT = [
@@ -293,15 +296,15 @@ export function contextSourceView(
       if (block.type === 'tool_result') return tools.visible(block, source.origin);
       return !hideProse;
     });
-    const visibleContent = truncated
-      ? content.flatMap<LLMContentBlock>((block) => {
-          if (block.type !== 'text') return [block];
-          const text = stripThinkingTagsKeepVisible(block.text);
-          return text.trim() ? [{ ...block, text }] : [];
-        })
-      : content;
+    const visibleContent =
+      message.role === 'assistant' ? routeInlineThinkingBlocks(content).content : content;
     if (!visibleContent.length) return [];
-    if (!truncated && !hideProse && content.length === source.message.content.length)
+    if (
+      !truncated &&
+      !hideProse &&
+      visibleContent === content &&
+      content.length === source.message.content.length
+    )
       return [source];
     const { thinking: _thinking, ...visible } = source.message;
     return [
@@ -321,9 +324,11 @@ export function projectContextHandoff(snapshot: VersionedContextSnapshot) {
     const assistant =
       role === 'assistant' && (source.origin === 'assistant' || source.origin === 'legacy');
     if (!user && !assistant) return [];
-    const raw = sourceText(content);
-    const text = user ? resumeUserText(raw) : stripThinkingTagsKeepVisible(raw).trim();
-    return text && (user || !isInternalAssistantText(text)) ? [{ id: source.id, role, text }] : [];
+    const raw = sourceText(content, user ? '\n' : '');
+    // Only legacy assistant rows lack an origin that distinguishes runtime prompts.
+    const visible = user ? raw : stripThinkingTagsKeepVisible(raw).trim();
+    const text = user || source.origin === 'legacy' ? resumeUserText(visible) : visible;
+    return text ? [{ id: source.id, role, text }] : [];
   });
 }
 
@@ -404,10 +409,10 @@ function correctionMessage(snapshot: VersionedContextSnapshot): Message[] {
   ];
 }
 
-function sourceText(content: ContextSourceMessage['message']['content']) {
+function sourceText(content: ContextSourceMessage['message']['content'], separator = '\n') {
   return typeof content === 'string'
     ? content
-    : content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n');
+    : content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join(separator);
 }
 
 function quotedResults(id: string, results: string[], compact = false) {

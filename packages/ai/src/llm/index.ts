@@ -11,6 +11,7 @@ export type {
 } from './llm-provider.js';
 export {
   createInlineThinkingRouter,
+  stripThinkingTagsKeepVisible,
   splitThinkingTagsFromAssistantText,
 } from './inline-thinking-stream.js';
 export type { InlineThinkingRouter } from './inline-thinking-stream.js';

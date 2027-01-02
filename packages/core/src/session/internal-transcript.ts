@@ -61,10 +61,6 @@ export function sessionTitleFromTexts(texts: readonly string[]): string | undefi
 }
 
 /**
- * User row for `/resume`. Planning prompts collapse to the goal line; later
- * phase prompts and system nudges are dropped.
- */
-/**
  * Drop the injected `<turn-context>` preamble from a stored user turn, keeping
  * the user's own text (and its line breaks). Used by resume replay, session
  * search/export, so none of them show the environment/skills as user words.
@@ -84,16 +80,5 @@ export function resumeUserText(text: string): string {
   if (trimmed.startsWith('[System]') || trimmed.startsWith('[Steering]')) return '';
   if (trimmed.startsWith('[task-phase:planning]')) return goalFromPhasePrompt(text) ?? '';
   if (trimmed.startsWith(PHASE_MARK)) return '';
-  if (isInternalAssistantText(trimmed)) return '';
   return trimmed;
-}
-
-/** Assistant text that is an injected nudge, not an answer. */
-export function isInternalAssistantText(text: string): boolean {
-  const trimmed = text.trim();
-  if (!trimmed) return false;
-  if (trimmed.startsWith('[System]')) return true;
-  if (trimmed.startsWith('[task-phase:')) return true;
-  if (trimmed.includes('检测到仅说明了工具与链接')) return true;
-  return false;
 }

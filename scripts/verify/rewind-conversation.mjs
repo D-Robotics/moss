@@ -105,6 +105,15 @@ try {
 // 5. B203: a stored harness correction never replays as a user turn.
 {
   const { buildResumeReplay } = await import(distModule('cli/resume-replay.js'));
+  const quoted = '检测到仅说明了工具与链接';
+  const turns = [
+    { role: 'user', content: '日志中“' + quoted + '”是什么意思？' },
+    { role: 'assistant', content: '这里的“' + quoted + '”是旧提示。' },
+  ];
+  assert.deepEqual(
+    buildResumeReplay(turns).items,
+    turns.map(({ role: kind, content: text }) => ({ kind, text }))
+  );
   const replay = buildResumeReplay([
     { role: 'user', content: [{ type: 'text', text: 'add subtract() to sum.js' }] },
     {

@@ -12,7 +12,12 @@ import {
 } from '../../dist/cli/print.js';
 import { MossAgent } from '../../packages/core/dist/agent/moss-agent.js';
 import { createMossAgentLoopEventAdapter } from '../../packages/core/dist/agent/moss-agent-loop-adapter.js';
-import { createInlineThinkingRouter } from '../../packages/ai/dist/llm/inline-thinking-stream.js';
+import {
+  createInlineThinkingRouter,
+  routeInlineThinkingBlocks,
+  splitThinkingTagsFromAssistantText,
+  stripThinkingTagsKeepVisible,
+} from '../../packages/ai/dist/llm/inline-thinking-stream.js';
 import { InMemorySessionStore } from '../../packages/core/dist/session/session.js';
 import { noteKnownSecret } from '../../packages/foundation/dist/safety/known-secrets.js';
 import {
@@ -354,11 +359,84 @@ for (let split = 1; split < withTags.length; split += 1) {
   assert.equal(events.flatMap((event) => event.message).join(''), 'First Second Last.');
   assert.equal(events.flatMap((event) => event.thinking).join(''), 'reasoninghidden');
 }
+for (const [raw, expected] of [
+  ['before<think>A<think>B</think>C</think>after', 'beforeafter'],
+  ['before<THINKING>A<redacted_thinking>B</redacted_thinking>C</thinking>after', 'beforeafter'],
+  ['before<think>A</thinking>B\n\n## Summary\nC', 'before'],
+  ['before<think>A<think>B</think>C\n\n结果：D', 'before'],
+  ['a</THINK>b', 'ab'],
+  ['x < 3 and 1 <', 'x < 3 and 1 <'],
+  ['<think>hidden</think>'.repeat(90) + '  visible  ', '  visible  '],
+]) {
+  assert.equal(stripThinkingTagsKeepVisible(raw), expected);
+  assert.equal(splitThinkingTagsFromAssistantText(raw).visible, expected);
+  for (let split = 0; split <= raw.length; split++) {
+    const routed = createInlineThinkingRouter();
+    const parts = [routed.push(raw.slice(0, split)), routed.push(raw.slice(split)), routed.end()];
+    assert.equal(parts.flatMap((p) => p.message).join(''), expected);
+    assert.deepEqual(routed.push('next').message, ['next']);
+  }
+}
+
 const router = createInlineThinkingRouter();
 assert.deepEqual(router.push('short plain delta'), {
   message: ['short plain delta'],
   thinking: [],
 });
+
+{
+  const use = Object.freeze({ type: 'tool_use', name: 'test-tool', input: {}, id: 'call' });
+  const parts = [
+    { type: 'text', text: 'A<th' },
+    use,
+    { type: 'text', text: 'ink>hidden</thinking>still hidden</think>B' },
+  ];
+  const result = routeInlineThinkingBlocks(parts);
+  assert.deepEqual(result.content, [{ type: 'text', text: 'A' }, use, { type: 'text', text: 'B' }]);
+  assert.equal(result.content[1], use);
+  assert.equal(parts[0].text, 'A<th');
+}
+
+for (const streaming of [true, false]) {
+  const parts = ['A<th', 'ink>private', 'secret</think>B'];
+  const response = {
+    stopReason: 'end_turn',
+    content: parts.map((text) => ({ type: 'text', text })),
+  };
+  const agent = new MossAgent({
+    llmProvider: {
+      id: 'fragments',
+      displayName: 'Fragments',
+      capabilities: { streaming },
+      async complete() {
+        return response;
+      },
+      ...(streaming && {
+        async stream(_options, emit) {
+          for (const text of parts) emit({ type: 'content_block_delta', text });
+          return response;
+        },
+      }),
+    },
+    workspaceDir: process.cwd(),
+    sessionStore: new InMemorySessionStore(),
+    domainPrompt: false,
+  });
+  try {
+    const live = [];
+    let final;
+    for await (const event of agent.streamChat('split-source', 'Return the visible fragments.', {
+      toolFilter: () => false,
+    })) {
+      if (event.type === 'text_delta') live.push(event.delta);
+      if (event.type === 'done') final = event.result.response;
+    }
+    assert.equal(final, 'AB');
+    assert.equal(live.join(''), 'AB');
+  } finally {
+    await agent.close();
+  }
+}
 
 const deltas = ['清晨，机器人走出门口。', '它把画册交给等待的人。', '它转身看到了花园。'];
 const reasoningDeltas = ['先确定故事的场景。', '再补充角色的行动。'];

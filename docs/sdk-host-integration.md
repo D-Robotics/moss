@@ -6,6 +6,8 @@ Run [the local test example](../examples/host-checks.mjs) to see the three resul
 
 Read `result.stopReason` for reply delivery, and each `result.toolResults[].receipt` for dispatch, exit, target and verification. A completed answer can explain a failed operation. Keep an unknown write unresolved until the execution environment reports what happened. Never use answer text or a tool's prose as proof that it ran.
 
+Use `createInlineThinkingRouter()` for streamed text, and `stripThinkingTagsKeepVisible(text)` when rendering a stored response. Publish only the router's `message` output. Both use the same nested tag boundaries. Headings and lists cannot reopen an unfinished hidden block. Reset on cancellation and use a separate router for each response. A completed answer may quote an error message. Determine failure from provider events and structured results.
+
 A `run_tests` receipt with `checkPlanRejected: true` records that the tool rejected a command with an ambiguous exit before starting the test process. Keep the tool error in the timeline. Do not count a test execution for that attempt. A later direct check in the same scope can satisfy the pending check when it reports a verified pass and exit code zero. An actual failure retains its own identity. Do not infer this optional field from the message or from a missing exit code.
 
 For a versioned conversation, use `chat(session, message, { acceptanceForIntent })` to derive checks from the last committed execution decision. A fixed `acceptance` takes precedence. A pending, cancelled or answer-only decision cannot call the factory. The SDK binds the revision. The host's `collectEvidence` callback receives the run ID, revision, signal and paired foreground receipts. Scope hardware observations to a trusted target. The SDK evaluates the contract once at settlement, without asking a second model to grade the answer.
@@ -144,6 +146,8 @@ authorization in foreground and background exec. Return a one-use executor bound
 checked command, directory and purpose. Preparation must not launch the command or allocate a
 background job. Rejection or cancellation here leaves the call undispatched. Use the live
 signal and output callback at launch. Adapters implementing only `execute` still work.
+
+For command-name review only, `shellScriptSections(command, { omitSourceComments: true })` omits full-line comments in unambiguous, literal JavaScript and Python stdin programs. Keep the original command for path checks, authorization, execution, and the audit trail. This option never grants permission to execute an opaque program.
 
 Use `shellScriptSections(command)` to distinguish inline program syntax from shell operators
 when checking a command. Each section has `text`. A complete, quoted program input also

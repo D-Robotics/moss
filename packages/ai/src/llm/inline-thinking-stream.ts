@@ -1,174 +1,137 @@
-const THINK_TAG_DEFS: ReadonlyArray<{ open: string; close: string }> = [
-  { open: '<thinking>', close: '</thinking>' },
-  { open: '<redacted_thinking>', close: '</redacted_thinking>' },
-  { open: '<think>', close: '</think>' },
-];
+import type { LLMContentBlock } from '@rdk-moss/contracts/llm-messages.js';
 
-const THINK_BLOCK_RE = /<(thinking|redacted_thinking|think)>[\s\S]*?<\/\1>/gi;
-const UNTERMINATED_THINK_BLOCK_RE = /<(?:thinking|redacted_thinking|think)>[\s\S]*$/i;
-const STRAY_THINK_CLOSE_RE = /<\/(?:thinking|redacted_thinking|think)>/gi;
+/** Route provider text independently of its delta boundaries. Only a possible
+ * tag prefix is buffered. Hidden payloads never need to be replayed as prose. */
+const names = ['think', 'thinking', 'redacted_thinking'];
+const markers = names.flatMap((name) => ['<' + name + '>', '</' + name + '>']);
+const longest = Math.max(...markers.map((marker) => marker.length));
+const tags = new RegExp('<(/?)(' + names.join('|') + ')>', 'gi');
 
-const OPEN_TAGS = THINK_TAG_DEFS.map((def) => def.open);
-
-function asciiLowerCode(c: number): number {
-  return c >= 65 && c <= 90 ? c + 32 : c;
-}
-
-function findInsensitive(haystack: string, needle: string): number {
-  const nlen = needle.length;
-  if (nlen === 0 || haystack.length < nlen) return -1;
-  const lastStart = haystack.length - nlen;
-  for (let i = 0; i <= lastStart; i++) {
-    let j = 0;
-    for (; j < nlen; j++) {
-      if (asciiLowerCode(haystack.charCodeAt(i + j)) !== asciiLowerCode(needle.charCodeAt(j)))
-        break;
-    }
-    if (j === nlen) return i;
-  }
-  return -1;
-}
-
-/** Only a suffix that could still become an inline tag needs lookahead. */
-function incompleteTagLength(text: string, tags: readonly string[]): number {
+function incompleteTagLength(text: string): number {
   const at = text.lastIndexOf('<');
-  if (at === -1) return 0;
-  const length = text.length - at;
-  for (const tag of tags) {
-    if (length >= tag.length) continue;
-    let i = 0;
-    while (i < length && asciiLowerCode(text.charCodeAt(at + i)) === tag.charCodeAt(i)) i += 1;
-    if (i === length) return length;
-  }
-  return 0;
+  if (at < 0 || text.length - at >= longest) return 0;
+  const suffix = text.slice(at).toLowerCase();
+  return markers.some((tag) => tag.length > suffix.length && tag.startsWith(suffix))
+    ? suffix.length
+    : 0;
 }
+
+type Routed = { thinking: string[]; message: string[] };
 
 export type InlineThinkingRouter = {
-  push: (delta: string) => { thinking: string[]; message: string[] };
-
+  push: (delta: string) => Routed;
   reset: () => void;
-
-  end: () => { thinking: string[]; message: string[] };
+  end: () => Routed;
 };
 
+/** The same scanner handles live frames, final content and history. A closing
+ * marker must match the innermost opener. Stray closes are never user text. */
+function route(text: string, stack: string[], collectThinking = true): Routed {
+  if (!text.includes('<')) {
+    const hidden = stack.length > 0;
+    return {
+      thinking: hidden && text && collectThinking ? [text] : [],
+      message: !hidden && text ? [text] : [],
+    };
+  }
+  const thinking: string[] = [];
+  const message: string[] = [];
+  let start = 0;
+  const hidden: string[] = [];
+  const append = (end: number) => {
+    if (end <= start) return;
+    if (!stack.length) message.push(text.slice(start, end));
+    else if (collectThinking) hidden.push(text.slice(start, end));
+  };
+  const flushHidden = () => {
+    if (hidden.length) thinking.push(hidden.join(''));
+    hidden.length = 0;
+  };
+  for (const match of text.matchAll(tags)) {
+    append(match.index);
+    const name = match[2]!.toLowerCase();
+    if (!match[1]) stack.push(name);
+    else if (stack.at(-1) === name) stack.pop();
+    if (!stack.length) flushHidden();
+    start = match.index + match[0].length;
+  }
+  append(text.length);
+  flushHidden();
+  return { thinking, message };
+}
+
 export function createInlineThinkingRouter(): InlineThinkingRouter {
-  let inThinking = false;
-  let activeClose = '';
-  let carry = '';
+  return createInlineThinkingCursor();
+}
 
-  const flush = (): { thinking: string[]; message: string[] } => {
-    const thinking: string[] = [];
-    const message: string[] = [];
-    const emitThink = (s: string) => {
-      if (s) thinking.push(s);
-    };
-    const emitMsg = (s: string) => {
-      if (s) message.push(s);
-    };
-
-    while (carry.length > 0) {
-      if (!inThinking) {
-        let bestIdx = -1;
-        let bestOpenLen = 0;
-        let bestClose = '';
-        for (const def of THINK_TAG_DEFS) {
-          const o = findInsensitive(carry, def.open);
-          if (o === -1) continue;
-          if (bestIdx === -1 || o < bestIdx) {
-            bestIdx = o;
-            bestOpenLen = def.open.length;
-            bestClose = def.close;
-          }
-        }
-        if (bestIdx === -1) {
-          const safeEnd = carry.length - incompleteTagLength(carry, OPEN_TAGS);
-          emitMsg(carry.slice(0, safeEnd));
-          carry = carry.slice(safeEnd);
-          break;
-        }
-        if (bestIdx > 0) emitMsg(carry.slice(0, bestIdx));
-        carry = carry.slice(bestIdx + bestOpenLen);
-        inThinking = true;
-        activeClose = bestClose;
-        continue;
-      }
-      const c = findInsensitive(carry, activeClose);
-      if (c === -1) {
-        const safeEnd = carry.length - incompleteTagLength(carry, [activeClose]);
-        emitThink(carry.slice(0, safeEnd));
-        carry = carry.slice(safeEnd);
-        break;
-      }
-      if (c > 0) emitThink(carry.slice(0, c));
-      carry = carry.slice(c + activeClose.length);
-      inThinking = false;
-      activeClose = '';
-    }
-    return { thinking, message };
-  };
-
+// A provider can send both deltas and a complete copy of the same text block.
+// Start live deltas at the last committed boundary without scanning that copy twice.
+export function createInlineThinkingCursor(
+  stack: string[] = [],
+  carry = ''
+): InlineThinkingRouter & { fork(): InlineThinkingRouter } {
+  function reset() {
+    carry = '';
+    stack.length = 0;
+  }
   return {
-    push(delta: string) {
-      carry += delta;
-      return flush();
+    push(delta) {
+      const text = carry + delta;
+      const end = text.length - incompleteTagLength(text);
+      carry = text.slice(end);
+      return route(text.slice(0, end), stack);
     },
-    reset() {
-      carry = '';
-      inThinking = false;
-      activeClose = '';
-    },
+    reset,
+    fork: () => createInlineThinkingCursor(stack.slice(), carry),
     end() {
-      const thinking: string[] = [];
-      const message: string[] = [];
-      if (carry) (inThinking ? thinking : message).push(carry);
-      carry = '';
-      inThinking = false;
-      activeClose = '';
-      return { thinking, message };
+      const tail = route(carry, stack);
+      reset();
+      return tail;
     },
   };
+}
+
+// One state per assistant message. Keep tool identity and position even when
+// the opening or closing markup spans adjacent text blocks.
+export function routeInlineThinkingBlocks(content: LLMContentBlock[]) {
+  if (!content.some((b) => b.type === 'text' && b.text.includes('<')))
+    return { content, thinking: [] as string[] };
+  const router = createInlineThinkingRouter();
+  const thinking: string[] = [];
+  const visible: LLMContentBlock[] = [];
+  let last = content.length - 1;
+  while (last >= 0 && content[last]?.type !== 'text') last--;
+  for (const [index, block] of content.entries()) {
+    if (block.type !== 'text') {
+      visible.push(block);
+      continue;
+    }
+    const parts = router.push(block.text);
+    if (index === last) {
+      const end = router.end();
+      parts.message.push(...end.message);
+      parts.thinking.push(...end.thinking);
+    }
+    for (const value of parts.thinking) if (value.trim()) thinking.push(value.trim());
+    const text = parts.message.join('');
+    if (text) visible.push(text === block.text ? block : { type: 'text', text });
+  }
+  return { content: visible, thinking };
 }
 
 export function splitThinkingTagsFromAssistantText(raw: string): {
   thinkingBodies: string[];
   visible: string;
 } {
-  const thinkingBodies: string[] = [];
-  let work = raw;
-  let guard = 0;
-  const maxPasses = 64;
-  while (guard++ < maxPasses) {
-    let bestIdx = -1;
-    let bestDef: { open: string; close: string } | null = null;
-    for (const def of THINK_TAG_DEFS) {
-      const idx = findInsensitive(work, def.open);
-      if (idx === -1) continue;
-      if (bestIdx === -1 || idx < bestIdx) {
-        bestIdx = idx;
-        bestDef = def;
-      }
-    }
-    if (bestIdx === -1 || !bestDef) break;
-    const afterOpen = bestIdx + bestDef.open.length;
-    const tail = work.slice(afterOpen);
-    const closeRel = findInsensitive(tail, bestDef.close);
-    if (closeRel === -1) break;
-    const body = tail.slice(0, closeRel).trim();
-    if (body) thinkingBodies.push(body);
-    const end = afterOpen + closeRel + bestDef.close.length;
-    work = (work.slice(0, bestIdx) + work.slice(end)).replace(/^\s*\n+/, '').replace(/\n+\s*$/, '');
-  }
-  // Keep spaces and tabs. Trimming them drops the boundary of a max_tokens
-  // fragment ("Hello " + "world" must stay "Hello world"). Newlines around
-  // an extracted thinking block are already removed above.
-  return { thinkingBodies, visible: work.replace(/^\n+/, '').replace(/\n+$/, '') };
+  const { thinking, message } = route(raw, []);
+  // Preserve spaces and tabs across output-limit continuations.
+  return {
+    thinkingBodies: thinking.map((body) => body.trim()).filter(Boolean),
+    visible: message.join('').replace(/^\n+/, '').replace(/\n+$/, ''),
+  };
 }
 
 export function stripThinkingTagsKeepVisible(raw: string): string {
-  const text = String(raw || '');
-  if (!text) return '';
-  return text
-    .replace(THINK_BLOCK_RE, '')
-    .replace(UNTERMINATED_THINK_BLOCK_RE, '')
-    .replace(STRAY_THINK_CLOSE_RE, '');
+  const text = String(raw ?? '');
+  return text.includes('<') ? route(text, [], false).message.join('') : text;
 }

@@ -58,6 +58,32 @@ for (const prefix of [
 }
 ok('literal command lists keep the interpreter input and shell operands separate');
 
+{
+  const source = (s) =>
+    shellScriptSections(s, { omitSourceComments: true })
+      .map((row) => row.text)
+      .join('\n');
+  for (const [program, marker] of [
+    ['node', '//'],
+    ['python3', '#'],
+  ]) {
+    const raw =
+      program + " - <<'END'\n  " + marker + " words in a comment\nrun('inside')\nEND\nafter";
+    assert.match(source(raw), /inside/);
+    assert.match(source(raw), /after/);
+    assert.doesNotMatch(source(raw), /words in a comment/);
+    assert.match(shellScriptSections(raw)[1].text, /words in a comment/);
+    assert.match(source(raw.replace("'END'", 'END')), /words in a comment/);
+    assert.match(source(raw.replace(program, 'sh')), /words in a comment/);
+    assert.match(source(raw.replace('comment', 'comment\u2028run()')), /words in a comment/);
+  }
+  for (const literal of ['\x60example\n// data\n\x60', '/*\n// */ code()', '"x\\\n// data"']) {
+    assert.match(source("node - <<'END'\n" + literal + '\nEND'), /\/\//);
+  }
+  assert.match(source('python3 - <<\'PY\'\ns = """\n# data\n"""\nPY'), /# data/);
+}
+ok('opaque input stays intact and whole-line comments are separate from executable words');
+
 // Literal search, display and file arguments may contain shell punctuation.
 for (const text of [
   'a|at noon',

@@ -12,7 +12,7 @@ import type { Tool } from '../tools/tool-types.js';
 import { retryAsync } from '@rdk-moss/ai/provider/errors.js';
 import { abortable, combineAbortSignals } from '@rdk-moss/foundation/utils/abort-signals.js';
 import {
-  createInlineThinkingRouter,
+  createInlineThinkingCursor,
   splitThinkingTagsFromAssistantText,
 } from '@rdk-moss/ai/llm/inline-thinking-stream.js';
 import { normalizeToolCallInput } from './agent-loop-tool-helpers.js';
@@ -41,22 +41,6 @@ interface PiStreamEventExt {
     originalError?: unknown;
   };
   reason?: string;
-}
-
-/**
- * `splitThinkingTagsFromAssistantText` trims the visible piece. A cutoff such
- * as "Hello " needs that trailing space so the next fragment can be concatenated.
- * Expand back over spaces and tabs only; newlines stay trimmed.
- */
-function preserveInlineEdgeSpace(raw: string, trimmed: string): string {
-  if (!trimmed) return trimmed;
-  const start = raw.lastIndexOf(trimmed);
-  if (start < 0) return trimmed;
-  let from = start;
-  let to = start + trimmed.length;
-  while (from > 0 && (raw[from - 1] === ' ' || raw[from - 1] === '\t')) from -= 1;
-  while (to < raw.length && (raw[to] === ' ' || raw[to] === '\t')) to += 1;
-  return raw.slice(from, to);
 }
 
 export function resolveLlmFirstChunkTimeoutMs(): number {
@@ -185,7 +169,8 @@ export async function runAgentLoopLlmTurn(
         streamStopReason = undefined;
         responseModel = undefined;
         const currentThinkingParts: string[] = [];
-        const inlineThinking = createInlineThinkingRouter();
+        const committed = createInlineThinkingCursor();
+        let inlineThinking = committed.fork();
         let streamedVisibleAccum = '';
         let thinkingStreamedToClient = false;
         const pushThinking = (delta: string) => {
@@ -266,10 +251,9 @@ export async function runAgentLoopLlmTurn(
 
               case 'text_end': {
                 const raw = String(event.content ?? '');
-                const { thinkingBodies, visible: trimmedVisible } =
-                  splitThinkingTagsFromAssistantText(raw);
-                const visible = preserveInlineEdgeSpace(raw, trimmedVisible);
-
+                const routed = committed.push(raw);
+                const visible = routed.message.join('');
+                const thinkingBodies = routed.thinking;
                 for (const body of thinkingBodies) {
                   const t = body.trim();
                   if (t) messageThinkingChunks.push(t);
@@ -320,7 +304,7 @@ export async function runAgentLoopLlmTurn(
                 }
 
                 streamedVisibleAccum = '';
-                inlineThinking.reset();
+                inlineThinking = committed.fork();
                 thinkingStreamedToClient = false;
                 break;
               }
@@ -420,12 +404,14 @@ export async function runAgentLoopLlmTurn(
             llmTail.length > 0 &&
             !abortSignal.aborted
           ) {
-            for (const raw of llmTail) {
-              const block = raw as { type?: string; text?: string };
-              if (block?.type !== 'text' || typeof block.text !== 'string' || !block.text.trim()) {
-                continue;
-              }
-              const { thinkingBodies, visible } = splitThinkingTagsFromAssistantText(block.text);
+            const full = llmTail
+              .flatMap((raw) => {
+                const b = raw as { type?: string; text?: string };
+                return b?.type === 'text' && typeof b.text === 'string' ? [b.text] : [];
+              })
+              .join('');
+            if (full) {
+              const { thinkingBodies, visible } = splitThinkingTagsFromAssistantText(full);
               for (const body of thinkingBodies) {
                 if (!body.trim()) continue;
 

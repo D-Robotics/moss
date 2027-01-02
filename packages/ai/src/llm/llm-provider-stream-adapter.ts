@@ -31,7 +31,7 @@ import {
 import { createAssistantMessageEventStream } from '../provider/event-stream.js';
 import {
   createInlineThinkingRouter,
-  splitThinkingTagsFromAssistantText,
+  routeInlineThinkingBlocks,
   type InlineThinkingRouter,
 } from './inline-thinking-stream.js';
 
@@ -176,22 +176,12 @@ function createForwardState(): ForwardState {
 }
 
 function normalizeInlineThinkingInResponse(response: LLMResponse): LLMResponse {
-  const thinking = [...(response.thinking ?? [])];
-  const content: LLMContentBlock[] = [];
-
-  for (const block of response.content) {
-    if (block.type !== 'text') {
-      content.push(block);
-      continue;
-    }
-    const split = splitThinkingTagsFromAssistantText(block.text);
-    thinking.push(...split.thinkingBodies);
-    if (split.visible) content.push({ type: 'text', text: split.visible });
-  }
-
+  const routed = routeInlineThinkingBlocks(response.content);
+  if (routed.content === response.content) return response;
+  const thinking = [...(response.thinking ?? []), ...routed.thinking];
   return {
     ...response,
-    content,
+    content: routed.content,
     ...(thinking.length > 0 ? { thinking } : { thinking: undefined }),
   };
 }

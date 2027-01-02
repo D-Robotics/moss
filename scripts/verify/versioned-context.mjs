@@ -741,6 +741,31 @@ async function testContextHandoff(workspace) {
   const targetKey = 'new-device';
   const request = { sourceKey, targetKey, deliveryId: 'handoff-one' };
   try {
+    const partsKey = 'message-parts';
+    const parts = ['A<th', 'ink>hidden', 'hidden</think>B'].map((text) => ({ type: 'text', text }));
+    for (const outputLimit of [undefined, 'truncated']) {
+      await store.appendMessage(
+        partsKey,
+        { role: 'assistant', content: parts, outputLimit },
+        'assistant'
+      );
+    }
+    const transfer = projectContextHandoff(store.snapshot(partsKey));
+    assert.deepEqual(
+      transfer.map((row) => row.text),
+      ['AB', 'AB']
+    );
+    const labels = 'visible-labels';
+    const quote = '请解释“检测到仅说明了工具与链接”。';
+    const answer = '[System] is the prefix used in that example.';
+    await add(store, labels, 'user', quote);
+    await add(store, labels, 'assistant', answer);
+    await add(store, labels, 'user', 'internal task note', 'runtime');
+    await add(store, labels, 'assistant', '[System] internal reminder', 'legacy');
+    assert.deepEqual(
+      projectContextHandoff(store.snapshot(labels)).map((item) => item.text),
+      [quote, answer]
+    );
     await add(store, sourceKey, 'user', 'Keep model M.');
     await add(store, sourceKey, 'assistant', 'Model M is ready to inspect.');
     await add(store, sourceKey, 'assistant', oldClaim);
